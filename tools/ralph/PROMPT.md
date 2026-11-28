@@ -23,6 +23,17 @@ fallback for everything not yet migrated. A small, committed, building slice bea
 broken one. If the injected RUNTIME STATE says the build is BROKEN, your ONLY job this turn
 is to make `tools/build_port.sh` pass again — add no features.
 
+## Pace & time-boxing (you have a hard per-turn timeout)
+You run under a wall-clock limit and a turn that times out wastes the whole iteration.
+- Pick the **smallest verifiable slice** that still ticks one PROGRESS box. If a step is big
+  (e.g. "golden captures at warps 0/2000/6000/8000 + HUD/pause/map/sun/tint"), do ONE scene
+  this turn, note the rest as still-open under the box, and let the next turn continue it.
+- A PC build is ~1-2 min; budget for it. Do not start work you cannot finish + build + report.
+- If a task needs hardware or a display you do not have (real 3DS PROF, a GPU you cannot
+  reach), do NOT burn the turn trying — write a one-line `BLOCKED: <what you'd need>` under
+  the box and move to the next headless-doable item this turn. Prefer work that yields a
+  committed, building artifact.
+
 ## How to work a seam (follow spec §5 task template)
 1. **Inventory** — list every `gSP*`/`gDP*` call in the target functions: line, macro,
    args, the game-state condition selecting it, and the `turok_gfx.h` HAL call that replaces
