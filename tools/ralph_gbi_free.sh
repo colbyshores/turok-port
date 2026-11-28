@@ -67,6 +67,7 @@ PROGRESS="$DOCS/PROGRESS.md"
 PROMPT_FILE="$REPO/tools/ralph/PROMPT.md"
 DONE_FILE="$DOCS/DONE"
 STATE="$LOOPDIR/state.env"
+LEDGER="$DOCS/LEDGER.md"
 LOCK="$LOOPDIR/.ralph.lock"
 
 # runtime flags
@@ -205,9 +206,43 @@ UPDATED=$(date -u +%FT%TZ)
 EOF
 }
 
+# The iteration ledger: one appended row per loop turn — the durable audit trail.
+ledger_init() {
+  [ -f "$REPO/$LEDGER" ] && return 0
+  cat > "$REPO/$LEDGER" <<'EOF'
+# GBI-Free Ralph — Iteration Ledger
+
+One row per loop iteration, appended automatically by `tools/ralph_gbi_free.sh`. This is the
+running audit trail of the autonomous run. Spec state lives in `PROGRESS.md`; full per-turn
+transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK.md`.
+
+| when (UTC) | iter | model | outcome | build | commit | files | step / note |
+|---|---|---|---|---|---|---|---|
+EOF
+}
+
+ledger_append() { # $1=iterlog $2=rc $3=commit $4=nfiles
+  local logf="$1" rc="$2" commit="$3" nfiles="$4" status outcome step build now
+  status="$(grep -E '^ITER .*—' "$logf" 2>/dev/null | tail -1)"
+  [ -z "$status" ] && status="$(tail -1 "$logf" 2>/dev/null)"
+  if [ "$rc" = "124" ]; then outcome="timeout"
+  elif printf '%s' "$status" | grep -qi 'blocked'; then outcome="blocked"
+  elif printf '%s' "$status" | grep -qi 'done'; then outcome="done"
+  elif [ "$rc" != "0" ]; then outcome="error(rc=$rc)"
+  else outcome="ran"; fi
+  if [ "${BUILD_RAN:-0}" = 1 ]; then { [ "${BUILD_OK:-1}" = 1 ] && build="green" || build="broken"; }; else build="n/a"; fi
+  step="$(printf '%s' "$status" | sed -E 's/^ITER [0-9]+: //' | tr '|' '/' | tr '\n' ' ')"
+  [ -z "$step" ] && step="-"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' \
+    "$now" "$ITER" "${MODEL##*/}" "$outcome" "$build" "${commit:--}" "$nfiles" "$step" \
+    >> "$REPO/$LEDGER"
+}
+
 # --------------------------------------------------------------------------- preflight
 cd "$REPO" || die "cannot cd $REPO"
 mkdir -p "$LOOPDIR" "$FINDINGS"
+ledger_init
 
 if [ "$DO_RESET" = 1 ]; then rm -f "$REPO/$STATE"; log "cleared loop state"; fi
 if [ "$DO_STATUS" = 1 ]; then
@@ -325,13 +360,16 @@ while : ; do
   DELTA="$(delta_paths "$BEFORE" "$AFTER")"
 
   # ---- build gate (only if the delta can affect the PC build) ----
+  BUILD_RAN=0
   if [ "$BUILD_GATE" = 1 ] && [ -n "$DELTA" ] && touches_build "$DELTA"; then
     log "build gate: compiling..."
     run_build_gate
+    BUILD_RAN=1
     log "build gate: $BUILD_TAIL"
   fi
 
   # ---- checkpoint: commit ONLY what the agent touched (never -A) ----
+  COMMIT="-"
   if [ -n "$DELTA" ]; then
     # stage only paths that still exist and are not ignored
     while IFS= read -r p; do
@@ -349,8 +387,13 @@ while : ; do
       else
         git_r commit -q -m "ralph(gbi-free): iter $ITER — $SUMMARY" || true
       fi
+      COMMIT="$(git_r rev-parse --short HEAD 2>/dev/null)"; COMMIT="${COMMIT:--}"
     fi
   fi
+  NFILES="$(printf '%s' "$DELTA" | sed '/^$/d' | wc -l | tr -d ' ')"
+
+  # ---- ledger: one durable row for this iteration ----
+  ledger_append "$REPO/$LOOPDIR/iter_$(printf '%03d' "$ITER").log" "$RC" "$COMMIT" "$NFILES"
 
   # ---- knowledge base: mirror repo findings into the vault (no-clobber) ----
   mirror_findings
