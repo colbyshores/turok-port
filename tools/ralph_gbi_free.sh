@@ -500,8 +500,8 @@ while : ; do
     # Transparency: a file that was ALREADY dirty before this turn is staged in full, so the
     # commit also carries whatever pre-existing edits it held. List those so it is reviewable
     # (never stage unrelated files silently).
-    OVERLAP="$(comm -12 <(printf '%s\n' "$BEFORE" | cut -f1 | LC_ALL=C sort) \
-                        <(printf '%s\n' "$DELTA" | LC_ALL=C sort))"
+    OVERLAP="$(LC_ALL=C comm -12 <(printf '%s\n' "$BEFORE" | cut -f1 | LC_ALL=C sort) \
+                              <(printf '%s\n' "$DELTA" | LC_ALL=C sort))"
     if [ -n "$OVERLAP" ]; then
       warn "already-dirty file(s) staged this iteration — review for unrelated pre-existing edits:"
       printf '%s\n' "$OVERLAP" | sed 's/^/    /' >&2
