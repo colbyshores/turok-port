@@ -16,3 +16,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-28T21:45:01Z | 6 | deepseek-v4.1-flash-th | blocked | green | 43441b3 | 5 | S2 texture seam (decode→tgfx_tex_create, mat.tex) — done (draw still blocked: needs interpreter-side retained-draw hook per frame-clear ordering) — build green [emu:BOOT_OK] |
 | 2026-11-28T22:03:12Z | 7 | deepseek-v4.1-flash-th | done | green | 10b2184 | 9 | S2 native world draw via marker/replay protocol — done — build green [emu:BOOT_OK] |
 | 2026-11-28T23:12:47Z | 8 | deepseek-v4.1-flash-th | done | n/a | 56a8deb | 4 | PD reuse table (spec §7 REFERENCE) — done — build green (docs only, no code changed) |
+| 2026-11-28T23:30:05Z | 9 | deepseek-v4.1-flash-th | done | green | b131730 | 7 | S4-partial viewport/scissor mirror — done — build green [emu:BOOT_OK] |
