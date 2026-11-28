@@ -398,8 +398,14 @@ log "obsidian MCP = $([ "$OBSIDIAN_OK" = 1 ] && echo connected || echo 'unavaila
 log "repo=$REPO branch=$BRANCH launcher=$LAUNCHER max_iters=$MAX_ITERS build_gate=$BUILD_GATE"
 
 # --------------------------------------------------------------------------- main loop
-ITER=0; STALL=0; ESCALATE=0; BUILD_OK=1; BUILD_TAIL=""; EMU_VERDICT="n/a"; EMU_NOTE=""; PREV_DIGEST="$(progress_digest)"
+# Resume the iteration counter from the ledger: the ledger is the durable record, so a
+# restarted loop must not reuse iteration numbers (duplicate rows would corrupt the audit
+# trail and the stall accounting).
+LEDGER_LAST_ITER="$(awk -F'|' '/^\| 20/ { gsub(/[ \t]/,"",$3); if ($3+0 > m) m=$3+0 } END { print m+0 }' "$REPO/$LEDGER" 2>/dev/null)"
+[ -n "$LEDGER_LAST_ITER" ] || LEDGER_LAST_ITER=0
+ITER="${LEDGER_LAST_ITER:-0}"; STALL=0; ESCALATE=0; BUILD_OK=1; BUILD_TAIL=""; EMU_VERDICT="n/a"; EMU_NOTE=""; PREV_DIGEST="$(progress_digest)"
 START_ITER="$ITER"
+[ "$LEDGER_LAST_ITER" -gt 0 ] && log "resuming after ledger iter $LEDGER_LAST_ITER (next: $((LEDGER_LAST_ITER+1)))"
 
 while : ; do
   ITER=$((ITER+1))
