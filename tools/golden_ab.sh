@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# golden_ab.sh — A/B parity check: native seam vs the GBI (Fast3D) path, same scene, same binary.
+#
+# WHY THIS EXISTS. The spec keeps Fast3D/GBI live as the fallback for every unmigrated seam and
+# only removes it in Phase 5. That pattern is only sound if each seam can be MEASURED against the
+# path it replaces — otherwise "the native path renders" is the only evidence available, and the
+# GBI has to be deleted blind. perfect_dark runs the same way (keep the interpreter, swap
+# per-material, A/B it): see ../perfect_dark/docs/gbi_removal/SPEC.md (HARD INVARIANTS,
+# "CORRECTNESS / A-B" build configuration) and ../gdx-3ds' dual-render verify harness
+# (port/3ds/gfx/gdx3ds_verify.h).
+#
+# This tool is that instrument for Turok: for each scene it captures the SAME frame twice from
+# the SAME binary —
+#   arm A (reference): TUROK_NATIVE=0    -> Fast3D / the GBI interpreter
+#   arm B (test):      TUROK_NATIVE=<mask> -> the native Citro3D/GL path
+# — and reports the pixel difference. Determinism comes from the same trick the golden captures
+# use (TUROK_TICK_FPS=0 TUROK_FPS=0; see findings/golden-capture-determinism.md).
+#
+# Metrics per scene:
+#   diff_pct   percentage of pixels that differ at all
+#   max_delta  largest single-channel difference (0-255)
+#   mae        mean absolute error per channel (0-255)
+# A scene PASSES when diff_pct <= --max-diff-pct AND max_delta <= --max-delta.
+#
+# Usage:
+#   tools/golden_ab.sh                        # every scene, mask=all
+#   tools/golden_ab.sh --mask s1              # only seam 1 native
+#   tools/golden_ab.sh --mask s1,s2 --only w0,w2000
+#   tools/golden_ab.sh --max-diff-pct 0.1 --max-delta 8
+#   tools/golden_ab.sh --keep                 # also keep the PNGs under the output dir
+#   tools/golden_ab.sh --no-build --bin /path/turok
+#
+# Exit: 0 all scenes passed, 1 a scene failed the threshold, 2 the run could not be set up.
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+OUT_DIR="docs/gbi-free/ab"
+TUROK_OUT="${TUROK_OUT:-/tmp/turok_golden_build}"
+MASK="all"
+ONLY=""
+DO_BUILD=1
+BIN=""
+KEEP=0
+MAX_DIFF_PCT="${MAX_DIFF_PCT:-0.5}"
+MAX_DELTA="${MAX_DELTA:-16}"
+W=640 H=480
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-build) DO_BUILD=0; shift ;;
+    --bin) BIN="$2"; shift 2 ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    --mask) MASK="$2"; shift 2 ;;
+    --only) ONLY="$2"; shift 2 ;;
+    --max-diff-pct) MAX_DIFF_PCT="$2"; shift 2 ;;
+    --max-delta) MAX_DELTA="$2"; shift 2 ;;
+    --size) W="${2%x*}"; H="${2#*x}"; shift 2 ;;
+    --keep) KEEP=1; shift ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+ROM="${ROM:-$ROOT/baserom.us.v12.z64}"
+[ -f "$ROM" ] || { echo "ab: ROM not found: $ROM (set ROM=...)" >&2; exit 1; }
+CARTDATA="$ROOT/src/PR/cartdata.dat"
+[ -f "$CARTDATA" ] || { echo "ab: cartdata.dat not found" >&2; exit 1; }
+
+# The scene table is read out of golden_capture.sh so there is ONE source of truth for
+# scene -> frame -> env. Parse the literal; never execute that script to get it.
+SCENES="$(sed -n '/^SCENES="/,/^"$/p' tools/golden_capture.sh | sed '1d;$d')"
+[ -n "$SCENES" ] || { echo "ab: could not read the scene table from tools/golden_capture.sh" >&2; exit 2; }
+
+if [ -z "$BIN" ]; then
+  BIN="$TUROK_OUT/turok"
+  if [ "$DO_BUILD" = 1 ]; then
+    echo "ab: building GFX=egl -> $TUROK_OUT ..."
+    GFX=egl TUROK_OUT="$TUROK_OUT" bash tools/build_port.sh release >/tmp/golden_ab_build.log 2>&1 \
+      || { echo "ab: BUILD FAILED:"; tail -15 /tmp/golden_ab_build.log; exit 2; }
+  fi
+fi
+[ -x "$BIN" ] || { echo "ab: binary not found/executable: $BIN" >&2; exit 2; }
+command -v compare >/dev/null 2>&1 || { echo "ab: ImageMagick 'compare' is required" >&2; exit 2; }
+
+# Stale-binary guard: A/B-ing an old binary silently reports "identical" (both arms are the
+# old Fast3D path), which looks like a perfect parity result and is worse than no result.
+if [ -n "$(find port/src port/include src/PR/tengine -maxdepth 1 -type f \( -name '*.c' -o -name '*.h' \) -newer "$BIN" -print -quit 2>/dev/null)" ]; then
+  echo "ab: WARNING — $BIN is OLDER than the sources; the native path under test may not exist" >&2
+  echo "ab:          in that binary yet. Rebuild (drop --no-build/--bin) before trusting a result." >&2
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/ref" "$WORK/nat" "$WORK/diff" "$OUT_DIR"
+
+REPORT="$OUT_DIR/AB-REPORT.md"
+{
+  echo "# GBI-free A/B parity report"
+  echo ""
+  echo "> Arm A (reference) = \`TUROK_NATIVE=0\` (Fast3D / the GBI interpreter)."
+  echo "> Arm B (test) = \`TUROK_NATIVE=$MASK\` (native path)."
+  echo "> Same binary, same scene, same frame. Threshold: diff_pct <= $MAX_DIFF_PCT%, max_delta <= $MAX_DELTA."
+  echo "> Regenerate with \`tools/golden_ab.sh --mask $MASK\`."
+  echo ""
+  echo "| scene | diff_pct | max_delta | mae | verdict |"
+  echo "|---|---|---|---|---|"
+} > "$REPORT"
+
+want() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
+
+capture() { # $1=outfile $2=scene $3=frame $4=maxframes $5=env $6=mask
+  local out="$1" scene="$2" frame="$3" maxf="$4" envv="$5" mask="$6"
+  # shellcheck disable=SC2086
+  env -u DISPLAY TUROK_CARTDATA="$CARTDATA" TUROK_ROM="$ROM" \
+      TUROK_WIN_W="$W" TUROK_WIN_H="$H" \
+      TUROK_FPS=0 TUROK_TICK_FPS=0 TUROK_NATIVE="$mask" \
+      TUROK_MAX_FRAMES="$maxf" TUROK_CAPTURE_FRAME="$frame" TUROK_CAPTURE_PATH="$out" \
+      $envv timeout 240 "$BIN" >/dev/null 2>&1
+  [ -s "$out" ]
+}
+
+FAILED=0; NPASS=0; NSKIP=0
+# A here-string (not a pipe) keeps the loop in THIS shell: with `printf | while`, FAILED/NPASS
+# were set in a subshell and the final verdict always reported PASS.
+while IFS='|' read -r name frame maxf envv; do
+  [ -n "$name" ] || continue
+  want "$name" || continue
+  echo "ab: [$name] capturing ref (native=0) and test (native=$MASK)"
+  if ! capture "$WORK/ref/$name.png" "$name" "$frame" "$maxf" "$envv" 0; then
+    echo "ab: [$name] reference capture FAILED (no image from the GBI path)" >&2
+    printf '| %s | - | - | - | REF-FAILED |\n' "$name" >> "$REPORT"
+    FAILED=1; NSKIP=$((NSKIP+1)); continue
+  fi
+  if ! capture "$WORK/nat/$name.png" "$name" "$frame" "$maxf" "$envv" "$MASK"; then
+    echo "ab: [$name] native capture FAILED (no image from the native path — crash or hang?)" >&2
+    printf '| %s | - | - | - | NATIVE-FAILED |\n' "$name" >> "$REPORT"
+    FAILED=1; NSKIP=$((NSKIP+1)); continue
+  fi
+  # AE = count of differing pixels; compare exits 1 when images differ (that is the normal case).
+  # PAE = peak absolute error = the largest single-channel difference (0-255 for 8-bit).
+  # NOTE: do NOT use convert -compose difference -composite -format '%[max]' — the composite is
+  # not what %[max] reads there, and the raw quantum is 16-bit (a "max" of 10870 on an 8-bit
+  # image). compare's PAE is the correct, documented metric.
+  AE="$(compare -metric AE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
+  AE="$(printf '%s' "$AE" | grep -oE '^[0-9.e+]+' | head -1)"; AE="${AE:-0}"
+  PAE="$(compare -metric PAE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
+  PAE="$(printf '%s' "$PAE" | grep -oE '^[0-9.e+]+' | head -1)"; PAE="${PAE:-0}"
+  MAE="$(compare -metric MAE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
+  MAE="$(printf '%s' "$MAE" | cut -d' ' -f1)"
+  PCT="$(awk -v ae="$AE" -v n="$((W*H))" 'BEGIN{ if (n>0) printf "%.4f", ae*100.0/n; else print "9999" }')"
+  VERDICT="PASS"
+  awk -v p="$PCT" -v mp="$MAX_DIFF_PCT" -v m="$PAE" -v mm="$MAX_DELTA" \
+      'BEGIN{ exit !(p<=mp && m<=mm) }' || VERDICT="FAIL"
+  echo "ab: [$name] diff_pct=$PCT max_delta=$PAE mae=$MAE -> $VERDICT"
+  printf '| %s | %s%% | %s | %s | %s |\n' "$name" "$PCT" "$PAE" "$MAE" "$VERDICT" >> "$REPORT"
+  if [ "$VERDICT" = "PASS" ]; then NPASS=$((NPASS+1)); else FAILED=1; fi
+  if [ "$KEEP" = 1 ]; then
+    mkdir -p "$OUT_DIR/png"
+    cp "$WORK/ref/$name.png" "$OUT_DIR/png/$name-ref.png" 2>/dev/null || true
+    cp "$WORK/nat/$name.png" "$OUT_DIR/png/$name-native.png" 2>/dev/null || true
+    compare "$WORK/ref/$name.png" "$WORK/nat/$name.png" "$OUT_DIR/png/$name-diff.png" 2>/dev/null || true
+  fi
+done <<< "$SCENES"
+
+{
+  echo ""
+  echo "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)  mask=$MASK  threshold(diff_pct<=$MAX_DIFF_PCT%, max_delta<=$MAX_DELTA)"
+} >> "$REPORT"
+
+echo "ab: report -> $REPORT"
+if [ "$FAILED" = 1 ]; then echo "ab: RESULT: FAIL (see the table above)"; exit 1; fi
+echo "ab: RESULT: PASS"
+exit 0

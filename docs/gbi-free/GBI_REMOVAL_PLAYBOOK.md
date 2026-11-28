@@ -40,6 +40,23 @@ bit-identical. One scene ~5s. Overlay scenes need capture-only QA hooks (documen
 Full detail: [findings/golden-capture-determinism.md](findings/golden-capture-determinism.md).
 P0.2 (device PROF) is hardware-blocked until Phase 1's `TUROK_NATIVE` stub exists.
 
+**PD reuse table — DONE (spec §7 REFERENCE, the gate that had to precede further code).**
+[findings/pd-reuse-table.md](findings/pd-reuse-table.md) tables every relevant `../perfect_dark` component
+→ reuse / adapt / skip with `file:line`, diffs PD's `port/include/pdgfx.h` against our `port/include/turok_gfx.h`
+and proposes the merged interface, and retro-validates the S1–S4 code written in iters 2–7. **Verdict: our
+architecture matches PD's proven shape, and our numeric-mode material (game's own `current_combine_mode`
+ids, `_Static_assert`-ed to `geometry.h`) is *better* than PD's folded-program route, which repeatedly
+synthesised non-existent combiners (`pdgfx.h:170-187`).** Four revisions are flagged for when the C3D
+native draw lands: (1) add `tgfx_mat_invalidate`/`tgfx_note_pipeline_lost` so a Fast3D state program
+invalidates the native material shadow (`pdgfx.h:506/515`); (2) rewind the native staging list at
+**end**-of-frame, not start (`turok_gfx.c:76,114`) — PD failure-catalogue #7, unsafe under 3DS stereo
+replay; (3) add a **native near-clip** (`pdgfx.h:4500/4709/4881`) — Turok is F3DEX *NoN* and the PICA has
+no near-clip (GL is safe via hardware clip); (4) free mesh/texture handles on cart-cache eviction (PD
+failure #1, our open S1 item). Two transferable lessons carried in: PD's **permanent-oracle rule**
+(`SPEC-finish §1.1` — gate Fast3D off, never delete it) and the **GPU-MVP scope correction**
+(`../perfect_dark/docs/3ds_native_gfx_spec.md:54-80`: the measured −22% was GPU transforms *bolted onto
+the walk*, not native retained-mode GPU T&L — so our spec's PICA-vshader MVP is correct).
+
 ## Phase 1 — HAL + world meshes (S1/S2/S4)
 **HAL skeleton landed (spec §4 Phase 1 step 1).** `port/include/turok_gfx.h` (spec §3 API +
 `TGFX_SEAM_S1..S14` bitmask lever `g_turok_native`), `port/src/tgfx_common.c` (the single
