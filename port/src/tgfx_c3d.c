@@ -214,6 +214,13 @@ void tgfx_mesh_release(TGfxMesh m) {
 void tgfx_bind_material(const TGfxMaterial *m) { (void)m; /* TODO(S3DS): C3D_TexEnv + blend/depth from the key */ }
 void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawArrays through the native shader */ }
 
+/* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation. The C3D native draw is still
+ * deferred (tgfx_native_draw_supported()==0), so there is no native shadow to drop yet; the
+ * symbols are provided now so call sites in gfx_pc.cpp link on this target too. When the C3D
+ * native material lands it must mirror tgfx_gl.c: clear the material key + program shadow. */
+void tgfx_mat_invalidate(void) { }
+void tgfx_note_pipeline_lost(void) { }
+
 /* Native draw transport (S2): the C3D native path is not written yet, so report 0 — the
  * caller then keeps the Fast3D gSPDisplayList and the world is NOT erased on 3DS (spec §7:
  * suppression must be gated on a backend capability query, not the S2 bit alone). */

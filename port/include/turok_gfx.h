@@ -242,6 +242,22 @@ void     tgfx_mesh_release(TGfxMesh m);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
 void     tgfx_draw_mesh(TGfxMesh m);
 
+/* ---------- Fast3D ⇄ native shared-GPU-state invalidation (PD-revision 1) ----------
+ * The native backend keeps a shadow of the GPU state it last programmed (material key +
+ * program) so it can skip redundant binds. But Fast3D and the native path share one GPU
+ * context: whenever the OTHER side programs depth / blend / alpha / program / texture, the
+ * shadow is stale and the next native draw renders with the other backend's state.
+ * PD solved this with pdgfxMatCacheInvalidate()/pdgfxNotePipelineLost() (../perfect_dark
+ * port/include/pdgfx.h:506/515); these are the faithful port:
+ *   tgfx_mat_invalidate()     — drop "the material I last bound is still on the context".
+ *   tgfx_note_pipeline_lost() — drop the above AND "my shader program is still bound"
+ *                               (call where the interpreter binds its own program/attrs).
+ * Both are unconditional symbols on every backend, so a call site never has to be gated in
+ * step with the definition (perfect_dark §43.8). A missing call is a wrong pixel; a spare
+ * one merely costs a re-bind. */
+void     tgfx_mat_invalidate(void);
+void     tgfx_note_pipeline_lost(void);
+
 /* ---------- native draw transport (S2) ----------
  * Turok builds the whole frame's display list BEFORE Fast3D interprets it, and the frame's
  * colour+depth clear happens INSIDE the interpreter's first gfx_run (gfx_pc.cpp) — so a

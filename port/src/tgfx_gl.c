@@ -64,6 +64,11 @@ static int s_sc[4];
 static TGfxMaterialKey s_bound_key;
 static int s_bound_valid;
 
+/* PD-revision 1: is the native shader program currently the one bound on the GL context?
+ * Cleared by tgfx_note_pipeline_lost() whenever the Fast3D interpreter binds its own
+ * program, so the next native draw rebinds instead of assuming it is still current. */
+static int s_native_prog_bound;
+
 /* ============================ helpers ============================ */
 static void mat_identity(float *m) {
     memset(m, 0, 16 * sizeof(float));
@@ -276,6 +281,7 @@ void tgfx_init(void) {
     s_mvdepth = 0;
     mat_identity(s_mvstack[0]);
     s_bound_valid = 0;
+    s_native_prog_bound = 0;
     for (int i = 0; i < 4; i++) s_fog_rgba[i] = 0;
     fprintf(stderr, "[tgfx] OpenGL backend ready (prog=%u)\n", (unsigned)s_prog);
 }
@@ -595,7 +601,7 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     float mvp[16];
     mat_mul(mvp, s_proj, s_mvstack[s_mvdepth]);
     glUseProgram(s_prog);
-    if (s_u_mvp >= 0) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mvp);
+    s_native_prog_bound = 1;
     if (s_u_texScale >= 0) glUniform2f(s_u_texScale, texscale_s, texscale_t);
     if (s_u_useTex >= 0) glUniform1i(s_u_useTex, use_tex);
     if (m) {
@@ -648,6 +654,14 @@ void tgfx_draw_mesh(TGfxMesh m) {
     glBindVertexArray(0);
 }
 
+/* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation (turok_gfx.h). The GL backend
+ * keeps two shadows of "what I last put on the shared context" — the material key (render state
+ * + texture + uniforms) and the native shader program. Fast3D and the native path share one GL
+ * context, so any interpreter state it programs (depth/blend/alpha/program/texture) makes those
+ * shadows stale. gfx_pc.cpp drops them at the right moments; see gfx_interp_state_invalidate(). */
+void tgfx_mat_invalidate(void) { s_bound_valid = 0; }
+void tgfx_note_pipeline_lost(void) { s_native_prog_bound = 0; s_bound_valid = 0; }
+
 /* ============================ native draw transport (S2) ============================
  * Render one staged world section using an MVP supplied by the interpreter (Fast3D's live
  * rsp.MP_matrix). mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]); uploaded
@@ -660,7 +674,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (!s_inited) tgfx_init();
     if (!s_prog) return;
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
-    glUseProgram(s_prog);
+    /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
+     * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
+    if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);

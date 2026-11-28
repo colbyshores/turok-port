@@ -158,6 +158,25 @@ byte-identical to golden `w0` (AE=0), `TUROK_NATIVE=s1,s2,s4` renders the world,
 Full detail: [findings/s4-viewport-scissor-mirror.md](findings/s4-viewport-scissor-mirror.md).
 Still open in S4: `begin_frame`/`clear`/`end_frame` (frame ownership; the clears are DL
 fill-rects, so they land with the C3D native frame or Phase 5).
+- **Two renderers on one GPU context need an explicit "you touched it, my shadow is stale" handshake
+  (PD-revision 1).** The native backend caches the material key and program it last put on the
+  shared context and skips redundant binds; the Fast3D interpreter does the same for depth/blend/
+  alpha/program/viewport/scissor/textures. When a frame flips between them, whoever programs last
+  wins and the other's **cached view is stale** → the next native draw renders with Fast3D's state
+  (or vice-versa). Faithful port of PD's `pdgfxMatCacheInvalidate()`/`pdgfxNotePipelineLost()`
+  (`../perfect_dark/port/include/pdgfx.h:506/515`; `cmdStateInvalidate()` at
+  `gfx_citro3d.cpp:10109`): add unconditional `tgfx_mat_invalidate()`/`tgfx_note_pipeline_lost()`
+  on **every** backend, and give the interpreter's shadow a single `valid` flag that forces a full
+  re-program (booleans like `alpha_blend`/`modulate` can coincidentally still match, so per-field
+  sentinels are not enough). Invalidate **after every native draw** (in the `G_NOOP` marker
+  handler) and `note_pipeline_lost()` where the interpreter binds its own program. **★ Do NOT also
+  reset the flag at frame start** — the interpreter *deliberately* carries depth/program/alpha
+  shadows across frames (only viewport/scissor are reset), and forcing a frame-start re-program
+  broke golden parity (0.59 % / 1809 px). The interleave is the only thing that needs to invalidate.
+  **★ Harness trap: `tools/golden_capture.sh` compares against the EGL golden, so build `GFX=egl` —
+  the `build_port.sh` default is `sdl2`, which differs ~0.6 % purely from the GL path and will
+  masquerade as a regression.** See
+  [findings/pd-revision-1-shared-state-invalidation.md](findings/pd-revision-1-shared-state-invalidation.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

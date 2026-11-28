@@ -224,7 +224,35 @@ static struct RenderingState {
     struct XYWidthHeight viewport, scissor;
     struct ShaderProgram* shader_program;
     TextureCacheNode* textures[SHADER_MAX_TEXTURES];
+    /* PD-revision 1: false means "these shadows are stale — the other backend touched the
+     * shared GL context", so gfx_sp_tri1 must re-program every field on its next draw. Set
+     * false by gfx_interp_state_invalidate() after a native draw; true at the end of the
+     * state block. Mirrors perfect_dark gfx_citro3d.cpp's `sStValid` (cmdStateInvalidate). */
+    bool valid;
 } rendering_state;
+
+#ifdef PLATFORM_PORT
+/* Forward decls (the full extern "C" block lives further down): the helper below is defined
+ * before gfx_pc.cpp's interpreter externs. */
+extern "C" void tgfx_mat_invalidate(void);
+extern "C" void tgfx_note_pipeline_lost(void);
+/* PD-revision 1: the native renderer (S2 marker replay) programmed the shared GL context
+ * directly — its own program/VAO, depth/blend/alpha and texture bind. Fast3D's shadows of
+ * that state are now stale, so re-program EVERYTHING on the interpreter's next draw AND drop
+ * the native backend's own shadow (it must re-bind after Fast3D programs its state).
+ * Mirrors perfect_dark gfx_citro3d.cpp: `cmdStateInvalidate()` runs after each native draw
+ * (gfx_citro3d.cpp:10109) and itself calls pdgfxMatCacheInvalidate(). */
+static void gfx_interp_state_invalidate(void) {
+    rendering_state.valid = false;
+    rendering_state.viewport = (struct XYWidthHeight){ 0, 0, 0, 0 };
+    rendering_state.scissor  = (struct XYWidthHeight){ 0, 0, 0, 0 };
+    rdp.viewport_or_scissor_changed = true;
+    /* native binds its own GL texture object to unit 0; force Fast3D to re-select + re-sample
+     * its own textures on the next draw (a cache hit just re-binds, it does not re-upload). */
+    rdp.textures_changed[0] = rdp.textures_changed[1] = true;
+    tgfx_mat_invalidate();
+}
+#endif
 
 struct GfxDimensions gfx_current_window_dimensions;
 int32_t gfx_current_window_position_x;
@@ -1144,6 +1172,8 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
+extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
+extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 #endif
 
 #ifdef PLATFORM_3DS
@@ -1755,19 +1785,20 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
     uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
 
-    if (depth_mode != rendering_state.depth_mode) {
+    if (!rendering_state.valid || depth_mode != rendering_state.depth_mode) {
         gfx_flush();
         gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode);
         rendering_state.depth_mode = depth_mode;
+        tgfx_mat_invalidate();   /* PD-revision 1: Fast3D programmed shared depth state */
     }
 
     if (rdp.viewport_or_scissor_changed) {
-        if (memcmp(&rdp.viewport, &rendering_state.viewport, sizeof(rdp.viewport)) != 0) {
+        if (!rendering_state.valid || memcmp(&rdp.viewport, &rendering_state.viewport, sizeof(rdp.viewport)) != 0) {
             gfx_flush();
             gfx_rapi->set_viewport(rdp.viewport.x, rdp.viewport.y, rdp.viewport.width, rdp.viewport.height);
             rendering_state.viewport = rdp.viewport;
         }
-        if (memcmp(&rdp.scissor, &rendering_state.scissor, sizeof(rdp.scissor)) != 0) {
+        if (!rendering_state.valid || memcmp(&rdp.scissor, &rendering_state.scissor, sizeof(rdp.scissor)) != 0) {
             gfx_flush();
             gfx_rapi->set_scissor(rdp.scissor.x, rdp.scissor.y, rdp.scissor.width, rdp.scissor.height);
             rendering_state.scissor = rdp.scissor;
@@ -1888,7 +1919,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
             if (rendering_state.textures[i]) {
                 bool linear_filter = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
-                if (linear_filter != rendering_state.textures[i]->second.linear_filter ||
+                if (!rendering_state.valid ||
+                    linear_filter != rendering_state.textures[i]->second.linear_filter ||
                     cms != rendering_state.textures[i]->second.cms || cmt != rendering_state.textures[i]->second.cmt) {
                     gfx_flush();
                     gfx_rapi->set_sampler_parameters(i, linear_filter, cms, cmt, rdp.tex_lod);
@@ -1905,18 +1937,21 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         comb->prg[tm] = prg =
             gfx_lookup_or_create_shader_program(comb->shader_id0, comb->shader_id1 | (tm * SHADER_OPT_TEXEL0_CLAMP_S));
     }
-    if (prg != rendering_state.shader_program) {
+    if (!rendering_state.valid || prg != rendering_state.shader_program) {
         gfx_flush();
         gfx_rapi->unload_shader(rendering_state.shader_program);
         gfx_rapi->load_shader(prg);
         rendering_state.shader_program = prg;
+        tgfx_note_pipeline_lost();   /* PD-revision 1: interpreter program/attrs now bound */
     }
-    if (use_alpha != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
+    if (!rendering_state.valid || use_alpha != rendering_state.alpha_blend || use_modulate != rendering_state.modulate) {
         gfx_flush();
         gfx_rapi->set_use_alpha(use_alpha, use_modulate);
         rendering_state.alpha_blend = use_alpha;
         rendering_state.modulate = use_modulate;
+        tgfx_mat_invalidate();   /* PD-revision 1: Fast3D programmed shared blend state */
     }
+    rendering_state.valid = true;   /* all shadows re-asserted on the shared context */
     uint8_t num_inputs;
     bool used_textures[2];
 
@@ -3020,6 +3055,9 @@ static void gfx_run_dl(Gfx* cmd) {
                         tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
                     }
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
+                    /* PD-revision 1: the native draw programmed the shared GL context, so
+                     * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */
+                    gfx_interp_state_invalidate();
                     break;
                 }
 #endif
