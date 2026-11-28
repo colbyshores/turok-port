@@ -82,40 +82,96 @@ typedef struct {         /* dynamic path: particles, fx, HUD */
  *   C3D: C3D_TexEnv stages + C3D_AlphaBlend + C3D_DepthTest + C3D_AlphaTest
  * No per-frame combiner translation.
  *
- * SKELETON NOTE (Phase 1): the entries below are the spec-drafted world-path subset.
- * S2 expands this 1:1 with every CGeometry__SetCombineMode case (the authoritative
- * list is the switch in src/PR/tengine/geometry.c ~69): ROB_SELFILLUM_PSEUDO[_SHADEALPHA]
- * x {PASS2,LIGHTED2,FX_TOTRANSPARENT}, ROB_SELFILLUM_TEXTURE x {PASS2,TOTRANSPARENT,
- * TOCOLOR,GLARE,FROMCOLOR_TOTRANSPARENT,TOCOLORANDTRANSPARENT}, TRILERP x {DECALRGB2,
- * MODULATERGB2}, ROB_LIGHTED_TEXTURE x {NONE,TOTRANSPARENT,TOCOLOR,FROMCOLOR_TOTRANSPARENT,
- * TOCOLORANDTRANSPARENT}, ROB_{SELFILLUM,LIGHTED}_SOLID x {...}, and the ONSCRN/FX/PARTICLE/
- * SCENE/ROMSTRUC entries (PRIMITIVE, DECALRGBA_PRIMALPHA, PSEUDOCOLOR_PRIMALPHA,
- * PSEUDOCOLOR_SHADEALPHA, MULTIBIT_ALPHA, 16RGBA_4A, SHADE, MODULATERGB, ROB_BLACK_PRIMALPHA,
- * ROB_QUACK_{PRIM,ENV}). */
+ * ★ 1:1 WITH THE GAME'S MODE IDS (S2). The authoritative lists are the numeric
+ * `#define`s in src/PR/tengine/geometry.h ("Valid combine modes" 0..34, "valid
+ * render modes" 0..26), which are ALSO the switch case labels in
+ * CGeometry__SetCombineMode / CGeometry__SetRenderMode. These enum values are
+ * declared in the SAME order and are asserted equal in geometry.c
+ * (`_Static_assert((int)TGFX_CC_... == G_CC_..._...)`), so
+ * `turok_material_from_section()` can copy `current_combine_mode` /
+ * `current_render_mode` straight in with no parallel decision tree and zero
+ * drift risk. Do NOT reorder these without reordering geometry.h. */
 typedef enum {
-    TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA,
+    /* world geometry */
+    TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2 = 0,
     TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_FX_TOTRANSPARENT,
-    TGFX_CC_SELFILLUM_PSEUDO,
+    TGFX_CC_SELFILLUM_PSEUDO_PASS2,
     TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_LIT,
     TGFX_CC_SELFILLUM_PSEUDO_LIT,
     TGFX_CC_TRILERP_DECALRGB,
-    TGFX_CC_TRILERP_MODULATERGB,
-    TGFX_CC_SELFILLUM_TEXTURE,
+    TGFX_CC_SELFILLUM_TEXTURE_PASS2,
     TGFX_CC_SELFILLUM_TEXTURE_FX_TOTRANSPARENT,
     TGFX_CC_SELFILLUM_TEXTURE_FX_TOCOLOR,
     TGFX_CC_SELFILLUM_TEXTURE_FX_GLARE,
     TGFX_CC_SELFILLUM_TEXTURE_FX_FROMCOLOR_TOTRANSPARENT,
     TGFX_CC_SELFILLUM_TEXTURE_FX_TOCOLORANDTRANSPARENT,
-    /* ... remaining SetCombineMode cases, 1:1, filled in Phase 1 (S2) ... */
+    TGFX_CC_TRILERP_MODULATERGB,
+    TGFX_CC_LIGHTED_TEXTURE_NONE,
+    TGFX_CC_LIGHTED_TEXTURE_FX_TOTRANSPARENT,
+    TGFX_CC_LIGHTED_TEXTURE_FX_TOCOLOR,
+    TGFX_CC_LIGHTED_TEXTURE_FX_FROMCOLOR_TOTRANSPARENT,
+    TGFX_CC_LIGHTED_TEXTURE_FX_TOCOLORANDTRANSPARENT,
+    TGFX_CC_SELFILLUM_SOLID_PASS2,
+    TGFX_CC_LIGHTED_SOLID_NONE,
+    TGFX_CC_LIGHTED_SOLID_FX_TOTRANSPARENT,
+    TGFX_CC_LIGHTED_SOLID_FX_TOCOLOR,
+    TGFX_CC_SELFILLUM_SOLID_FX_GLARE,
+    TGFX_CC_LIGHTED_SOLID_FX_FROMCOLOR_TOTRANSPARENT,
+    /* on-screen */
+    TGFX_CC_DECALRGBA_PRIMALPHA,
+    TGFX_CC_PRIMITIVE,
+    TGFX_CC_MULTIBIT_ALPHA_PASS2,
+    TGFX_CC_16RGBA_4A_PASS2,
+    /* fx */
+    TGFX_CC_SHADE,
+    /* particle */
+    TGFX_CC_PSEUDOCOLOR_PRIMALPHA,
+    TGFX_CC_QUACK_PRIM,
+    TGFX_CC_QUACK_ENV,
+    /* scene */
+    TGFX_CC_PSEUDOCOLOR_SHADEALPHA,
+    TGFX_CC_MODULATERGB,
+    /* romstruc */
+    TGFX_CC_BLACK_PRIMALPHA_PASS2,
     TGFX_CC_COUNT
 } TGfxCombine;
 
+/* 1:1 with geometry.h "valid render modes" (0..26). AA vs RA ("Better") collapse at
+ * draw time: neither PICA200 nor our GL path does N64 coverage AA (spec §3). */
 typedef enum {
-    TGFX_RM_OPA_SURF, TGFX_RM_OPA_INTER, TGFX_RM_OPA_DECAL,
-    TGFX_RM_XLU_SURF, TGFX_RM_XLU_INTER, TGFX_RM_TEX_EDGE,   /* alpha-test masked */
-    TGFX_RM_SKY, TGFX_RM_SHADOW_DECAL,
-    TGFX_RM_2D_OPA, TGFX_RM_2D_XLU, TGFX_RM_2D_ADD,
-    /* AA vs RA ("Better") collapse to the same entry: no coverage AA on either target */
+    TGFX_RM_PASS_XLU_SURF = 0,             /* pass + AA_ZB_XLU_SURF2       */
+    TGFX_RM_FOG_SHADE_A_XLU_SURF,          /* fog+shade + AA_ZB_XLU_SURF2  */
+    TGFX_RM_PASS_ZB_XLU_SURF,              /* pass + ZB_XLU_SURF2          */
+    TGFX_RM_PASS_ZB_CLD_SURF,              /* pass + ZB_CLD_SURF2          */
+    TGFX_RM_FOG_SHADE_A_XLU_DECAL,         /* + AA_ZB_XLU_DECAL2           */
+    TGFX_RM_FOG_SHADE_A_XLU_SURF_ZUPD,     /* + XLU_SURF with Z_UPD        */
+    TGFX_RM_FOG_SHADE_A_TEX_EDGE,          /* alpha-test masked cutout     */
+    TGFX_RM_FOG_SHADE_A_OPA_DECAL,
+    TGFX_RM_FOG_SHADE_A_OPA_INTER_AA,
+    TGFX_RM_FOG_SHADE_A_OPA_INTER_RA,
+    TGFX_RM_FOG_SHADE_A_OPA_SURF_AA,
+    TGFX_RM_FOG_SHADE_A_OPA_SURF_RA,
+    /* scene */
+    TGFX_RM_XLU_INTER,
+    TGFX_RM_ZB_CLD_SURF,
+    /* fx */
+    TGFX_RM_XLU_SURF,
+    /* particle */
+    TGFX_RM_ZB_XLU_DECAL,
+    TGFX_RM_PCL_SURF_BLEND,
+    TGFX_RM_TEX_EDGE,
+    TGFX_RM_TEX_EDGE_NODEPTH,
+    TGFX_RM_CLD_SURF,
+    /* tengine */
+    TGFX_RM_NOOP,
+    TGFX_RM_XLU_SURF_NODEPTH,
+    TGFX_RM_VISCVG,
+    /* romstruc */
+    TGFX_RM_FOG_SHADE_A_ZB_CLD_SURF,
+    TGFX_RM_FOG_SHADE_A_ZB_XLU_DECAL,
+    /* on-screen */
+    TGFX_RM_PASS_XLU_SURF_2D,
+    TGFX_RM_PASS_CLD_SURF_2D,
     TGFX_RM_COUNT
 } TGfxRender;
 

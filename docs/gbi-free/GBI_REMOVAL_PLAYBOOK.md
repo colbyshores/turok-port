@@ -71,6 +71,22 @@ Still open: S2 must bind the material and draw the mesh; mesh handles are not ye
 geometry cache entry is evicted (content-hash dedup reuses them); morph sections
 (`CGeometry__Morph`) mutate `newVertices` in place, so a morphed mesh's VBO would be stale.
 Full detail: [findings/polystream-vertex-cache-slot-map.md](findings/polystream-vertex-cache-slot-map.md).
+
+**S2 (section material) — material half DONE; native draw still open.** `TGfxCombine`/
+`TGfxRender` are now the FULL 1:1 enums (35 combine / 27 render) matching the numeric mode ids
+in `src/PR/tengine/geometry.h`, asserted equal at compile time in `geometry.c`. This is the key
+simplification: Iguana dispatches combine/render through a *fixed numbered* macro set and stores
+the chosen id in `current_combine_mode`/`current_render_mode`, so `turokMaterialFromSection()`
+copies those ids straight into the HAL key — **no parallel decision tree, no drift**. Flags
+(fog/lighting/cull/texgen/clamp/mirror), prim/env and texscale come from `m_dwMatFlags` mirroring
+`DrawSection`'s geometry-mode block. Verified with an env-gated census (`TUROK_MAT_CENSUS=1`): all
+warps 0/2000/3000/6000/8000 map in-range with **zero UNMAPPED**; default PCs golden captures stay
+pixel-identical and 3DS boots. **★ What blocks the native draw is the TRANSFORM, not the material:**
+Turok builds the whole frame's DL first and runs Fast3D over it *after*, so `DrawSection` (build
+phase) has no live matrix — a native `tgfx_draw_mesh` there draws with a stale/absent MVP. The draw
+therefore needs either an interpreter-recorded retained draw (PD/gdx-3ds; small `gfx_pc.cpp`
+handoff) or the game-fed `tgfx_*mtx` mirror (the S3/S4 seam). See
+[findings/material-mapper-mode-ids.md](findings/material-mapper-mode-ids.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

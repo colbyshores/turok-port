@@ -324,33 +324,71 @@ void tgfx_mesh_release(TGfxMesh m) {
     s_meshes[i].used = 0;
 }
 
-/* Map a material key's render mode to GL blend/depth/alpha-test (skeleton subset). */
+/* Map a material key's render mode (1:1 with geometry.h's render-mode ids, see
+ * turok_gfx.h) to GL blend/depth/alpha-test. Grouped by N64 semantics:
+ *   OPA*  -> no blend, depth test+write
+ *   XLU*  -> src-alpha blend, depth test, NO depth write (unless Z_UPD)
+ *   CLD*  -> src-alpha blend, depth test, no depth write (cloud/coverage)
+ *   EDGE  -> src-alpha blend + alpha-test cutout, depth test+write
+ *   NOOP  -> neither blend nor depth (invisible; the draw should be skipped)
+ * Decal modes (DECAL) use a small polygon-offset in N64; the depth-bias equivalent
+ * is a follow-up once S2 draws (the world path uses SURF/INTER, not DECAL, today). */
 static void apply_render_state(TGfxRender rm) {
     switch (rm) {
-        case TGFX_RM_OPA_SURF:
-        case TGFX_RM_OPA_INTER:
-        case TGFX_RM_OPA_DECAL:
+        /* ---- opaque ---- */
+        case TGFX_RM_FOG_SHADE_A_OPA_DECAL:
+        case TGFX_RM_FOG_SHADE_A_OPA_INTER_AA:
+        case TGFX_RM_FOG_SHADE_A_OPA_INTER_RA:
+        case TGFX_RM_FOG_SHADE_A_OPA_SURF_AA:
+        case TGFX_RM_FOG_SHADE_A_OPA_SURF_RA:
             glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; break;
-        case TGFX_RM_XLU_SURF:
+
+        /* ---- alpha blended, depth-test, no depth write ---- */
+        case TGFX_RM_PASS_XLU_SURF:
+        case TGFX_RM_FOG_SHADE_A_XLU_SURF:
+        case TGFX_RM_PASS_ZB_XLU_SURF:
+        case TGFX_RM_FOG_SHADE_A_XLU_DECAL:
         case TGFX_RM_XLU_INTER:
+        case TGFX_RM_XLU_SURF:
+        case TGFX_RM_ZB_XLU_DECAL:
+        case TGFX_RM_PCL_SURF_BLEND:
+        case TGFX_RM_XLU_SURF_NODEPTH:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
+
+        /* ---- alpha blended WITH depth write (Z_UPD) ---- */
+        case TGFX_RM_FOG_SHADE_A_XLU_SURF_ZUPD:
+            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; break;
+
+        /* ---- cloud / coverage ---- */
+        case TGFX_RM_PASS_ZB_CLD_SURF:
+        case TGFX_RM_ZB_CLD_SURF:
+        case TGFX_RM_CLD_SURF:
+        case TGFX_RM_FOG_SHADE_A_ZB_CLD_SURF:
+            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
+
+        /* ---- alpha-test masked cutout ---- */
+        case TGFX_RM_FOG_SHADE_A_TEX_EDGE:
         case TGFX_RM_TEX_EDGE:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.5f; break;
-        case TGFX_RM_SKY:
-            glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
-        case TGFX_RM_SHADOW_DECAL:
-            glEnable(GL_BLEND); glBlendFunc(GL_ZERO, GL_SRC_COLOR);
-            glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
-        case TGFX_RM_2D_OPA:
-            glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
-        case TGFX_RM_2D_XLU:
+        case TGFX_RM_TEX_EDGE_NODEPTH:
+            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.5f; break;
+
+        /* ---- 2D ---- */
+        case TGFX_RM_PASS_XLU_SURF_2D:
+        case TGFX_RM_PASS_CLD_SURF_2D:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
-        case TGFX_RM_2D_ADD:
-            glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-            glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
+
+        /* ---- invisible ---- */
+        case TGFX_RM_NOOP:
+        case TGFX_RM_VISCVG:
+            glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
+
         default:
             glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; break;
     }
@@ -506,7 +544,7 @@ void tgfx_2d_end(void) { /* batched immediately in the skeleton */ }
 void tgfx_fullscreen_tint(const uint8_t rgba[4]) {
     glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     tgfx_2d_begin(320, 240);
-    tgfx_2d_fill(0, 0, 320, 240, rgba, TGFX_RM_2D_XLU);
+    tgfx_2d_fill(0, 0, 320, 240, rgba, TGFX_RM_PASS_XLU_SURF_2D);
 }
 
 /* ============================ render targets / queries ============================ */

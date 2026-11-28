@@ -17,6 +17,13 @@
 #include "turok_gfx.h"      /* GBI-free HAL (S1: native section meshes) */
 extern void *malloc(size_t);
 extern void  free(void *);
+/* S2: TGfxCombine/TGfxRender are declared 1:1 (same order) with geometry.h's numeric
+ * combine/render mode ids so turok_material_from_section() can copy the game's chosen
+ * current_combine_mode/current_render_mode straight in. Fail the build if they drift. */
+_Static_assert((int) TGFX_CC_BLACK_PRIMALPHA_PASS2 == G_CC_ROB_BLACK_PRIMALPHA__G_CC_PASS2,
+               "TGFX_CC enum drift vs geometry.h combine modes");
+_Static_assert((int) TGFX_RM_PASS_CLD_SURF_2D == G_RM_PASS__G_RM_CLD_SURF2,
+               "TGFX_RM enum drift vs geometry.h render modes");
 #endif
 
 #include "debug.h"
@@ -525,6 +532,107 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 	}
 	return TRUE ;
 }
+
+
+#ifdef PLATFORM_PORT
+/////////////////////////////////////////////////////////////////////////////
+//
+// GBI-free S2 — build a backend-agnostic TGfxMaterial from a section.
+//
+// This does NOT re-derive the combine/render choice. CGeometry__SetCombineMode /
+// SetRenderMode have ALREADY run inside DrawSection's decision tree and left the chosen
+// numeric mode in the file-scope current_combine_mode / current_render_mode; because
+// TGfxCombine/TGfxRender are declared 1:1 with geometry.h's mode ids (asserted at the top
+// of this file), the material key is a direct copy — ONE decision tree, no drift risk.
+//
+// pTexInfo is only valid when hasTexture (the section requested a texture set); its
+// m_pFormat supplies the mip/TRILERP LOD (MM16RGBA). Inter/Better (AA vs RA) collapse:
+// neither PICA200 nor our GL path does N64 coverage AA (spec §3).
+//
+static int turokMatCensusEnabled(void)
+{
+	extern char *getenv(const char *);
+	static int s_on = -1;
+	if (s_on < 0)
+		s_on = getenv("TUROK_MAT_CENSUS") ? 1 : 0;
+	return s_on;
+}
+
+void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, BOOL hasTexture,
+                              BOOL Inter, BOOL Better, TGfxMaterial *pOut)
+{
+	DWORD	matFlags = pGameSect->m_dwMatFlags;
+	DWORD	flags = 0;
+	int	i;
+
+	(void) Inter; (void) Better;   /* AA/RA and Inter collapse in the HAL */
+
+	for (i = 0; i < 4; i++)
+	{
+		pOut->prim[i] = pGameSect->m_Color[i];
+		pOut->env[i]  = pGameSect->m_BlackColor[i];
+	}
+	pOut->prim_lod = hasTexture ? (BYTE) pTexInfo->m_pFormat->m_Effect : 0;
+	pOut->tex_scale_s = (float) pGameSect->m_MultU;
+	pOut->tex_scale_t = (float) pGameSect->m_MultV;
+	pOut->tex = TGFX_NULL;
+
+	pOut->key.combine = (uint16_t) current_combine_mode;
+	pOut->key.render  = (uint16_t) current_render_mode;
+
+	/* fog: DrawSection sets G_FOG unless the section folds fog into shade alpha */
+	if (!(matFlags & MATERIAL_SHADE_ALPHA))
+		flags |= TGFX_MF_FOG;
+
+	/* back-face culling unless the section is double sided */
+	if (!(matFlags & MATERIAL_TWO_SIDED))
+		flags |= TGFX_MF_CULL_BACK;
+
+	/* texture coordinate wrap / mirror */
+	if (matFlags & MATERIAL_DECAL_TEXTURE)
+		flags |= TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T;
+	if (matFlags & MATERIAL_MIRROR_TEXTURE)
+		flags |= TGFX_MF_MIRROR_S | TGFX_MF_MIRROR_T;
+
+	/* reflection map -> texture coordinate generation + lighting */
+	if (matFlags & MATERIAL_REFLECT_MAP)
+		flags |= TGFX_MF_TEXGEN | TGFX_MF_LIGHTING;
+
+	/* lighting: mirror DrawSection's geometry-mode condition exactly */
+	if (	   (fx_mode == FXMODE_GLARE)
+		|| (   !(matFlags & MATERIAL_SELF_ILLUMINATED)
+			&& (   !(matFlags & MATERIAL_PRELIT)
+				|| (   (GetApp()->m_Mode == MODE_GAME)
+					&& (   (CTurokMovement.SpiritualTime > 0)
+						|| (GetApp()->m_dwCheatFlags & CHEATFLAG_DISCO) ) ) ) ) )
+		flags |= TGFX_MF_LIGHTING;
+
+	pOut->key.flags = flags;
+}
+
+static void turokMatCensus(const TGfxMaterial *pMat)
+{
+	static unsigned char	seen[TGFX_CC_COUNT][TGFX_RM_COUNT];
+	static unsigned long	total = 0;
+	extern int fprintf(void *, const char *, ...);
+	extern void *stderr;
+
+	total++;
+	if (pMat->key.combine >= TGFX_CC_COUNT || pMat->key.render >= TGFX_RM_COUNT)
+	{
+		fprintf(stderr, "[matcensus] UNMAPPED cc=%u rm=%u flags=0x%x\n",
+			(unsigned) pMat->key.combine, (unsigned) pMat->key.render, (unsigned) pMat->key.flags);
+		return;
+	}
+	if (!seen[pMat->key.combine][pMat->key.render])
+	{
+		seen[pMat->key.combine][pMat->key.render] = 1;
+		fprintf(stderr, "[matcensus] cc=%u rm=%u flags=0x%x (first seen, call #%lu)\n",
+			(unsigned) pMat->key.combine, (unsigned) pMat->key.render,
+			(unsigned) pMat->key.flags, total);
+	}
+}
+#endif /* PLATFORM_PORT */
 
 
 
@@ -1072,6 +1180,22 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	// for sparkle testing
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
+
+#ifdef PLATFORM_PORT
+	/* GBI-free S2: compute the HAL material for this section (single source of truth —
+	 * current_combine_mode/current_render_mode are set by the decision tree above). Runs
+	 * under the S2 seam or the TUROK_MAT_CENSUS compile/verify switch; nothing draws it yet
+	 * (S2's draw lands next), so Fast3D output is unchanged. */
+	if ((g_turok_native & TGFX_SEAM_S2) || turokMatCensusEnabled())
+	{
+		TGfxMaterial	mat;
+
+		turokMaterialFromSection(pGameSect, &textureInfo,
+				pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
+				Inter, Better, &mat);
+		turokMatCensus(&mat);
+	}
+#endif
 }
 
 void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
