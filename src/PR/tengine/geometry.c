@@ -13,6 +13,12 @@
 #include "dlists.h"
 #include "tmove.h"
 
+#ifdef PLATFORM_PORT
+#include "turok_gfx.h"      /* GBI-free HAL (S1: native section meshes) */
+extern void *malloc(size_t);
+extern void  free(void *);
+#endif
+
 #include "debug.h"
 
 
@@ -1114,6 +1120,117 @@ void CGeometry__RequestBlock(CGeometry *pThis, CCartCache *pCache,
 //#define PRINT_VTX_LOADS
 #define BOUNDS_CHECK_THRESHOLD	24
 //#define BOUNDS_CHECK_THRESHOLD	16
+
+#ifdef PLATFORM_PORT
+/* --------------------------------------------------------------------------
+ * GBI-free S1: build a native HAL mesh (TGfxMesh) from the decoded polystream.
+ *
+ * The section's triangles are synthesized as gSPVertex + gSP1/2Triangle: each
+ * facet's three 5-bit vertex fields index the RSP's 32-entry VERTEX CACHE, and
+ * the cache is loaded in half-reloads (gSPVertex places each new chunk at slot
+ * 0 or 16, RETAINING the other half). So a facet field is a *cache slot* whose
+ * absolute vertex depends on the load history -- NOT `base + field` (the naive
+ * absolute reading mis-indexes every multi-load section). We reproduce the exact
+ * load loop and keep slot->absolute. Verified on all 3670 retail sections: 0
+ * uninitialised slots, 0 out-of-range vertices (tools/ probes, see
+ * docs/gbi-free/findings/polystream-vertex-cache-slot-map.md).
+ *
+ * Only called under `g_turok_native & TGFX_SEAM_S1`; the caller still builds the
+ * Gfx display list (Phase 5 removes it), so Fast3D fallback stays live. Content-
+ * hash dedup makes a cart-cache re-decompress reuse the already-created mesh.
+ * -------------------------------------------------------------------------- */
+static uint64_t turokNativeHash(const void *a, size_t na, const void *b, size_t nb)
+{
+	const unsigned char	*p;
+	uint64_t		h = 1469598103934665603ULL;	/* FNV-1a 64 */
+	size_t		i;
+
+	p = (const unsigned char *) a;
+	for (i = 0; i < na; i++) { h ^= p[i]; h *= 1099511628211ULL; }
+	p = (const unsigned char *) b;
+	for (i = 0; i < nb; i++) { h ^= p[i]; h *= 1099511628211ULL; }
+	return h;
+}
+
+static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newVertices, int nVertices)
+{
+	int			slot[VERTEX_CACHE_SIZE];
+	int			nVertexLoads, cVertexLoad, cVertex, cFacet, i, k;
+	uint16_t	*idx;
+	TGfxMesh	mesh;
+	uint64_t	hash;
+
+	if (nVertices <= 0 || nFacets <= 0)
+		return TGFX_NULL;
+
+	if (nVertices <= VERTEX_CACHE_SIZE)
+		nVertexLoads = 1;
+	else
+	{
+		nVertexLoads = 1 + ((nVertices - VERTEX_CACHE_SIZE) / (VERTEX_CACHE_SIZE/2));
+		if ((nVertices - VERTEX_CACHE_SIZE) % (VERTEX_CACHE_SIZE/2))
+			nVertexLoads++;
+	}
+
+	idx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
+	if (!idx)
+		return TGFX_NULL;
+
+	for (i = 0; i < VERTEX_CACHE_SIZE; i++)
+		slot[i] = -1;
+
+	cVertex = 0;
+	cFacet = 0;
+	k = 0;
+	for (cVertexLoad = 0; cVertexLoad < nVertexLoads && cFacet < nFacets; cVertexLoad++)
+	{
+		int	count, base, v0;
+
+		if (cVertexLoad == 0)
+		{
+			count = (nVertices < VERTEX_CACHE_SIZE) ? nVertices : VERTEX_CACHE_SIZE;
+			base = 0;
+			v0 = 0;
+		}
+		else
+		{
+			int rem = nVertices - cVertex;
+			count = (rem < (VERTEX_CACHE_SIZE/2)) ? rem : (VERTEX_CACHE_SIZE/2);
+			base = cVertex;
+			v0 = (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2);
+		}
+		for (i = 0; i < count; i++)
+			slot[v0 + i] = base + i;
+		cVertex += count;
+
+		while (cFacet < nFacets)
+		{
+			WORD	poly = facets[cFacet++];
+			int		a = slot[POLYSTREAM_GETVA(poly)];
+			int		b = slot[POLYSTREAM_GETVB(poly)];
+			int		c = slot[POLYSTREAM_GETVC(poly)];
+
+			if (a >= 0 && b >= 0 && c >= 0 &&
+			    a < nVertices && b < nVertices && c < nVertices)
+			{
+				idx[k++] = (uint16_t) a;
+				idx[k++] = (uint16_t) b;
+				idx[k++] = (uint16_t) c;
+			}
+			if (POLYSTREAM_ISLASTINRUN(poly))
+				break;
+		}
+	}
+
+	hash = turokNativeHash(newVertices, (size_t) nVertices * sizeof(Vtx),
+	                       idx, (size_t) k * sizeof(uint16_t));
+	mesh = tgfx_mesh_create((const TGfxVtxN64*) newVertices, nVertices, idx, k, hash);
+
+	free(idx);
+	return mesh;
+}
+#endif /* PLATFORM_PORT */
+
 void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 {
 	int				allocSize,
@@ -1462,6 +1579,9 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 
                CGameSection__TakeFromRomSection(pbNewGameSection, pbROMSection,
 																pThis->m_pceTextureSetsIndex);
+#ifdef PLATFORM_PORT
+				pbNewGameSection->m_tgfxMesh = (DWORD) TGFX_NULL;	/* set below once the mesh is built */
+#endif
 
 					gameSectionSize = FixAlignment(sizeof(CGameSection), IS_ALIGNMENT);
          		sectionOffset += gameSectionSize;
@@ -1739,6 +1859,13 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
                }
                ASSERT(cFacet == nFacets);
                ASSERT(cVertex == nVertices);
+
+#ifdef PLATFORM_PORT
+				/* GBI-free S1: build the native HAL mesh from the same decoded stream. */
+				if (g_turok_native & TGFX_SEAM_S1)
+					pbNewGameSection->m_tgfxMesh =
+						(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices);
+#endif
 
    			 	gSPEndDisplayList(pDLP++);
 

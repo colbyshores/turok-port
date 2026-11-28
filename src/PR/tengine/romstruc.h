@@ -1022,6 +1022,12 @@ typedef struct CGameSection_t
 	BYTE				m_Color[4],							// RGBA
 						m_BlackColor[4];
 	WORD				m_MultU, m_MultV;
+#ifdef PLATFORM_PORT
+	/* GBI-free S1: native HAL mesh handle for this section, built once in
+	 * CGeometry__Decompress from the polystream (0 = not built / Fast3D path).
+	 * Host-only: the N64 build keeps the struct byte-identical. */
+	DWORD				m_tgfxMesh;
+#endif
 } CGameSection;
 
 // CGameSection operations

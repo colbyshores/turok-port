@@ -52,6 +52,25 @@ Two gotchas recorded for the next GBI-removal port: a VAO captures the VBO bindi
 `glVertexAttribPointer` time (re-issue attribs per draw), and **this tree's `glad` does not
 declare `GL_ALPHA_TEST`/`glAlphaFunc`** — masked-alpha is a shader `discard`. Next: S1.
 Full detail: [findings/gbi-free-hal-skeleton.md](findings/gbi-free-hal-skeleton.md).
+
+**S1 (world/model section mesh build) — DONE (PC-verified; 3DS carries it).** Under
+`TUROK_NATIVE & TGFX_SEAM_S1`, `CGeometry__Decompress` now also builds one `TGfxMesh` per
+section from the decoded polystream (`turokNativeBuildSectionMesh`, `src/PR/tengine/geometry.c`)
+and stores the handle in a new `CGameSection::m_tgfxMesh` (`romstruc.h`, `PLATFORM_PORT`-gated so
+the N64 struct is byte-identical). The Gfx DL is still built (Phase 5 removes it). **The load-
+bearing discovery: a facet's 5-bit vertex fields are RSP vertex-cache SLOTS, not absolute
+vertices** — the cache is half-reloaded (`gSPVertex` places each chunk at slot 0 or 16, retaining
+the other half), so a later run's facet can reference a vertex loaded in an earlier run. A naive
+`field`/`base+field` read corrupts every multi-load section (887/3670 = 24% on retail, all the
+big ones). Reproducing the exact load loop with a persistent 32-slot map gives 0 uninit / 0 OOB
+over all sections. The existing `section_census.py` opcode census does NOT catch this (its index
+check is a tautology). **Verified non-regressive:** `TUROK_NATIVE=s1` vs `=0` produces
+**byte-identical** PC golden frames at warps 0/2000/6000/8000 (S1 builds meshes but nothing
+draws them until S2), and the 3DS target builds + boots (`ralph_emu_check.sh` BOOT_OK).
+Still open: S2 must bind the material and draw the mesh; mesh handles are not yet freed when a
+geometry cache entry is evicted (content-hash dedup reuses them); morph sections
+(`CGeometry__Morph`) mutate `newVertices` in place, so a morphed mesh's VBO would be stale.
+Full detail: [findings/polystream-vertex-cache-slot-map.md](findings/polystream-vertex-cache-slot-map.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
