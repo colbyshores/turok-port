@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "net3ds_log.h"
 
 /* 2 MB; overrides libctru's WEAK 32 KB default. */
 unsigned int __stacksize__ = 2 * 1024 * 1024;
@@ -132,10 +133,45 @@ void plat3dsBootLog(const char *msg)
     extern int g_cfg_debug;
     if (!g_cfg_debug) return;
     if (!msg) return;
+
+    /* ★ NET SINK (TUROK_NETLOG — see net3ds_log.h and the shared vault wire contract). When armed the
+     * SD is taken OFF this path entirely. That preserves the property the per-line fopen below exists
+     * for — the line has LEFT THE PROCESS before we return, so a data abort cannot lose the trail —
+     * while removing the ~1-4 ms SD stall per line. That stall is not hypothetical: the sibling
+     * Perfect Dark port twice mistook its own logging for a renderer/perf regression, and once for a
+     * bake problem, before measuring it.
+     *
+     * HONEST LIMITATION: this send happens on the CALLING thread, not a drain thread as in PD. A
+     * non-blocking sendto is microseconds, so it is a large improvement — but if this port ever logs
+     * per-draw the way PD does, adopt PD's async staging buffer + drain thread as well. Batching is
+     * what makes that cheap; per-line datagrams are merely cheap-ER.
+     *
+     * If the socket never armed, or nothing is listening, we fall through to exactly the old SD
+     * behaviour. The daemon is never required. */
+    if (net3dsNetActive()) {
+        char line[288];
+        int n = snprintf(line, sizeof(line), "%s\n", msg);
+        if (n > 0) net3dsNetText(line, n > (int)sizeof(line) - 1 ? (int)sizeof(line) - 1 : n);
+        net3dsNetTick();   /* HELLO/STAT heartbeat + host command pump */
+        return;
+    }
+
     svcOutputDebugString(msg, (int)strlen(msg));   /* Luma3DS / Mandarine debug console */
     if (!started) mkdir(TUROK_BOOTLOG_DIR, 0777);  /* best-effort (the ROM lives there too) */
     f = fopen(TUROK_BOOTLOG_PATH, started ? "a" : "w");
     if (f) { fputs(msg, f); fputc('\n', f); fflush(f); fclose(f); started = 1; }  /* per-line: survives a crash */
+}
+
+/* Arm the UDP telemetry sink. Call from main() AFTER libctru init and after turokConfigLoad (so the
+ * `debug` gate is known). MUST NOT be called earlier: socInit needs the heap and the soc:U service,
+ * and on this platform creating anything before the C runtime is up is a documented crash class —
+ * PD hit it exactly once, as a prefetch abort with the loader's path string in the program counter.
+ * Failure is silent and harmless: net3dsNetActive() stays 0 and the SD path runs as before. */
+void plat3dsNetLogInit(void)
+{
+    extern int g_cfg_debug;
+    if (!g_cfg_debug) return;   /* same gate as plat3dsBootLog — a play build opens no socket */
+    net3dsNetInit("turok", "sdmc:/3ds/turok/netlog.txt", "built=" __DATE__ " " __TIME__);
 }
 
 /* printf-style boot.log trace (debugging). Same `debug 1` gate (via plat3dsBootLog). */

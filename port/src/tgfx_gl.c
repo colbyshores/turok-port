@@ -35,8 +35,15 @@ static GlTex  *s_textures; static int s_ntex, s_captex;
 static GLuint s_vao, s_dyn_vbo;
 static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
-              s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque;
+              s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
+              s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_lod, s_u_primlod;
 static int    s_inited;
+
+/* GBI-free S2: per-draw light state handed in by the interpreter (Fast3D-exact coefficients). */
+static int   s_lit_n;                    /* number of DIRECTIONAL lights (ambient excluded) */
+static float s_lit_coeff[8][3];
+static float s_lit_col[8][3];
+static float s_lit_amb[3];
 
 /* shader state */
 static float  s_proj[16];
@@ -84,6 +91,12 @@ static GLuint compile(GLenum type, const char *src) {
 }
 
 static GLuint build_program(void) {
+    /* GBI-free S2 shader. The vertex stage reproduces Fast3D's SHADE: when the material is LIT,
+     * a_color.rgb holds the N64 normal (int8, [-128,127]) and the interpreter-supplied light
+     * coefficients are dotted against it exactly as gfx_sp_vertex does; otherwise a_color is the
+     * vertex colour. The fragment stage is a full 2-cycle N64 combiner evaluator driven by the
+     * 16 selectors in g_turok_cc_selectors, matching Fast3D's gfx_generate_cc formula
+     * (a-b)*c+d with its WRAP/clamp, then fog + alpha test. */
     static const char *VS =
         "#version 130\n"
         "in vec3 a_pos;\n"
@@ -93,14 +106,34 @@ static GLuint build_program(void) {
         "uniform vec2 u_texScale;\n"
         "uniform float u_fogMul, u_fogOff;\n"
         "uniform int u_useFog;\n"
+        "uniform int u_lit;\n"
+        "uniform int u_nlights;\n"
+        "uniform vec3 u_ambient;\n"
+        "uniform vec3 u_lcoeff[8];\n"
+        "uniform vec3 u_lcol[8];\n"
         "out vec2 v_uv;\n"
         "out vec4 v_color;\n"
         "out float v_fog;\n"
         "void main(){\n"
         "  v_uv = a_uv * u_texScale;\n"
-        "  v_color = a_color;\n"
+        "  if (u_lit == 1) {\n"
+        /* a_color is an UNSIGNED normalized byte, but a LIT vertex stores a SIGNED int8 normal in
+         * cn; reinterpret each component as int8 (>=128 -> -256). A naive *255-128 would map byte
+         * 0x7F (normal +127) to -1, i.e. every normal rotated 180 degrees. */
+        "    vec3 n = a_color.rgb * 255.0;\n"
+        "    n -= 256.0 * step(128.0, n);\n"
+        "    vec3 s = u_ambient;\n"
+        "    for (int i = 0; i < 8; i++) {\n"
+        "      if (i >= u_nlights) break;\n"
+        "      float d = dot(n, u_lcoeff[i]) / 127.0;\n"
+        "      if (d > 0.0) s += d * u_lcol[i];\n"
+        "    }\n"
+        "    v_color = vec4(clamp(s, 0.0, 1.0), a_color.a);\n"
+        "  } else {\n"
+        "    v_color = a_color;\n"
+        "  }\n"
         "  vec4 p = u_mvp * vec4(a_pos, 1.0);\n"
-        "  v_fog = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 1.0);\n"
+        "  v_fog = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0) / 255.0;\n"
         "  gl_Position = p;\n"
         "}\n";
     static const char *FS =
@@ -116,13 +149,63 @@ static GLuint build_program(void) {
         "uniform vec4 u_fogColor;\n"
         "uniform float u_alphaRef;\n"
         "uniform int u_opaque;\n"
+        "uniform int u_edge;\n"
+        "uniform float u_lod;\n"
+        "uniform float u_primlod;\n"
+        "uniform int u_cc[16];\n"
         "out vec4 fragColor;\n"
+        "#define WRAP(x, low, high) mod((x)-(low), (high)-(low)) + (low)\n"
+        /* rgb selector -> vec3 (G_CCMUX_*: 0 COMBINED,1 TEXEL0,2 TEXEL1,3 PRIM,4 SHADE,5 ENV,
+         * 6 one, 7 COMBINED_ALPHA, 8/9 TEXEL0/1_ALPHA, 10 PRIM_A, 11 SHADE_A, 12 ENV_A,
+         * 13 LOD, 14 PRIM_LOD, 31 zero) */
+        "vec3 cc_rgb(int m, vec4 t0, vec4 t1, vec4 pr, vec4 en, vec4 sh, vec4 cb) {\n"
+        "  if (m == 0) return cb.rgb;\n"
+        "  if (m == 1) return t0.rgb;\n"
+        "  if (m == 2) return t1.rgb;\n"
+        "  if (m == 3) return pr.rgb;\n"
+        "  if (m == 4) return sh.rgb;\n"
+        "  if (m == 5) return en.rgb;\n"
+        "  if (m == 6) return vec3(1.0);\n"
+        "  if (m == 7) return vec3(cb.a);\n"
+        "  if (m == 8) return vec3(t0.a);\n"
+        "  if (m == 9) return vec3(t1.a);\n"
+        "  if (m == 10) return vec3(pr.a);\n"
+        "  if (m == 11) return vec3(sh.a);\n"
+        "  if (m == 12) return vec3(en.a);\n"
+        "  if (m == 13) return vec3(u_lod);\n"
+        "  if (m == 14) return vec3(u_primlod);\n"
+        "  return vec3(0.0);\n"
+        "}\n"
+        /* alpha selector -> float (G_ACMUX_*: 0 COMBINED,1 TEXEL0,2 TEXEL1,3 PRIM,4 SHADE,5 ENV,
+         * 6 one, 7 zero; note LOD_FRACTION aliases 0 and PRIM_LOD_FRAC aliases 6) */
+        "float cc_a(int m, vec4 t0, vec4 t1, vec4 pr, vec4 en, vec4 sh, vec4 cb) {\n"
+        "  if (m == 0) return cb.a;\n"
+        "  if (m == 1) return t0.a;\n"
+        "  if (m == 2) return t1.a;\n"
+        "  if (m == 3) return pr.a;\n"
+        "  if (m == 4) return sh.a;\n"
+        "  if (m == 5) return en.a;\n"
+        "  if (m == 6) return 1.0;\n"
+        "  return 0.0;\n"
+        "}\n"
+        "vec4 cc_cycle(ivec4 rgb, ivec4 al, vec4 t0, vec4 t1, vec4 pr, vec4 en, vec4 sh, vec4 cb) {\n"
+        "  vec3 r = (cc_rgb(rgb.r,t0,t1,pr,en,sh,cb) - cc_rgb(rgb.g,t0,t1,pr,en,sh,cb))"
+        " * cc_rgb(rgb.b,t0,t1,pr,en,sh,cb) + cc_rgb(rgb.a,t0,t1,pr,en,sh,cb);\n"
+        "  float a = (cc_a(al.r,t0,t1,pr,en,sh,cb) - cc_a(al.g,t0,t1,pr,en,sh,cb))"
+        " * cc_a(al.b,t0,t1,pr,en,sh,cb) + cc_a(al.a,t0,t1,pr,en,sh,cb);\n"
+        "  return vec4(r, a);\n"
+        "}\n"
         "void main(){\n"
-        "  vec4 c = v_color;\n"
-        "  if (u_useTex == 1) c *= texture(u_tex, v_uv);\n"
-        "  else c *= u_prim;\n"
+        "  vec4 t0 = (u_useTex == 1) ? texture(u_tex, v_uv) : vec4(1.0);\n"
+        "  vec4 t1 = t0;\n"   /* no second tile: TEXEL1 approximates TEXEL0 (TRILERP collapses) */
+        "  vec4 c0 = cc_cycle(ivec4(u_cc[0],u_cc[1],u_cc[2],u_cc[3]), ivec4(u_cc[4],u_cc[5],u_cc[6],u_cc[7]), t0,t1,u_prim,u_env,v_color,vec4(0.0));\n"
+        "  c0 = WRAP(c0, -1.01, 1.01);\n"
+        "  vec4 c = cc_cycle(ivec4(u_cc[8],u_cc[9],u_cc[10],u_cc[11]), ivec4(u_cc[12],u_cc[13],u_cc[14],u_cc[15]), t0,t1,u_prim,u_env,v_color,c0);\n"
+        "  c = WRAP(c, -0.51, 1.51);\n"
+        "  c = clamp(c, 0.0, 1.0);\n"
         "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
-        "  if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
+        "  if (u_edge == 1) { if (c.a > 0.19) c.a = 1.0; else discard; }\n"
+        "  else if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
         "  if (u_useFog == 1) c.rgb = mix(c.rgb, u_fogColor.rgb, v_fog);\n"
         "  fragColor = c;\n"
         "}\n";
@@ -166,7 +249,18 @@ void tgfx_init(void) {
         s_u_tex      = glGetUniformLocation(s_prog, "u_tex");
         s_u_alphaRef = glGetUniformLocation(s_prog, "u_alphaRef");
         s_u_opaque   = glGetUniformLocation(s_prog, "u_opaque");
+        s_u_lit      = glGetUniformLocation(s_prog, "u_lit");
+        s_u_nlights  = glGetUniformLocation(s_prog, "u_nlights");
+        s_u_ambient  = glGetUniformLocation(s_prog, "u_ambient");
+        s_u_lcoeff   = glGetUniformLocation(s_prog, "u_lcoeff[0]");
+        s_u_lcol     = glGetUniformLocation(s_prog, "u_lcol[0]");
+        s_u_cc       = glGetUniformLocation(s_prog, "u_cc[0]");
+        s_u_edge     = glGetUniformLocation(s_prog, "u_edge");
+        s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
+        s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
     }
+    s_lit_n = 0;
+    s_lit_amb[0] = s_lit_amb[1] = s_lit_amb[2] = 0.0f;
     /* One VAO owns the stream/attribute layout, re-specified per draw from the bound VBO
      * (a VAO captures the buffer binding at glVertexAttribPointer time, so re-issuing the
      * pointers after binding the right VBO is what actually wires the stream). */
@@ -260,6 +354,35 @@ void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) {
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
     memcpy(s_fog_rgba, rgba, 4);
     s_fog_mul = fm; s_fog_off = fo;
+}
+
+/* Fast3D hands the native path its live per-frame light set (see turok_gfx.h). `n` includes the
+ * ambient light at index n-1; 0..n-2 are directional. Stored raw; the shader applies Fast3D's
+ * `r = ambient; for i: d = dot(n, coeff[i])/127; if d>0: r += d*col[i]` formula. */
+void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols) {
+    if (n < 0) n = 0;
+    if (n > 8) n = 8;
+    s_lit_n = n;
+    {
+        int ndir = (n > 0) ? n - 1 : 0;
+        if (ndir > 8) ndir = 8;
+        for (int i = 0; i < ndir; i++) {
+            s_lit_coeff[i][0] = dir_coeffs ? dir_coeffs[i * 3 + 0] : 0.0f;
+            s_lit_coeff[i][1] = dir_coeffs ? dir_coeffs[i * 3 + 1] : 0.0f;
+            s_lit_coeff[i][2] = dir_coeffs ? dir_coeffs[i * 3 + 2] : 0.0f;
+            s_lit_col[i][0] = cols ? (float) cols[i * 3 + 0] / 255.0f : 0.0f;
+            s_lit_col[i][1] = cols ? (float) cols[i * 3 + 1] / 255.0f : 0.0f;
+            s_lit_col[i][2] = cols ? (float) cols[i * 3 + 2] / 255.0f : 0.0f;
+        }
+        if (n > 0 && cols) {
+            int a = (n - 1) * 3;
+            s_lit_amb[0] = (float) cols[a + 0] / 255.0f;
+            s_lit_amb[1] = (float) cols[a + 1] / 255.0f;
+            s_lit_amb[2] = (float) cols[a + 2] / 255.0f;
+        } else {
+            s_lit_amb[0] = s_lit_amb[1] = s_lit_amb[2] = 0.0f;
+        }
+    }
 }
 
 /* ============================ textures ============================ */
@@ -429,6 +552,34 @@ static void attribs_dyn(void) {
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE,  24, (void*)20);
 }
 
+/* GBI-free S2 — per-material uniforms that ALSO depend on the interpreter's LIVE light state
+ * (the 16-selector combiner row, the LIT flag, and Fast3D's light coefficients/colours). Kept
+ * separate from set_frame_uniforms (which owns the MVP) so the native replay can refresh it even
+ * when tgfx_bind_material() de-dups the material key and skips the rest. */
+static void upload_material_uniforms(const TGfxMaterial *m) {
+    if (!m) return;
+    if (s_u_lit >= 0) glUniform1i(s_u_lit, (m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
+    {
+        int ndir = (s_lit_n > 0) ? s_lit_n - 1 : 0;
+        if (ndir > 8) ndir = 8;
+        if (s_u_nlights >= 0) glUniform1i(s_u_nlights, ndir);
+        if (s_u_ambient >= 0) glUniform3fv(s_u_ambient, 1, s_lit_amb);
+        for (int i = 0; i < ndir; i++) {
+            if (s_u_lcoeff >= 0) glUniform3fv(s_u_lcoeff + i, 1, s_lit_coeff[i]);
+            if (s_u_lcol   >= 0) glUniform3fv(s_u_lcol + i, 1, s_lit_col[i]);
+        }
+    }
+    if (s_u_cc >= 0) {
+        GLint ccv[16];
+        const unsigned char *row = (m->key.combine < TGFX_CC_COUNT) ? g_turok_cc_selectors[m->key.combine] : NULL;
+        for (int i = 0; i < 16; i++) ccv[i] = row ? (GLint) row[i] : 0;
+        glUniform1iv(s_u_cc, 16, ccv);
+    }
+    if (s_u_edge >= 0) glUniform1i(s_u_edge, 0);
+    if (s_u_lod >= 0) glUniform1f(s_u_lod, 0.0f);
+    if (s_u_primlod >= 0) glUniform1f(s_u_primlod, m->prim_lod / 255.0f);
+}
+
 /* Upload current MVP + common uniforms. */
 static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float texscale_t, int use_tex) {
     float mvp[16];
@@ -446,8 +597,10 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     if (s_u_opaque >= 0) glUniform1i(s_u_opaque, s_opaque);
     if (s_u_useFog >= 0) glUniform1i(s_u_useFog, fog);
     if (fog) {
-        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, s_fog_mul / 256.0f);
-        if (s_u_fogOff >= 0) glUniform1f(s_u_fogOff, s_fog_off / 256.0f);
+        /* Fast3D: d->fog = clamp(z/w * fog_mul + fog_offset, 0, 255) with the RAW G_MOVEMEM values
+         * (fog_mul = 128000/(max-min), fog_offset = (500-min)*256/(max-min)); the shader mirrors this. */
+        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, (float) s_fog_mul);
+        if (s_u_fogOff >= 0) glUniform1f(s_u_fogOff, (float) s_fog_off);
         if (s_u_fogColor >= 0) glUniform4f(s_u_fogColor, s_fog_rgba[0] / 255.0f, s_fog_rgba[1] / 255.0f, s_fog_rgba[2] / 255.0f, 1.0f);
     }
 }
@@ -468,6 +621,7 @@ void tgfx_bind_material(const TGfxMaterial *m) {
     glBindTexture(GL_TEXTURE_2D, tex);
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
     set_frame_uniforms(m, m->tex_scale_s, m->tex_scale_t, use_tex);
+    upload_material_uniforms(m);
 }
 
 void tgfx_draw_mesh(TGfxMesh m) {
@@ -498,6 +652,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
     glUseProgram(s_prog);
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
+    /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
+    upload_material_uniforms(mat);
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     glBindVertexArray(s_vao);
     glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);

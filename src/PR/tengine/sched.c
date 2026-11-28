@@ -231,7 +231,27 @@ void scSendCommand(OSSched *sc, OSScTask *pTask)
 		 * no map, the line task when the map is up), so it's still one present — and one
 		 * logic-tick evaluation — per frame. */
 		if (pTask->flags & OS_SC_LAST_TASK)
+		{
 			osViSwapBuffer(pTask->framebuffer);
+
+			/* PORT: the N64 scheduler's RDP handler (__scHandleRDP, sched.c:606) calls
+			 * CSunFrameData__RDPComplete for the frame whose RDP work just finished — that call is
+			 * what publishes sun.m_Visible / sun.m_Opacity from the depth-vs-far test CSun__ReadZDepth
+			 * set up. The scheduler thread never runs in the port, so without this the sun disc, the
+			 * lens flare and the sun glare NEVER draw (sun.m_Visible stays FALSE forever). Replicate it
+			 * here, keyed on the finished task's framebuffer exactly like the N64 handler does. */
+			{
+				CEngineApp	*pApp = GetApp();
+				CFrameData	*pFrameData = NULL;
+				int				i;
+
+				for (i = 0; i < 3; i++)
+					if ((void*) pApp->m_FrameData[i].m_pFrameBuffer == pTask->framebuffer)
+						pFrameData = &pApp->m_FrameData[i];
+				if (pFrameData)
+					CSunFrameData__RDPComplete(&pFrameData->m_SunFrame);
+			}
+		}
 		/* ★ DONE message: send it ONLY for the LAST_TASK — this MATCHES the N64 scheduler, which
 		 * notifies a gfx task's client (t->msg) only when OS_SC_LAST_TASK (__scHandleRSP, sched.c:480).
 		 * The non-last (world) task of a multi-task frame does NOT notify. The game's nDisplayLists

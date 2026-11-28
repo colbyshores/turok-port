@@ -46,6 +46,10 @@
 *.int
 *.inta
 
+# Phase-0 golden captures ARE the GBI-free parity oracle, so they must be committed
+# (see docs/gbi-free/PROGRESS.md P0.3, tools/golden_capture.sh). Re-packed to ~110 KB each.
+!docs/gbi-free/golden/*.png
+
 # --- Compressed asset blobs ---
 *.rnc
 *.cmp

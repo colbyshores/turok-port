@@ -112,6 +112,17 @@ s32 inputReadController(s32 idx, void *npad)
                    pad->stick_x = (signed char)(((t8 / 60) & 1) ? 40 : -40); }  /* + sweep so the map ROTATES (smear test) */
             return 0;
         }
+        if (fake == 9) {                                              /* PAUSE render test: settle, then hold START (golden capture) */
+            static unsigned t9 = 0; t9++;
+            if (t9 >= 60) { pad->button = 0x1000; }                   /* START -> pause overlay */
+            return 0;
+        }
+        if (fake == 10) {                                             /* MAP render test, STABLE (no sweep): walk, then hold L */
+            static unsigned t10 = 0; t10++;
+            if (t10 < 180) { pad->button = 0x0008; }                  /* phase 1: forward — reveal regions */
+            else { pad->button = 0x0020; }                            /* phase 2: hold MAP (L), no turn = deterministic frame */
+            return 0;
+        }
         if (fake == 7) {                                              /* PATROL: forward + sweep turn */
             static unsigned t = 0; t++;
             pad->button  = 0x0008;

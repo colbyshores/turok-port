@@ -1,5 +1,29 @@
 # CLAUDE.md — Turok: Dinosaur Hunter (N64) → PC + 3DS Port
 
+## Documentation Vault (Obsidian, via `port-docs` MCP)
+
+Durable reverse-engineering findings, architecture decisions, and reusable
+porting patterns for this project live in a shared Obsidian vault, not only
+in this repo — the same vault backs Wave Race 64, Perfect Dark, Turok,
+Forsaken, and Banjo-Kazooie, so knowledge earned on one port doesn't have to
+be re-earned on the next. Reach it through the `port-docs` MCP server
+(already configured globally — no per-repo setup needed).
+
+- This project's slug in the vault: `turok` — write findings to
+  `10-projects/turok/findings/<topic>.md`.
+- **Before** answering an architecture, tooling, or troubleshooting question,
+  check `30-architecture/patterns/` and `50-tooling/` in the vault first —
+  those are cross-project by design and may already have the answer
+  (searchable via the MCP's `search_notes`/`list_directory` tools).
+- Read the vault's own root `CLAUDE.md` for the full operating rules,
+  required note types (Finding / Pattern / Runbook / ADR / Tooling /
+  Incident), and the "documentation flywheel" checklist to run after
+  meaningful technical work.
+- Never write secrets, tokens, or copyrighted ROM/ISO/asset binaries into
+  the vault — reference paths and offsets, not the binary data.
+
+---
+
 > ## ⚠️ WORKING DIRECTIVE (from the user, standing): KEEP GOING. DO NOT STOP TO ASK.
 > This is an autonomous, long-running port effort. When a crash is fixed, immediately diagnose and fix the
 > next one. Do NOT pause to ask "should I continue?", "want me to keep going?", or to summarize-and-wait —
@@ -3343,3 +3367,60 @@ endianness `16b5fa8`, key-gate `9dbe14f`, interp-skip `7bfd06c`); PC+3DS compile
 intermittent render bug is a SILICON-execution quirk (the C is byte-identical on HW+HLE) — localize it with a
 flag-gated on-device A/B, don't keep guessing statically; prefer a fix that's provably a no-op in the correct case so
 generalizing it across all draws can't regress.***
+
+---
+
+## ★★★ NETWORK TELEMETRY (`n3dlink`) — the diagnostic channel moves OFF the SD card (2026-08-05) ★★★
+
+> **THE WIRE FORMAT IS A CONTRACT SHARED BY THREE REPOS** — this port, `../perfect_dark`, and the
+> `netload_stub` host daemon. It is written down ONCE, in the Obsidian vault:
+> **`20-runbooks/3ds-network-telemetry-contract-udp-log-blob-command.md`**. Do NOT change the packet
+> layout, type ids or ports here alone; `port/src/net3ds_log.{c,h}` is intentionally byte-identical
+> to Perfect Dark's copy, so a fix in one must be ported to the other. Two divergent copies of a wire
+> implementation is precisely the drift the contract exists to prevent.
+
+**WHY IT MATTERS HERE SPECIFICALLY.** `plat3dsBootLog` does `fopen`/`fputs`/`fflush`/`fclose` **per
+line**, deliberately, so a data abort cannot lose the trail. On real hardware that is ~1-4 ms per
+line. The sibling Perfect Dark port hit the consequences four separate times — a diagnostic build
+running at ~6 fps and read as a *renderer* regression, a failed `fopen` costing 6.7 ms/frame and
+blamed on a camera clamp, and (worst) a 288 KB screenshot write **between A/B capture arms that moved
+the camera and invalidated two published comparisons**. That last one is not a performance problem;
+it is the instrument changing what it measures.
+
+**AS BUILT (`TUROK_NETLOG`, default 0):** `port/src/net3ds_log.{c,h}`, armed by `plat3dsNetLogInit()`
+from `main()` **after** `turokConfigLoad` (so the `debug 1` gate is known) and after libctru init.
+When armed, `plat3dsBootLog` sends the line as a UDP datagram and skips the SD; otherwise the old path
+runs unchanged. Host from `sdmc:/3ds/turok/netlog.txt` (`ip` or `ip:port`), else broadcast.
+★ It PRESERVES the property the per-line `fopen` exists for — the line has left the process before the
+call returns — while removing the stall.
+
+**★ THE RULES (each is a failure the sibling port already paid for):**
+1. **Non-blocking socket, counted drops, no retries.** A blocking send is the SD stall relocated.
+2. **★★★ ABSENCE MUST NOT READ AS ZERO.** Per-stream sequence numbers + a periodic `STAT` packet, so
+   "the instrument is silent" and "the instrument measured nothing" stay distinguishable. Confusing
+   those two is the most repeated diagnostic failure across both ports.
+3. **The daemon is NEVER required** — nothing listening means datagrams drop and the game is fine.
+4. **Cannot be armed before `main()`.** `socInit` needs the heap and `soc:U`; creating anything before
+   the C runtime is up is a documented crash class on this platform (PD saw a prefetch abort with the
+   loader's path string in `pc`). Early-boot traces stay on `svcOutputDebugString`.
+5. **Keep it switchable off**, and after enabling it re-check that a known-good arm still reproduces —
+   a network path is new run-to-run variance in a harness whose value is that arms are comparable.
+
+**★ HONEST LIMITATION, and the upgrade path if this port ever needs it:** the send happens on the
+CALLING thread (this port has no async log drain). A non-blocking `sendto` is microseconds, so it is a
+large improvement — but if Turok ever logs per-draw the way PD does, adopt PD's staging-buffer +
+low-priority drain thread as well. Batching is what makes that cheap; per-line datagrams are merely
+cheaper.
+
+**☒ `3dslink -s` / `link3dsConnectToHost` is NOT the transport** (fallback only): that socket exists
+only when launched by `3dslink`, dies at any chain-load, and is a blocking TCP write on the calling
+thread.
+
+**★ FREE AND UNUSED: the Luma3DS Rosalina GDB stub** — Rosalina → Debugger Options → enable, then
+`arm-none-eabi-gdb build_3ds/turok.elf -ex 'target remote <3ds-ip>:4003'`. Real breakpoints and
+backtraces on hardware with no code change; far better than hand-decoding Luma dumps. Breakpoints, not
+Ctrl-C (the stub cannot cleanly interrupt a running target).
+
+**⚠ STATUS: BUILT AND LINK-VERIFIED (`TUROK_NETLOG=0` and `=1`) BUT NOT RUNTIME-VERIFIED** — the host
+daemon does not exist yet, so no packet has ever been sent. Do not report it as working until a run
+shows HELLO + STAT arriving.

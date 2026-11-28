@@ -1142,6 +1142,8 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
  * marker that CGeometry__DrawSection emits in place of a section's gSPDisplayList; the
  * interpreter passes its live MP matrix so the draw lands in correct DL order. */
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
+extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
+extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 #endif
 
 #ifdef PLATFORM_3DS
@@ -2956,6 +2958,35 @@ static void gfx_run_dl(Gfx* cmd) {
                  * bottom markers use 0xFACADE/0xB077, so no collision. Fires only when a native-capable
                  * backend (PC GL) emitted the marker; the 3DS C3D backend reports unsupported and never does. */
                 if ((cmd->words.w1 & 0xFFFF0000u) == 0x74520000u) {
+                    /* Feed the native backend the interpreter's LIVE light + fog state so a
+                     * natively-drawn section shades byte-identically to Fast3D. The light
+                     * coefficients are computed lazily by gfx_sp_vertex; a native draw REPLACES
+                     * the section's vertex load, so force the compute here (same modelview, the
+                     * same point in the DL) before handing them over. */
+                    if (rsp.lights_changed) {
+                        for (int i = 0; i < (int)rsp.current_num_lights - 1; i++)
+                            calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
+                        rsp.lights_changed = false;
+                    }
+                    {
+                        static float s_nl_coeff[MAX_LIGHTS + 1][3];
+                        static unsigned char s_nl_col[MAX_LIGHTS + 1][3];
+                        int nl = rsp.current_num_lights;
+                        if (nl > MAX_LIGHTS + 1) nl = MAX_LIGHTS + 1;
+                        for (int i = 0; i < nl; i++) {
+                            /* directional coeffs exist for 0..MAX_LIGHTS-1 only (ambient has none) */
+                            int have_coeff = i < MAX_LIGHTS;
+                            s_nl_coeff[i][0] = have_coeff ? rsp.current_lights_coeffs[i][0] : 0.0f;
+                            s_nl_coeff[i][1] = have_coeff ? rsp.current_lights_coeffs[i][1] : 0.0f;
+                            s_nl_coeff[i][2] = have_coeff ? rsp.current_lights_coeffs[i][2] : 0.0f;
+                            s_nl_col[i][0] = rsp.current_lights[i].col[0];
+                            s_nl_col[i][1] = rsp.current_lights[i].col[1];
+                            s_nl_col[i][2] = rsp.current_lights[i].col[2];
+                        }
+                        tgfx_native_set_lights(nl, &s_nl_coeff[0][0], &s_nl_col[0][0]);
+                        unsigned char fog[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, 255 };
+                        tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
+                    }
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     break;
                 }

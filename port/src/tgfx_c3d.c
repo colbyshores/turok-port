@@ -214,6 +214,11 @@ void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawAr
  * suppression must be gated on a backend capability query, not the S2 bit alone). */
 int  tgfx_native_draw_supported(void) { return 0; }
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) { (void)m; (void)mat; (void)mp; }
+/* The native C3D draw is not written yet, so the interpreter's live light set is unused here.
+ * Defined so the shared gfx_pc.cpp marker path links on 3DS. */
+void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols) {
+    (void)n; (void)dir_coeffs; (void)cols;
+}
 
 /* ============================ dynamic geometry ============================ */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }

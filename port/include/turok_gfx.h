@@ -258,6 +258,21 @@ int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a st
 void     tgfx_native_begin_frame(void);     /* reset the per-frame staging list */
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
 void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
+
+/* GBI-free S2 — per-draw light + fog state handed to the backend by the interpreter at
+ * replay time. Fast3D computes the light coefficients once per frame (its `current_lights`
+ * + `current_lights_coeffs`); passing them through means the native path shades with the
+ * EXACT numbers Fast3D would (so a native-lit draw matches the golden oracle), instead of
+ * re-deriving the N64 normal-matrix transform here. `n` includes the ambient light (last);
+ * directional lights are 0..n-2; `dir_coeffs` is (n)*3 floats (already normalized in
+ * Fast3D's object/eye space), `cols` is n*3 bytes, ambient = cols[(n-1)*3..]. */
+void     tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
+
+/* GBI-free S2 — combine-mode selector table (built in geometry.c from the game's own
+ * G_CC_* macros via the SAME token-paste gDPSetCombineMode uses, so it can never drift).
+ * 16 bytes/row, 1:1 with TGfxCombine (== current_combine_mode): the 4 rgb selectors
+ * (G_CCMUX_*) + 4 alpha selectors (G_ACMUX_*) of cycle 0, then cycle 1. */
+extern const unsigned char g_turok_cc_selectors[TGFX_CC_COUNT][16];
 void     tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp);
 
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */

@@ -1634,6 +1634,20 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 //	COnScreen__AddGameTextWithId(buffer1, 32) ;
 //	COnScreen__AddGameTextWithId(buffer2, 33) ;
 
+#ifdef PLATFORM_PORT
+	/* PORT (golden-capture QA hook — env-gated, zero effect unless set): TUROK_QA_SUN=1 makes the
+	 * player read as "standing in the sun" every frame, so the sun disc / lens-flare / glare path
+	 * (CSun__ReadZDepth -> COnScreen__DrawSun / DrawSunLensFlare / CEngineApp__DrawSunGlare) is
+	 * exercised deterministically for a parity capture (seams S12/S13). Purely a test switch; the
+	 * engine's own InSun bookkeeping (tmove.c, REGFLAG_SUN regions) is untouched when unset. */
+	{
+		extern char *getenv(const char*);
+		static int qs = -2;
+		if (qs == -2) { const char *e = getenv("TUROK_QA_SUN"); qs = (e && *e == '1') ? 1 : 0; }
+		if (qs == 1) CTurokMovement.InSun = TRUE;
+	}
+#endif
+
 	CEngineApp__SetupDraw(pThis) ;
 
 	CScene__Draw(&pThis->m_Scene, &pThis->m_pDLP);
@@ -1652,6 +1666,35 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 	CEngineApp__DrawWater(pThis);
 	CEngineApp__DrawColorFlash(pThis);
 	CEngineApp__DrawFlash(pThis);
+
+#ifdef PLATFORM_PORT
+	/* PORT (golden-capture QA hook — env-gated, zero effect unless TUROK_QA_TINT is set):
+	 * overlays a fixed full-screen tint through the SAME CEngineApp__RenderTint path the
+	 * underwater / sun-glare / warp fades use, so the fullscreen-tint raster path (seam S13)
+	 * has a deterministic golden capture. Format "r,g,b,a" (0..255, alpha defaults to 255). */
+	{
+		extern char *getenv(const char*);
+		extern int atoi(const char*);
+		static int qt = -2;
+		static BYTE qtc[4] = { 0, 0, 0, 0 };
+		if (qt == -2) {
+			const char *e = getenv("TUROK_QA_TINT");
+			qt = 0;
+			if (e && *e) {
+				int i, v[4] = { 0, 0, 0, 255 };
+				const char *q = e;
+				for (i = 0; i < 4 && *q; i++) {
+					v[i] = atoi(q);
+					while (*q && *q != ',') q++;
+					if (*q == ',') q++;
+				}
+				qtc[0] = (BYTE)v[0]; qtc[1] = (BYTE)v[1]; qtc[2] = (BYTE)v[2]; qtc[3] = (BYTE)v[3];
+				qt = 1;
+			}
+		}
+		if (qt == 1) CEngineApp__RenderTint(pThis, qtc);
+	}
+#endif
 
 //	dls = (DWORD) pThis->m_pDLP;
 

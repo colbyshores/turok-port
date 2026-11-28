@@ -58,6 +58,7 @@ void CSunFrameData__RDPComplete(CSunFrameData *pThis)
 	}
 
 	sun.m_Visible = pThis->m_Visible;
+	{ extern int fprintf(void*,const char*,...); extern void*stderr; static int _m=0; if(_m++<4) fprintf(stderr,"[SUN] RDPComplete frame vis=%d opacity=%.2f\n",(int)pThis->m_Visible,(double)sun.m_Opacity); }
 }
 
 // CSun
@@ -125,6 +126,7 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	CVector3__Add(&vPos, &(CEngineApp__GetEyePos(GetApp())), &vOffset);
 	
 	pSunFrame->m_Visible = CViewVolume__IsOverlappingNoFarClip(&view_volume, 1, &vPos);
+	{ extern int fprintf(void*,const char*,...); extern void*stderr; static int _n=0; if(_n++<4) fprintf(stderr,"[SUN] sunpos=(%.0f,%.0f,%.0f) vis=%d\n",(double)vPos.x,(double)vPos.y,(double)vPos.z,(int)pSunFrame->m_Visible); }
 
 	if (!pSunFrame->m_Visible)
 		return;

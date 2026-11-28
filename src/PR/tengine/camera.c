@@ -777,6 +777,28 @@ void CCamera__Update(CCamera *pThis)
 	RotZOffset += pThis->m_vTremor.z ;
 
 #ifdef PLATFORM_PORT
+	/* PORT (golden-capture QA hook — env-gated, no effect unless set): TUROK_QA_YAW=<radians> adds a
+	 * yaw offset to the RENDER camera only, so a deterministic capture can be aimed at a feature
+	 * (e.g. the sun / lens flare) with no interactive input. NOTE it is applied AFTER the frame's cull
+	 * frustum was built from the real RotY, so off-axis world geometry may still be culled — fine for
+	 * aiming at the 2D sun/lens-flare pass, not a substitute for turning the player. TUROK_QA_PITCH=<radians>
+	 * does the same for the RENDER pitch (needed for the sun: it sits high in the sky, outside the default
+	 * vertical half-FOV, so an un-pitched capture can never see it). */
+	{
+		extern char *getenv(const char*);
+		extern double atof(const char*);
+		static int qy = -2;
+		static float qyv = 0.0f;
+		static int qp = -2;
+		static float qpv = 0.0f;
+		if (qy == -2) { const char *e = getenv("TUROK_QA_YAW"); qy = 0; if (e && *e) { qyv = (float)atof(e); qy = 1; } }
+		if (qp == -2) { const char *e = getenv("TUROK_QA_PITCH"); qp = 0; if (e && *e) { qpv = (float)atof(e); qp = 1; } }
+		if (qy == 1) RotYOffset += qyv;
+		if (qp == 1) RotXOffset += qpv;
+	}
+#endif
+
+#ifdef PLATFORM_PORT
 	/* Camera-LOGIC anomaly detector (always-on, capped): a huge/NaN view angle or a non-unit ground
 	 * quaternion makes the camera point wildly ("camera completely fucked up") while the resulting
 	 * matrix elements stay bounded (sin/cos), so the gfx_pc matrix detectors miss it. Catch it at the
@@ -1105,6 +1127,14 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 
 	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&pFData->m_mProjection),
 	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+#ifdef PLATFORM_PORT
+	/* GBI-free (S4): mirror the game-computed projection (view*persp*flipX) into the native HAL
+	 * so a native world draw has a correct MVP without reading Fast3D's state. Decoded with the
+	 * same N64 Mtx layout Fast3D uses, so the HAL's MP == Fast3D's MP (findings/game-fed-transform-seam).
+	 * Inert unless the S4 seam is enabled (Fast3D owns the frame otherwise). */
+	if (g_turok_native & TGFX_SEAM_S4)
+		tgfx_set_projection_n64mtx(&pFData->m_mProjection);
+#endif
 	gSPPerspNormalize((*ppDLP)++, pThis->m_PerspNorm);
 
 	CameraVp[even_odd].vp.vscale[0] = ScaleX ;

@@ -8,3 +8,10 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 |---|---|---|---|---|---|---|---|
 | 2026-11-28T19:43:09Z | 1 | deepseek-v4.1-flash-th | done | green | d8b9360 | 4 | P0.1 opcode census tool — `tools/section_census.py` (byte-exact RNC/polystream/DL census); sections emit only G_VTX/G_CULLDL/G_TRI1/G_TRI2/G_ENDDL, zero G_MTX; finding published to vault |
 | 2026-11-28T20:04:40Z | — | deepseek-v4.1-flash-th | timeout | n/a | — | 0 | (validation run) P0.3 golden captures attempted, exceeded 600s smoke-test timeout, not committed; default timeout is 1200s |
+| 2026-11-28T20:38:42Z | 1 | deepseek-v4.1-flash-th | done | n/a | ef27496 | 13 | P0.3 golden captures (9 deterministic scenes + harness) — done — build green |
+| 2026-11-28T20:50:04Z | 2 | deepseek-v4.1-flash-th | done | green | e9dc3d3 | 7 | HAL skeleton (Phase 1 step 1) — done — build green [emu:BOOT_OK] |
+| 2026-11-28T21:04:49Z | 3 | deepseek-v4.1-flash-th | done | green | a2a75de | 4 | S1 world/model section mesh build — done — build green. [emu:BOOT_OK] |
+| 2026-11-28T21:18:56Z | 4 | deepseek-v4.1-flash-th | done | green | a3ef76f | 5 | S2 (section material mapping — enums + `turok_material_from_section` + census; native draw deferred to S3/S4 transform seam) — done — build green [emu:BOOT_OK] |
+| 2026-11-28T21:32:27Z | 5 | deepseek-v4.1-flash-th | done | green | c934b14 | 8 | S3/S4 transform seam (game-fed mirror, design 2b) + corrected N64 Mtx decode + gdx-3ds reuse table — done — build green [emu:BOOT_OK] |
+| 2026-11-28T21:45:01Z | 6 | deepseek-v4.1-flash-th | blocked | green | 43441b3 | 5 | S2 texture seam (decode→tgfx_tex_create, mat.tex) — done (draw still blocked: needs interpreter-side retained-draw hook per frame-clear ordering) — build green [emu:BOOT_OK] |
+| 2026-11-28T22:03:12Z | 7 | deepseek-v4.1-flash-th | done | green | 10b2184 | 9 | S2 native world draw via marker/replay protocol — done — build green [emu:BOOT_OK] |
