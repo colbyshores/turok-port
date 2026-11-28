@@ -142,7 +142,26 @@ _(ralph appends here)_
   HAL stack (the spec's model) keeps every edit in `port/` + game source, and is exact because the
   emit-site values are the same numbers the interpreter consumes. Revisit the interpreter-internal
   route only when a pass genuinely needs state that never appears in the DL.
-_(ralph appends here)_
+- **KNOW WHEN THE FRAME IS CLEARED BEFORE YOU PLACE A NATIVE DRAW.** On this port the frame's
+  colour+depth clear is **not** at frame-open: `gfx_start_frame` only sets a pending flag, and the
+  actual `glClear` runs inside the first `gfx_run` of a presented frame. The game builds the whole
+  DL (`BuildDispList` → `CGeometry__DrawSection`) *before* that `gfx_run`, so a native draw emitted
+  from a build-phase seam is **wiped by the clear**. Drawing after `gfx_run` composites over the HUD
+  (same DL, text last). The safe pattern is an **interpreter-side retained draw replayed between the
+  clear and the HUD** (marker protocol — `G_NOOP`/`gDPNoOpTag`, precedent at `gfx_pc.cpp:2942/2952`);
+  the alternative (move the clear to frame-open) only works if you also suppress the interpreter's
+  world DL. This is the same class as PD/gdx-3ds: the draw *ordering* is owned by the interpreter,
+  so the draw must be injected *through* it, not around it. See
+  [findings/native-texture-seam.md](findings/native-texture-seam.md).
+- **Mirror the interpreter's texel decode byte-for-byte, in one place.** A native texture upload that
+  disagrees with `gfx_pc.cpp` by a nibble order, a palette byte-swap (`gfx_dp_load_tlut` stores
+  `PD_BE16(src)`), or the `SCALE_5_8` rounding renders subtly-wrong colours that are hard to spot.
+  Decode at the *same gate* the interpreter uses (the engine's `loadBitmap||loadPalette` cache gate),
+  content-hash the **decoded** bytes (stable across cart-cache relocation), and A/B a golden frame
+  (`TUROK_NATIVE=sN` vs `=0`) to prove it inert until the draw lands. Note the five retail formats
+  (CI8/CI4/CI4-IA/32RGBA/MM16RGBA) are each exercised by different scenes — a clean CI4-only census
+  does not verify the others.
+_(ralph appends here)
 
 ## Harness / tooling notes (reusable for any GBI-removal ralph run)
 - **Agent runner:** the loop drives `pi-host` (full-egress launcher) rather than `pi`

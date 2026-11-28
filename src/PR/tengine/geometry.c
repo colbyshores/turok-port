@@ -1193,6 +1193,14 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 		turokMaterialFromSection(pGameSect, &textureInfo,
 				pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
 				Inter, Better, &mat);
+		/* S2 texture seam: CTextureLoader__LoadTexture (called above) published the decoded,
+		 * content-hash-deduped TGfxTex for THIS section into g_turok_native_tex. Untextured
+		 * sections keep the null handle (their material has no texture). */
+		if (g_turok_native & TGFX_SEAM_S2)
+		{
+			extern TGfxTex g_turok_native_tex;
+			mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
+		}
 		turokMatCensus(&mat);
 	}
 #endif

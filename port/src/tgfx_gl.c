@@ -263,6 +263,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) return h2;
+    if (getenv("TUROK_TEX_CENSUS")) fprintf(stderr, "[texcensus] create w=%d h=%d fmt=%d hash=%llx\n", w, h, (int)fmt, (unsigned long long)content_hash);
     /* SKELETON: upload as RGBA8 / 16-bit luminance from the resolved bytes; the exact
      * RGBA16/IA8/I8 decode is S2's texture-loader seam. */
     if (s_ntex == s_captex) {
