@@ -73,6 +73,7 @@ void turokGfxInit(int w, int h)
     s_inited = 1;
     gfx_start_frame();        /* open the first frame so the first gfx task has a frame */
     s_frame_open = 1;
+    tgfx_native_begin_frame();   /* GBI-free S2: reset the per-frame native-draw staging list */
 }
 
 /* Interpret one N64 display list (the gfx task's data_ptr) through Fast3D. */
@@ -110,6 +111,7 @@ void turokGfxStartFrame(void)
 {
     if (!s_inited) return;
     if (!s_frame_open) { gfx_start_frame(); s_frame_open = 1; }
+    tgfx_native_begin_frame();   /* GBI-free S2: the upcoming build re-stages its native draws */
 }
 
 int turokGfxSavePng(const char *path)

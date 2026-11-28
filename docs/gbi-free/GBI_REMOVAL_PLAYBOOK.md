@@ -99,10 +99,32 @@ now decoded character-for-character like `gfx_sp_matrix`. Landed: `tgfx_set_proj
 (both backends), projection mirror at `camera.c:1128` (`CCamera__DisplayListSetup`, under S4), and
 the world-terrain modelview mirror at `romstruc.c:2522` (`CGameStaticInstance__Draw`, under S3).
 Verified: PC build green; `TUROK_NATIVE=s3,s4` vs off → identical `w0` golden hash + rc=0; 3DS
-BOOT_OK. Ordering note: native draws land during the build phase **after** `gfx_start_frame`'s clear
-and **before** `gfx_run`, so they composite correctly; viewport/scissor mirroring is deliberately
-deferred to the draw sub-step (feeding it now would perturb Fast3D's frame). Still open: the actor
-`DoDraw` push/pop/mul half of S3, the S2 draw + texture seam, and P1 parity.
+BOOT_OK. The transform math is exact, but note the **ordering correction** (see the S2-draw paragraph
+below): the frame clear runs inside `gfx_run`, not at `gfx_start_frame`, so a build-phase native draw
+would be wiped — the draw requires the marker/replay protocol. Viewport/scissor mirroring is
+deliberately deferred to the draw sub-step. Still open: the actor `DoDraw` push/pop/mul half of S3
+and P1 parity.
+
+**S2 native DRAW — DONE via the marker/replay protocol (PC renders the world natively).** The one
+piece left after the material (iter 4) and texture (iter 6) halves: because the frame clear happens
+**inside** `gfx_run` (the first run of a presented frame) and `DrawSection` runs **before** it, a
+draw emitted from `DrawSection` is wiped by the clear, and a draw flushed after `gfx_run` lands over
+the HUD. The fix lands the draw *inside the interpreter walk*, at the exact DL slot the section's
+`gSPDisplayList` occupied: `CGeometry__DrawSection` stages `mesh+material` in a shared array and
+emits `gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | idx)` instead; `gfx_pc.cpp case G_NOOP` decodes
+`(w1 & 0xFFFF0000) == 0x74520000` → `tgfx_native_replay(idx, rsp.MP_matrix)` — the interpreter's
+**live** MVP, drawn between the clear and the HUD. This is the same app-marker pattern as the
+existing `0xFACADE` (render phase) / `0xB077` (bottom-screen) tags, so touching the shared
+`gfx_pc.cpp` is the sanctioned move (an iter-6 finding explicitly directed it), and it is
+**tag-gated** (real NOOPs are `< 0x1000`) so the default path is untouched. **3DS stays on Fast3D:**
+suppression is gated on a backend capability query `tgfx_native_draw_supported()` (0 on `tgfx_c3d.c`),
+not the S2 bit alone. **Verified:** default build and `TUROK_NATIVE=s1` are byte-identical to the
+`w0` golden; `TUROK_NATIVE=s1,s2` draws terrain+rocks natively (HUD/weapon still Fast3D) at w0/w6000
+rc=0; 3DS BOOT_OK. **What gates P1 now is combiner fidelity**, not the transport: the single generic
+`v_color*tex|prim` shader does not realize every combine (lit sections store a normal in `cn` and
+shade wrong; only prelit sections approximate), fog is not fed, sky (S6) still pale. A cheap win
+found while validating: opaque modes must force CFB alpha 1 (the first cut rendered semi-transparent).
+Full detail: [findings/native-draw-seam.md](findings/native-draw-seam.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

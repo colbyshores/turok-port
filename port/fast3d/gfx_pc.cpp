@@ -1137,6 +1137,13 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
 }
 
+#ifdef PLATFORM_PORT
+/* GBI-free S2 native world-draw replay (port/src/tgfx_common.c). Called from the G_NOOP
+ * marker that CGeometry__DrawSection emits in place of a section's gSPDisplayList; the
+ * interpreter passes its live MP matrix so the draw lands in correct DL order. */
+extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
+#endif
+
 #ifdef PLATFORM_3DS
 extern "C" void pdFacadeArmUpload(uintptr_t addr); // port/fast3d/gfx_citro3d.cpp (load-time facade bake)
 extern "C" void gfx_citro3d_set_render_phase(int p); // GDL phase marker → backend (record-time)
@@ -2940,6 +2947,19 @@ static void gfx_run_dl(Gfx* cmd) {
         switch (opcode) {
                 // RSP commands:
             case G_NOOP:
+#ifdef PLATFORM_PORT
+                /* ★ GBI-free S2 native-draw marker (turok_gfx.h TGFX_NATIVE_TAG_MASK = 0x74520000):
+                 * CGeometry__DrawSection staged a (mesh, material) pair and emitted this tag IN PLACE
+                 * of the section's gSPDisplayList; replay it here with the interpreter's LIVE MP matrix
+                 * so the native draw lands in exact DL order (after the frame colour/depth clear, before
+                 * later draws) and with the correct transform. Real NOOPs are <0x1000 and the 3DS phase/
+                 * bottom markers use 0xFACADE/0xB077, so no collision. Fires only when a native-capable
+                 * backend (PC GL) emitted the marker; the 3DS C3D backend reports unsupported and never does. */
+                if ((cmd->words.w1 & 0xFFFF0000u) == 0x74520000u) {
+                    tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
+                    break;
+                }
+#endif
 #ifdef PLATFORM_3DS
                 // Render-phase marker emitted by lv.c (gDPNoOpTag 0xFACADE00|phase): set the phase
                 // AT RECORD TIME (in GDL order) so draw_triangles knows sky(1)/bg(2)/props(3)/

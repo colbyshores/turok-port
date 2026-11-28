@@ -84,3 +84,41 @@ int tgfx_native_seam(uint32_t seam)
 {
     return (g_turok_native & seam) != 0u;
 }
+
+/* ============================ native draw transport (S2) ============================
+ * Platform-agnostic staging for the marker/replay draw (see turok_gfx.h). A TGfxMaterial is
+ * copied by value so the record is self-contained; tgfx_native_replay() just consults it and
+ * calls the backend. Kept in the shared TU so both backends (and the interpreter, which calls
+ * the replay) agree on the one list. */
+typedef struct { TGfxMesh mesh; TGfxMaterial mat; } TGfxNativeDraw;
+
+#define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
+static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
+static uint32_t       s_native_count;
+
+void tgfx_native_begin_frame(void)
+{
+    s_native_count = 0;
+}
+
+uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
+{
+    if (m == TGFX_NULL || mat == NULL) return 0;
+    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    s_native_draws[s_native_count].mesh = m;
+    s_native_draws[s_native_count].mat  = *mat;
+    return ++s_native_count;   /* 1-based so 0 can mean "no draw" */
+}
+
+void tgfx_native_replay(uint32_t idx, const float *mp)
+{
+    if (idx == 0 || idx > s_native_count) return;
+    {
+        static int s_dbg = -1; static int s_n = 0;
+        if (s_dbg < 0) s_dbg = getenv("TUROK_NATIVE_DBG") ? 1 : 0;
+        if (s_dbg && s_n++ < 8)
+            fprintf(stderr, "[natdraw] idx=%u mp00=%.3f mp11=%.3f mp22=%.3f mp33=%.3f t=(%.1f,%.1f,%.1f)\n",
+                idx, mp[0], mp[5], mp[10], mp[15], mp[12], mp[13], mp[14]);
+    }
+    tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
+}

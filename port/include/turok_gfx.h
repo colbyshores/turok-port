@@ -242,6 +242,24 @@ void     tgfx_mesh_release(TGfxMesh m);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
 void     tgfx_draw_mesh(TGfxMesh m);
 
+/* ---------- native draw transport (S2) ----------
+ * Turok builds the whole frame's display list BEFORE Fast3D interprets it, and the frame's
+ * colour+depth clear happens INSIDE the interpreter's first gfx_run (gfx_pc.cpp) — so a
+ * native draw issued from CGeometry__DrawSection (build phase) is WIPED by that clear, and
+ * one issued after gfx_run lands on top of the HUD. Fix: DrawSection STAGES the draw and
+ * emits a gDPNoOpTag marker in the section's display-list slot; when Fast3D walks the marker
+ * it calls tgfx_native_replay() with its LIVE MP matrix (rsp.MP_matrix), so the native draw
+ * executes in exact DL order with the correct transform — no dependence on the game-fed
+ * matrix mirror. The staged list is per-frame; tgfx_native_begin_frame() clears it at the
+ * frame boundary. Backends that cannot draw natively return 0 from
+ * tgfx_native_draw_supported() so the caller keeps the Fast3D gSPDisplayList. */
+#define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
+int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
+void     tgfx_native_begin_frame(void);     /* reset the per-frame staging list */
+uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
+void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
+void     tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp);
+
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
 typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS } TGfxPrim;
 TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */

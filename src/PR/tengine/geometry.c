@@ -1169,7 +1169,52 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	// in decompressed section, block 1 is the display list
 	pbDispList = CIndexedSet__GetBlock(pisSection, 1);
+
+#ifdef PLATFORM_PORT
+	/* GBI-free S2: compute the HAL material for this section (single source of truth —
+	 * current_combine_mode/current_render_mode were set by the decision tree above). Runs
+	 * under the S2 seam or the TUROK_MAT_CENSUS verify switch. When the backend can draw
+	 * natively we STAGE the (mesh, material) pair and emit a marker IN PLACE of the section's
+	 * gSPDisplayList; the Fast3D interpreter replays it with its live MP matrix, so the draw
+	 * lands in exact DL order (after the frame clear) — see turok_gfx.h. Otherwise the Gfx DL
+	 * stays live (Fast3D fallback / 3DS until its native backend exists). */
+	{
+		BOOL	tgfxNativeDraw = FALSE;
+
+		if ((g_turok_native & TGFX_SEAM_S2) || turokMatCensusEnabled())
+		{
+			TGfxMaterial	mat;
+
+			turokMaterialFromSection(pGameSect, &textureInfo,
+					pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
+					Inter, Better, &mat);
+			/* S2 texture seam: CTextureLoader__LoadTexture (called above) published the decoded,
+			 * content-hash-deduped TGfxTex for THIS section into g_turok_native_tex. Untextured
+			 * sections keep the null handle (their material has no texture). */
+			if (g_turok_native & TGFX_SEAM_S2)
+			{
+				extern TGfxTex g_turok_native_tex;
+				mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
+			}
+			turokMatCensus(&mat);
+
+			if ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_draw_supported())
+			{
+				uint32_t	idx = tgfx_native_stage((TGfxMesh) pGameSect->m_tgfxMesh, &mat);
+				if (idx != 0)
+				{
+					gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+					tgfxNativeDraw = TRUE;
+				}
+			}
+		}
+
+		if (!tgfxNativeDraw)
+			gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
+	}
+#else
 	gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
+#endif
 
 	if (pGameSect->m_dwMatFlags & MATERIAL_MASK)
 		gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
@@ -1180,30 +1225,6 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	// for sparkle testing
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
-
-#ifdef PLATFORM_PORT
-	/* GBI-free S2: compute the HAL material for this section (single source of truth —
-	 * current_combine_mode/current_render_mode are set by the decision tree above). Runs
-	 * under the S2 seam or the TUROK_MAT_CENSUS compile/verify switch; nothing draws it yet
-	 * (S2's draw lands next), so Fast3D output is unchanged. */
-	if ((g_turok_native & TGFX_SEAM_S2) || turokMatCensusEnabled())
-	{
-		TGfxMaterial	mat;
-
-		turokMaterialFromSection(pGameSect, &textureInfo,
-				pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
-				Inter, Better, &mat);
-		/* S2 texture seam: CTextureLoader__LoadTexture (called above) published the decoded,
-		 * content-hash-deduped TGfxTex for THIS section into g_turok_native_tex. Untextured
-		 * sections keep the null handle (their material has no texture). */
-		if (g_turok_native & TGFX_SEAM_S2)
-		{
-			extern TGfxTex g_turok_native_tex;
-			mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
-		}
-		turokMatCensus(&mat);
-	}
-#endif
 }
 
 void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)

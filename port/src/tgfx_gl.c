@@ -35,7 +35,7 @@ static GlTex  *s_textures; static int s_ntex, s_captex;
 static GLuint s_vao, s_dyn_vbo;
 static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
-              s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef;
+              s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque;
 static int    s_inited;
 
 /* shader state */
@@ -44,6 +44,7 @@ static float  s_mvstack[32][16];
 static int    s_mvdepth;
 static int    s_cur_eye;
 static float  s_alphaRef;
+static int    s_opaque;   /* 1 = opaque render mode: force fragment alpha 1 (N64 opaque CFB) */
 static uint8_t s_fog_rgba[4];
 static int16_t s_fog_mul, s_fog_off;
 
@@ -114,11 +115,13 @@ static GLuint build_program(void) {
         "uniform vec4 u_env;\n"
         "uniform vec4 u_fogColor;\n"
         "uniform float u_alphaRef;\n"
+        "uniform int u_opaque;\n"
         "out vec4 fragColor;\n"
         "void main(){\n"
         "  vec4 c = v_color;\n"
         "  if (u_useTex == 1) c *= texture(u_tex, v_uv);\n"
         "  else c *= u_prim;\n"
+        "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
         "  if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
         "  if (u_useFog == 1) c.rgb = mix(c.rgb, u_fogColor.rgb, v_fog);\n"
         "  fragColor = c;\n"
@@ -162,6 +165,7 @@ void tgfx_init(void) {
         s_u_fogColor = glGetUniformLocation(s_prog, "u_fogColor");
         s_u_tex      = glGetUniformLocation(s_prog, "u_tex");
         s_u_alphaRef = glGetUniformLocation(s_prog, "u_alphaRef");
+        s_u_opaque   = glGetUniformLocation(s_prog, "u_opaque");
     }
     /* One VAO owns the stream/attribute layout, re-specified per draw from the bound VBO
      * (a VAO captures the buffer binding at glVertexAttribPointer time, so re-issuing the
@@ -351,6 +355,7 @@ void tgfx_mesh_release(TGfxMesh m) {
  * Decal modes (DECAL) use a small polygon-offset in N64; the depth-bias equivalent
  * is a follow-up once S2 draws (the world path uses SURF/INTER, not DECAL, today). */
 static void apply_render_state(TGfxRender rm) {
+    s_opaque = 0;
     switch (rm) {
         /* ---- opaque ---- */
         case TGFX_RM_FOG_SHADE_A_OPA_DECAL:
@@ -358,7 +363,7 @@ static void apply_render_state(TGfxRender rm) {
         case TGFX_RM_FOG_SHADE_A_OPA_INTER_RA:
         case TGFX_RM_FOG_SHADE_A_OPA_SURF_AA:
         case TGFX_RM_FOG_SHADE_A_OPA_SURF_RA:
-            glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; break;
+            glDisable(GL_BLEND); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; s_opaque = 1; break;
 
         /* ---- alpha blended, depth-test, no depth write ---- */
         case TGFX_RM_PASS_XLU_SURF:
@@ -438,6 +443,7 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     }
     int fog = (m && (m->key.flags & TGFX_MF_FOG)) ? 1 : 0;
     if (s_u_alphaRef >= 0) glUniform1f(s_u_alphaRef, s_alphaRef);
+    if (s_u_opaque >= 0) glUniform1i(s_u_opaque, s_opaque);
     if (s_u_useFog >= 0) glUniform1i(s_u_useFog, fog);
     if (fog) {
         if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, s_fog_mul / 256.0f);
@@ -468,6 +474,31 @@ void tgfx_draw_mesh(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     if (!s_prog) return;
+    glBindVertexArray(s_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+    attribs_static();
+    if (s_meshes[i].ibo) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
+        glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
+    }
+    glBindVertexArray(0);
+}
+
+/* ============================ native draw transport (S2) ============================
+ * Render one staged world section using an MVP supplied by the interpreter (Fast3D's live
+ * rsp.MP_matrix). mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]); uploaded
+ * with GL_FALSE (column-major) so GLSL sees M[c][r] == MP[c][r] and out[r] = Σ_c MP[c][r]*v[c]
+ * — bit-for-bit the same clip-space vertex Fast3D computes (see findings/game-fed-transform-seam). */
+int tgfx_native_draw_supported(void) { return 1; }
+
+void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
+    int i = (int)m - 1;
+    if (!s_inited) tgfx_init();
+    if (!s_prog) return;
+    if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
+    glUseProgram(s_prog);
+    if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
+    if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     glBindVertexArray(s_vao);
     glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
     attribs_static();

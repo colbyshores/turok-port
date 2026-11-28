@@ -209,6 +209,12 @@ void tgfx_mesh_release(TGfxMesh m) {
 void tgfx_bind_material(const TGfxMaterial *m) { (void)m; /* TODO(S3DS): C3D_TexEnv + blend/depth from the key */ }
 void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawArrays through the native shader */ }
 
+/* Native draw transport (S2): the C3D native path is not written yet, so report 0 — the
+ * caller then keeps the Fast3D gSPDisplayList and the world is NOT erased on 3DS (spec §7:
+ * suppression must be gated on a backend capability query, not the S2 bit alone). */
+int  tgfx_native_draw_supported(void) { return 0; }
+void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) { (void)m; (void)mat; (void)mp; }
+
 /* ============================ dynamic geometry ============================ */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
