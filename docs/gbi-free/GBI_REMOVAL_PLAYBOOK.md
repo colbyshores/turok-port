@@ -60,3 +60,13 @@ _(ralph appends here)_
   destination reached two ways — the fallback is coherent, not a second vault.
 - **Build gate:** `tools/build_port.sh` compiles every TU fresh to a local dir (NFS timestamps
   defeat `make`); it is fast enough to run as a per-iteration self-heal gate.
+- **Prior art to mine (adapt, don't copy):** `../gdx-3ds` (F-Zero X 3DS) already removed its
+  Fast3D interpreter and ships a hybrid native PICA200 renderer — see
+  `../gdx-3ds/docs/NATIVE-RENDERER.md`, the interp seam in `port/3ds/gfx/gdx3ds_interp_seam.h`,
+  the combiner→TexEnv mapper `port/3ds/gfx/n64/gdx_cc.cpp` + `docs/research/combiner-census.md`,
+  the VBO/retained-list bake (`gdx3ds_mesh.cpp`/`gdx3ds_vbopack.h`/`gdx3ds_track_retained.h`),
+  the dual-render verify harness `gdx3ds_verify.h`, and the per-feature runtime levers
+  `gdx3ds_native_cfg.h` (≈ our `TUROK_NATIVE` mask). Caveat: gdx-3ds is a decomp on F3DEX2 +
+  libultraship; Turok is original source on F3DEX 1.x NoN + Banjo Fast3D — architecture and
+  methodology transfer, exact microcode/combiner semantics do not. Also `../perfect_dark`
+  (spec §7) and TurokEX/KPFGen (spec §0/§5).

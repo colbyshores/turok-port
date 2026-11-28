@@ -34,12 +34,54 @@ You run under a wall-clock limit and a turn that times out wastes the whole iter
   the box and move to the next headless-doable item this turn. Prefer work that yields a
   committed, building artifact.
 
+## Research hard — be curious, be bold (this is expected, not optional)
+Research is cheap and is the whole point of a slow autonomous loop; **guessing is the only
+real failure mode.** Do not be timid about opening other codebases, grepping them, reading
+their research notes, dumping data, or running experiments to answer a question. When you are
+unsure how something works, go find out — read the source, write a throwaway probe/census,
+diff two renderers' output, or use the Ghidra/PC reference as a tie-breaker — rather than
+assuming. Prefer evidence (`file:line`, an opcode count, a captured frame) over intuition.
+Spending the turn researching and recording what you learned is a good turn even if you only
+change one line of code.
+
+### Reference codebases (read them; adapt, do not blindly copy)
+- `../perfect_dark` — the reference GBI-removal effort (spec §7). Reuse ideas: Citro3D backend
+  pieces, TEV preset mechanism, state dedup, texture upload/swizzle, linear memory, fog LUT,
+  stereo replay, and the parity/profiling workflow.
+- `../gdx-3ds` — the F-Zero X 3DS port, which **already removed the Fast3D interpreter** and
+  ships a native PICA200 renderer. This is the closest prior art to what this branch is doing.
+  Study, in order:
+  - `docs/NATIVE-RENDERER.md` — the hybrid design: keep the interpreter for the long tail,
+    bypass it for the hot geometry, each behind an independent runtime lever, with a "verify"
+    mode that renders both paths and diffs them. This is the same shape as Turok's
+    `TUROK_NATIVE` mask — read it before you design a lever.
+  - `port/3ds/gfx/gdx3ds_native_cfg.h` — how they expose per-feature levers (≈ our seam mask).
+  - `port/3ds/gfx/gdx3ds_interp_seam.h` (+ `gdx3ds_seam_lus.cpp`, `n64/gdx_seam_owned.cpp`) —
+    one interpreter seam with a per-interpreter adapter; a clean way to keep two backends live.
+  - `port/3ds/gfx/n64/gdx_cc.cpp` and `docs/research/combiner-census.md` — their N64
+    color-combiner → PICA200 TexEnv census and mapper. Directly informs filling Turok's
+    `TGfxCombine`/`TGfxRender` enums from `SetCombineMode`/`SetRenderMode` (S2).
+  - `port/3ds/gfx/gdx3ds_mesh.cpp`, `gdx3ds_vbopack.h`, `gdx3ds_track_retained.h` — baking
+    vertex/index buffers and retained/replay lists (≈ our S1 `tgfx_mesh_create` + content-hash
+    cache and the Phase 5b offline bake).
+  - `port/3ds/gfx/gdx3ds_verify.h` — their dual-render verify harness; a model for our
+    golden-capture parity checks.
+  - `docs/research/` — `render-architecture-alternatives.md`, `renderer-architecture-research.md`,
+    `triloop-packed-vbo-*.md`, `renderthread-audit.md` for decisions we may re-litigate.
+  - **Caveat:** gdx-3ds is a *decomp* on **F3DEX2 + libultraship**; Turok is *original source*
+    on **F3DEX 1.x NoN + the Banjo-derived Fast3D**. The architecture and methodology transfer;
+    the exact combiner/vertex semantics and microcode do NOT. Cite where they diverge.
+- TurokEX / KPFGen (`svkaiser/TurokEX`) — format/semantics reference for polystream + material
+  decode, portals, lens flares (spec §0/§5). Not code to drop in.
+
 ## How to work a seam (follow spec §5 task template)
 1. **Inventory** — list every `gSP*`/`gDP*` call in the target functions: line, macro,
    args, the game-state condition selecting it, and the `turok_gfx.h` HAL call that replaces
    it. Flag anything with no HAL mapping.
-2. **Cross-reference** — check TurokEX/KPFGen semantics where the spec says to; only reach
-   for the Ghidra/PC reference if source and kex2 disagree. Cite `file:line`.
+2. **Cross-reference** — check the reference codebases above (TurokEX/KPFGen, `../gdx-3ds`,
+   `../perfect_dark`) for how they interpreted the same data or effect; grep their code and
+   read their `docs/research/`. Only reach for the Ghidra/PC reference if the source and the
+   references disagree or are ambiguous. Cite `file:line` for every claim.
 3. **Implement** — wrap the native path in `if (g_turok_native & TGFX_SEAM_<S#>)`, keep the
    Gfx path in the `else`. No N64 types in HAL calls except the explicit `n64mtx` helpers.
    Any new material preset must be added to BOTH `tgfx_gl.c` and `tgfx_c3d.c` in the same

@@ -50,4 +50,5 @@
 
 ## Cross-cutting
 - [ ] PD reuse table (spec §7 REFERENCE): table of `../perfect_dark` Citro3D components → reuse/adapt/skip + one line each. Review before porting any PD code.
+- [ ] gdx-3ds reuse table: read `../gdx-3ds/docs/NATIVE-RENDERER.md`, then table its native-renderer components (interp seam + adapters, combiner→TexEnv mapper, VBO/retained-list bake, dual-render verify harness, per-feature runtime levers) → reuse/adapt/skip + one line each. Note where F3DEX2/libultraship semantics diverge from Turok's F3DEX 1.x NoN / Banjo Fast3D.
 - [ ] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.
