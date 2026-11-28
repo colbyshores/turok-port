@@ -75,7 +75,7 @@ LEDGER="$DOCS/LEDGER.md"
 LOCK="$LOOPDIR/.ralph.lock"
 
 # runtime flags
-DRY_RUN=0; ONCE=0; DO_RESET=0; DO_STATUS=0
+DRY_RUN=0; ONCE=0; DO_RESET=0; DO_STATUS=0; DO_SELFTEST=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --once) ONCE=1 ;;
@@ -83,6 +83,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --status) DO_STATUS=1 ;;
     --reset) DO_RESET=1 ;;
+    --selftest) DO_SELFTEST=1 ;;
     -h|--help) sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown arg: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -93,6 +94,43 @@ done
 log()  { printf '[ralph %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 warn() { printf '[ralph %s] WARN: %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die()  { printf '[ralph] FATAL: %s\n' "$*" >&2; exit 1; }
+
+# Delta-logic self-test: proves the fingerprint diff sees the cases a porcelain-line diff
+# got wrong. Runs in a throwaway git repo; touches nothing in the real tree.
+delta_selftest() {
+  local T; T="$(mktemp -d)"
+  (
+    cd "$T" || exit 1
+    git init -q .; git config user.email t@t; git config user.name t
+    printf 'a\n' > clean.txt; printf 'b\n' > dirty.txt; printf 'c\n' > untouched.txt
+    git add -A; git commit -qm init
+    printf 'b-pre\n' > dirty.txt          # dirty BEFORE the turn
+    git add -A; git commit -qm pre
+    REPO="$T"
+    BEFORE="$(tree_snapshot)"
+    printf 'a-changed\n' > clean.txt      # clean before, agent edits
+    printf 'b-post\n'  > dirty.txt        # ALREADY dirty, agent edits  <- the old bug
+    printf 'new\n'     > created.txt      # agent creates
+    rm untouched.txt                     # agent deletes
+    AFTER="$(tree_snapshot)"
+    DELTA="$(delta_paths "$BEFORE" "$AFTER")"
+    echo "delta: $(printf '%s' "$DELTA" | tr '\n' ' ')"
+    fail=0
+    for want in clean.txt dirty.txt created.txt untouched.txt; do
+      printf '%s\n' "$DELTA" | grep -qxF "$want" || { echo "FAIL: $want not in delta"; fail=1; }
+    done
+    if printf '%s\n' "$DELTA" | grep -qxF 'dirty.txt'; then
+      echo "PASS: already-dirty edit detected (the old porcelain-line diff missed this)"
+    else
+      echo "FAIL: already-dirty edit missed"; fail=1
+    fi
+    exit $fail
+  )
+  local rc=$?
+  rm -rf "$T"
+  [ $rc -eq 0 ] && echo "selftest: PASS" || echo "selftest: FAIL"
+  return $rc
+}
 
 git_r() { git -C "$REPO" "$@"; }
 
@@ -154,17 +192,53 @@ setup_obsidian() {
   fi
 }
 
-# Snapshot of tracked working-tree state (porcelain, per-file), sorted for delta diffing.
+# Snapshot of the working tree: one "path<TAB>fingerprint" line per candidate file.
+#
+# WHY A FINGERPRINT INSTEAD OF A PORCELAIN-LINE DIFF: a porcelain line for a file that was
+# ALREADY modified before the turn does not change when the agent edits it again — it reads
+# " M f" before the turn and " M f" after it. A line-set diff therefore MISSES every edit to
+# an already-dirty file: that work was never committed and never build-gated. A content
+# fingerprint changes whenever the file is rewritten, so those edits are detected. Files the
+# agent did not touch keep their fingerprint and stay out of the delta.
+#
 # -uall is required: without it git collapses untracked directories to one line, which
 # hides the individual files the agent created inside them.
-tree_snapshot() { git_r status --porcelain -uall 2>/dev/null | LC_ALL=C sort; }
+fp_path() { printf '%s' "$1" | sed -E 's/^.{1,3}//' | sed -E 's/^.* -> //' | sed -E 's/^"//; s/"$//'; }
+tree_snapshot() { # prints "path<TAB>hash" for every candidate file, sorted
+  local tmp
+  tmp="$(mktemp)"
+  git_r status --porcelain -uall 2>/dev/null | while IFS= read -r line; do
+    p="$(fp_path "$line")"; [ -n "$p" ] || continue; printf '%s\n' "$p"
+  done | LC_ALL=C sort -u > "$tmp.paths"
+  # existing files -> one batched sha1sum (per-file spawns cost ~46 s over NFS; batching ~2 s)
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ -f "$REPO/$p" ] && printf '%s\0' "$REPO/$p"
+  done < "$tmp.paths" | xargs -0 -r sha1sum 2>/dev/null \
+    | awk -v repo="$REPO/" '{ h=$1; sub(/^[0-9a-f]+  /,""); if (index($0,repo)==1) $0=substr($0,length(repo)+1); print $0 "\t" h }' > "$tmp.out"
+  # deleted files -> MISSING sentinel
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    [ -f "$REPO/$p" ] || printf '%s\tMISSING\n' "$p" >> "$tmp.out"
+  done < "$tmp.paths"
+  LC_ALL=C sort "$tmp.out"
+  rm -f "$tmp.paths" "$tmp.out"
+}
 
-# Files the agent created/modified this iteration = porcelain lines present now but not
-# before. Ignored paths (loop logs) never appear in porcelain, so they are excluded.
+# Files whose fingerprint changed between the two snapshots = created / modified / deleted
+# this iteration.
+#
+# TWO DISTINCT SENTINELS MATTER HERE:
+#   ABSENT  — the path was not in that snapshot at all (e.g. a clean tracked file: git's
+#             porcelain does not list it).
+#   MISSING — the path WAS in the snapshot but the file is gone now (a deletion).
+# Collapsing the two hides deletions: a clean tracked file that the agent deletes appears
+# only in the AFTER snapshot, so with one shared sentinel both sides compare equal and the
+# deletion is never committed.
 delta_paths() { # $1=before $2=after
-  LC_ALL=C comm -13 <(printf '%s\n' "$1") <(printf '%s\n' "$2") \
-    | sed -E 's/^.{1,3}//' | sed -E 's/^.* -> //' | sed -E 's/^"//; s/"$//' \
-    | sed '/^$/d'
+  join -t $'\t' -a1 -a2 -e ABSENT -o 0,1.2,2.2 \
+    <(printf '%s\n' "$1") <(printf '%s\n' "$2") 2>/dev/null \
+    | awk -F'\t' '$2 != $3 { print $1 }'
 }
 
 # Does the delta touch anything that affects the PC build?
@@ -272,6 +346,8 @@ ledger_append() { # $1=iterlog $2=rc $3=commit $4=nfiles
 cd "$REPO" || die "cannot cd $REPO"
 mkdir -p "$LOOPDIR" "$FINDINGS"
 ledger_init
+
+if [ "$DO_SELFTEST" = 1 ]; then delta_selftest; exit $?; fi
 
 if [ "$DO_RESET" = 1 ]; then rm -f "$REPO/$STATE"; log "cleared loop state"; fi
 if [ "$DO_STATUS" = 1 ]; then
@@ -409,9 +485,21 @@ while : ; do
   if [ -n "$DELTA" ]; then
     # stage only paths that still exist and are not ignored
     while IFS= read -r p; do
-      [ -e "$REPO/$p" ] || continue
-      git_r add -- "$p" 2>/dev/null || true
+      if [ -e "$REPO/$p" ]; then
+        git_r add -- "$p" 2>/dev/null || true
+      else
+        git_r add -A -- "$p" 2>/dev/null || true   # stage a deletion the agent made
+      fi
     done <<< "$DELTA"
+    # Transparency: a file that was ALREADY dirty before this turn is staged in full, so the
+    # commit also carries whatever pre-existing edits it held. List those so it is reviewable
+    # (never stage unrelated files silently).
+    OVERLAP="$(comm -12 <(printf '%s\n' "$BEFORE" | cut -f1 | LC_ALL=C sort) \
+                        <(printf '%s\n' "$DELTA" | LC_ALL=C sort))"
+    if [ -n "$OVERLAP" ]; then
+      warn "already-dirty file(s) staged this iteration — review for unrelated pre-existing edits:"
+      printf '%s\n' "$OVERLAP" | sed 's/^/    /' >&2
+    fi
     if ! git_r diff --cached --quiet; then
       SUMMARY="$(printf '%s' "$DELTA" | head -3 | tr '\n' ',' | sed 's/,$//')"
       if [ "${BUILD_OK:-1}" = 0 ]; then
@@ -430,6 +518,13 @@ while : ; do
 
   # ---- ledger: one durable row for this iteration ----
   ledger_append "$REPO/$LOOPDIR/iter_$(printf '%03d' "$ITER").log" "$RC" "$COMMIT" "$NFILES"
+  # The ledger row is appended AFTER the checkpoint commit, so it must be committed on its own
+  # or the audit trail silently accumulates uncommitted rows in the working tree. Path-limited
+  # commit, so it can never pick up unrelated staged files.
+  if ! git_r diff --quiet -- "$LEDGER" 2>/dev/null; then
+    git_r commit -q -m "ralph(gbi-free): ledger iter $ITER — $COMMIT" -- "$LEDGER" 2>/dev/null \
+      || warn "could not commit the ledger row for iter $ITER"
+  fi
 
   # ---- knowledge base: mirror repo findings into the vault (no-clobber) ----
   mirror_findings

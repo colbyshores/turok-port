@@ -40,7 +40,21 @@ You run under a wall-clock limit and a turn that times out wastes the whole iter
 - Pick the **smallest verifiable slice** that still ticks one PROGRESS box. If a step is big
   (e.g. "golden captures at warps 0/2000/6000/8000 + HUD/pause/map/sun/tint"), do ONE scene
   this turn, note the rest as still-open under the box, and let the next turn continue it.
-- A PC build is ~1-2 min; budget for it. Do not start work you cannot finish + build + report.
+- **Budget the wall clock — known costs on this machine:**
+  | operation | cost |
+  |---|---|
+  | PC build (`tools/build_port.sh`) | ~1-2 min |
+  | 3DS build (`make -f Makefile.3ds`) | ~1-3 min |
+  | 3DS emu gate (`tools/ralph_emu_check.sh`) | ~1 min (it builds + boots Mandarine) |
+  | full 9-scene golden capture set | ~10+ min |
+  | reading/grepping PD source + docs | ~1-2 min per file |
+  The turn cap is 1200 s (20 min). **Pick at most ONE expensive verification per turn** — you
+  cannot afford PC build + 3DS build + emu boot + the full capture set. The loop already runs the
+  PC build gate and the 3DS emu gate for you after your turn, so inside the turn you usually need
+  only ONE build.
+- **A timed-out turn is a wasted turn: it commits nothing and reports nothing.** If you are past
+  ~15 min, stop doing new work and write your report line immediately, even if the step is only
+  partly done. A committed partial slice beats a timed-out turn with nothing.
 - If a task needs hardware or a display you do not have (real 3DS PROF, a GPU you cannot
   reach), do NOT burn the turn trying — write a one-line `BLOCKED: <what you'd need>` under
   the box and move to the next headless-doable item this turn. Prefer work that yields a
