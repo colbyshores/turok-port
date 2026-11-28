@@ -212,6 +212,10 @@ void tgfx_set_eye(int eye);                /* 3DS stereo; no-op on PC mono */
 
 /* ---------- transforms (CPU stack, top uploaded per draw) ---------- */
 void tgfx_set_projection(const float m[16]);
+/* Decode an N64 fixed-point Mtx (the split integer/fraction layout produced by CMtxF__ToMtx)
+ * into the same float[16] layout as tgfx_set_projection, so a game-fed projection matches
+ * Fast3D's own decode (and therefore MP = modelview * projection) bit-for-bit. S3/S4 seam. */
+void tgfx_set_projection_n64mtx(const void *mtx);
 void tgfx_load_matrix(const float m[16]);
 void tgfx_mul_matrix(const float m[16]);
 void tgfx_push_matrix(void);

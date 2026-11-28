@@ -87,6 +87,22 @@ phase) has no live matrix — a native `tgfx_draw_mesh` there draws with a stale
 therefore needs either an interpreter-recorded retained draw (PD/gdx-3ds; small `gfx_pc.cpp`
 handoff) or the game-fed `tgfx_*mtx` mirror (the S3/S4 seam). See
 [findings/material-mapper-mode-ids.md](findings/material-mapper-mode-ids.md).
+
+**S3/S4 transform seam (design 2b chosen, groundwork landed).** Decision: feed the HAL from the
+**game** at the `gSPMatrix` emit sites (no `gfx_pc.cpp` edit), because the HAL's matrix math already
+reproduces Fast3D's: `mat_mul(proj, modelview)` with a `GL_FALSE` (column-major) upload is exactly
+Fast3D's `MP = modelview·P` + `out[r]=Σ_c MP[c][r]·v[c]` — proven algebraically in
+[findings/game-fed-transform-seam.md](findings/game-fed-transform-seam.md). **The N64 `Mtx` decode
+in the HAL skeleton was WRONG** (naive `w/65536` over 16 words); an N64 `Mtx` packs the first 8
+words as the integer portion and the last 8 as the fraction portion, two 16-bit elements per word —
+now decoded character-for-character like `gfx_sp_matrix`. Landed: `tgfx_set_projection_n64mtx()`
+(both backends), projection mirror at `camera.c:1128` (`CCamera__DisplayListSetup`, under S4), and
+the world-terrain modelview mirror at `romstruc.c:2522` (`CGameStaticInstance__Draw`, under S3).
+Verified: PC build green; `TUROK_NATIVE=s3,s4` vs off → identical `w0` golden hash + rc=0; 3DS
+BOOT_OK. Ordering note: native draws land during the build phase **after** `gfx_start_frame`'s clear
+and **before** `gfx_run`, so they composite correctly; viewport/scissor mirroring is deliberately
+deferred to the draw sub-step (feeding it now would perturb Fast3D's frame). Still open: the actor
+`DoDraw` push/pop/mul half of S3, the S2 draw + texture seam, and P1 parity.
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
@@ -112,6 +128,20 @@ _(ralph appends here)_
 - **"Sun never renders" on this port = the scheduler thread never runs.** `CSunFrameData__RDPComplete`
   (normally called from the N64 `__scHandleRDP`) must be replicated in the port's `scSendCommand` on the
   finished last task, or `sun.m_Visible` stays FALSE forever and the disc/flare/glare never draw.
+- **Match the interpreter's matrix math exactly, and own its quirks.** A native transform path only
+  renders a parity frame if its MVP is *bit-for-bit* the interpreter's. Two traps: (1) the HAL's
+  `mat_mul(proj, modelview)` + `GL_FALSE` upload equals Fast3D's `MP = modelview·P` + row-major
+  vertex read — but only because of the specific multiply order and upload transpose; a different
+  composition silently transposes the scene. (2) The N64 `Mtx` is **not** 16 contiguous s15.16
+  words: it packs the first 8 words as the integer portion and the last 8 as the fraction, two
+  elements per word. Decode it exactly like `gfx_sp_matrix`, or every vertex is garbage. See
+  [findings/game-fed-transform-seam.md](findings/game-fed-transform-seam.md).
+- **When the game builds the DL before the interpreter runs it, feed the native HAL from the
+  game, not the interpreter.** Reading live matrix state inside the interpreter (gdx-3ds/PD style)
+  needs a handoff in a shared, off-limits file; mirroring the game's own `gSPMatrix` emits into the
+  HAL stack (the spec's model) keeps every edit in `port/` + game source, and is exact because the
+  emit-site values are the same numbers the interpreter consumes. Revisit the interpreter-internal
+  route only when a pass genuinely needs state that never appears in the DL.
 _(ralph appends here)_
 
 ## Harness / tooling notes (reusable for any GBI-removal ralph run)

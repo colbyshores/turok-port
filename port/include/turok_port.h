@@ -49,6 +49,11 @@ extern float g_turok_warp_zoom;
  * Referenced ONLY inside #ifdef PLATFORM_PORT in the game source, so the N64 build never needs
  * them. */
 
+/* GBI-free native-renderer HAL (Stage 3+, branch experimental/gbi-free). The game source feeds
+ * the HAL transform/texture/draw seams from inside #ifdef PLATFORM_PORT blocks; the HAL header is
+ * C-clean and introduces no game-visible types. Inert while g_turok_native == 0 (Fast3D only). */
+#include "turok_gfx.h"
+
 /* Symbol collision with libc: the game defines its own 5-arg qsort(base,num,wid,comp,SWAP),
  * which interposes (as an executable global) on libc's 4-arg qsort that OSMesa/Mesa call
  * internally — Mesa then invokes the missing `swap` arg as a function pointer (garbage/NULL)

@@ -2524,6 +2524,14 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
   			gSPMatrix((*ppDLP)++,
 						 RSP_ADDRESS(&pThis->m_mOrientation),
 	   				 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#ifdef PLATFORM_PORT
+			/* GBI-free (S3): mirror the static/world instance's modelview base into the native HAL
+			 * so a native section draw transforms exactly like Fast3D would. The identity/local base
+			 * is what world terrain (grid static instances) uses; actors extend it via the DoDraw
+			 * MUL/PUSH path (a later S3 sub-step). Inert unless the S3 seam is on. */
+			if (g_turok_native & TGFX_SEAM_S3)
+				tgfx_load_n64mtx(&pThis->m_mOrientation);
+#endif
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0,
 									  pThis->ih.m_pEA->m_nModel,
