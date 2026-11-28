@@ -86,10 +86,20 @@ change one line of code.
    Gfx path in the `else`. No N64 types in HAL calls except the explicit `n64mtx` helpers.
    Any new material preset must be added to BOTH `tgfx_gl.c` and `tgfx_c3d.c` in the same
    change. Do not touch shared `gfx_pc.cpp`/`gfx_citro3d.cpp` unless the spec says so.
-4. **Verify** — build the PC target to prove it compiles:
-   `TUROK_OUT=<builddir> tools/build_port.sh` (use the build dir given in RUNTIME STATE).
-   Where the spec calls for golden-capture parity, set up or run the PC capture harness.
-   If you cannot fully verify on this machine, say exactly what is unverified.
+4. **Verify** — two gates, both matter:
+   - **PC compile**: `TUROK_OUT=<builddir> tools/build_port.sh` (use the build dir given in
+     RUNTIME STATE) to prove it compiles.
+   - **3DS boot (the real target)**: for any change that touches `port/`, `src/PR/tengine/`, or
+     `Makefile.3ds`, run `tools/ralph_emu_check.sh --shot /tmp/seam.png`. It builds the 3DS
+     target and boots it in Mandarine on an isolated offscreen display (audio muted, software
+     GL), then prints a verdict: `BOOT_OK` (reached the game loop), `CRASH` (unmapped access at
+     a PC — read the address), `HANG` (stalled partway — the last boot.log line is where), or
+     `NO_LOG`. A seam that compiles but crashes or hangs on the 3DS target is NOT done. Read the
+     `--shot` frame to confirm the geometry actually renders (not a black screen). The loop also
+     runs this gate automatically on 3DS-touching iterations; running it yourself catches the
+     failure before you tick the box. Where the spec calls for golden-capture parity, set up or
+     run the PC capture harness. If you cannot fully verify on this machine, say exactly what is
+     unverified.
 5. **Update state** — tick the box in `docs/gbi-free/PROGRESS.md` (change `- [ ]` to `- [x]`)
    and add one line under it: what you did, the `file:line` touched, and what is still open.
 

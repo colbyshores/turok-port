@@ -25,10 +25,18 @@ Run it from a shell that can reach the LiteLLM proxy (`192.168.4.238:4000`) and
    (fresh session each turn — state lives in files, not context).
 3. If the agent touched build-affecting files, runs the PC build gate
    (`tools/build_port.sh`). A broken build forces the next turn into fix-first mode.
-4. Commits **only** the files the agent changed (never `git add -A`), so unrelated working-tree
+4. If the delta touches the 3DS target (`port/`, `src/PR/tengine/`, `Makefile.3ds`) and the PC
+   build is green, runs the **3DS emulation gate** (`tools/ralph_emu_check.sh`): builds the 3DS
+   target and boots it in Mandarine on an isolated offscreen Xvfb display (audio muted, software
+   GL, private config so co-tenants are untouched), printing a verdict `BOOT_OK`/`CRASH`/`HANG`/
+   `NO_LOG`. Best-effort and cooldown-limited (`RALPH_EMU_COOLDOWN`) because Mandarine is a shared,
+   wedge-prone install — a wedged emulator never stops the loop. Set `RALPH_EMU=0` to disable.
+5. Commits **only** the files the agent changed (never `git add -A`), so unrelated working-tree
    WIP and the large untracked asset dirs are never swept in.
-5. Mirrors `docs/gbi-free/findings/*.md` into the vault (no-clobber) as the fallback copy.
-6. Updates stall accounting; pushes to `origin/experimental/gbi-free` every `PUSH_EVERY` iters.
+6. Appends one row to `docs/gbi-free/LEDGER.md` — the durable audit trail (time, iter, model,
+   outcome, build status, commit, files, step, emu verdict).
+7. Mirrors `docs/gbi-free/findings/*.md` into the vault (no-clobber) as the fallback copy.
+8. Updates stall accounting; pushes to `origin/experimental/gbi-free` every `PUSH_EVERY` iters.
 
 ## Self-healing
 - **Build gate + fix-first:** broken build ⇒ next turn may only fix the build.
@@ -78,6 +86,9 @@ project trust that a headless loop can't grant. It then checks `pi-host mcp list
 | `RALPH_BUILD` | `1` | run PC build gate each code-changing iter |
 | `RALPH_AUTOREVERT` | `0` | `1` = revert checkpoint if build breaks |
 | `RALPH_BUILD_DIR` | `/tmp/turok_ralph` | local (non-NFS) build dir |
+| `RALPH_EMU` | `1` | run 3DS Mandarine boot gate on 3DS-touching iters (`0` = off) |
+| `RALPH_EMU_SECS` | `40` | seconds to let Mandarine boot before the verdict |
+| `RALPH_EMU_COOLDOWN` | `90` | min seconds between Mandarine launches (shared emulator) |
 | `RALPH_VAULT` | `/mnt/nas/Vaults/port-docs` | vault fallback root |
 | `RALPH_KILO_CONFIG` | `~/.config/kilo/kilo.jsonc` | source of obsidian creds |
 

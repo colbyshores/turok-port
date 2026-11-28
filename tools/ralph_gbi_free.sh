@@ -56,6 +56,10 @@ PUSH_EVERY="${RALPH_PUSH_EVERY:-5}"             # git push cadence (iterations)
 BUILD_GATE="${RALPH_BUILD:-1}"                  # run PC build gate each code-changing iter
 AUTOREVERT="${RALPH_AUTOREVERT:-0}"             # 1 = revert the checkpoint commit if build breaks
 BUILD_DIR="${RALPH_BUILD_DIR:-/tmp/turok_ralph}"
+EMU_GATE="${RALPH_EMU:-1}"                      # run 3DS Mandarine boot gate on 3DS-touching iters
+EMU_SECS="${RALPH_EMU_SECS:-40}"                # seconds to let Mandarine boot before verdict
+EMU_COOLDOWN="${RALPH_EMU_COOLDOWN:-90}"        # min seconds between Mandarine launches (shared emulator)
+EMU_SHOT_DIR="${RALPH_EMU_SHOTS:-/tmp/ralph_emu_shots}"
 
 VAULT="${RALPH_VAULT:-/mnt/nas/Vaults/port-docs}"
 VAULT_FINDINGS="$VAULT/10-projects/turok/findings"
@@ -166,11 +170,34 @@ delta_paths() { # $1=before $2=after
 # Does the delta touch anything that affects the PC build?
 touches_build() { printf '%s\n' "$1" | grep -qE '^(src/|port/|lib/|turoksnd/|Makefile|GBI_FREE_SPEC)'; }
 
+# Does the delta touch the 3DS target (worth booting in Mandarine)?
+touches_3ds() { printf '%s\n' "$1" | grep -qE '^(port/|Makefile\.3ds|src/PR/tengine/)'; }
+
 # PC build gate. Sets BUILD_OK=1/0 and BUILD_TAIL (last error lines).
 run_build_gate() {
   local out; out=$(cd "$REPO" && TUROK_OUT="$BUILD_DIR" tools/build_port.sh 2>&1)
   if [ $? -eq 0 ]; then BUILD_OK=1; BUILD_TAIL="build OK ($(printf '%s' "$out" | tail -1))"
   else BUILD_OK=0; BUILD_TAIL="$(printf '%s\n' "$out" | grep -iE 'error|Error|undefined reference|fatal' | tail -25)"; fi
+}
+
+# 3DS emulation gate: build the 3DS target and boot it in Mandarine OFFSCREEN (best-effort).
+# Sets EMU_VERDICT (BOOT_OK/CRASH/HANG/NO_LOG/LAUNCH_FAIL/SKIP) and EMU_NOTE. Never fatal — a
+# wedged/shared emulator must not stop the loop. Cooldown protects the shared Mandarine install.
+EMU_LAST_LAUNCH=0
+run_emu_gate() {
+  local now out rc verdict
+  now="$(date +%s)"
+  if [ $(( now - EMU_LAST_LAUNCH )) -lt "$EMU_COOLDOWN" ]; then
+    EMU_VERDICT="SKIP"; EMU_NOTE="cooldown"; return 0
+  fi
+  mkdir -p "$EMU_SHOT_DIR" 2>/dev/null || true
+  log "emu gate: building 3DS + booting Mandarine offscreen (${EMU_SECS}s)..."
+  out="$(cd "$REPO" && tools/ralph_emu_check.sh --secs "$EMU_SECS" --shot "$EMU_SHOT_DIR/iter_$(printf '%03d' "$ITER").png" 2>&1)"; rc=$?
+  EMU_LAST_LAUNCH="$(date +%s)"
+  verdict="$(printf '%s\n' "$out" | sed -n 's/^VERDICT: //p' | tail -1)"; verdict="${verdict:-NO_LOG}"
+  EMU_VERDICT="$verdict"
+  EMU_NOTE="$(printf '%s\n' "$out" | grep -E 'boot.log last line|crash:|reached game loop' | tail -1 | sed 's/^emu: //')"
+  log "emu gate: $EMU_VERDICT${EMU_NOTE:+ — $EMU_NOTE}"
 }
 
 # Progress digest: HEAD + number of checked boxes + done-file presence.
@@ -200,6 +227,7 @@ ITER=$ITER
 MODEL=$MODEL
 OBSIDIAN_OK=$OBSIDIAN_OK
 LAST_BUILD_OK=${BUILD_OK:-1}
+EMU_VERDICT=${EMU_VERDICT:-n/a}
 STALL=${STALL:-0}
 ESCALATE=${ESCALATE:-0}
 UPDATED=$(date -u +%FT%TZ)
@@ -233,6 +261,7 @@ ledger_append() { # $1=iterlog $2=rc $3=commit $4=nfiles
   if [ "${BUILD_RAN:-0}" = 1 ]; then { [ "${BUILD_OK:-1}" = 1 ] && build="green" || build="broken"; }; else build="n/a"; fi
   step="$(printf '%s' "$status" | sed -E 's/^ITER [0-9]+: //' | tr '|' '/' | tr '\n' ' ')"
   [ -z "$step" ] && step="-"
+  if [ -n "${EMU_VERDICT:-}" ] && [ "$EMU_VERDICT" != "n/a" ]; then step="$step [emu:$EMU_VERDICT]"; fi
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' \
     "$now" "$ITER" "${MODEL##*/}" "$outcome" "$build" "${commit:--}" "$nfiles" "$step" \
@@ -293,7 +322,7 @@ log "obsidian MCP = $([ "$OBSIDIAN_OK" = 1 ] && echo connected || echo 'unavaila
 log "repo=$REPO branch=$BRANCH launcher=$LAUNCHER max_iters=$MAX_ITERS build_gate=$BUILD_GATE"
 
 # --------------------------------------------------------------------------- main loop
-ITER=0; STALL=0; ESCALATE=0; BUILD_OK=1; BUILD_TAIL=""; PREV_DIGEST="$(progress_digest)"
+ITER=0; STALL=0; ESCALATE=0; BUILD_OK=1; BUILD_TAIL=""; EMU_VERDICT="n/a"; EMU_NOTE=""; PREV_DIGEST="$(progress_digest)"
 START_ITER="$ITER"
 
 while : ; do
@@ -322,6 +351,7 @@ while : ; do
     else
       echo "- BUILD STATUS: green."
     fi
+    echo "- 3DS EMULATION: \`tools/ralph_emu_check.sh\` builds the 3DS target and boots it in Mandarine OFFSCREEN (isolated display, audio muted), printing a verdict: BOOT_OK (reached the game loop) / CRASH (unmapped access at a PC) / HANG (stalled partway) / NO_LOG. Run it yourself to verify any 3DS-relevant seam before you call a step done; add \`--shot /tmp/x.png\` for a frame. Last loop verdict: ${EMU_VERDICT}${EMU_NOTE:+ ($EMU_NOTE)}."
     if [ "$ESCALATE" = 1 ]; then
       echo "- STALL WARNING: the last $STALL iterations produced no measurable progress."
       echo "  Change strategy: pick a DIFFERENT incomplete seam, shrink the step to the"
@@ -366,6 +396,12 @@ while : ; do
     run_build_gate
     BUILD_RAN=1
     log "build gate: $BUILD_TAIL"
+  fi
+
+  # ---- 3DS emulation gate (best-effort; only when the delta touches the 3DS target) ----
+  EMU_VERDICT="n/a"; EMU_NOTE=""
+  if [ "$EMU_GATE" = 1 ] && [ -n "$DELTA" ] && touches_3ds "$DELTA" && [ "${BUILD_OK:-1}" = 1 ]; then
+    run_emu_gate
   fi
 
   # ---- checkpoint: commit ONLY what the agent touched (never -A) ----
