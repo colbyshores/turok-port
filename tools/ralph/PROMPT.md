@@ -23,6 +23,18 @@ fallback for everything not yet migrated. A small, committed, building slice bea
 broken one. If the injected RUNTIME STATE says the build is BROKEN, your ONLY job this turn
 is to make `tools/build_port.sh` pass again — add no features.
 
+**Ordering constraint that overrides "pick the first unchecked item":**
+1. **If the "PD reuse table" box at the top of `PROGRESS.md` is still unchecked, THAT is your task
+   this turn.** Spec §7 requires the reuse/adapt/skip table *before* code ("Do not write code until
+   that table is reviewed"). S1–S4 were implemented before it existed; your job is to build that
+   table now and flag any place our already-written code diverges from PD's approach. Do not start
+   a new seam while it is unticked.
+2. Otherwise take the first unchecked item that is **not** marked `BLOCKED:` (P0.2 needs real 3DS
+   hardware — skip it, don't burn a turn rediscovering that).
+3. Only then implement a seam — and before writing any code for it, read PD's implementation of
+   the same seam (`../perfect_dark/port/src/pdgfx_c3d.cpp`, the `pdgfx*.h` headers) and cite what
+   you borrow with `../perfect_dark/<file>:<line>`.
+
 ## Pace & time-boxing (you have a hard per-turn timeout)
 You run under a wall-clock limit and a turn that times out wastes the whole iteration.
 - Pick the **smallest verifiable slice** that still ticks one PROGRESS box. If a step is big
@@ -66,6 +78,21 @@ change one line of code.
   - Other directly-relevant designs in that dir: `SPEC-dyntex-uv-mirror.md`,
     `envd_second_colour_design.md`, `SPEC-drawcall-batching.md`, `3ds_perf_state_dedup.md`,
     `villa_sweep_harness_design.md`, `emulator-parity-93-vs-95-history.md`.
+  - **PD's SOURCE is the other half of the treasure trove, and it is a finished native
+    renderer you can read.** These are the files to crib from, by subsystem:
+    - `../perfect_dark/port/include/pdgfx.h` (63 KB) — PD's HAL header. Diff it against
+      `port/include/turok_gfx.h`; spec §7 asks for a merged interface proposal.
+    - `../perfect_dark/port/include/pdgfx_frame.h` — frame setup ↔ our `tgfx_begin_frame`/
+      `end_frame` (S4). `pdgfx_model.h` — transforms ↔ our S3 matrix stack.
+    - `../perfect_dark/port/include/pdgfx_imm.h` — immediate-mode 2D ↔ our S10 `tgfx_2d_*`;
+      `pdgfx_hud.h` — HUD batching ↔ our S10; `pdgfx_room.h` — room/visibility ↔ our S5.
+    - `../perfect_dark/port/src/pdgfx_c3d.cpp` (610 KB) — the implementation: `pdgfxMeshCreate`
+      ↔ `tgfx_mesh_create`, `pdgfxMaterialCreate`/`pdgfxMaterialSetPrimEnv` ↔
+      `tgfx_bind_material`, `pdgfxMeshUpdateColors/UV` ↔ dynamic vertex updates.
+    - `../perfect_dark/port/src/pdgfx_gbi.c` — PD's GBI-side seam: what it had to intercept
+      to go native (the same question our `Gfx **ppDLP` seam answers).
+    - `../perfect_dark/port/fast3d/gfx_citro3d.cpp` — PD's Fast3D→Citro3D backend. (Turok's own
+      `port/fast3d/gfx_citro3d.cpp` is PD-derived, so it is already partly this.)
   - **Cite `../perfect_dark/...:line` (or the §44.x entry) for every idea you borrow**, and state
     where Turok's F3DEX 1.x NoN / Banjo-derived Fast3D diverges from PD's microcode so the borrow
     is not blind. Reuse ideas: Citro3D backend pieces, TEV preset mechanism, state dedup, texture

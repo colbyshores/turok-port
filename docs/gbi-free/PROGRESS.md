@@ -6,6 +6,25 @@
 > items — only tick and annotate.
 
 ## Phase 0 — Measure & census (no behavior change)
+- [ ] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
+  - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
+  - **PD's native HAL is already a mature implementation** — diff it against ours:
+    - `../perfect_dark/port/include/pdgfx.h` — PD's HAL header: `PdMeshDesc` (~162),
+      `PdMaterialDesc` (~359), `pdgfxMeshCreate` (~378), `pdgfxMaterialCreate` (~459),
+      `PdMaterial` (~100, "owns a precompiled TEV chain + texture refs + state").
+      Diff all of it vs `port/include/turok_gfx.h`; propose a merged interface (spec §7).
+    - `../perfect_dark/port/include/pdgfx_frame.h` — frame setup ↔ our `tgfx_begin_frame`/`end_frame` (S4).
+    - `../perfect_dark/port/include/pdgfx_model.h` — model/transform ↔ our S3 matrix stack.
+    - `../perfect_dark/port/include/pdgfx_imm.h` — immediate-mode 2D ↔ our S10 `tgfx_2d_*`.
+    - `../perfect_dark/port/include/pdgfx_hud.h` — HUD batching ↔ our S10.
+    - `../perfect_dark/port/include/pdgfx_room.h` — room/visibility handling ↔ our S5 scene orchestration.
+    - `../perfect_dark/port/src/pdgfx_c3d.cpp` (610 KB) — the implementation: `pdgfxMeshCreate` ↔ `tgfx_mesh_create`, `pdgfxMaterialCreate`/`pdgfxMaterialSetPrimEnv` ↔ `tgfx_bind_material`, `pdgfxMeshUpdateColors/UV` ↔ dynamic updates.
+    - `../perfect_dark/port/src/pdgfx_gbi.c` — PD's GBI-side seam (what it had to intercept to go native).
+    - `../perfect_dark/port/fast3d/gfx_citro3d.cpp` — PD's Fast3D→Citro3D backend (Turok's own `port/fast3d/gfx_citro3d.cpp` is PD-derived).
+  - **Also mine PD's GBI-removal corpus** in `../perfect_dark/docs/gbi_removal/`: `SPEC.md` (§1 invariants, §2 THE FOUR GATES, §3 FAILURE CATALOGUE, §6 TRANSFER CHECKLIST for a new N64→PC port), `SPEC-finish-the-gbi-removal.md` (§1 invariants, §6 PROVEN DEAD ENDS — DO NOT RETRY), and `44_kill_the_gbi_log.md` (grep it for the seam/effect at hand).
+  - Do NOT port (spec §7): PD's GBI-DL→mesh lifting (Turok builds meshes from the native polystream), PD room/portal culling, PD's combiner preset entries (derive ours from `SetCombineMode`/`SetRenderMode`).
+  - Publish as `docs/gbi-free/findings/pd-reuse-table.md` + the vault, and tick this box.
+  - NOTE: code for S1/S2/S3/S4 was already written in iters 2–7 WITHOUT this table — this item retroactively validates those decisions against PD and must list any place we diverge from PD's approach.
 - [x] P0.1 Opcode census tool `tools/section_census.py`: decode polystream+vertices per section, run original `Decompress` DL synthesis on PC, histogram opcodes. Acceptance: only `G_VTX`,`G_TRI1`,`G_TRI2`,`G_ENDDL` (+ any extras listed); flag any `G_MTX` inside a section.
   - DONE: ported the RNC 1/2 decoder (`unpack.c`/`huffman.c`) to Python (byte-exact vs the in-tree C decoder on 9 sampled blocks), walk the cart tree root→graphicObjects→geometry→nodes→parts→sections, decode polystream facets + de-interleaved vertices, and reproduce `CGeometry__Decompress`'s emit sequence (`tools/section_census.py`). Cross-checked against the source's own `nFacetLoads` formula + `LASTINRUN-runs == vertexLoads` invariant on every section. Result on BOTH cartdata.dat (3678 sections) and retail ROM Path B (3670 sections): opcodes are exactly `G_VTX 7802 / G_CULLDL 1183 / G_TRI1 1775 / G_TRI2 48803 / G_ENDDL 3670`, **zero `G_MTX`**, 0 failures, exit 0. `G_CULLDL` appears only on the `nNodes && nVertices>24` bounds-check path (spec's listed "extras"). Still open: none for P0.1; the census is the Phase-1 mesh-build reference.
 - [ ] P0.2 PROF on device twice (normal, and with `TUROK_NATIVE` render stubbed to no-op) → Old 3DS game-sim floor.
@@ -60,7 +79,7 @@
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
 
 ## Cross-cutting
-- [ ] PD reuse table (spec §7 REFERENCE): table of `../perfect_dark` Citro3D components → reuse/adapt/skip + one line each. Review before porting any PD code.
+- [ ] ~~PD reuse table~~ — MOVED to the top of Phase 0 as the highest-priority item (spec §7 requires it before further code). Tick it there.
 - [x] gdx-3ds reuse table: read `../gdx-3ds/docs/NATIVE-RENDERER.md`, then table its native-renderer components (interp seam + adapters, combiner→TexEnv mapper, VBO/retained-list bake, dual-render verify harness, per-feature runtime levers) → reuse/adapt/skip + one line each. Note where F3DEX2/libultraship semantics diverge from Turok's F3DEX 1.x NoN / Banjo Fast3D.
   - DONE (iter 5): [findings/gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md) — 14-row table with `file:line` + verdict. Key divergences: gdx-3ds is F3DEX2 via libultraship, Turok is F3DEX 1.x NoN via Banjo Fast3D; gdx-3ds reads live matrices inside the interpreter (2a), Turok mirrors game-fed (2b). Top borrows: (1) the `[nverify]` state/vbo differential (stronger/cheaper parity oracle than golden PNGs), (2) the retained-list bake shape (already independently arrived at by S1), (3) the `2 = verify` lever convention. Explicitly not transferable: the `G_NOOP` marker protocol, F3DEX2 opcode/segment parsing, the combiner→TexEnv mapper (use PD's), stereo (already solved here).
 - [ ] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.

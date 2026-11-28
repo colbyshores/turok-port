@@ -44,6 +44,8 @@ The prompt this spec replaces had several wrong assumptions. Agents must work fr
 
 **Old 3DS caveat (be honest about this).** `docs/3DS_PERFORMANCE.md` targets **New 3DS** and still describes a saturated core 0. Removing the interpreter removes the DL walk *and* Fast3D's per-vertex CPU MVP (the GPU vertex shader takes it), which is the single biggest CPU cut available. But Old 3DS (268 MHz, no spare app core) also pays game-sim cost (`DoAI`/`Advance`, region queries) and Turok draws the whole visible level with no portal culling. Expect: **PC and New 3DS confidently; Old 3DS plausible only with draw-distance/LOD reduction.** Gate the Old 3DS commitment on the Phase 0 PROF capture with rendering stubbed out (measures game-sim alone).
 
+> **Reader note:** the feasibility case is judged on Old 3DS hardware, with PC used only to check correctness, and §1 added a section on why not to graft onto kex2. Hand that section to anyone who asks the same question.
+
 ---
 
 ## 2. Seam inventory (exact cut points)
@@ -198,7 +200,7 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash);
 void     tgfx_mesh_release(TGfxMesh m);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
-void     tgfx_draw_mesh(TGfxMesh m);ase is judged on Old 3DS hardware, with PC used only to check correctness, and added a section on why not to graft onto kex2. Hand that section to anyone who asks the same question.
+void     tgfx_draw_mesh(TGfxMesh m);
 
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */
