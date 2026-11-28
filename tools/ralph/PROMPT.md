@@ -45,9 +45,31 @@ Spending the turn researching and recording what you learned is a good turn even
 change one line of code.
 
 ### Reference codebases (read them; adapt, do not blindly copy)
-- `../perfect_dark` — the reference GBI-removal effort (spec §7). Reuse ideas: Citro3D backend
-  pieces, TEV preset mechanism, state dedup, texture upload/swizzle, linear memory, fog LUT,
-  stereo replay, and the parity/profiling workflow.
+- `../perfect_dark` — **THE PRIMARY REFERENCE: a parallel, in-flight effort doing the exact same
+  thing** — replacing the N64 GBI / Fast3D interpreter with a native Citro3D renderer on 3DS. It
+  is *ahead of us* on several seams this spec is about and it documents its reasoning as it works,
+  so mine it **before** you design any seam. Do not re-solve a problem PD has already solved and
+  written down, and do not re-try a dead end it already recorded. Its GBI-removal corpus lives in
+  **`../perfect_dark/docs/gbi_removal/`** (NOT `docs/research/`):
+  - `SPEC.md` — "Replace the GBI interpreter with native Citro3D". Read §1 HARD INVARIANTS, §2
+    THE FOUR GATES (every substitution must clear all four, in order), §3 FAILURE CATALOGUE (the
+    transferable core), and **§6 TRANSFER CHECKLIST — bringing a new N64→PC port to native 3DS**
+    (written for exactly our situation — apply it).
+  - `SPEC-finish-the-gbi-removal.md` — an autonomous-loop execution contract. §1 invariants
+    (never delete the GBI interpreter; hardware-first for hardware-blind behavior; every probe
+    falsifiable; absence is not zero; don't weaken the measurement to pass; document dead ends
+    before moving on) and **§6 PROVEN DEAD ENDS — DO NOT RETRY** (cache-flush coalescing, GPU-MVP,
+    native draw-call batching, …). Re-deriving a listed dead end is wasted budget — check it first.
+  - `44_kill_the_gbi_log.md` — the running lesson logbook (§44.8xx entries). Grep it for the
+    seam/effect you are on (`dyntex`, `envd`, `cullmulti`, `scissor`, `room`, `TEV`, `bake`, …)
+    before implementing; it is a searchable bank of what worked and what silently did nothing.
+  - Other directly-relevant designs in that dir: `SPEC-dyntex-uv-mirror.md`,
+    `envd_second_colour_design.md`, `SPEC-drawcall-batching.md`, `3ds_perf_state_dedup.md`,
+    `villa_sweep_harness_design.md`, `emulator-parity-93-vs-95-history.md`.
+  - **Cite `../perfect_dark/...:line` (or the §44.x entry) for every idea you borrow**, and state
+    where Turok's F3DEX 1.x NoN / Banjo-derived Fast3D diverges from PD's microcode so the borrow
+    is not blind. Reuse ideas: Citro3D backend pieces, TEV preset mechanism, state dedup, texture
+    upload/swizzle, linear memory, fog LUT, stereo replay, and the parity/profiling workflow.
 - `../gdx-3ds` — the F-Zero X 3DS port, which **already removed the Fast3D interpreter** and
   ships a native PICA200 renderer. This is the closest prior art to what this branch is doing.
   Study, in order:
@@ -78,10 +100,12 @@ change one line of code.
 1. **Inventory** — list every `gSP*`/`gDP*` call in the target functions: line, macro,
    args, the game-state condition selecting it, and the `turok_gfx.h` HAL call that replaces
    it. Flag anything with no HAL mapping.
-2. **Cross-reference** — check the reference codebases above (TurokEX/KPFGen, `../gdx-3ds`,
-   `../perfect_dark`) for how they interpreted the same data or effect; grep their code and
-   read their `docs/research/`. Only reach for the Ghidra/PC reference if the source and the
-   references disagree or are ambiguous. Cite `file:line` for every claim.
+2. **Cross-reference** — check the reference codebases above (TurokEX/KPFGen, `../perfect_dark`,
+   `../gdx-3ds`) for how they interpreted the same data or effect. For `../perfect_dark` grep its
+   code **and** read `../perfect_dark/docs/gbi_removal/` (SPEC.md, the finish-the-GBI contract, and
+   `44_kill_the_gbi_log.md`); for `../gdx-3ds` read `../gdx-3ds/docs/research/`. Only reach for the
+   Ghidra/PC reference if the source and the references disagree or are ambiguous. Cite
+   `file:line` for every claim.
 3. **Implement** — wrap the native path in `if (g_turok_native & TGFX_SEAM_<S#>)`, keep the
    Gfx path in the `else`. No N64 types in HAL calls except the explicit `n64mtx` helpers.
    Any new material preset must be added to BOTH `tgfx_gl.c` and `tgfx_c3d.c` in the same
