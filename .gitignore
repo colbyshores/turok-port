@@ -101,3 +101,20 @@ src/PR/tengine/tengine
 
 # bare-name N64 ROM images (build outputs)
 rom
+
+# reverse-pr review harness (lock + logs only; scripts/hooks/agents are tracked)
+.claude/logs/
+.claude/.reverse-pr-gate.lock
+.claude/worktrees/
+
+# --- GBI-free ralph loop runtime artifacts (transient; findings/PROGRESS are tracked) ---
+docs/gbi-free/loop/
+# pi agent session artifacts written into the repo root by pi/pi-host itself
+/PROGRESS.md
+/.progress-log/
+# python tool caches (e.g. tools/section_census.py)
+__pycache__/
+*.pyc
+# pi MCP config can hold the obsidian Basic token — never commit it (loop uses global config)
+.pi/mcp.json
+.pi/
