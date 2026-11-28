@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# golden_capture.sh — deterministic PC headless-GL golden captures (GBI-free Phase 0.3).
+#
+# These frames are the PARITY ORACLE for every later renderer phase: a native-renderer change
+# is only "done" when its frame matches the corresponding golden here. They are produced by the
+# current (Fast3D) renderer at a fixed game state, so they must be reproducible run-to-run.
+#
+# ★ DETERMINISM (the whole trick — see findings/golden-capture-determinism.md):
+#   Capture with TUROK_TICK_FPS=0 TUROK_FPS=0. With zero tick interval, os_shim's
+#   turok_render_alpha() returns 0.0 (no real-time interpolation) and the logic steps once per
+#   render frame. Any nonzero TICK_FPS makes the interpolation alpha a wall-clock function, so the
+#   SAME command produces a DIFFERENT image every run. With TICK=0 the frames are bit-identical
+#   across runs (verified: repeated md5 of the raw pixels is stable).
+#
+# ★ QA HOOKS the pause/map/sun/tint scenes need (capture-only instrumentation, present in the
+#   working tree — see the finding for the exact diff):
+#     input.c   : TUROK_FAKEINPUT=9 (pause) / =10 (stable map)
+#     camera.c  : TUROK_QA_YAW / TUROK_QA_PITCH  (aim the render camera)
+#     tengine.c : TUROK_QA_SUN=1, TUROK_QA_TINT="r,g,b,a"
+#     sched.c   : CSunFrameData__RDPComplete on the finished last task (else the sun never draws)
+#   The warp scenes need only already-committed hooks (TUROK_WARP / TUROK_HUD).
+#
+# Usage:
+#   tools/golden_capture.sh                    # build GFX=egl then capture all scenes
+#   tools/golden_capture.sh --no-build         # reuse $TUROK_OUT/turok if present
+#   tools/golden_capture.sh --bin /path/turok  # use a specific binary (skips build)
+#   tools/golden_capture.sh --out DIR          # target dir (default docs/gbi-free/golden)
+#   tools/golden_capture.sh --only w0,sun      # capture a subset
+#   ROM=/path/other.z64 tools/golden_capture.sh
+#
+# Requires: the retail ROM at ./baserom.us.v12.z64 (Path B), src/PR/cartdata.dat, a GPU render
+# node (EGL/GBM, no X server), and ImageMagick `convert` (to re-encode stored PNGs ~3.5x smaller).
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+OUT_DIR="docs/gbi-free/golden"
+TUROK_OUT="${TUROK_OUT:-/tmp/turok_golden_build}"
+BIN=""
+DO_BUILD=1
+ONLY=""
+W=640 H=480
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-build) DO_BUILD=0; shift ;;
+    --bin) BIN="$2"; shift 2 ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    --only) ONLY="$2"; shift 2 ;;
+    --size) W="${2%x*}"; H="${2#*x}"; shift 2 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; exit 2 ;;
+  esac
+done
+
+ROM="${ROM:-$ROOT/baserom.us.v12.z64}"
+[ -f "$ROM" ] || { echo "golden: ROM not found: $ROM (set ROM=...)" >&2; exit 1; }
+CARTDATA="$ROOT/src/PR/cartdata.dat"
+[ -f "$CARTDATA" ] || { echo "golden: cartdata.dat not found" >&2; exit 1; }
+
+if [ -z "$BIN" ]; then
+  BIN="$TUROK_OUT/turok"
+  if [ "$DO_BUILD" = 1 ]; then
+    echo "golden: building GFX=egl -> $TUROK_OUT ..."
+    GFX=egl TUROK_OUT="$TUROK_OUT" bash tools/build_port.sh release >/tmp/golden_build.log 2>&1 \
+      || { echo "golden: BUILD FAILED:"; tail -15 /tmp/golden_build.log; exit 1; }
+  fi
+fi
+[ -x "$BIN" ] || { echo "golden: binary not found/executable: $BIN" >&2; exit 1; }
+
+mkdir -p "$OUT_DIR"
+MAN="$OUT_DIR/MANIFEST.md"
+: > "$MAN"
+
+# scene table: name | capture_frame | max_frames | extra env (space-separated K=V, may be empty)
+# frames chosen so a) the level is fully loaded, b) the feature is on screen, c) the state is settled.
+SCENES="
+w0|120|200|TUROK_WARP=0
+w0-nohud|120|200|TUROK_WARP=0 TUROK_HUD=0
+w2000|120|220|TUROK_WARP=2000
+w6000|120|220|TUROK_WARP=6000
+w8000|120|220|TUROK_WARP=8000
+pause|90|150|TUROK_WARP=0 TUROK_FAKEINPUT=9
+map|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=10
+sun|60|120|TUROK_WARP=0 TUROK_QA_SUN=1 TUROK_QA_PITCH=1.0
+tint|60|120|TUROK_WARP=0 TUROK_QA_TINT=255,0,0,128
+"
+
+# is $1 in the comma list $ONLY?  (empty ONLY = all)
+want() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
+
+echo "# GBI-free golden captures" > "$MAN"
+echo "" >> "$MAN"
+echo "> Deterministic PC headless-GL references (Fast3D renderer) for renderer-parity checks." >> "$MAN"
+echo "> Regenerate with \`tools/golden_capture.sh\` (TICK=0/FPS=0 => no real-time interpolation)." >> "$MAN"
+echo "" >> "$MAN"
+echo "resolution: ${W}x${H}   ROM: $(basename "$ROM")" >> "$MAN"
+echo "" >> "$MAN"
+echo "| scene | file | capture frame | env | pixel-sha256 |" >> "$MAN"
+echo "|---|---|---|---|---|" >> "$MAN"
+
+n=0
+printf '%s' "$SCENES" | while IFS='|' read -r name frame maxf env; do
+  [ -n "$name" ] || continue
+  want "$name" || continue
+  raw="$OUT_DIR/.$name.tmp.png"
+  echo "golden: [$name] frame=$frame ${env}"
+  # shellcheck disable=SC2086
+  env -u DISPLAY TUROK_CARTDATA="$CARTDATA" TUROK_ROM="$ROM" \
+      TUROK_WIN_W="$W" TUROK_WIN_H="$H" \
+      TUROK_FPS=0 TUROK_TICK_FPS=0 \
+      TUROK_MAX_FRAMES="$maxf" TUROK_CAPTURE_FRAME="$frame" TUROK_CAPTURE_PATH="$raw" \
+      $env timeout 200 "$BIN" >/dev/null 2>&1
+  if [ ! -s "$raw" ]; then echo "golden: [$name] FAILED (no image)" >&2; continue; fi
+  sig="$(convert "$raw" -format '%#' info: 2>/dev/null)"
+  final="$OUT_DIR/$name.png"
+  if command -v convert >/dev/null 2>&1; then
+    convert "$raw" -strip -define png:compression-level=9 "$final" 2>/dev/null || mv "$raw" "$final"
+    rm -f "$raw"
+  else
+    mv "$raw" "$final"
+  fi
+  printf '| %s | %s | %s | `%s` | `%s` |\n' "$name" "$name.png" "$frame" "$env" "$sig" >> "$MAN"
+  n=$((n+1))
+done
+
+echo "golden: wrote captures to $OUT_DIR ($(ls "$OUT_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ') png)"

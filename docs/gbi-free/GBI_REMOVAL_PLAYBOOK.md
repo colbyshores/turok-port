@@ -29,6 +29,17 @@ mesh-build parity gate. Key consequence: node matrices live in the model draw (`
 **not** inside section DLs → S3 is a per-draw model matrix, and S1 only builds vertex+index
 buffers. Full detail: [findings/section-polystream-census.md](findings/section-polystream-census.md).
 
+**P0.3 golden captures — DONE.** `tools/golden_capture.sh` builds `GFX=egl` (headless hardware GL,
+no X) and writes 9 deterministic reference frames to `docs/gbi-free/golden/` with a `MANIFEST.md`
+(per-scene env + capture frame + raw-pixel SHA-256): `w0`, `w0-nohud`, `w2000`, `w6000`, `w8000`,
+`pause`, `map`, `sun` (lens flare/glare), `tint` (full-screen tint). **KEY: captures are only
+reproducible with `TUROK_TICK_FPS=0 TUROK_FPS=0`.** With a nonzero tick rate the render interpolation
+alpha is a real-time function (`turok_render_alpha()`), so the SAME command yields a DIFFERENT frame
+every run — verified. With tick=0 the logic steps once per render frame and the frames are
+bit-identical. One scene ~5s. Overlay scenes need capture-only QA hooks (documented in the finding).
+Full detail: [findings/golden-capture-determinism.md](findings/golden-capture-determinism.md).
+P0.2 (device PROF) is hardware-blocked until Phase 1's `TUROK_NATIVE` stub exists.
+
 ## Phase 1 — HAL + world meshes (S1/S2/S4)
 _(ralph appends here)_
 
@@ -48,6 +59,13 @@ _(ralph appends here)_
 _(ralph appends here)_
 
 ## Cross-cutting lessons
+- **Determinism before parity.** A renderer-parity diff is meaningless if the reference frame is
+  nondeterministic. On a port that interpolates at render rate from a real-time clock, disable
+  interpolation for capture (`TICK_FPS=0`) or the diff is dominated by sub-frame camera motion, not
+  the code under test. See [findings/golden-capture-determinism.md](findings/golden-capture-determinism.md).
+- **"Sun never renders" on this port = the scheduler thread never runs.** `CSunFrameData__RDPComplete`
+  (normally called from the N64 `__scHandleRDP`) must be replicated in the port's `scSendCommand` on the
+  finished last task, or `sun.m_Visible` stays FALSE forever and the disc/flare/glare never draw.
 _(ralph appends here)_
 
 ## Harness / tooling notes (reusable for any GBI-removal ralph run)
