@@ -2256,6 +2256,38 @@ static void gfx_calc_and_set_viewport(const Vp_t* viewport) {
     rdp.viewport_or_scissor_changed = true;
 }
 
+/* GBI-free S4 — expose the interpreter's OWN N64->backend viewport/scissor conversion so the
+ * native HAL carries the exact clip rect Fast3D would apply (one implementation, never a second
+ * one that can drift). Same shape as ../perfect_dark/port/fast3d/gfx_pc.cpp:22613
+ * gfx_pc_viewport_from_vp / :22600 gfx_pc_scissor_to_backend. The game calls these from
+ * CCamera__DisplayListSetup under TGFX_SEAM_S4; the native world draw re-applies the rect so it
+ * owns its clip region instead of inheriting the interpreter's LAZY push (which happens at the
+ * first drawn triangle, i.e. AFTER the world's native markers; see PD §43.30 at
+ * ../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md:4246). */
+extern "C" void turok_gfx_viewport_rect(const short vscale[4], const short vtrans[4], int out[4]) {
+    XYWidthHeight r;
+    // 2 bits fraction; identical to gfx_calc_and_set_viewport (on a local rect, not rdp).
+    float width = 2.0f * vscale[0] / 4.0f;
+    float height = 2.0f * vscale[1] / 4.0f;
+    r.x = (int16_t)((vtrans[0] / 4.0f) - width / 2.0f);
+    r.y = (int16_t)((vtrans[1] / 4.0f) + height / 2.0f);
+    r.width = (uint32_t)width;
+    r.height = (uint32_t)height;
+    gfx_adjust_viewport_or_scissor(&r);
+    out[0] = r.x; out[1] = r.y; out[2] = (int)r.width; out[3] = (int)r.height;
+}
+extern "C" void turok_gfx_scissor_rect(int ulx, int uly, int lrx, int lry, int out[4]) {
+    XYWidthHeight r;
+    // gDPSetScissor packs (int)(v*4.0F) and the handler divides by 4.0f; for the ints the game
+    // passes those cancel, so r is (ulx, lry, lrx-ulx, lry-uly) then the shared adjust (PD :22600).
+    r.x = (int16_t)ulx;
+    r.y = (int16_t)lry;
+    r.width = (uint32_t)(lrx - ulx);
+    r.height = (uint32_t)(lry - uly);
+    gfx_adjust_viewport_or_scissor(&r);
+    out[0] = r.x; out[1] = r.y; out[2] = (int)r.width; out[3] = (int)r.height;
+}
+
 static void gfx_sp_movemem(uint8_t index, uint8_t offset, const void* data) {
     switch (index) {
         case G_MV_VIEWPORT:

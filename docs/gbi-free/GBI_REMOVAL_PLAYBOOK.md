@@ -142,6 +142,22 @@ rc=0; 3DS BOOT_OK. **What gates P1 now is combiner fidelity**, not the transport
 shade wrong; only prelit sections approximate), fog is not fed, sky (S6) still pale. A cheap win
 found while validating: opaque modes must force CFB alpha 1 (the first cut rendered semi-transparent).
 Full detail: [findings/native-draw-seam.md](findings/native-draw-seam.md).
+
+**S4 frame setup — viewport/scissor half (iter 9).** The projection half was mirrored in iter 5;
+this lands the clip rect. Two `extern "C"` helpers in `port/fast3d/gfx_pc.cpp`
+(`turok_gfx_viewport_rect`/`turok_gfx_scissor_rect`) expose Fast3D's OWN
+`gfx_calc_and_set_viewport`/`gfx_dp_set_scissor` math so the HAL carries the exact rect the
+interpreter applies — **one implementation, PD-style** (`../perfect_dark/port/fast3d/gfx_pc.cpp:22600`
+`gfx_pc_viewport_from_vp`/`gfx_pc_scissor_to_backend`). `camera.c CCamera__DisplayListSetup`
+feeds `tgfx_set_viewport`/`tgfx_set_scissor` under S4; they store at build time and the native
+draw applies them (`tgfx_gl.c tgfx_draw_mesh_mvp`) — **because the interpreter pushes
+viewport/scissor LAZILY at its first drawn triangle, and the world's native markers precede any
+Fast3D triangle, a native draw would otherwise inherit the PREVIOUS frame's clip rect** (PD §43.30
+`../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md:4246`). Verified: default path
+byte-identical to golden `w0` (AE=0), `TUROK_NATIVE=s1,s2,s4` renders the world, 3DS BOOT_OK.
+Full detail: [findings/s4-viewport-scissor-mirror.md](findings/s4-viewport-scissor-mirror.md).
+Still open in S4: `begin_frame`/`clear`/`end_frame` (frame ownership; the clears are DL
+fill-rects, so they land with the C3D native frame or Phase 5).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

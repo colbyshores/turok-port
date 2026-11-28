@@ -1145,6 +1145,22 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 					  G_SC_NON_INTERLACE, ScissorLeft, ScissorTop,
 					  ScissorRight, ScissorBottom) ;
 
+#ifdef PLATFORM_PORT
+	/* GBI-free (S4): mirror the game-computed viewport + scissor into the native HAL as the
+	 * BACKEND clip rect Fast3D itself would apply (via its own conversion — no second impl), so a
+	 * native world draw owns its clip region instead of inheriting the interpreter's lazy push
+	 * (which happens at the first drawn triangle, AFTER the world's native markers; PD §43.30).
+	 * Inert unless the S4 seam is enabled. */
+	if (g_turok_native & TGFX_SEAM_S4)
+	{
+		int vpr[4], scr[4];
+		turok_gfx_viewport_rect(CameraVp[even_odd].vp.vscale, CameraVp[even_odd].vp.vtrans, vpr);
+		tgfx_set_viewport(vpr[0], vpr[1], vpr[2], vpr[3]);
+		turok_gfx_scissor_rect(ScissorLeft, ScissorTop, ScissorRight, ScissorBottom, scr);
+		tgfx_set_scissor(scr[0], scr[1], scr[2], scr[3]);
+	}
+#endif
+
   	// should be off for specular highlights
 	gSPLookAt((*ppDLP)++, RSP_ADDRESS(&pFData->m_LookAt));
 }

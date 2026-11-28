@@ -85,8 +85,13 @@ void tgfx_end_frame(void) { }
 void tgfx_set_eye(int eye) { (void)eye; }
 void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
-void tgfx_set_viewport(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
-void tgfx_set_scissor(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+/* GBI-free S4: the game-fed backend clip rect. Stored for the future native C3D draw (which will
+ * re-apply it at draw time, same as tgfx_gl.c); the 3DS native draw is still deferred, so nothing
+ * consumes these yet. */
+static int s_vp[4];
+static int s_sc[4];
+void tgfx_set_viewport(int x, int y, int w, int h) { s_vp[0]=x; s_vp[1]=y; s_vp[2]=w; s_vp[3]=h; }
+void tgfx_set_scissor(int x, int y, int w, int h) { s_sc[0]=x; s_sc[1]=y; s_sc[2]=w; s_sc[3]=h; }
 
 /* ============================ transforms ============================ */
 void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }

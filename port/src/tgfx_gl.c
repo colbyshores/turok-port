@@ -52,8 +52,13 @@ static int    s_mvdepth;
 static int    s_cur_eye;
 static float  s_alphaRef;
 static int    s_opaque;   /* 1 = opaque render mode: force fragment alpha 1 (N64 opaque CFB) */
-static uint8_t s_fog_rgba[4];
+static float  s_fog_rgba[4];
 static int16_t s_fog_mul, s_fog_off;
+
+/* GBI-free S4: the game-fed backend clip rect (set in CCamera__DisplayListSetup, applied at the
+ * native world draw). 0 width/height = unset -> keep the interpreter's own state. */
+static int s_vp[4];
+static int s_sc[4];
 
 /* material state dedup (perf item Q1 + the §16 style state-shadow) */
 static TGfxMaterialKey s_bound_key;
@@ -305,11 +310,16 @@ void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) {
     glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_SCISSOR_TEST);
 }
-void tgfx_set_viewport(int x, int y, int w, int h) { glViewport(x, y, w, h); }
+void tgfx_set_viewport(int x, int y, int w, int h) {
+    /* GBI-free S4: STORE only. The camera feeds this at DL-build time, BEFORE gfx_run opens
+     * the frame; applying glViewport/glScissor then would touch a frame the interpreter hasn't
+     * begun. The native world draw re-applies the stored rect at draw time (tgfx_draw_mesh_mvp),
+     * which is where it must own its clip region (the interpreter pushes viewport/scissor lazily
+     * at its first triangle, i.e. after the world's native markers — PD §43.30). */
+    s_vp[0] = x; s_vp[1] = y; s_vp[2] = w; s_vp[3] = h;
+}
 void tgfx_set_scissor(int x, int y, int w, int h) {
-    if (w <= 0 || h <= 0) { glDisable(GL_SCISSOR_TEST); return; }
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(x, y, w, h);
+    s_sc[0] = x; s_sc[1] = y; s_sc[2] = w; s_sc[3] = h;
 }
 
 /* ============================ transforms ============================ */
@@ -654,6 +664,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);
+    /* GBI-free S4: own the clip rect (the stored rect equals what Fast3D would apply, so Fast3D's
+     * own shadow stays in sync and it re-asserts its state before its next draw as usual). */
+    if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
+    if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
+    else glDisable(GL_SCISSOR_TEST);
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     glBindVertexArray(s_vao);
     glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);

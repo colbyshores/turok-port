@@ -54,6 +54,12 @@ extern float g_turok_warp_zoom;
  * C-clean and introduces no game-visible types. Inert while g_turok_native == 0 (Fast3D only). */
 #include "turok_gfx.h"
 
+/* GBI-free S4: the Fast3D interpreter's OWN N64 viewport/scissor -> backend clip-rect conversion
+ * (defined in port/fast3d/gfx_pc.cpp), so the game-fed HAL clip rect is never a second
+ * implementation that can drift from what the interpreter applies. */
+extern void turok_gfx_viewport_rect(const short vscale[4], const short vtrans[4], int out[4]);
+extern void turok_gfx_scissor_rect(int ulx, int uly, int lrx, int lry, int out[4]);
+
 /* Symbol collision with libc: the game defines its own 5-arg qsort(base,num,wid,comp,SWAP),
  * which interposes (as an executable global) on libc's 4-arg qsort that OSMesa/Mesa call
  * internally — Mesa then invokes the missing `swap` arg as a function pointer (garbage/NULL)
