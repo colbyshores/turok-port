@@ -16,6 +16,7 @@
 
 #include <PR/gbi.h>          /* Gfx */
 #include "gfx_api.h"         /* GfxInitSettings + gfx_init/gfx_run/... */
+#include "turok_gfx.h"       /* GBI-free HAL: tgfx_native_init (the TUROK_NATIVE lever) */
 #if defined(PLATFORM_3DS)
 #include "gfx_3ds.h"         /* libctru window manager (top/bottom screens, aptMainLoop) */
 #include "gfx_citro3d.h"     /* PICA200 Citro3D renderer */
@@ -54,6 +55,8 @@ void turokGfxInit(int w, int h)
     if (s_inited) return;
     if (w > 0) s_w = w;
     if (h > 0) s_h = h;
+
+    tgfx_native_init();   /* parse TUROK_NATIVE before any seam reads g_turok_native */
 
     for (size_t i = 0; i < sizeof(settings); i++) ((char*)&settings)[i] = 0;
     settings.wapi = &TUROK_WM;

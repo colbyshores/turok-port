@@ -1,0 +1,212 @@
+/*
+ * turok_gfx.h — the GBI-free renderer HAL (spec §3, docs/GBI_FREE_SPEC.md).
+ *
+ * Backend-agnostic, plain C, NO N64 types in the API (except the explicit n64mtx
+ * helpers, which take the raw N64 Mtx as void*). One implementation file per backend:
+ *   port/src/tgfx_gl.c   OpenGL   (PC, GFX=sdl2|egl|osmesa)
+ *   port/src/tgfx_c3d.c  Citro3D  (3DS)
+ * Both coexist with Fast3D during migration: Fast3D keeps handling everything not yet
+ * migrated, and TUROK_NATIVE (g_turok_native) gates each seam independently.
+ *
+ * Sep 2025 — skeleton landing (Phase 1, SPEC §4 Phase 1 step 1). The API is frozen;
+ * the backends start functional on GL and skeletal on C3D, to be filled as S1/S2 land.
+ *
+ * ★ TYPE DISCIPLINE: this header is included by the game (libultra u32 = unsigned int)
+ * AND by both backends. It uses ONLY plain stdint types so it can never clash with
+ * either world's typedefs. Do NOT include PR/ultratypes.h or <3ds.h> here.
+ */
+#ifndef TUROK_GFX_H
+#define TUROK_GFX_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* =====================================================================================
+ * Runtime migration switch (spec §2 rule: one row at a time, Fast3D still the fallback).
+ * Set from the TUROK_NATIVE env / turok.cfg "native" key. Bit i == seam S(i+1).
+ * ===================================================================================*/
+enum {
+    TGFX_SEAM_S1  = 1u << 0,   /* world + model mesh build (CGeometry__Decompress)   */
+    TGFX_SEAM_S2  = 1u << 1,   /* section material + draw (DrawSection/SetCombineMode)*/
+    TGFX_SEAM_S3  = 1u << 2,   /* node transforms (romstruc draw)                    */
+    TGFX_SEAM_S4  = 1u << 3,   /* frame setup (SetupDraw/cfb/zbuffer)                */
+    TGFX_SEAM_S5  = 1u << 4,   /* scene orchestration (CScene__Draw)                 */
+    TGFX_SEAM_S6  = 1u << 5,   /* sky                                                */
+    TGFX_SEAM_S7  = 1u << 6,   /* shadows                                            */
+    TGFX_SEAM_S8  = 1u << 7,   /* particles                                          */
+    TGFX_SEAM_S9  = 1u << 8,   /* fx / swooshes / water                              */
+    TGFX_SEAM_S10 = 1u << 9,   /* HUD / text / menus                                 */
+    TGFX_SEAM_S11 = 1u << 10,  /* automap lines                                      */
+    TGFX_SEAM_S12 = 1u << 11,  /* sun / lens flare                                   */
+    TGFX_SEAM_S13 = 1u << 12,  /* screen tint / RT effects                           */
+    TGFX_SEAM_S14 = 1u << 13,  /* title / attract                                    */
+    TGFX_SEAM_ALL = 0x7fffffffu
+};
+
+extern uint32_t g_turok_native;              /* the live seam mask; 0 = Fast3D only */
+void     tgfx_native_init(void);             /* parse TUROK_NATIVE once (idempotent) */
+void     tgfx_native_set(uint32_t mask);     /* programmatic set (tests / cfg plumbing) */
+int      tgfx_native_seam(uint32_t seam);    /* 1 when seam is enabled */
+
+/* ---------- handles ---------- */
+typedef uint32_t TGfxMesh;     /* static VBO+IBO, built once per section */
+typedef uint32_t TGfxTex;      /* uploaded texture (bitmap+palette resolved) */
+typedef uint32_t TGfxRT;       /* render target */
+#define TGFX_NULL 0u
+
+/* ---------- vertex formats ---------- */
+/* Native N64 Vtx layout after ORDERBYTES, consumed directly by both backends.
+ * PICA200 reads s16 position/texcoord and u8 color/normal without conversion. */
+typedef struct {
+    int16_t  x, y, z;
+    uint16_t flag;      /* unused, keeps 16-byte stride */
+    int16_t  s, t;      /* 10.5 fixed, scaled in shader by material texscale */
+    union { uint8_t rgba[4]; int8_t nrm[3]; } cn;   /* color OR normal, per material LIT flag */
+} TGfxVtxN64;           /* 16 bytes */
+
+typedef struct {         /* dynamic path: particles, fx, HUD */
+    float    x, y, z;
+    float    u, v;
+    uint8_t  rgba[4];
+} TGfxVtxDyn;            /* 24 bytes */
+
+/* ---------- material presets ----------
+ * One entry per (combine, render mode) pair that CGeometry__SetCombineMode /
+ * SetRenderMode can produce, plus 2D/effect presets. Each backend owns a static
+ * table mapping a preset to its full state block:
+ *   GL : shader variant + blend + depth func/mask + alpha test
+ *   C3D: C3D_TexEnv stages + C3D_AlphaBlend + C3D_DepthTest + C3D_AlphaTest
+ * No per-frame combiner translation.
+ *
+ * SKELETON NOTE (Phase 1): the entries below are the spec-drafted world-path subset.
+ * S2 expands this 1:1 with every CGeometry__SetCombineMode case (the authoritative
+ * list is the switch in src/PR/tengine/geometry.c ~69): ROB_SELFILLUM_PSEUDO[_SHADEALPHA]
+ * x {PASS2,LIGHTED2,FX_TOTRANSPARENT}, ROB_SELFILLUM_TEXTURE x {PASS2,TOTRANSPARENT,
+ * TOCOLOR,GLARE,FROMCOLOR_TOTRANSPARENT,TOCOLORANDTRANSPARENT}, TRILERP x {DECALRGB2,
+ * MODULATERGB2}, ROB_LIGHTED_TEXTURE x {NONE,TOTRANSPARENT,TOCOLOR,FROMCOLOR_TOTRANSPARENT,
+ * TOCOLORANDTRANSPARENT}, ROB_{SELFILLUM,LIGHTED}_SOLID x {...}, and the ONSCRN/FX/PARTICLE/
+ * SCENE/ROMSTRUC entries (PRIMITIVE, DECALRGBA_PRIMALPHA, PSEUDOCOLOR_PRIMALPHA,
+ * PSEUDOCOLOR_SHADEALPHA, MULTIBIT_ALPHA, 16RGBA_4A, SHADE, MODULATERGB, ROB_BLACK_PRIMALPHA,
+ * ROB_QUACK_{PRIM,ENV}). */
+typedef enum {
+    TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA,
+    TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_FX_TOTRANSPARENT,
+    TGFX_CC_SELFILLUM_PSEUDO,
+    TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_LIT,
+    TGFX_CC_SELFILLUM_PSEUDO_LIT,
+    TGFX_CC_TRILERP_DECALRGB,
+    TGFX_CC_TRILERP_MODULATERGB,
+    TGFX_CC_SELFILLUM_TEXTURE,
+    TGFX_CC_SELFILLUM_TEXTURE_FX_TOTRANSPARENT,
+    TGFX_CC_SELFILLUM_TEXTURE_FX_TOCOLOR,
+    TGFX_CC_SELFILLUM_TEXTURE_FX_GLARE,
+    TGFX_CC_SELFILLUM_TEXTURE_FX_FROMCOLOR_TOTRANSPARENT,
+    TGFX_CC_SELFILLUM_TEXTURE_FX_TOCOLORANDTRANSPARENT,
+    /* ... remaining SetCombineMode cases, 1:1, filled in Phase 1 (S2) ... */
+    TGFX_CC_COUNT
+} TGfxCombine;
+
+typedef enum {
+    TGFX_RM_OPA_SURF, TGFX_RM_OPA_INTER, TGFX_RM_OPA_DECAL,
+    TGFX_RM_XLU_SURF, TGFX_RM_XLU_INTER, TGFX_RM_TEX_EDGE,   /* alpha-test masked */
+    TGFX_RM_SKY, TGFX_RM_SHADOW_DECAL,
+    TGFX_RM_2D_OPA, TGFX_RM_2D_XLU, TGFX_RM_2D_ADD,
+    /* AA vs RA ("Better") collapse to the same entry: no coverage AA on either target */
+    TGFX_RM_COUNT
+} TGfxRender;
+
+typedef struct {
+    uint16_t combine;     /* TGfxCombine */
+    uint16_t render;      /* TGfxRender  */
+    uint32_t flags;       /* TGFX_MF_* below */
+} TGfxMaterialKey;        /* hashable, compared for state dedup */
+
+enum {
+    TGFX_MF_FOG        = 1u << 0,
+    TGFX_MF_LIGHTING   = 1u << 1,   /* cn is a normal */
+    TGFX_MF_CULL_BACK  = 1u << 2,
+    TGFX_MF_TEXGEN     = 1u << 3,   /* reflection map */
+    TGFX_MF_CLAMP_S    = 1u << 4, TGFX_MF_CLAMP_T  = 1u << 5,
+    TGFX_MF_MIRROR_S   = 1u << 6, TGFX_MF_MIRROR_T = 1u << 7,
+    TGFX_MF_DEPTH_TEST = 1u << 8,  TGFX_MF_DEPTH_WRITE = 1u << 9,
+};
+
+typedef struct {
+    TGfxMaterialKey key;
+    TGfxTex  tex;
+    uint8_t  prim[4], env[4];     /* gDPSetPrimColor / gDPSetEnvColor equivalents */
+    uint8_t  prim_lod;            /* m_Effect, for TRILERP */
+    float    tex_scale_s, tex_scale_t;   /* from multU/multV and texture dims */
+} TGfxMaterial;
+
+/* ---------- frame ---------- */
+void tgfx_init(void);
+void tgfx_shutdown(void);
+void tgfx_begin_frame(void);
+void tgfx_end_frame(void);                 /* submit + present */
+void tgfx_set_viewport(int x, int y, int w, int h);
+void tgfx_set_scissor(int x, int y, int w, int h);
+void tgfx_clear(int color, int depth, const uint8_t rgba[4]);
+void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1);   /* CEngineApp__ClearZBuffer */
+void tgfx_set_eye(int eye);                /* 3DS stereo; no-op on PC mono */
+
+/* ---------- transforms (CPU stack, top uploaded per draw) ---------- */
+void tgfx_set_projection(const float m[16]);
+void tgfx_load_matrix(const float m[16]);
+void tgfx_mul_matrix(const float m[16]);
+void tgfx_push_matrix(void);
+void tgfx_pop_matrix(void);
+/* Helper for existing N64 Mtx (s15.16) values produced by the game: */
+void tgfx_load_n64mtx(const void *mtx);
+void tgfx_mul_n64mtx(const void *mtx);
+
+/* ---------- lighting / fog ---------- */
+typedef struct { int8_t dir[3]; uint8_t col[3]; } TGfxLight;
+void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]);  /* n <= 7 */
+void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo);           /* gSPFogPosition-equivalent mult/offset */
+
+/* ---------- textures ---------- */
+typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
+TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
+TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
+void    tgfx_tex_release(TGfxTex t);
+
+/* ---------- static meshes ---------- */
+TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash);
+TGfxMesh tgfx_mesh_lookup(uint64_t content_hash);
+void     tgfx_mesh_release(TGfxMesh m);
+void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
+void     tgfx_draw_mesh(TGfxMesh m);
+
+/* ---------- dynamic geometry (particles, fx, HUD) ---------- */
+typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS } TGfxPrim;
+TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */
+void        tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim /* TGfxPrim */);
+void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);
+
+/* ---------- 2D ---------- */
+void tgfx_2d_begin(int w, int h);                  /* ortho, depth off */
+void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
+                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm);
+void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm);
+void tgfx_2d_end(void);
+void tgfx_fullscreen_tint(const uint8_t rgba[4]);  /* CEngineApp__RenderTint */
+
+/* ---------- render targets / queries ---------- */
+TGfxRT tgfx_rt_create(int w, int h);
+void   tgfx_rt_bind(TGfxRT rt);                    /* TGFX_NULL = backbuffer */
+TGfxTex tgfx_rt_texture(TGfxRT rt);
+int    tgfx_occlusion_visible(float sx, float sy, float depth);   /* sun flare, see spec 4.7 */
+
+/* ---------- diagnostics ---------- */
+const char *tgfx_backend_name(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TUROK_GFX_H */

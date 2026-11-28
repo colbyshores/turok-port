@@ -41,6 +41,17 @@ Full detail: [findings/golden-capture-determinism.md](findings/golden-capture-de
 P0.2 (device PROF) is hardware-blocked until Phase 1's `TUROK_NATIVE` stub exists.
 
 ## Phase 1 — HAL + world meshes (S1/S2/S4)
+**HAL skeleton landed (spec §4 Phase 1 step 1).** `port/include/turok_gfx.h` (spec §3 API +
+`TGFX_SEAM_S1..S14` bitmask lever `g_turok_native`), `port/src/tgfx_common.c` (the single
+global + `TUROK_NATIVE` parser), `port/src/tgfx_gl.c` (functional PC GL backend) and
+`port/src/tgfx_c3d.c` (3DS skeleton). Both backends no-op the frame begin/end hooks so they
+composite into the Fast3D-owned frame; each backend file is whole-file platform-guarded so
+the shared `port/src/*.c` wildcard compiles exactly one of them. Nothing consumes the HAL
+yet (`g_turok_native == 0`), so Fast3D still renders everything and PC+3DS are byte-unaffected.
+Two gotchas recorded for the next GBI-removal port: a VAO captures the VBO binding at
+`glVertexAttribPointer` time (re-issue attribs per draw), and **this tree's `glad` does not
+declare `GL_ALPHA_TEST`/`glAlphaFunc`** — masked-alpha is a shader `discard`. Next: S1.
+Full detail: [findings/gbi-free-hal-skeleton.md](findings/gbi-free-hal-skeleton.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

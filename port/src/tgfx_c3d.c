@@ -1,0 +1,222 @@
+/*
+ * tgfx_c3d.c — Citro3D (PICA200) backend for the GBI-free HAL (port/include/turok_gfx.h).
+ *
+ * 3DS only. Lives inside the SAME C3D frame the existing Fast3D/gfx_3ds window manager
+ * opens (gfx_3ds owns C3D_FrameBegin/End + RenderTarget), so tgfx_begin_frame/end_frame are
+ * no-ops and native draws composite into that frame.
+ *
+ * ★ SKELETON SCOPE (Phase 1, SPEC §4 step 1). This file lands the full HAL symbol set so
+ * the 3DS build links with the native path switchable. The retained-mesh path (linearAlloc
+ * VBO + C3D_BufInfo + a native PICA vertex shader for GPU T&L) and the per-combine C3D_TexEnv
+ * preset table are intentionally NOT written yet — they are verified incrementally as S1
+ * (mesh build) and S2 (material + draw) reach the 3DS target, against the PC GL oracle.
+ *
+ * Until then, mesh/texture creation store CPU copies (linearAlloc) keyed by content hash, and
+ * draw/frame state calls are no-ops that don't touch C3D — so Fast3D keeps rendering unchanged
+ * and there is no cross-backend C3D state fight (spec §7 risk row).
+ */
+#if defined(PLATFORM_3DS)
+
+#include "turok_gfx.h"
+
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <3ds.h>
+#include <citro3d.h>
+
+/* ============================ handle tables ============================ */
+typedef struct {
+    TGfxVtxN64 *verts; int nv;
+    uint16_t  *idx;    int ni;
+    uint64_t   hash;   int used;
+} C3dMesh;
+typedef struct {
+    void *data; int w, h; int fmt; uint64_t hash; int used;
+} C3dTex;
+
+static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
+static C3dTex  *s_textures; static int s_ntex, s_captex;
+
+/* CPU-side transform state (unused until the native C3D draw lands; kept so the HAL
+ * transform contract is honoured from day one). */
+static float s_proj[16];
+static float s_mvstack[32][16];
+static int   s_mvdepth;
+static int   s_inited;
+
+static void mat_identity(float *m) {
+    memset(m, 0, 16 * sizeof(float));
+    m[0] = m[5] = m[10] = m[15] = 1.0f;
+}
+
+/* ============================ lifecycle ============================ */
+const char *tgfx_backend_name(void) { return "Citro3D"; }
+
+void tgfx_init(void) {
+    if (s_inited) return;
+    s_inited = 1;
+    mat_identity(s_proj);
+    mat_identity(s_mvstack[0]);
+    s_mvdepth = 0;
+    /* TODO(S3DS): build the native PICA vertex shader programs here (one per material
+     * variant) once S2 defines the material set. No shader is needed yet — the native
+     * draw path is a no-op until then. */
+}
+
+void tgfx_shutdown(void) {
+    for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
+        if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
+        if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
+        s_meshes[i].used = 0;
+    }
+    for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
+        if (s_textures[i].data) linearFree(s_textures[i].data);
+        s_textures[i].used = 0;
+    }
+    s_inited = 0;
+}
+
+/* gfx_3ds owns the C3D frame — those hooks are intentionally inert on 3DS. */
+void tgfx_begin_frame(void) { if (!s_inited) tgfx_init(); }
+void tgfx_end_frame(void) { }
+void tgfx_set_eye(int eye) { (void)eye; }
+void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
+void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
+void tgfx_set_viewport(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+void tgfx_set_scissor(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+
+/* ============================ transforms ============================ */
+void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }
+void tgfx_load_matrix(const float m[16]) { memcpy(s_mvstack[s_mvdepth], m, sizeof s_mvstack[0]); }
+void tgfx_mul_matrix(const float m[16]) {
+    /* column-major out = M * m */
+    float t[16];
+    for (int c = 0; c < 4; c++)
+        for (int r = 0; r < 4; r++) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; k++) s += s_mvstack[s_mvdepth][k * 4 + r] * m[c * 4 + k];
+            t[c * 4 + r] = s;
+        }
+    memcpy(s_mvstack[s_mvdepth], t, sizeof t);
+}
+void tgfx_push_matrix(void) {
+    if (s_mvdepth + 1 < 32) { memcpy(s_mvstack[s_mvdepth + 1], s_mvstack[s_mvdepth], 16 * sizeof(float)); s_mvdepth++; }
+}
+void tgfx_pop_matrix(void) { if (s_mvdepth > 0) s_mvdepth--; }
+static void n64mtx_to_float(const void *mtx, float *out) {
+    const int32_t *s = (const int32_t *)mtx;
+    for (int i = 0; i < 16; i++) out[i] = (float)s[i] / 65536.0f;
+}
+void tgfx_load_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_load_matrix(f); }
+void tgfx_mul_n64mtx(const void *mtx)  { float f[16]; n64mtx_to_float(mtx, f); tgfx_mul_matrix(f); }
+
+/* ============================ lighting / fog ============================ */
+void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (void)l; (void)n; (void)ambient; }
+void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) { (void)rgba; (void)fm; (void)fo; }
+
+/* ============================ textures ============================ */
+TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
+    if (!s_inited) tgfx_init();
+    TGfxTex h2 = tgfx_tex_lookup(content_hash);
+    if (h2 != TGFX_NULL) return h2;
+    if (s_ntex == s_captex) {
+        int nc = s_captex ? s_captex * 2 : 128;
+        C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
+        if (!nt) return TGFX_NULL;
+        s_textures = nt; s_captex = nc;
+    }
+    int id = s_ntex++;
+    /* TODO(S3DS): decode + PICA-swizzle + C3D_TexInit here (the texture-loader seam, S2). */
+    s_textures[id].data = NULL;
+    s_textures[id].w = w; s_textures[id].h = h; s_textures[id].fmt = (int)fmt;
+    s_textures[id].hash = content_hash; s_textures[id].used = 1;
+    (void)texels;
+    return (TGfxTex)(id + 1);
+}
+TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
+    if (content_hash == 0) return TGFX_NULL;
+    for (int i = 0; i < s_ntex; i++)
+        if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
+    return TGFX_NULL;
+}
+void tgfx_tex_release(TGfxTex t) {
+    int i = (int)t - 1;
+    if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
+    if (s_textures[i].data) linearFree(s_textures[i].data);
+    s_textures[i].used = 0;
+}
+
+/* ============================ meshes ============================ */
+TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash) {
+    if (!s_inited) tgfx_init();
+    TGfxMesh h = tgfx_mesh_lookup(content_hash);
+    if (h != TGFX_NULL) return h;
+    if (s_nmesh == s_capmesh) {
+        int nc = s_capmesh ? s_capmesh * 2 : 256;
+        C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
+        if (!nm) return TGFX_NULL;
+        s_meshes = nm; s_capmesh = nc;
+    }
+    int id = s_nmesh++;
+    C3dMesh *m = &s_meshes[id];
+    memset(m, 0, sizeof *m);
+    /* Store a linearAlloc (GPU-visible) copy, keyed by content hash. The C3D_BufInfo +
+     * retained draw land with S1's 3DS verification. */
+    if (nv > 0 && v) {
+        m->verts = (TGfxVtxN64 *)linearAlloc((size_t)nv * sizeof(TGfxVtxN64));
+        if (m->verts) memcpy(m->verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+        m->nv = nv;
+    }
+    if (ni > 0 && idx) {
+        m->idx = (uint16_t *)linearAlloc((size_t)ni * sizeof(uint16_t));
+        if (m->idx) memcpy(m->idx, idx, (size_t)ni * sizeof(uint16_t));
+        m->ni = ni;
+    }
+    m->hash = content_hash;
+    m->used = 1;
+    return (TGfxMesh)(id + 1);
+}
+TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
+    if (content_hash == 0) return TGFX_NULL;
+    for (int i = 0; i < s_nmesh; i++)
+        if (s_meshes[i].used && s_meshes[i].hash == content_hash) return (TGfxMesh)(i + 1);
+    return TGFX_NULL;
+}
+void tgfx_mesh_release(TGfxMesh m) {
+    int i = (int)m - 1;
+    if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
+    if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
+    s_meshes[i].used = 0;
+}
+
+void tgfx_bind_material(const TGfxMaterial *m) { (void)m; /* TODO(S3DS): C3D_TexEnv + blend/depth from the key */ }
+void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawArrays through the native shader */ }
+
+/* ============================ dynamic geometry ============================ */
+TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
+void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
+void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (void)nv; (void)width_px; }
+
+/* ============================ 2D ============================ */
+void tgfx_2d_begin(int w, int h) { (void)w; (void)h; }
+void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
+                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
+    (void)t; (void)x; (void)y; (void)w; (void)h; (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba; (void)rm;
+}
+void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
+    (void)x; (void)y; (void)w; (void)h; (void)rgba; (void)rm;
+}
+void tgfx_2d_end(void) { }
+void tgfx_fullscreen_tint(const uint8_t rgba[4]) { (void)rgba; }
+
+/* ============================ render targets / queries ============================ */
+TGfxRT tgfx_rt_create(int w, int h) { (void)w; (void)h; return TGFX_NULL; }
+void   tgfx_rt_bind(TGfxRT rt) { (void)rt; }
+TGfxTex tgfx_rt_texture(TGfxRT rt) { (void)rt; return TGFX_NULL; }
+int    tgfx_occlusion_visible(float sx, float sy, float depth) { (void)sx; (void)sy; (void)depth; return 1; }
+
+#endif /* PLATFORM_3DS */
