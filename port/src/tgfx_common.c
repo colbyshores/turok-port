@@ -96,7 +96,13 @@ typedef struct { TGfxMesh mesh; TGfxMaterial mat; } TGfxNativeDraw;
 static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
 static uint32_t       s_native_count;
 
-void tgfx_native_begin_frame(void)
+/* Rewind the staging list AFTER the frame has been submitted/replayed — NOT at start-of-frame.
+ * PD failure-catalogue #7 / pdgfx.h:630-638: the game stages the list BEFORE the interpreter
+ * runs, and on the C3D stereo path the interpreter replays every staged draw once per eye
+ * inside end_frame. Rewinding at start-of-frame would drop slots the second eye (or the GPU
+ * work behind a SYNCDRAW fence) still references. Callers invoke this from turokGfxEndFrame
+ * immediately after gfx_end_frame(). */
+void tgfx_native_end_frame(void)
 {
     s_native_count = 0;
 }

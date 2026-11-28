@@ -73,7 +73,8 @@ void turokGfxInit(int w, int h)
     s_inited = 1;
     gfx_start_frame();        /* open the first frame so the first gfx task has a frame */
     s_frame_open = 1;
-    tgfx_native_begin_frame();   /* GBI-free S2: reset the per-frame native-draw staging list */
+    /* NOTE: the native-draw staging list starts empty (static zero) and is rewound in
+     * turokGfxEndFrame after each present — see tgfx_native_end_frame() (PD failure-cat #7). */
 }
 
 /* Interpret one N64 display list (the gfx task's data_ptr) through Fast3D. */
@@ -93,6 +94,11 @@ void turokGfxEndFrame(void)
 {
     if (!s_inited) return;
     if (s_frame_open) { gfx_end_frame(); s_frame_open = 0; }   /* buffer now holds this render frame */
+    /* GBI-free S2 / PD-revision-2: rewind the per-frame native-draw staging list AFTER the
+     * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7. Doing
+     * it at start-of-frame (the old tgfx_native_begin_frame placement) is unsafe once the C3D
+     * stereo replay reads these slots twice inside gfx_end_frame. */
+    tgfx_native_end_frame();
 
     if (s_cap_render == -2) { const char *e = getenv("TUROK_CAPTURE_FRAME"); s_cap_render = e ? atoi(e) : -1; }
     /* Capture keys off REAL render frames (not the osRecvMesg frame-pump ticks). */
@@ -111,7 +117,9 @@ void turokGfxStartFrame(void)
 {
     if (!s_inited) return;
     if (!s_frame_open) { gfx_start_frame(); s_frame_open = 1; }
-    tgfx_native_begin_frame();   /* GBI-free S2: the upcoming build re-stages its native draws */
+    /* The staging list was rewound at the end of the previous frame (turokGfxEndFrame); do
+     * NOT reset it here — that is the start-of-frame rewind PD failure-catalogue #7 warns
+     * against once the C3D stereo replay consumes the list during end_frame. */
 }
 
 int turokGfxSavePng(const char *path)

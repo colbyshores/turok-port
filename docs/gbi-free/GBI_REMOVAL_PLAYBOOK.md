@@ -177,6 +177,19 @@ fill-rects, so they land with the C3D native frame or Phase 5).
   the `build_port.sh` default is `sdl2`, which differs ~0.6 % purely from the GL path and will
   masquerade as a regression.** See
   [findings/pd-revision-1-shared-state-invalidation.md](findings/pd-revision-1-shared-state-invalidation.md).
+
+- **Rewind frame-scoped native pools at END of frame, never at start (PD-revision 2).** The
+  staging list is written by the *build* phase and consumed by the interpreter's replay, and on the
+  C3D stereo path that replay happens **once per eye inside `end_frame`**. Rewinding at
+  start-of-frame is safe on PC/GL only because GL draws immediately within one `gfx_run`; PD's
+  §41.2 / failure-catalogue #7 (`../perfect_dark/port/include/pdgfx.h:630-638`,
+  `docs/gbi_removal/SPEC.md:105`) forbids it because the pool can still be referenced by the second
+  eye / work behind a SYNCDRAW fence. Renamed `tgfx_native_begin_frame()` → `tgfx_native_end_frame()`
+  and moved the rewind into `turokGfxEndFrame()` right after `gfx_end_frame()`. **Proven neutral on
+  PC** (`TUROK_NATIVE=0` w0 `compare -metric AE` = 0 px vs golden; 3DS BOOT_OK). The one-line
+  contract change is cheap now and becomes load-bearing the moment a record carries GPU-referenced
+  state (PD snapshots projection/palette/fog/texgen per record). See
+  [findings/pd-revision-2-end-of-frame-rewind.md](findings/pd-revision-2-end-of-frame-rewind.md).
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

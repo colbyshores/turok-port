@@ -266,12 +266,15 @@ void     tgfx_note_pipeline_lost(void);
  * emits a gDPNoOpTag marker in the section's display-list slot; when Fast3D walks the marker
  * it calls tgfx_native_replay() with its LIVE MP matrix (rsp.MP_matrix), so the native draw
  * executes in exact DL order with the correct transform — no dependence on the game-fed
- * matrix mirror. The staged list is per-frame; tgfx_native_begin_frame() clears it at the
- * frame boundary. Backends that cannot draw natively return 0 from
- * tgfx_native_draw_supported() so the caller keeps the Fast3D gSPDisplayList. */
+ * matrix mirror. The staged list is per-frame; tgfx_native_end_frame() clears it AFTER the
+ * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7 / §41.2.
+ * Do NOT move that rewind to start-of-frame: once the C3D stereo replay reads the list
+ * twice during end_frame, resetting before the replay completes frees slots still in use.
+ * Backends that cannot draw natively return 0 from tgfx_native_draw_supported() so the
+ * caller keeps the Fast3D gSPDisplayList. */
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
 int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
-void     tgfx_native_begin_frame(void);     /* reset the per-frame staging list */
+void     tgfx_native_end_frame(void);       /* rewind the staging list AFTER both eyes replay */
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
 void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
 
