@@ -160,9 +160,21 @@ change one line of code.
      GL), then prints a verdict: `BOOT_OK` (reached the game loop), `CRASH` (unmapped access at
      a PC — read the address), `HANG` (stalled partway — the last boot.log line is where), or
      `NO_LOG`. A seam that compiles but crashes or hangs on the 3DS target is NOT done. Read the
-     `--shot` frame to confirm the geometry actually renders (not a black screen). The loop also
-     runs this gate automatically on 3DS-touching iterations; running it yourself catches the
-     failure before you tick the box. Where the spec calls for golden-capture parity, set up or
+     `--shot` frame to confirm the geometry actually renders (not a black screen).
+   - **A/B against the GBI (the pattern perfect_dark follows)**: Fast3D/the GBI interpreter stays
+     live as the fallback for every unmigrated seam, and it is only removed in Phase 5 — so each
+     seam must be MEASURED against the path it replaces, not merely "it renders". Run
+     `tools/golden_ab.sh --mask <seam>` (e.g. `--mask s1`, `--mask all`); it captures the same
+     scene twice from the same binary — `TUROK_NATIVE=0` (the GBI path) vs `TUROK_NATIVE=<mask>`
+     (the native path) — and reports `diff_pct` / `max_delta` / `mae` per scene in
+     `docs/gbi-free/ab/AB-REPORT.md`. Report those numbers for the seam you touched. Do NOT
+     delete or bypass the Gfx/Fast3D path for a seam before Phase 5; keep both paths runnable
+     behind the `TUROK_NATIVE` mask so the comparison stays possible. This mirrors
+     `../perfect_dark`'s invariant "NEVER DELETE THE GBI INTERPRETER" until the gates are met
+     (see `../perfect_dark/docs/gbi_removal/SPEC.md` §1 HARD INVARIANTS and the
+     "CORRECTNESS / A-B" build configuration) and gdx-3ds' dual-render verify harness
+     (`port/3ds/gfx/gdx3ds_verify.h`).
+   - Where the spec calls for golden-capture parity, set up or
      run the PC capture harness. If you cannot fully verify on this machine, say exactly what is
      unverified.
 5. **Update state** — tick the box in `docs/gbi-free/PROGRESS.md` (change `- [ ]` to `- [x]`)

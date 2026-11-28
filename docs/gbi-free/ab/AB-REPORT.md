@@ -7,7 +7,7 @@
 
 | scene | diff_pct | max_delta | mae | verdict |
 |---|---|---|---|---|
-| w0 | 0.0000% | 10870 | 0 | FAIL |
-| w2000 | 0.0000% | 10870 | 0 | FAIL |
+| w0 | 99.9844% | 167.69 | 32.96 | FAIL |
+| w2000 | 99.0492% | 194.00 | 13.35 | FAIL |
 
-generated: 2026-11-28T23:09:57Z  mask=all  threshold(diff_pct<=0.5%, max_delta<=16)
+generated: 2026-11-28T23:15:33Z  mask=all  threshold(diff_pct<=0.5%, max_delta<=16)

@@ -110,13 +110,20 @@ REPORT="$OUT_DIR/AB-REPORT.md"
 want() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
 
 capture() { # $1=outfile $2=scene $3=frame $4=maxframes $5=env $6=mask
-  local out="$1" scene="$2" frame="$3" maxf="$4" envv="$5" mask="$6"
+  local out="$1" scene="$2" frame="$3" maxf="$4" envv="$5" mask="$6" raw
+  raw="$out.raw.png"
   # shellcheck disable=SC2086
   env -u DISPLAY TUROK_CARTDATA="$CARTDATA" TUROK_ROM="$ROM" \
       TUROK_WIN_W="$W" TUROK_WIN_H="$H" \
       TUROK_FPS=0 TUROK_TICK_FPS=0 TUROK_NATIVE="$mask" \
-      TUROK_MAX_FRAMES="$maxf" TUROK_CAPTURE_FRAME="$frame" TUROK_CAPTURE_PATH="$out" \
+      TUROK_MAX_FRAMES="$maxf" TUROK_CAPTURE_FRAME="$frame" TUROK_CAPTURE_PATH="$raw" \
       $envv timeout 240 "$BIN" >/dev/null 2>&1
+  [ -s "$raw" ] || return 1
+  # The raw captures are 16-bit; compare's metrics would then be 16-bit scaled (a "max_delta"
+  # of 43095 for an 8-bit range). Force 8-bit so the metrics are directly comparable to the
+  # 0-255 thresholds.
+  if ! convert "$raw" -depth 8 "$out" 2>/dev/null; then cp "$raw" "$out"; fi
+  rm -f "$raw"
   [ -s "$out" ]
 }
 
@@ -137,17 +144,24 @@ while IFS='|' read -r name frame maxf envv; do
     printf '| %s | - | - | - | NATIVE-FAILED |\n' "$name" >> "$REPORT"
     FAILED=1; NSKIP=$((NSKIP+1)); continue
   fi
-  # AE = count of differing pixels; compare exits 1 when images differ (that is the normal case).
-  # PAE = peak absolute error = the largest single-channel difference (0-255 for 8-bit).
-  # NOTE: do NOT use convert -compose difference -composite -format '%[max]' — the composite is
-  # not what %[max] reads there, and the raw quantum is 16-bit (a "max" of 10870 on an 8-bit
-  # image). compare's PAE is the correct, documented metric.
+  # AE = count of differing pixels (a COUNT — not quantum-scaled).
+  # PAE = peak absolute error = the largest single-channel difference; MAE = mean absolute error.
+  # ImageMagick 6 here is a Q16 build, so PAE/MAE come back in 0..65535 units; the parenthesised
+  # value is the same metric normalised to 0..1, so multiply that by 255 to get 8-bit units.
+  # (Do NOT use convert -compose difference -composite -format '%[max]': %[max] does not read
+  # the composite there and returns a raw quantum.)
   AE="$(compare -metric AE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
   AE="$(printf '%s' "$AE" | grep -oE '^[0-9.e+]+' | head -1)"; AE="${AE:-0}"
-  PAE="$(compare -metric PAE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
-  PAE="$(printf '%s' "$PAE" | grep -oE '^[0-9.e+]+' | head -1)"; PAE="${PAE:-0}"
-  MAE="$(compare -metric MAE "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
-  MAE="$(printf '%s' "$MAE" | cut -d' ' -f1)"
+  metric8() { # $1=metric -> 8-bit-scaled value
+    local out abs norm
+    out="$(compare -metric "$1" "$WORK/ref/$name.png" "$WORK/nat/$name.png" null: 2>&1 || true)"
+    abs="$(printf '%s' "$out" | grep -oE '^[0-9.e+]+' | head -1)"
+    norm="$(printf '%s' "$out" | grep -oE '\([0-9.e+-]+\)' | head -1 | tr -d '()')"
+    if [ -n "$norm" ]; then awk -v n="$norm" 'BEGIN{printf "%.2f", n*255}'
+    else awk -v a="${abs:-0}" 'BEGIN{printf "%.2f", a/257}'; fi
+  }
+  PAE="$(metric8 PAE)"
+  MAE="$(metric8 MAE)"
   PCT="$(awk -v ae="$AE" -v n="$((W*H))" 'BEGIN{ if (n>0) printf "%.4f", ae*100.0/n; else print "9999" }')"
   VERDICT="PASS"
   awk -v p="$PCT" -v mp="$MAX_DIFF_PCT" -v m="$PAE" -v mm="$MAX_DELTA" \
