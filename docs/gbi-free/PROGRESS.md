@@ -110,6 +110,24 @@
     only same-draw paint on that pixel is the first (world: ref `(55,65,53)` vs native `(56,66,54)`, Δ≤1). The gate is
     unchanged (`mae 0.9255`, `bad_pct 0.9775%`); the next probe is a whole-frame **draw-identity census diff**, not another
     pixel. → detail: [p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md](findings/p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md)
+  - NOTE (iter 72): the **SHADE channel is refuted twice**, and the UV quantizer is now the default. (1) Re-running
+    the iter-71 class join over the WHOLE `bad` population (6526 px) with the texture handle added to the key shows the
+    `(cc=13 rm=6)` class spread over six textures (58/69/66/62/68/63) and 29 texture owners overall — not one asset.
+    (2) Two new one-line levers: `TUROK_NATIVE_LITOVERRIDE=0|1` forces the `u_lit` uniform (the reference keys shading
+    off the LIVE `rsp.geometry_mode & G_LIGHTING`, `port/fast3d/gfx_pc.cpp:1587`, the native path off the stage-time
+    `TGFX_MF_LIGHTING` flag, `port/src/tgfx_gl.c:1198`) — forcing it either way is much worse (mae 11.87 / 1.58 vs 0.92),
+    so the flag mapping is right; and `TUROK_NATIVE_SHADEGAIN=<f>` multiplies the lit shade (`port/src/tgfx_gl.c:90-98`,
+    applied `:273`) — 1.15 → 1.01, 1.28 (the 1/0.78 the class means suggested) → 1.09, i.e. a flat gain moves the wrong
+    way, so the class-mean ratio was a mixture coincidence, not a multiplicative shade error. (3) LANDED: `TUROK_NATIVE_QUANT`
+    bit 4 (per-vertex UV quantization — Fast3D always quantizes, `port/fast3d/gfx_pc.cpp:1585-1586`) is ON by default
+    (`port/src/tgfx_gl.c:63-75`); it was only off because it measured worse BEFORE the iter-55 tile-shift fix, and it is
+    now net-positive on every scene: map mae 0.92→0.90 (bad_pct 0.9775→0.9753 %, diff 50.69→46.57), sun 0.06→0.05
+    (max_delta 2.46→1.86), w0 1.23→1.21, w8000 unchanged. `map` still FAILs the coverage gate (needs ≤0.5 %, has 0.9753) —
+    correctness of the default, not the fix. Next probe: decode the reference's packed combiner word (`g_gbiflush_cm`,
+    `port/fast3d/gfx_pc.cpp:512`) back into a `G_CC_*` id via the game's own 35-row table (`src/PR/tengine/geometry.c:623`)
+    so a class-scoped two-arm ablation becomes a same-pixel A/A (the reason `TUROK_NATIVE_SKIPCLASS` was not usable: the
+    reference has no class id to skip by). → detail:
+    [p1-map-residual-refuted-shade-and-lit-flag-uv-quant-now-default-on.md](findings/p1-map-residual-refuted-shade-and-lit-flag-uv-quant-now-default-on.md)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

@@ -52,7 +52,7 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
               s_u_2cyc,
-              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat,
+              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat, s_u_shadeGain,
               s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog, s_u_uvBias;
 
 /* TUROK_NATIVE_QUANT bitmask (A/B lever): 1 int shade truncation, 2 uint8 fog truncation,
@@ -62,8 +62,49 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
  * so the residual is not quantization. Set =7 to render the faithful variant. */
 static int quant_mask(void) {
     static int s_m = -1;
-    if (s_m < 0) { const char *v = getenv("TUROK_NATIVE_QUANT"); s_m = v ? atoi(v) : 0; }
+    /* ★ DEFAULT = 4 (UV quantizer ON, shade/fog truncation OFF). Bit 4 was OFF when this lever
+     * landed, because at that time `tex_q`/`tex_scale` did not mirror the RDP tile SHIFT and the
+     * quantized path was therefore a different function than Fast3D's
+     * (findings/s6-sky-residual-is-not-fog.md). The iter-55 shift fix put the shift into tex_scale,
+     * and the quantizer is now net-POSITIVE on every scene measured (iter 72, mask s1,s2):
+     * map mae 0.92 -> 0.90 (bad_pct 0.9775 -> 0.9753), sun 0.06 -> 0.05 (max_delta 2.46 -> 1.86),
+     * w0 1.23 -> 1.21, w8000 unchanged. Fast3D ALWAYS quantizes UV per vertex
+     * (port/fast3d/gfx_pc.cpp:1585-1586), so ON is the faithful default; bits 1/2 stay OFF (each one
+     * measured worse, see the u_qlit comment in the shader). */
+    if (s_m < 0) { const char *v = getenv("TUROK_NATIVE_QUANT"); s_m = v ? atoi(v) : 4; }
     return s_m;
+}
+/* GBI-free S2 LIGHTING-FLAG A/B LEVER (TUROK_NATIVE_LITOVERRIDE=0|1).
+ *
+ * WHY. The `map` residual's largest class is (cc=13 `G_CC_ROB_LIGHTED_TEXTURE`, rm=6 TEX_EDGE) — a
+ * lit, alpha-tested world cutout (findings/p1-map-residual-is-lit-cutout-foliage-not-an-affine-
+ * shift.md §2). Its interior pixels are DARKER on the native arm by a roughly constant ratio
+ * (~0.78, same hue). In this combiner the colour is exactly `TEXEL0 * SHADE` (geometry.h:128-130),
+ * and the fog term is already measured to match (findings/p1-fog-term-matches-and-the-prop-parity-
+ * pixel-is-retracted.md), so the two remaining candidates are (a) our SHADE value and (b) whether
+ * the reference applies lighting to this draw AT ALL: Fast3D keys shading off the LIVE
+ * `rsp.geometry_mode & G_LIGHTING` bit (port/fast3d/gfx_pc.cpp:1587), while the native material
+ * keys it off the section's `TGFX_MF_LIGHTING` flag captured at STAGE time — two different
+ * sources for one bit. This lever forces the uniform either way so a single capture answers which.
+ * -1 (unset) = ship behaviour: the material's own flag. Not an acceptance knob. */
+static float shade_gain(void) {
+    static float s_g = -1.0f;
+    if (s_g < 0.0f) {
+        const char *v = getenv("TUROK_NATIVE_SHADEGAIN");
+        s_g = (v && v[0]) ? (float) atof(v) : 1.0f;
+        if (s_g <= 0.0f) s_g = 1.0f;
+        if (s_g != 1.0f) fprintf(stderr, "[tgfx_gl] SHADE GAIN %.4f (TUROK_NATIVE_SHADEGAIN)\n", s_g);
+    }
+    return s_g;
+}
+static int lit_override(void) {
+    static int s_o = -2;
+    if (s_o == -2) {
+        const char *v = getenv("TUROK_NATIVE_LITOVERRIDE");
+        s_o = (v && v[0]) ? atoi(v) : -1;
+        if (s_o >= 0) fprintf(stderr, "[tgfx_gl] u_lit FORCED to %d (TUROK_NATIVE_LITOVERRIDE)\n", s_o);
+    }
+    return s_o;
 }
 /* GBI-free S2 texgen: the interpreter's live lookat axes (see tgfx_native_set_lookat).
  * `s_tg_valid` is 0 until the first native marker publishes them, and the texgen branch is
@@ -198,14 +239,14 @@ static GLuint build_program(void) {
         "uniform vec3 u_lcol[8];\n"
         /* TUROK_NATIVE_QUANT bitmask: 1 = int shade truncation, 2 = uint8 fog truncation,
          * 4 = 1/32-texel UV truncation (CPU sets u_texQ=0).
-         * ★ The compiled default is 0 (OFF — see quant_mask()), NOT 7 as this comment used to claim.
-         * That is measured, not an oversight: on the S6 sky (the most quantization-sensitive surface
-         * in the game — a 64x64 texture magnified over the whole frame) `TUROK_NATIVE_QUANT=7` costs
-         * mae 4.00 -> 7.65 vs 0, even though Fast3D *does* quantize per vertex
-         * (port/fast3d/gfx_pc.cpp:1524). So our quantized path is not the same function Fast3D
-         * applies — it does not mirror the tile `shifts`/`uls` terms at gfx_pc.cpp:2044-2066. A/B lever;
-         * see docs/gbi-free/findings/s6-sky-residual-is-not-fog.md. */
+         * ★ THE TRUNCATION BITS (1 = shade, 2 = fog) DEFAULT OFF and stay off: measured worse
+         * (on the S6 sky, `TUROK_NATIVE_QUANT=7` cost mae 4.00 -> 7.65 when the tile shift was still
+         * unmodelled; see docs/gbi-free/findings/s6-sky-residual-is-not-fog.md). The UV bit (4) is a
+         * different story: once the iter-55 shift fix put the RDP tile shift into tex_scale, the
+         * quantizer became the FAITHFUL function and is net-positive — it is ON by default since
+         * iter 72 (see quant_mask()). */
         "uniform int u_qlit;\n"
+        "uniform float u_shadeGain;\n"
         "uniform int u_qfog;\n"
         "out vec2 v_uv;\n"
         "out vec4 v_color;\n"
@@ -229,7 +270,7 @@ static GLuint build_program(void) {
         "      if (d > 0.0) s = (u_qlit == 1) ? floor(s + d * (u_lcol[i] * 255.0))\n"
         "                                   : s + d * (u_lcol[i] * 255.0);\n"
         "    }\n"
-        "    v_color = vec4(clamp(s, 0.0, 255.0) / 255.0, a_color.a);\n"
+        "    v_color = vec4(clamp(s * u_shadeGain, 0.0, 255.0) / 255.0, a_color.a);\n"
         "  } else {\n"
         "    v_color = a_color;\n"
         "  }\n"
@@ -412,6 +453,7 @@ void tgfx_init(void) {
         s_u_2cyc     = glGetUniformLocation(s_prog, "u_2cyc");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
+        s_u_shadeGain = glGetUniformLocation(s_prog, "u_shadeGain");
         s_u_texgen   = glGetUniformLocation(s_prog, "u_texgen");
         s_u_lookat   = glGetUniformLocation(s_prog, "u_lookat[0]");
         s_u_texQ     = glGetUniformLocation(s_prog, "u_texQ");
@@ -1148,7 +1190,12 @@ static void attribs_dyn(void) {
  * when tgfx_bind_material() de-dups the material key and skips the rest. */
 static void upload_material_uniforms(const TGfxMaterial *m) {
     if (!m) return;
-    if (s_u_lit >= 0) glUniform1i(s_u_lit, (m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
+    {
+        int ov = lit_override();
+        if (s_u_lit >= 0)
+            glUniform1i(s_u_lit, (ov >= 0) ? ov : ((m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0));
+    }
+    if (s_u_shadeGain >= 0) glUniform1f(s_u_shadeGain, shade_gain());
     /* Texgen is per-material; the coefficients are per-frame (published by the interpreter at the
      * marker) and re-uploaded here so a de-duped material cannot inherit the previous flag. */
     if (s_u_texgen >= 0)
