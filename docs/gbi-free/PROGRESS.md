@@ -344,3 +344,34 @@
   would also read as "a different texel here".
 - Finding: `docs/gbi-free/findings/p1-map-worst-pixel-is-a-uniform-half-luminance-and-the-two-arms-uv-regions-do-not-overlap.md`.
 - No box ticked; no seam behaviour changed (instrument only). Build green; 4 bounded EGL/SDL runs rc=0.
+
+### iter 87 — P1 `map`: the UV *scale* staging is proved correct (sc=2048), and the batch-span probe was really reading one triangle
+
+- **Iter 86's named hypothesis is REFUTED, in one line.** The probe it asked for now exists on both arms and
+  prints in one unit: reference `sc=2048,2048` (the raw `rsp.texture_scaling_factor`, `gfx_pc.cpp:2592`),
+  native `q=0.03125,0.03125` (`geometry.c:831` stores `m_MultU/65536`). `2048/65536 == 0.03125` — the same
+  number, so the S2 `texcoord` **scale** staging is correct and no UV-scale fix can move
+  `map`+`particles`+`w6000` together.
+- **★ INSTRUMENT DEFECT FOUND AND FIXED (it invalidates several earlier readings).** The batch accumulators
+  (`fogmn/fogmx`, `uvmn_s/uvmx_s/uvmn_t/uvmx_t`) were reset at the top of `gfx_sp_tri1` — once per
+  **triangle** — while the probe that prints them runs once per **batch** from `draw_triangles`. Every
+  `[gbiwatch] … fogByte=/uv=` row ever printed was the batch's **last triangle only**. Reset moved to
+  `gb_material_snapshot` (`gfx_pc.cpp:397`, called when `buf_vbo_num_tris == 0`). Give-away: a 9-tri batch
+  printed `uvset n=3`. **Consequences:** (a) iter 86's `uv=0.802..0.960` was one triangle, not the batch —
+  its *comparison* (whole native mesh vs one reference triangle) was not apples-to-apples; (b) any reading of
+  `fogByte=` as a batch fog range (iter 70 onward) was three vertices.
+- **Instrument added:** reference `sc= sh= uls= U=` and `uvset` (the raw `(tc*sc)>>16` per-vertex span **and
+  set**, `gfx_pc.cpp:354`+`:2165-2183`, printed `gfx_opengl.cpp:1064-1088`), twinned by native
+  `uvfetch`/`uvset` (`tgfx_gl.c:1781-1804`) so "same scale" and "same texcoords" are separate questions.
+- **The disjointness SURVIVES the correction.** With the population defect removed, the owning reference
+  batch (9 tris / 24 verts) is `U∈[48..967] V∈[139..778]`, the owning native mesh (M101, 20 tris) is
+  `U∈[-511..319] V∈[-512..245]` — no value in common — while material, texture dims, scale and depth
+  (`0.995587766` vs `0.995588`) all agree.
+- **Next (P1):** the *covering triangle's vertices* on both arms (the reference already has the barycentric
+  weights at `gfx_opengl.cpp:1010`; the native watch only observes the pixel changed). Same 3 positions ⇒
+  the mesh builder's staged `Vtx.tc` is the bug; different 3 positions ⇒ this is a partition/over-draw
+  question (9 tris vs 20, coplanar), not a texcoord one. Do not re-run the fetch levers (`UVBIAS=0` 3.62,
+  `NOFOG` 17.21, `MAGFILTER=nearest` 2.7x worse, `MINFILTER_OFF`/`QUANT=0`/`LITOVERRIDE` byte-identical).
+- Finding: `docs/gbi-free/findings/p1-map-uv-scale-staging-is-correct-and-the-batch-span-probe-was-per-triangle.md`.
+- No box ticked; no seam behaviour changed (probes + an instrument reset site). Build green; 2 bounded EGL
+  run-pairs rc=0.

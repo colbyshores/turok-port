@@ -1054,15 +1054,38 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
                      (double) g_gbiflush_uvmn_t, (double) g_gbiflush_uvmx_t);
         else
             snprintf(uvbuf, sizeof uvbuf, "none");
+        /* iter 87: the UV FETCH INPUTS. `sc=` is the uint16 gSPTexture scale and `U=` the span of
+         * (tc*sc)>>16 (the interpreter's LoadedVertex.u) — the native watch prints the same two
+         * quantities (`sc=<tex_q*65536> U=<q->s*tex_q span>`), so a staged-scale or staged-texcoord
+         * mismatch is a numeric diff rather than a pixel inference. */
+        extern int g_gbiflush_sc_s, g_gbiflush_sc_t, g_gbiflush_shifts, g_gbiflush_shiftt;
+        extern unsigned int g_gbiflush_uls, g_gbiflush_ult;
+        extern int g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx;
         fprintf(stderr, "[gbiwatch]   mat cc=%016llx cm=%016llx ccid=%d cyc=%u rm=%08x geo=%08x prim=%08x env=%08x"
-                " tex=%08x %ux%u fmt=%04x bytes=%u fogcol=%06x fogMul=%d fogOff=%d geoFog=%d fogByte=%d..%d uv=%s\n",
+                " tex=%08x %ux%u fmt=%04x bytes=%u fogcol=%06x fogMul=%d fogOff=%d geoFog=%d fogByte=%d..%d uv=%s"
+                " sc=%d,%d sh=%d,%d uls=%u,%u U=%d..%d,%d..%d\n",
                 (unsigned long long) g_gbiflush_cc, (unsigned long long) g_gbiflush_cm,
                 gbw_decode_cc(g_gbiflush_cm), g_gbiflush_cyc,
                 g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env,
                 th, (unsigned) (g_gbiflush_texdims >> 16), (unsigned) (g_gbiflush_texdims & 0xffffu),
                 g_gbiflush_texfmt, g_gbiflush_texbytes,
                 g_gbiflush_fogcol, g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog,
-                g_gbiflush_fogmn, g_gbiflush_fogmx, uvbuf);
+                g_gbiflush_fogmn, g_gbiflush_fogmx, uvbuf,
+                g_gbiflush_sc_s, g_gbiflush_sc_t, g_gbiflush_shifts, g_gbiflush_shiftt,
+                g_gbiflush_uls, g_gbiflush_ult,
+                g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx);
+        {   /* the SET, not the span: up to 24 (U,V) pairs of this batch, so "same texels" can be
+             * decided instead of inferred from a range. */
+            extern int g_gbiflush_uvlist_n;
+            extern float g_gbiflush_uvlist[48];
+            char lb[512];
+            int off = 0;
+            for (int k = 0; k < g_gbiflush_uvlist_n && off < (int) sizeof lb - 20; k++)
+                off += snprintf(lb + off, sizeof lb - off, "(%.0f,%.0f)",
+                                (double) g_gbiflush_uvlist[k * 2], (double) g_gbiflush_uvlist[k * 2 + 1]);
+            if (off == 0) snprintf(lb, sizeof lb, "none");
+            fprintf(stderr, "[gbiwatch]   uvset n=%d %s\n", g_gbiflush_uvlist_n, lb);
+        }
     }
 }
 

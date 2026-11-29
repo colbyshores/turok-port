@@ -1731,15 +1731,24 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
          * signature (coarse mip = flat colour), which is what a missing/different texture also
          * looks like - so both are reported on one line. */
         float s0 = 0, s1 = 0, t0 = 0, t1 = 0;
+        /* iter 87: the SAME two numbers the reference's `[gbiwatch] mat ... sc= U=` prints —
+         * `sc` is the staged tex_scale*65536 (the gSPTexture scale, since geometry.c:831 stores
+         * m_MultU/65536) and `U` is q->s*tex_q_s, the staged twin of the interpreter's
+         * (tc*sc)>>16 (tgfx_gl.c:1746 shows the full product the sampler consumes). Comparing
+         * them separates "the staging scale is wrong" from "the staged texcoords are wrong". */
+        float q0 = 0, q1 = 0, p0 = 0, p1 = 0;
         if (kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].verts && s_meshes[id - 1].indices) {
             const GlMesh *g = &s_meshes[id - 1];
             int first = 1;
             for (int k = 0; k < g->index_count; k++) {
                 const TGfxVtxN64 *q = &g->verts[g->indices[k]];
                 float u = q->s * mat->tex_scale_s, v = q->t * mat->tex_scale_t;
-                if (first) { s0 = s1 = u; t0 = t1 = v; first = 0; }
+                float U = q->s * mat->tex_q_s, V = q->t * mat->tex_q_t;
+                if (first) { s0 = s1 = u; t0 = t1 = v; q0 = q1 = U; p0 = p1 = V; first = 0; }
                 if (u < s0) s0 = u; if (u > s1) s1 = u;
                 if (v < t0) t0 = v; if (v > t1) t1 = v;
+                if (U < q0) q0 = U; if (U > q1) q1 = U;
+                if (V < p0) p0 = V; if (V > p1) p1 = V;
             }
         }
         { GLint dfn = 0; glGetIntegerv(GL_DEPTH_FUNC, &dfn);
@@ -1766,6 +1775,33 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
                 (unsigned) dfn, (int) glIsEnabled(GL_POLYGON_OFFSET_FILL), watch_proj,
                 have ? "was" : "init", px[0], px[1], px[2], px[3]);
+        /* iter 87: the fetch inputs in the reference's units (`sc=` uint16 gSPTexture scale,
+         * `U=` the (tc*sc)>>16 span), so the two arms' UV stages can be diffed numerically. */
+        if (mat)
+            fprintf(stderr, "[watch]   uvfetch sc=%d,%d U=%.2f..%.2f,%.2f..%.2f (q=%g,%g)\n",
+                    (int) (mat->tex_q_s * 65536.0f + (mat->tex_q_s < 0 ? -0.5f : 0.5f)),
+                    (int) (mat->tex_q_t * 65536.0f + (mat->tex_q_t < 0 ? -0.5f : 0.5f)),
+                    (double) q0, (double) q1, (double) p0, (double) p1,
+                    (double) mat->tex_q_s, (double) mat->tex_q_t);
+        if (mat && kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].verts && s_meshes[id - 1].indices)
+        {   /* the staged SET, same shape as the reference's `uvset`: the mesh's own (q->s*tex_q,
+             * q->t*tex_q) for every DISTINCT vertex it draws, so the two arms' texcoords can be
+             * compared value-for-value and not only as spans. */
+            const GlMesh *g = &s_meshes[id - 1];
+            char lb[512]; int off = 0, n = 0;
+            for (int k = 0; k < g->index_count && n < 24 && off < (int) sizeof lb - 20; k++) {
+                const TGfxVtxN64 *q = &g->verts[g->indices[k]];
+                int dup = 0;
+                for (int j = 0; j < k; j++)
+                    if (g->indices[j] == g->indices[k]) { dup = 1; break; }
+                if (dup) continue;
+                off += snprintf(lb + off, sizeof lb - off, "(%.0f,%.0f)",
+                                (double) (q->s * mat->tex_q_s), (double) (q->t * mat->tex_q_t));
+                n++;
+            }
+            if (off == 0) snprintf(lb, sizeof lb, "none");
+            fprintf(stderr, "[watch]   uvset n=%d %s\n", n, lb);
+        }
         }
     }
     }

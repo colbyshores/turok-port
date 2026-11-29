@@ -347,11 +347,30 @@ extern "C" {
     int g_gbiflush_fogmn, g_gbiflush_fogmx;
     /* iter 86: the interpreter's OWN normalised texcoord span for this batch (min..max per axis,
      * in exactly the `s/32/width` units it writes to the VBO at :2199). The native watch already
-     * prints the same span for the staged material (tgfx_gl.c:1751 `uv=`), so a UV-scale or
+     * prints the same span for the staged material (tgfx_gl.c:1760 `uv=`), so a UV-scale or
      * UV-fetch difference becomes directly readable instead of inferred from a pixel delta.
      * Named by findings/p1-map-residual-texture-identical-sampling-levers.md (the residual is the
      * sampled texel; this is the one unread input of that fetch). Sentinel: mn>mx = no tex batch. */
     float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+    /* iter 87: the TEXCOORD inputs/outputs this batch fetched with, in the GBI's own units, so the
+     * native staging's tex_scale can be compared with the interpreter instead of recomputed on
+     * paper. `sc_*` is rsp.texture_scaling_factor (the uint16 gSPTexture scale — the SAME number
+     * the native builder puts in tex_q_s*65536); `shift*`/`uls`/`ult` are the tile descriptor's
+     * own UV transforms (gfx_pc.cpp:2165-2183 applies all four); `Umn/U..` is the span of the
+     * interpreter's `LoadedVertex.u` — i.e. `(tc * sc) >> 16` (gfx_pc.cpp:1640), the number that is
+     * THEN divided by 32 and the texture width. The native twin is `q->s * tex_q_s` (the same
+     * product without the >>16), so the two spans are directly comparable. Named by
+     * findings/p1-map-worst-pixel-is-a-uniform-half-luminance-and-the-two-arms-uv-regions-do-not-overlap.md
+     * (next step 1: "sc.s for the M101 batch"). Snapshot at batch start, not at flush — same
+     * one-combiner-ahead hazard the material snapshot was fixed for (iter 74). */
+    int g_gbiflush_sc_s, g_gbiflush_sc_t;
+    int g_gbiflush_shifts, g_gbiflush_shiftt;
+    unsigned int g_gbiflush_uls, g_gbiflush_ult;
+    int g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx;
+    /* ... and the individual pairs (up to 24 vertices), so the two arms' texcoord SETS can be
+     * compared rather than their spans: a span answers "same range", a set answers "same texels". */
+    int g_gbiflush_uvlist_n;
+    float g_gbiflush_uvlist[48];
 }
 
 #ifdef PLATFORM_PORT
@@ -378,6 +397,17 @@ long  g_foglog_n = 0;
 static void gb_material_snapshot(void) {
     const int ft = rdp.first_tile_index;
     const int tmem = rdp.texture_tile[ft].tmem;
+    /* batch-scoped probe accumulators: reset here (batch START, i.e. the first triangle that finds
+     * the VBO empty) so the backend's once-per-batch probe sees ALL of the batch's triangles. */
+    { extern int g_gbiflush_fogmn, g_gbiflush_fogmx; g_gbiflush_fogmn = 999; g_gbiflush_fogmx = -1; }
+    { extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+      extern int g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx;
+      extern int g_gbiflush_uvlist_n;
+      g_gbiflush_uvmn_s = 1e30f; g_gbiflush_uvmx_s = -1e30f;
+      g_gbiflush_uvmn_t = 1e30f; g_gbiflush_uvmx_t = -1e30f;
+      g_gbiflush_Umn = 0x7fffffff; g_gbiflush_Umx = (int) 0x80000000;
+      g_gbiflush_Vmn = 0x7fffffff; g_gbiflush_Vmx = (int) 0x80000000;
+      g_gbiflush_uvlist_n = 0; }
     const struct LoadedTexture *lt = &rdp.loaded_texture[tmem];
     uint64_t id0 = 0;
     if (prev_combiner != color_combiner_pool.end())
@@ -397,6 +427,12 @@ static void gb_material_snapshot(void) {
     g_gbiflush_texfmt = ((unsigned) rdp.texture_tile[ft].fmt << 8) | (unsigned) rdp.texture_tile[ft].siz;
     g_gbiflush_fogcol = ((unsigned) rdp.fog_color.r << 16) | ((unsigned) rdp.fog_color.g << 8)
                       | (unsigned) rdp.fog_color.b;
+    g_gbiflush_sc_s = (int) rsp.texture_scaling_factor.s;
+    g_gbiflush_sc_t = (int) rsp.texture_scaling_factor.t;
+    g_gbiflush_shifts = (int) rdp.texture_tile[ft].shifts;
+    g_gbiflush_shiftt = (int) rdp.texture_tile[ft].shiftt;
+    g_gbiflush_uls = (unsigned) rdp.texture_tile[ft].uls;
+    g_gbiflush_ult = (unsigned) rdp.texture_tile[ft].ult;
     g_gbiflush_fogmul = (int) rsp.fog_mul;
     g_gbiflush_fogoff = (int) rsp.fog_offset;
     g_gbiflush_geomfog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
@@ -546,6 +582,13 @@ static void gfx_flush(void) {
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
+        /* ★ iter 87 INSTRUMENT FIX: the batch-scoped accumulators (fog span, uv span, U/V span and
+         * list) used to be RESET at the top of gfx_sp_tri1 — once per TRIANGLE — while the backend
+         * probe that reads them runs once per BATCH (draw_triangles above). Every `[gbiwatch]
+         * fogByte=/uv=/U=/uvset` row was therefore the batch's LAST TRIANGLE ONLY, printed as if it
+         * were the batch — which is how the iter-86 finding came to compare a whole native MESH span
+         * against one reference TRIANGLE's span and read a partition difference as a fetch
+         * difference. They are reset in gb_material_snapshot (batch start) now. */
     }
 }
 
@@ -2078,10 +2121,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
     struct GfxClipParameters clip_parameters = gfx_rapi->get_clip_parameters();
 
-    { extern int g_gbiflush_fogmn, g_gbiflush_fogmx; g_gbiflush_fogmn = 999; g_gbiflush_fogmx = -1; }
-    { extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
-      g_gbiflush_uvmn_s = 1e30f; g_gbiflush_uvmx_s = -1e30f;
-      g_gbiflush_uvmn_t = 1e30f; g_gbiflush_uvmx_t = -1e30f; }
+    /* (batch-scoped fog/uv/U accumulators are reset by gfx_flush after each draw — see the note
+     * there; resetting them here, per triangle, made every probe read the last triangle only.) */
     /* ★ attribute the batch to the material it was QUEUED with, not the live state at flush */
     if (buf_vbo_num_tris == 0) gb_material_snapshot();
     for (int i = 0; i < 3; i++) {
@@ -2182,7 +2223,21 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             {   /* iter 86 probe: the span of the uv THIS loop hands the GPU, unit 0 only (the native
                  * `uv=` span is per-material/unit-0, so unit 1 would make them incomparable). */
                 extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+                extern int g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx;
+                extern int g_gbiflush_uvlist_n;
+                extern float g_gbiflush_uvlist[48];
                 if (t == 0) {
+                    /* the interpreter's own (tc*sc)>>16 (LoadedVertex.u/.v), before /32/width */
+                    const int tcs = (int) v_arr[i]->u, tct = (int) v_arr[i]->v;
+                    if (tcs < g_gbiflush_Umn) g_gbiflush_Umn = tcs;
+                    if (tcs > g_gbiflush_Umx) g_gbiflush_Umx = tcs;
+                    if (tct < g_gbiflush_Vmn) g_gbiflush_Vmn = tct;
+                    if (tct > g_gbiflush_Vmx) g_gbiflush_Vmx = tct;
+                    if (g_gbiflush_uvlist_n < 24) {
+                        g_gbiflush_uvlist[g_gbiflush_uvlist_n * 2 + 0] = (float) tcs;
+                        g_gbiflush_uvlist[g_gbiflush_uvlist_n * 2 + 1] = (float) tct;
+                        g_gbiflush_uvlist_n++;
+                    }
                     const float us = u / tex_width[t], vs = v / tex_height[t];
                     if (us < g_gbiflush_uvmn_s) g_gbiflush_uvmn_s = us;
                     if (us > g_gbiflush_uvmx_s) g_gbiflush_uvmx_s = us;

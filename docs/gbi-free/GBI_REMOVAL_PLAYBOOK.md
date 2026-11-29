@@ -1910,3 +1910,30 @@ the pair you analyse, and check its timestamp against the binary you just built.
   (`G_CC_ROB_SELFILLUM_TEXTURE`, RGB = `TEXEL0` alone) while the same unexplained constant ratio holds for
   `cc=13` (`TEXEL0*SHADE`) — two combiners, one symptom, and only the second one *can* be shade. A
   constant-ratio reading generalised across combiners is how the wrong term gets fixed twice.
+
+## Iter 87 — a probe's *population* is part of the measurement, and check the units before the theory
+
+Two lessons, both about instruments rather than seams, and both cheap to apply to any port with a
+two-arm A/B probe.
+
+* **★ An accumulator reset inside the per-triangle function but read by the once-per-batch probe reports
+  the LAST TRIANGLE, not the batch.** The `[gbiwatch]` fog/uv spans were reset at the top of `gfx_sp_tri1`
+  (per triangle) while the probe that prints them runs from `draw_triangles` (per batch). Every row
+  claimed "the batch's span" and delivered three vertices. It survived five iterations because a 3-vertex
+  span is a *plausible-looking* number: nothing errors, nothing is obviously wrong, and a comparison
+  against another arm's whole-mesh span then reads as a dramatic finding. Fix = reset where the batch
+  *starts* (`gfx_pc.cpp:397` `gb_material_snapshot`, called when `buf_vbo_num_tris == 0`). Rule: for every
+  accumulator, name the function that resets it and the function that reads it; if they are not called at
+  the same granularity, the number is wrong. Before believing a "the two arms are disjoint" result, print
+  the *population size* next to the value (the give-away here was `n=3` beside `tris=9`).
+* **Convert the two arms' encodings to one unit before forming a hypothesis.** `gSPTexture`'s scale is a
+  uint16 whose integer part lands in `w1` (`gbi.h:2718-2726`), while `geometry.c:826-831` stores the same
+  quantity divided by 65536. Printed side by side (`sc=2048,2048` vs `q=0.03125,0.03125`) the match is
+  immediate and the whole "the staged tex_scale is missing a factor" family closes in one line; computed
+  on paper it invited a hunt for a factor of 65536. Rule: every numeric A/B field gets printed in the SAME
+  unit on both arms, and the print names the unit.
+* **A refutation is a deliverable.** This iteration shipped no seam change: it closed the highest-value
+  hypothesis iter 86 named (`sc.s` for the owning batch is 2048 ⇒ the S2 tex_scale staging is correct ⇒
+  no single UV-scale fix explains `map`+`particles`+`w6000`) and corrected an instrument that had been
+  silently mis-scoped for five iterations. Both prevent the next iteration from spending its budget on a
+  dead end; that is a better unit of work than a speculative "fix" that would have had to be reverted.
