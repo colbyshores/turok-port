@@ -1333,3 +1333,18 @@ Side observation (new, unexplained, and a Phase-4 concern rather than a Phase-1 
 arm holds 8 upload records the native arm never creates, all non-POT `32x42` plus a
 `32x22/32x20/16x20/32x11/16x11` family — the HUD `C16BitGraphic` overlays. Not attributed yet.
 Finding: [findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md)
+
+### Phase 4 / S10 (HUD, 2D) — seam design (iter 59)
+
+The HUD draws with `gSPTextureRectangle`, i.e. **screen-space vertices with no matrix in the DL**
+(`gfx_pc.cpp:2788-2817`), so a native 2D draw must (a) ride the SAME `gDPNoOpTag` marker transport
+as S2/S6/S8/S11 — a direct HAL call from the DL *build* phase paints the HUD before the world — and
+(b) be replayed with an **identity MVP**. A new append-only prim kind `TGFX_PRIM_QUADS_NDC`
+(4 NDC verts = one strip quad, no cull, depth/blend from the `TGFX_RM_*_2D` render id) landed in
+`port/include/turok_gfx.h` + `port/src/tgfx_gl.c` for exactly that; the C3D dyn path is still a stub
+so the kind is inert there. The other half is a reduction: the HUD's `G_CC_16RGBA_4A` +
+`gDPSetEnvColor(255,255,255,opacity)` combine (`onscrn.c:2982-2997`, `geometry.h:97-99`) is
+RGB = image tile and A = 4bpp opacity tile × `opacity/255`, so it can be **precombined on the CPU**
+into one `TGFX_TF_RGBA32` texture and drawn with the existing single-texture
+`TGFX_RM_PASS_XLU_SURF_2D` preset — no second texture unit, no new combiner preset, no shader change.
+See [findings/s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md).

@@ -277,6 +277,22 @@
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
+  - PARTIAL (iter 59) — **design landed + the backend prim kind; the consumers are next.** The seam cannot
+    call `tgfx_2d_quad()` directly from the DL build phase (that paints the HUD before the world — the S2
+    draw-order inversion, `adversarial-draw-order-inversion.md`), so a 2D draw rides the existing
+    `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
+    `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
+    turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
+    `TGFX_RM_*_2D` render id) in `port/include/turok_gfx.h:496` + its replay branch in
+    `port/src/tgfx_gl.c` `tgfx_draw_dyn_mvp`; inert on C3D (its dyn path is still a stub,
+    `port/src/tgfx_c3d.c:355`). **Second finding that shrinks the seam:** the HUD's two-texture combine
+    `G_CC_16RGBA_4A` + `gDPSetEnvColor(255,255,255,opacity)` (`onscrn.c:2982-2997`, `geometry.h:97-99`) is
+    RGB = image tile / A = 4bpp opacity × `opacity/255`, so it can be **precombined on the CPU** into one
+    `TGFX_TF_RGBA32` texture and drawn with the existing single-texture `TGFX_RM_PASS_XLU_SURF_2D` preset —
+    no second texture unit, no new combiner preset, no GBI-backend change. **Still open:** the
+    `COnScreen__Draw16BitGraphic`/`ScaledGraphic` consumers + the prev-frame `opacity` static, then
+    text (`COnScreen__Write*Text`), `CPause__*`/options, and the `--only pause` A/B. Design + all citations:
+    [findings/s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md). PC build green.
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
     `[200,200,0]` that the native arm drops, plus 3-px horizontal line bands that differ in colour ⇒ a

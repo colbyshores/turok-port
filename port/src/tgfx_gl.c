@@ -1999,6 +1999,17 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     if (s_u_texScale >= 0)
         glUniform2f(s_u_texScale, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
     upload_uv_uniforms(mat, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
+    if (prim == TGFX_PRIM_QUADS_NDC) {
+        /* S10: the caller's 4 verts ARE the quad, in screen space. Same device as the S11 line
+         * expansion: identity MVP, unit UV scale, and no culling (a 2D quad has no facing). The
+         * depth/blend behaviour comes from the material's render id (TGFX_RM_*_2D turns depth
+         * off), exactly as the immediate tgfx_2d_* path does. */
+        glDisable(GL_CULL_FACE);
+        if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
+        if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+        upload_uv_uniforms(mat, 1.0f, 1.0f);
+        prim = TGFX_PRIM_STRIP;   /* 4 verts -> the tail's GL_TRIANGLE_STRIP mapping */
+    }
     if (prim == TGFX_PRIM_LINES) {
         /* S11: expand the segments to screen-space quads here, then submit them in NDC under an
          * identity MVP (the same device the CPU near-clip path uses for its clip-space vertices).

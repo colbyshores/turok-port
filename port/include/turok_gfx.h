@@ -493,7 +493,13 @@ void     tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
  * positions in the same space as the other dynamic prims. The backend expands each segment into a
  * screen-space quad, mirroring the interpreter's own gspL3DEX expansion (gfx_sp_line3d) so the
  * native automap matches the GBI reference — see tgfx_draw_dyn_mvp. */
-typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS, TGFX_PRIM_LINES } TGfxPrim;
+typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS, TGFX_PRIM_LINES,
+               /* S10: vertices are ALREADY SCREEN-SPACE (clip/NDC, z ignored), 4 per quad = one
+                * TRIANGLE_STRIP quad. The marker/replay transport still applies (order), but the
+                * replay must NOT multiply by the live MVP -- a 2D texrect has no matrix in the DL
+                * at all (Fast3D's gfx_dp_texture_rectangle builds its own verts in screen space).
+                * See findings/s10-hud-2d-seam-design.md. */
+               TGFX_PRIM_QUADS_NDC } TGfxPrim;
 TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */
 void        tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim /* TGfxPrim */);
 void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);
