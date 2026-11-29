@@ -29,3 +29,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T01:05:16Z | 19 | deepseek-v4.1-flash-th | done | green | 3bd7989 | 7 | S4-partial frame setup (frame-clear intent + executor contract + GPU-free band self-test) — done — build green [emu:BOOT_OK] |
 | 2026-11-29T01:08:52Z | 20 | deepseek-v4.1-flash-th | done | green | 1cacad0 | 4 | S2 marker-bridge draw-order flush — done — build green [emu:BOOT_OK] |
 | 2026-11-29T01:14:05Z | 21 | deepseek-v4.1-flash-th | done | green | 1b0e7bf | 6 | combiner fidelity — alpha-coverage rules (TEX_EDGE + alpha-compare) corrected & made live — done — build green [emu:BOOT_OK] |
+| 2026-11-29T01:19:41Z | 22 | deepseek-v4.1-flash-th | done | green | ef1b910 | 4 | S2 combiner-fidelity sub-item — texture sampler/LOD parity — done — build green [emu:BOOT_OK] |
