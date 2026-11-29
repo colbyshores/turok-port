@@ -1938,3 +1938,43 @@ two-arm A/B probe.
   no single UV-scale fix explains `map`+`particles`+`w6000`) and corrected an instrument that had been
   silently mis-scoped for five iterations. Both prevent the next iteration from spending its budget on a
   dead end; that is a better unit of work than a speculative "fix" that would have had to be reverted.
+
+## Iter 89 — a combiner's ENVIRONMENT operand is pipeline state; latch it at the *writer*, not at one caller
+
+The `sun` scene had been filed against S6/S12 (sky, lens flare) for eight iterations while failing at
+`bad_pct 2.3968 %`. An additive mask bisect from `s1` — eight arms, two captures each, same binary —
+attributed **0.04 mae to S6 and 0.86 mae to S10**: the residual was the lens-flare ghost chain, i.e. seven
+`COnScreen__Draw16BitScaledGraphic` calls, i.e. ordinary S10 staging. Nothing to do with the sky.
+
+The defect: `G_CC_16RGBA_4A` is `(a-b)*c+d` with `c = ENVIRONMENT` on **both** rows
+(`RGB = TEXEL0*ENV`, `A = TEXEL1.a*ENV.a`, `geometry.h:97-99`). The native path collapsed the two
+textures into one precombined RGBA32 texel (right) but folded in only ENV.a, read from a latch written by
+exactly one caller (`COnScreen__Init16BitDraw`). Three other callers re-set ENV per draw — the flare ghosts
+(tinted, `alpha=24`), the weapon-select icons (pulsing grey), the fonts (text colour + opacity) — and all of
+them were staged against a stale 255 alpha with no tint. Measured: native `(146,150,161)` where the
+reference had `(82,97,113)` — "much too opaque, and grey instead of red/green/blue/magenta".
+
+**Rules, both general.**
+
+* **When collapsing an `(a-b)*c+d` combiner into a precombined texel, enumerate every input of BOTH rows
+  and, per input, ask "who writes this, and is my latch on the writer or on one caller?"** A latch on one
+  caller is a constant only by coincidence — the other callers are free to change it between draws, and
+  the native arm will silently render their draws with the first caller's value. This project had already
+  learned the lesson twice for `G_TF_POINT`/`G_TF_BILERP` and once for `Init16BitDraw`'s opacity, and
+  still missed the general case. The fix is small (a 4-byte latch + bake it into the texel + put it in the
+  content hash); the search cost was the expensive part, and it was paid by the *bisect*, not by reading
+  pixels.
+* **The scene's name is not the seam.** Bisect first: `--mask s1`, `s1,s2`, … is one line per arm, it never
+  needs new code, and it is the only attribution in this project that has never lied. Filing a residual
+  under the seam its scene is *named* after is how a 0.04-mae contribution gets eight iterations of
+  attention while a 0.86-mae one sits untouched.
+
+**Cheap correctness check on the fix itself:** state the identity case and confirm it arithmetically before
+measuring. Here ENV = `255,255,255,opacity` for every plain HUD block, and `x*255/255 == x`, so every
+texel byte is unchanged — which is why `w0`/`w2000`/`w8000` came back bit-identical while `pause` *improved*
+(the font tint had been silently assumed white). A generalization that has a provable no-op case is much
+safer to roll across every consumer than one tuned per-draw.
+
+**Consequence for the plan:** `COnScreen__DrawSun` and `COnScreen__DrawLensFlare` are now at parity as S10
+consumers. S12 (Phase 5) shrinks to the one thing the spec asks of it — replacing the `CSun__ReadZDepth`
+framebuffer read. Do not re-implement the flare in S12.

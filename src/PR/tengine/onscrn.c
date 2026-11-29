@@ -193,7 +193,7 @@ static t_WeaponInfo pWeaponIcons[] =
  * published as TGFX_MF_TEX_POINT on the staged quad.
  *
  * ★ DEFAULT 1 (nearest) = the reference's own filter, on the merits (iter 84).
- * `COnScreen__Init16BitDraw` emits gDPSetTextureFilter(G_TF_POINT) (:3229), so the GBI arm samples
+ * `COnScreen__Init16BitDraw` emits gDPSetTextureFilter(G_TF_POINT) (:3292), so the GBI arm samples
  * NEAREST here.
  * ★★ WHY THE DEFAULT WAS *STUCK* AT 0 AND WHY IT MOVED. Iter 83 measured nearest as a wash
  * frame-wide (2.47 vs 2.50 mae) and WORSE on the block band, and correctly refused to flip on that.
@@ -206,6 +206,27 @@ static t_WeaponInfo pWeaponIcons[] =
  * (PASS) vs bilinear mae 1.48 / bad_pct 0.5615 % (FAIL). Point sampling is not merely defensible,
  * it is ~44x better on the visible-coverage gate, so it is now the default. */
 static int			s_on16_tex_point = 1;
+
+/* ★★ iter 89 — the 2-D path's ENV COLOUR is DL state too, and it is not a constant.
+ * `G_CC_16RGBA_4A` multiplies BOTH rows by ENVIRONMENT (`RGB = TEXEL0*ENV`,
+ * `A = TEXEL1.a*ENV.a`, geometry.h:97-99, `(a-b)*c+d`). The precombine folds the I4 opacity into
+ * the texel alpha, so the native quad can carry that with TGFX_CC_MODULATERGBA — but only if it
+ * also carries ENV, and ENV is re-set per draw by its callers: the lens-flare ghosts tint
+ * themselves `color[cnt]` at `alpha[cnt]*Opacity` (:1431/:1454), the weapon-select icons set a
+ * pulsing `192+mod` grey (:1503/:1512), the fonts set the text colour and Opacity (:2997/:3022).
+ * Latching only ENV.a (the old `s_on16_opacity`) meant the `sun` scene's flare chain — 7 tinted
+ * ghosts at ENV.a=24 staged against a latched 255 — came out ~10x too opaque AND untinted, while
+ * the fonts ignored their colour entirely. Latched here, baked into the precombine texel (RGB
+ * included), and the whole ENV goes into the cache key. */
+static int			s_on16_env[4] = { 255, 255, 255, 255 };
+
+static void on16_env(int r, int g, int b, int a)
+{
+	s_on16_env[0] = r & 0xff;
+	s_on16_env[1] = g & 0xff;
+	s_on16_env[2] = b & 0xff;
+	s_on16_env[3] = a & 0xff;
+}
 
 /* TUROK_NATIVE_HUDPOINT=0 forces the BILINEAR arm (the one that measured worse) so the A/B above
  * stays re-testable without editing code again. */
@@ -1427,6 +1448,10 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 				gDPSetEnvColor((*ppDLP)++,
 									 255, 255, 255,		// rgb
 									 (BYTE) (255*Opacity));					// alpha
+#ifdef PLATFORM_PORT
+				on16_env(255, 255, 255, (int) (BYTE) (255*Opacity));
+				s_on16_tex_point = 0;	/* the G_TF_BILERP DrawSun emits (:1335) */
+#endif
 
 				COnScreen__Draw16BitScaledGraphic(ppDLP,
 															(C16BitGraphic *)SunFlareOverlay,
@@ -1446,6 +1471,11 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 									 color[cnt*3+1],
 									 color[cnt*3+2],
 									 (BYTE) (alpha[cnt]*Opacity));
+#ifdef PLATFORM_PORT
+				on16_env(color[cnt*3+0], color[cnt*3+1], color[cnt*3+2],
+						 (int) (BYTE) (alpha[cnt]*Opacity));
+				s_on16_tex_point = 0;	/* DrawLensFlare emits G_TF_BILERP (:1387) */
+#endif
 
 				COnScreen__Draw16BitScaledGraphic(ppDLP,
 															(C16BitGraphic *)LensFlareOverlay,
@@ -1490,12 +1520,18 @@ void DrawWeaponSelectItem(Gfx **ppDLP, int index, float x, float y, float xscale
 		gDPSetEnvColor((*ppDLP)++,
 							 192+mod,192+mod,192+mod,	// rgb
 							 alpha);				// a
+#ifdef PLATFORM_PORT
+		on16_env((int) (192+mod), (int) (192+mod), (int) (192+mod), alpha);
+#endif
 	}
 	else
 	{
 		gDPSetEnvColor((*ppDLP)++,
 							 alpha/2, alpha/2, alpha/2,	// rgb
 							 alpha);				// a
+#ifdef PLATFORM_PORT
+		on16_env(alpha/2, alpha/2, alpha/2, alpha);
+#endif
 	}
 
 	ppIcon = (C16BitGraphic *)pWeaponIcons[WeaponBuffer[index]].Icon ;
@@ -2978,6 +3014,9 @@ void COnScreen__DrawText(Gfx **ppDLP,
 		gDPSetEnvColor((*ppDLP)++,
 							pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4,						// rgb
 							Opacity);	// a
+#ifdef PLATFORM_PORT
+		on16_env(pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4, Opacity);
+#endif
 
 		// bottom
 		gDPSetPrimColor((*ppDLP)++,
@@ -3000,6 +3039,9 @@ void COnScreen__DrawText(Gfx **ppDLP,
 	gDPSetEnvColor((*ppDLP)++,
 						pThis->m_TopR, pThis->m_TopG, pThis->m_TopB,						// rgb
 						Opacity);	// a
+#ifdef PLATFORM_PORT
+		on16_env(pThis->m_TopR, pThis->m_TopG, pThis->m_TopB, Opacity);
+#endif
 
 	// bottom
 	gDPSetPrimColor((*ppDLP)++,
@@ -3043,12 +3085,12 @@ void COnScreen__DrawText(Gfx **ppDLP,
  *    prim kind is TGFX_PRIM_QUADS_NDC (screen-space, identity MVP) and why the X goes through
  *    tgfx_hud_ndc() to pick up the very same aspect + pillarbox factors.
  *
- * `opacity` is DL state, never a draw argument, so the last COnScreen__Init16BitDraw value is
- * latched in s_on16_opacity. Getting it wrong scales the whole HUD's alpha uniformly. */
+ * `opacity` (and the tint) is DL state, never a draw argument, so the live ENVIRONMENT colour is
+ * latched in s_on16_env (above) at every gDPSetEnvColor that can precede a staged block. Getting
+ * it wrong scales the whole HUD's alpha uniformly — and drops a flare's tint entirely. */
 #define	ONSCRN_NATIVE_TEXES		96
 #define	ONSCRN_NATIVE_MAXPIX	(320*128)          /* texels; the widest HUD block is a bar row */
 
-static int			s_on16_opacity = 255;
 static TGfxTex	s_on16_tex[ONSCRN_NATIVE_TEXES];
 static uint64_t	s_on16_hash[ONSCRN_NATIVE_TEXES];
 static int			s_on16_ntex;
@@ -3064,7 +3106,7 @@ static int on16_native_on(void)
 
 /* Content hash over BOTH source blocks + the block dims + the live ENV.a: the HUD re-draws the
  * same overlays every frame, so this makes the precombine a one-time cost per distinct block. */
-static uint64_t on16_hash(const void *img, const void *op, int w, int h, int alpha)
+static uint64_t on16_hash(const void *img, const void *op, int w, int h, const int *env)
 {
 	uint64_t x = 1469598103934665603ULL;
 	const uint8_t *p = (const uint8_t *) img;
@@ -3075,14 +3117,14 @@ static uint64_t on16_hash(const void *img, const void *op, int w, int h, int alp
 	for (i = 0, n = (w * h) / 2; i < n; i++) x = (x ^ p[i]) * 1099511628211ULL;
 	x = (x ^ (uint64_t) w)     * 1099511628211ULL;
 	x = (x ^ (uint64_t) h)     * 1099511628211ULL;
-	x = (x ^ (uint64_t) alpha) * 1099511628211ULL;
+	for (i = 0; i < 4; i++) x = (x ^ (uint64_t) env[i]) * 1099511628211ULL;
 	return x ? x : 1ULL;
 }
 
 /* Image RGBA16 (big-endian, 5/5/5/1) + 4bpp `I` opacity -> one RGBA32 texel per pixel: RGB is the
- * image expanded to 8 bits, A is `nibble*17 * opacity / 255` — what the RDP's `(TEXEL1-0)*ENV+0`
- * alpha row produces once ENV.a is folded in. */
-static TGfxTex on16_tex(void *image, void *opacity, int w, int h, int alpha)
+ * image expanded to 8 bits then scaled by ENV.rgb, A is `nibble*17 * ENV.a / 255` — what the RDP's
+ * `(TEXEL0-0)*ENV+0` / `(TEXEL1-0)*ENV+0` rows produce once the live ENV is folded in. */
+static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env)
 {
 	uint64_t hash;
 	int i, k;
@@ -3090,13 +3132,15 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, int alpha)
 
 	if (w <= 0 || h <= 0 || (w * h) > ONSCRN_NATIVE_MAXPIX)
 		return TGFX_NULL;
-	hash = on16_hash(image, opacity, w, h, alpha);
+	hash = on16_hash(image, opacity, w, h, env);
 	for (i = 0; i < s_on16_ntex; i++)
 		if (s_on16_hash[i] == hash)
 			return s_on16_tex[i];
 	{
 		const uint8_t *img = (const uint8_t *) image;
 		const uint8_t *op  = (const uint8_t *) opacity;
+		const uint32_t er = (uint32_t) env[0], eg = (uint32_t) env[1];
+		const uint32_t eb = (uint32_t) env[2], ea = (uint32_t) env[3];
 		for (k = 0; k < w * h; k++)
 		{
 			uint32_t hi = img[k * 2 + 0], lo = img[k * 2 + 1];
@@ -3110,11 +3154,19 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, int alpha)
 			 * own importer, `b = (col16 >> 1) & 0x1f` (port/fast3d/gfx_pc.cpp:988). */
 			uint32_t b5 = (lo >> 1) & 0x1fu;
 			uint32_t n4 = (uint32_t) ((k & 1) ? (op[k >> 1] & 0x0fu) : (op[k >> 1] >> 4));
+			/* ★ `(a-b)*c+d` with c = ENVIRONMENT on BOTH rows (geometry.h:97-99): the texel's
+			 * expanded RGB times ENV.rgb, and the 4bpp nibble times ENV.a. For the plain HUD
+			 * blocks ENV is 255,255,255,opacity, so this is the identity there (every R/G/B
+			 * byte is unchanged and A stays `nibble*17*opacity/255`); for the flare /
+			 * weapon-icon / font draws it now carries their tint and their own alpha. */
+			uint32_t r8 = (r5 << 3) | (r5 >> 2);
+			uint32_t g8 = (g5 << 3) | (g5 >> 2);
+			uint32_t b8 = (b5 << 3) | (b5 >> 2);
 			uint8_t *d = &s_on16_pix[k * 4];
-			d[0] = (uint8_t) ((r5 << 3) | (r5 >> 2));
-			d[1] = (uint8_t) ((g5 << 3) | (g5 >> 2));
-			d[2] = (uint8_t) ((b5 << 3) | (b5 >> 2));
-			d[3] = (uint8_t) ((n4 * 17u * (uint32_t) alpha) / 255u);
+			d[0] = (uint8_t) ((r8 * er) / 255u);
+			d[1] = (uint8_t) ((g8 * eg) / 255u);
+			d[2] = (uint8_t) ((b8 * eb) / 255u);
+			d[3] = (uint8_t) ((n4 * 17u * ea) / 255u);
 		}
 	}
 	t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
@@ -3213,9 +3265,9 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 {
 #ifdef PLATFORM_PORT
-	s_on16_opacity = opacity;
-	/* Mirror the gDPSetTextureFilter(G_TF_POINT) this function emits (:3229) into the native
-	 * latch, exactly as the font path mirrors its G_TF_BILERP (:2577). With the blue decode fixed
+	on16_env(255, 255, 255, opacity);
+	/* Mirror the gDPSetTextureFilter(G_TF_POINT) this function emits (:3292) into the native
+	 * latch, exactly as the font path mirrors its G_TF_BILERP (:2613). With the blue decode fixed
 	 * (iter 84) point sampling IS the reference: `pause` nearest mae 0.88 / bad_pct 0.0127 %
 	 * vs bilinear 1.48 / 0.5615 %. */
 	s_on16_tex_point = 1;
@@ -3466,7 +3518,7 @@ void COnScreen__Draw16BitGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, INT16 X, I
 				 * and lands at ndc 2.6e7 instead of -0.1 (observed: one capture, x=4294967296).
 				 * The GBI arm passes the same accumulator as an `int`, so cast back through
 				 * INT32 to reproduce it. */
-				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_opacity),
+				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_env),
 							(float) (INT32) curx, (float) Y, (float) width, (float) height);
 			}
 			else
@@ -3511,7 +3563,7 @@ void COnScreen__Draw16BitScaledGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, floa
 				/* Same staged quad, scaled: the reference varies only the texrect's step
 				 * (COnScreen__Draw16BitScaledTexture), so the rect is (w,h)*scale at the same
 				 * origin while the texture still spans 0..1. */
-				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_opacity),
+				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_env),
 						curx, Y, (float) width * XScale, (float) height * YScale);
 			}
 			else
