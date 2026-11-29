@@ -394,3 +394,32 @@
   real). Build green (PC); the edit is inside `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`
   (`tgfx_gl.c:16,2799`) so the 3DS build compiles an empty TU — no 3DS rebuild risk. Seam-level unit test
   (`tgfx_owner_selftest`) unchanged.
+
+### Iter 91 — P1 `map`: the TEX_EDGE threshold is right, the alpha is what differs
+- **Ran the iter-90 discrimination as a measurement, not a guess.** Two-arm pixel probe at `(183,18)`
+  (`TUROK_GBI_WATCH` / `TUROK_NATIVE_WATCH`, frame 199 — the capture frame; the watch's frame index equals
+  `TUROK_CAPTURE_FRAME`, and a watch frame *past* the capture never runs because the capture exits).
+  Reference's surviving surface: a `G_TEXTURE_GEN` (geo `0x12205`) fogged grey-blue at `z24=3184238111`.
+  Native: the `rm=6` alpha-mask cutout `M159` at `z24=1625206739`. The cutout is **nearer by 0.36 of the
+  depth range**, and a depth test cannot replace a nearer fragment with a farther one ⇒ the reference
+  **discarded** the cutout fragment. That reframes the residual: it is the coverage rule, not "which surface
+  wins" (iter 90's candidate 1 in its *measurable* form), and it excludes S1 mesh/fan differences for this pixel.
+- **Landed a lever, then used it to kill the hypothesis.** `TUROK_NATIVE_EDGEREF=<float>`
+  (`port/src/tgfx_gl.c`, `native_edge_ref()` + `uniform float u_edgeref`) makes the TEX_EDGE cutoff a
+  measured quantity; default 0.19 = the reference's constant, so shipped behaviour is unchanged
+  (same-binary `map` 0.77/0.6781 % before and after).
+- **MEASURED (same binary, one capture per point):** 0.0 → 1.05/**1.3867 %**; 0.08 → 0.86/**0.9303 %**;
+  **0.19 → 0.77/0.6781 %**; 0.5 → 1.27/1.4017 %; 0.9 → 1.68/2.7949 %. Monotone away from 0.19 on both sides ⇒
+  the reference's own threshold is the optimum, the RULE and its VALUE match, and the residual is the alpha
+  fed to it (`TEXEL0.a` on these `cc=13` cutouts) — mip level / filter kernel / half-texel bias, i.e. the same
+  family iter 88 opened, and exactly the one-pixel-edge population iter 73 measured (80 % of failing pixels).
+- **Refuted:** "the native `rm=6` id does not map to a `TEX_EDGE` variant / the `CVG_X_ALPHA` discard is missing"
+  (candidate 1) — the discard is applied and its cutoff is optimal; and "geometry/fan difference at this pixel".
+- **Next (P1):** the alpha *input*, not the rule. Cheapest sweep first: force `GL_NEAREST`/no-mip on world draws
+  for one capture (the world path has no filter lever yet — `TUROK_NATIVE_HUDPOINT` is 2-D only) and watch the
+  edge population; if that does not move the gate, print `c.a` at the watched pixel on both arms.
+- Finding: `docs/gbi-free/findings/p1-map-residual-edge-threshold-is-correct-and-the-alpha-is-what-differs.md`.
+- Full `--mask all` suite on the final binary: **10/11 PASS**, only `map` 0.77/0.6781 % FAIL (unchanged — the
+  lever's default is the reference behaviour). Build green (PC EGL); `make -f Makefile.3ds` links
+  (`build_3ds/turok.3dsx`; `tgfx_gl.c` is `PLATFORM_PORT && !PLATFORM_3DS`-only, so the 3DS TU stays empty).
+- No box ticked (P1 acceptance still wants `map`). Seam behaviour UNCHANGED at default; one env-gated knob added.

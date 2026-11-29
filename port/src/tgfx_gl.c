@@ -53,7 +53,7 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
               s_u_2cyc,
               s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat, s_u_shadeGain,
-              s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog, s_u_uvBias;
+              s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog, s_u_uvBias, s_u_edgeref;
 
 /* TUROK_NATIVE_QUANT bitmask (A/B lever): 1 int shade truncation, 2 uint8 fog truncation,
  * 4 1/32-texel UV truncation. ★ DEFAULT 0 (off): the faithful per-vertex quantization was
@@ -96,6 +96,28 @@ static float shade_gain(void) {
         if (s_g != 1.0f) fprintf(stderr, "[tgfx_gl] SHADE GAIN %.4f (TUROK_NATIVE_SHADEGAIN)\n", s_g);
     }
     return s_g;
+}
+/* GBI-free S2 ALPHA-COVERAGE A/B LEVER (TUROK_NATIVE_EDGEREF=<float>, default 0.19).
+ *
+ * WHY. The `map` residual (mae 0.77 / 0.68 % bad, the last scene over the gate) is dominated by
+ * ONE-PIXEL-WIDE edges (finding p1-map-residual-is-.../iter 73: 80 % of the failing population),
+ * and a two-arm pixel probe at (183,18) (iter 91) shows the arms disagreeing about whether a
+ * lit alpha-cutout fragment paints at all: the reference resolves the FAR surface behind it
+ * (z24 3184238111) while the native arm keeps the cutout's fragment (z24 1625206739). A nearer
+ * fragment is never overwritten by a farther one, so the reference must have DISCARDED that
+ * fragment — the coverage rule (`c.a > 0.19 → 1.0, else discard`, gfx_opengl.cpp:539), not
+ * geometry or depth, is what differs. The remaining question is whether the threshold VALUE or
+ * the ALPHA fed to it differs, so make the threshold a measured lever instead of a constant.
+ * Default = the reference's 0.19 (ships unchanged); a sweep ({0.0, 0.19, 0.5, 0.9}) answers it in
+ * one capture each. Not an acceptance knob. */
+static float native_edge_ref(void) {
+    static float s_r = -1.0f;
+    if (s_r < 0.0f) {
+        const char *v = getenv("TUROK_NATIVE_EDGEREF");
+        s_r = (v && v[0]) ? (float) atof(v) : 0.19f;
+        if (s_r != 0.19f) fprintf(stderr, "[tgfx_gl] TEX_EDGE threshold %.3f (TUROK_NATIVE_EDGEREF)\n", (double) s_r);
+    }
+    return s_r;
 }
 static int lit_override(void) {
     static int s_o = -2;
@@ -324,6 +346,10 @@ static GLuint build_program(void) {
         "uniform float u_alphaRef;\n"
         "uniform int u_opaque;\n"
         "uniform int u_edge;\n"
+        /* TEX_EDGE discard threshold. Fast3D hard-codes 0.19 (gfx_opengl.cpp:539); it is a uniform
+         * here only because it is the surviving suspect for the `map` residual's one-pixel cutout
+         * edges (iter 91) — TUROK_NATIVE_EDGEREF overrides it, default is the reference's 0.19. */
+        "uniform float u_edgeref;\n"
         "uniform int u_amask;\n"
         "uniform float u_lod;\n"
         "uniform float u_primlod;\n"
@@ -409,7 +435,7 @@ static GLuint build_program(void) {
          * was a misread of the anchor (and was inert anyway, see s_tex_edge's note).
          * ALPHA THRESHOLD (G_AC_THRESHOLD, the MATERIAL_MASK path) then discards on < 8/256 of the
          * same value; Fast3D's order is edge -> threshold -> output (:524-543). */
-        "  if (u_edge == 1) { if (c.a > 0.19) c.a = 1.0; else discard; }\n"
+        "  if (u_edge == 1) { if (c.a > u_edgeref) c.a = 1.0; else discard; }\n"
         "  if (u_amask == 1 && c.a < 8.0 / 256.0) discard;\n"
         "  if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
         "  if (u_useFog == 1) c.rgb = mix(c.rgb, u_fogColor.rgb, v_fog);\n"
@@ -462,6 +488,7 @@ void tgfx_init(void) {
         s_u_lcol     = glGetUniformLocation(s_prog, "u_lcol[0]");
         s_u_cc       = glGetUniformLocation(s_prog, "u_cc[0]");
         s_u_edge     = glGetUniformLocation(s_prog, "u_edge");
+        s_u_edgeref  = glGetUniformLocation(s_prog, "u_edgeref");
         s_u_amask    = glGetUniformLocation(s_prog, "u_amask");
         s_u_2cyc     = glGetUniformLocation(s_prog, "u_2cyc");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
@@ -1255,6 +1282,7 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
      * de-duped material still refreshes them, and a mixed frame cannot inherit the previous
      * section's coverage rule. */
     if (s_u_edge >= 0) glUniform1i(s_u_edge, s_tex_edge);
+    if (s_u_edgeref >= 0) glUniform1f(s_u_edgeref, native_edge_ref());
     if (s_u_amask >= 0) glUniform1i(s_u_amask, (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : 0);
     if (s_u_2cyc  >= 0) glUniform1i(s_u_2cyc, s_cycle_2cyc);
     if (s_u_lod >= 0) glUniform1f(s_u_lod, 0.0f);

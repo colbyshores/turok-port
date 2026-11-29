@@ -2016,3 +2016,21 @@ triangle (`gfx_pc.cpp:1911-1945`). Measured effect of wiring it up: `w6000` 0.40
   "`bad_pct (>10/255)`" while `golden_ab.sh` passes `-fuzz 10%`, i.e. 10 % of the quantum range =
   `25.5/255`. Same threshold the verdict uses, so no result is invalidated — but a report that prints a
   number it is not checking is the exact defect the tool's own header warns about. Fix when next there.
+
+## 34. A nearer fragment that never painted proves a DISCARD, not a depth tie (iter 91)
+
+When two renderers disagree about a pixel and one of them shows a NEARER surface, the farther one
+cannot have won by depth: the nearer fragment must have been **discarded** (alpha test / coverage /
+clip). Say that explicitly before opening another depth/ordering investigation — for three iterations
+the `map` residual here was read as "which surface wins", when the two arms' reported `z24` values
+(`1625206739` native vs `3184238111` reference) already proved a discard.
+
+And when a suspected constant is in play, **sweep it instead of arguing it**. Making the reference's
+TEX_EDGE cutoff a uniform (`TUROK_NATIVE_EDGEREF`) cost ~15 lines and yielded a five-point curve in
+five captures; the minimum landed exactly on the reference's own `0.19`, which is a *positive* result:
+it certifies the rule and moves the search to the rule's input (the sampled alpha — mip/filter/bias).
+A lever whose optimum is the reference's value is how you retire a hypothesis properly.
+
+Instrument note for the pixel watches: the frame you name is `TUROK_CAPTURE_FRAME`'s value, and any
+frame past the capture never runs (the capture path exits), so a watch armed at `capture+1` logs
+nothing at all — silence there is the harness, not the pixel.
