@@ -3093,3 +3093,21 @@ material, and in-range UVs make `REPEAT` and `CLAMP_TO_EDGE` the same function. 
 metric, or a green "I implemented it" hides that the lever was never exercised. Two corollaries: a per-draw
 lever on a shared object needs no dedup shadow (key it or just re-write it — it is a word), and when a
 correction moves no pixel, say which candidate it *removed* so the next iteration's search space shrinks.
+
+**Rule: before you go looking for the draw that owns a band, count the draws that reach it — and check whether
+the "exact" region is exact *per pixel*.** A cell-mean grid said the interior of the frame was 0–3 and one edge
+band carried 10–20, so three iterations were pointed at "name the owning draw, fix its plan". The tally killed
+that in one boot: 26–45 of the frame's 60 native draws reach the band, across both combiners in the frame
+(`cc=12` and `cc=13`) and both blend and alpha-test states — no owner, no material signature, nothing a plan can
+fix. The instrument is the census that already existed (`c3d_census_draw` projects every vertex with the compose
+the shader runs), extended to return the draw's NDC bbox and a band flag; it costs one `debug 1` line per report
+window and it is behaviour-neutral (the capture with it armed is `cmp`-identical). Two corollaries worth more
+than the band itself. (1) **A cell mean is not an image.** Where the cell means agreed to 0.2 luma the arms were
+per-pixel correlated at only 0.37–0.48 with equal standard deviations and equal means — a sampling/precision
+difference that averages out over a cell. Wrong surfaces and wrong formulas move the moments; sampling noise
+does not. (2) **The band has the opposite signature** — correlation 0.73–0.84 with *half* the local gradient
+energy (7.5 → 3.2): same structure, blurred and lifted ~11 %. Blur-plus-lift localized to the nearest
+(maximally magnified) ground is a magnification-regime question, not a shading question, and it names the next
+lever (the unconsumed `TGFX_MF_NO_MIP` min-filter flag) instead of the next guess. Report the **band-restricted
+mae beside the total** (10.86 in / 5.31 out / 23.9 % of the error in 13.3 % of the area) so a sampling fix and a
+precision fix are distinguishable the moment either lands.

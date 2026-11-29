@@ -2340,14 +2340,28 @@ static int    s_exp_bad;
  * Per-frame counters are printed once a second (60 frames) so a long run reports the steady state instead of
  * the first, possibly-empty, frame. `debug 1` only: a play build computes nothing. */
 static struct {
-    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw;
+    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw, band;
 } s_cen;
 
-static void c3d_census_draw(const float *v, int n, const float *mp)
+/* ★ 3DS-6 (iter 134) — THE EDGE BAND. The residual is not uniform: iter 134 measured it as ONE band,
+ * the outer 32 rows of the panel's short (240) axis, full width, native **+6…+11 luma brighter and
+ * with half the local gradient energy** of the reference, on top of a per-pixel decorrelation of the
+ * same magnitude as the signal everywhere else. A band at the very edge of the view is exactly what a
+ * projection/clip divergence or one covering draw looks like, and those two are told apart by ONE
+ * number: how many of the frame's draws reach that band. `BAND_NY` is 1 - 2*32/240 = 0.7333 (the
+ * measured band's inner edge), applied to BOTH poles because the capture's rotation does not say which
+ * panel edge is which — an arm that fires on the wrong pole is still a measurement. */
+#define C3D_BAND_NY 0.72f
+
+/* Returns 1 when the draw reaches the edge band, and fills `bb` with {nxLo,nxHi,nyLo,nyHi} in NDC so
+ * the caller (which is the only place that knows the material and its resolved plan) can name it. */
+static int c3d_census_draw(const float *v, int n, const float *mp, float *bb)
 {
     C3D_Mtx mvp, mono;
-    int in_panel = 0, i, step, nv = 0;
-    if (!v || n <= 0 || !mp) return;
+    int in_panel = 0, i, step, nv = 0, band = 0;
+    float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
+    if (bb) { bb[0] = bb[1] = bb[2] = bb[3] = 0.0f; }
+    if (!v || n <= 0 || !mp) return 0;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
     if (n > 512) { step = n / 512; } else { step = 1; }
@@ -2374,10 +2388,16 @@ static void c3d_census_draw(const float *v, int n, const float *mp)
                 if (rz < -1.0f) s_cen.znear_raw++;
                 else if (rz > 0.0f) s_cen.zfar_raw++; }
             if (ok) in_panel = 1;
+            if (nx < xlo) xlo = nx; if (nx > xhi) xhi = nx;
+            if (ny < ylo) ylo = ny; if (ny > yhi) yhi = ny;
+            if (ny <= -C3D_BAND_NY || ny >= C3D_BAND_NY) band = 1;
         }
     }
     s_cen.draws++;
     if (in_panel) s_cen.partial++; else s_cen.fully_out++;
+    if (band) s_cen.band++;
+    if (bb && xhi >= xlo) { bb[0] = xlo; bb[1] = xhi; bb[2] = ylo; bb[3] = yhi; }
+    return band;
 }
 
 static void c3d_census_report(void)
@@ -2401,6 +2421,12 @@ static void c3d_census_report(void)
      * need its own cadence, and the census already owns the "what did this frame actually contain" job. */
     plat3dsBootLog(line);
     snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
+    plat3dsBootLog(line);
+    /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
+     * band is a projection/clip property of the whole frame; if it is a small number, those draws are
+     * the owners and the `bandd` lines below name them. */
+    snprintf(line, sizeof line, "[tgfx3ds] bandc f=%d band=%d of %d native draws (|ny|>=%.2f)",
+             f, s_cen.band, s_cen.draws, (double) C3D_BAND_NY);
     plat3dsBootLog(line);
     { extern int g_cfg_natcull; static int s_cf = -1;
       if (g_cfg_natcull && s_cf != f) {
@@ -2463,8 +2489,36 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           plat3dsBootLog(lb); s_mplog++;
       } }
     mi = c3d_native_stage_mat(mat, s_exp, ni, mp);
+    /* ★ 3DS-6 (iter 134) — name the band's owners. The census projects every vertex with the same
+     * compose the shader runs, so which draws reach the outer band is a CPU fact, and the plan
+     * (`cc`/`fog`/`blend`/`at`/`nst`) is already resolved here: one boot then says whether the band's
+     * draws are a single material class (→ its realization is the residual) or the whole frame's draws
+     * (→ the band is a projection/clip property and no material change can move it). The first 8 are
+     * logged with the tallies so a null capture cannot be read as "the probe never ran". */
     { extern int g_cfg_debug;
-      if (g_cfg_debug) { c3d_census_draw(s_exp, ni, mp); c3d_census_report(); } }
+      if (g_cfg_debug) {
+          float bb[4] = { 0, 0, 0, 0 };
+          int band = c3d_census_draw(s_exp, ni, mp, bb);
+          if (band) {
+              static int s_blog;
+              if (s_blog < 8) {
+                  char bl[224];
+                  snprintf(bl, sizeof bl,
+                           "[tgfx3ds] bandd #%d mat=%d cc=%u nst=%d fog=%d blend=%d %d/%d at=%d/%d "
+                           "dep=%d/%d ny=%.2f..%.2f nx=%.2f..%.2f verts=%d",
+                           s_blog, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
+                           s_nat_mats[mi - 1].plan.blend, s_nat_mats[mi - 1].plan.blend_src,
+                           s_nat_mats[mi - 1].plan.blend_dst, s_nat_mats[mi - 1].plan.at_en,
+                           s_nat_mats[mi - 1].plan.at_ref, s_nat_mats[mi - 1].plan.depth_test,
+                           s_nat_mats[mi - 1].plan.depth_write,
+                           (double) bb[2], (double) bb[3], (double) bb[0], (double) bb[1], ni);
+                  plat3dsBootLog(bl);
+                  s_blog++;
+              }
+          }
+          c3d_census_report();
+      } }
     if (!mi) {
         static int s_nomat;
         extern int g_cfg_debug;

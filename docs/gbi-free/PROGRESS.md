@@ -529,6 +529,8 @@
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
+  - **iter 134 (RE-CLASSIFIED): the band has no draw owner** (26–45 of 60 draws/frame reach it across both
+  - → detail: [3ds6-the-edge-band-has-no-draw-owner.md](findings/3ds6-the-edge-band-has-no-draw-owner.md)
   - **iter 127 (ATTRIBUTED): the plan's TEV chain is what erases the world; everything else is exonerated in
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
@@ -1573,3 +1575,40 @@ inverted under which *nothing* paints regardless of cull. That attribution was c
   (`natcull` 0/1/2 on `native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`).
 - **NEXT:** one `debug 1` boot that reads the `natdraw … fog=` lane for the draws covering the strip's rows — mode
   2 (per-draw factor) there names the residual; mode 1 sends the search to `cc=12/13`'s folded constants.
+
+### Iter 134 — 3DS-6: the edge band has no draw owner, and the interior was never exact
+
+**Box NOT ticked** (residual unchanged: `mae 6.0475 / bad_pct 27.3927 % / 98`, capture `cmp`-identical to
+iter 132's). Two candidates from iter 133's §5 died by measurement, and the residual's *class* changed.
+
+* **S7 retired with an arm.** `native s1,s2,s3,s4,s5` (shadow decal removed) is **bit-identical** to
+  `native s1,s2,s3,s4,s5,s7` — the decal paints no pixel at frame 300 in this scene. Retired as a cause,
+  kept as a latent seam.
+* **The band has no owner — measured, not argued.** `c3d_census_draw` now also returns the draw's NDC bbox and a
+  band flag (`|ny| >= 0.72` = `1 − 2·32/240`, both poles, since the capture's rotation does not name the edge),
+  and the stager logs the first 8 owners: `[tgfx3ds] bandc f=300 band=27 of 60 native draws` across 12 samples
+  (range **26–45 of 60**), and the `bandd` lines show them spanning **both** combiners (`cc=12` **and** `cc=13`),
+  **both** blend states, **both** alpha-test states. Half the frame's draws reach the band across every material
+  class ⇒ it is not a plan-realization defect, which retires the "name the owning draw, fix its TEV plan"
+  programme the last three iterations were pointed at. Instrument is behaviour-neutral (`cmp`-identical capture).
+* **The interior was never exact — the cell grid hid it.** In the region whose cell means agree to 0.2 luma
+  (`capture x 100..200`) the arms are strongly *decorrelated* per pixel: `mae 5.31`, equal sd (7.1 / 7.1),
+  **corr 0.37–0.48**. Wrong surface/formula leaves means disagreeing; a per-pixel difference with matched moments
+  that averages out over a cell is a **sampling/precision** signature. The band is the other mode: `mae 10.86`,
+  **corr 0.73–0.84**, and **half the local gradient energy** (7.5 → 3.2) ⇒ same structure, **blurred and ~11 %
+  brighter** = a *max-magnification* regime (it is the bottom 32 rows of the panel, the nearest ground).
+* **Error budget:** the band is 13.3 % of the frame and carries **23.9 %** of the total absolute error
+  (`10.86` in / `5.31` out), and is stronger on one horizontal half (capture-y quarters 8.62 / 9.30 / 12.79 /
+  12.71). New reporting rule: **quote the band-restricted mae beside the total** — it decomposes a sampling fix
+  (band drops) from a precision fix (interior drops).
+* Live after this: near-field **sampling** — `TGFX_MF_NO_MIP` is published by the world builder
+  (`geometry.c:905`) and unconsumed here, while the native path stamps `GPU_LINEAR/LINEAR` once at create time
+  (`tgfx_c3d.c`) and the Fast3D arm derives filters per RDP cmd; and multi-stage TEV precision for `cc=12/13`.
+  `TGFX_MF_TEX_POINT` cannot be it (HUD-only publisher, `onscrn.c:3675`).
+
+- → detail: [findings/3ds6-the-edge-band-has-no-draw-owner.md](findings/3ds6-the-edge-band-has-no-draw-owner.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), two device arms `BOOT_OK`
+  (`native s1,s2,s3,s4,s5`; then the instrumented arm on `native s1,s2,s3,s4,s5,s7`).
+- **NEXT:** consume `TGFX_MF_NO_MIP` at plan time (`tgfx_c3d.c`, plan field + re-assert before the bind, the
+  iter-130 wrap pattern), tally `[tgfx3ds] natmip mip=0/1 of N`, and A/B **the band-restricted mae**; if the mip
+  arm is null, the next lever is the near-field half-texel/UV quantiser, then `cc=12/13` stage precision.
