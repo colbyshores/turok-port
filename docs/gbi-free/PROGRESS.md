@@ -138,6 +138,25 @@
     pixels** (TRILERP/`MM16RGBA` detail + the fog fold) — measurable now without the visibility confound.
     Next: S6 sky, then the TRILERP detail residual. See
     [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md).
+  - **iter 27 — THE RESIDUAL IS ONE STAGED DRAW, AND THE NEAR-CLIP IS NOT ITS CAUSE (one of my own
+    hypotheses refuted, measured).** `TUROK_NATIVE_RANGE` bisect + `IDBUF` attribution localise the w0
+    band (y≈316-356, x≈160-320, band `mae` 21.0 vs whole-frame 5.2) to **staged record #8 = mesh 7**
+    (18 tris, `cc=12 rm=9 fl=0x5`, `wmin=-153.8`, the near-straddling ground plane): `RANGE=0,8` alone
+    reproduces the band (band mean 68.8 vs ref 46.9), `RANGE=0,7` does not, and `ONLYMESH=7` is
+    pixel-perfect because Fast3D's later geometry then covers it. `TUROK_TGFX_FOGVIS` shows the band at
+    fog **0.35 native vs 0.00 GBI** (native shows a *distant* surface where the ref shows near ground)
+    and `TUROK_TGFX_NOFOG=1` only takes the band `mae` 21.04 → 15.42, so fog is ~a third of it and the
+    rest is coverage/depth. **Refuted:** "GL has `GL_DEPTH_CLAMP`, so the PC CPU near-cut is
+    unnecessary" — A/B (EGL 640×480, frame 120, `mae`): w0 4.516→4.529, w2000 3.662→3.990, **w6000
+    4.043→12.289** when the cut is removed. The benefit is the `BEHIND ⇒ skip` leg (with `DEPTH_CLAMP` a
+    behind-eye triangle is rasterised at clamped depth and paints over everything). Net: the cut stays
+    ON, now behind a documented one-word lever `TUROK_NATIVE_NEARCLIP=0` (`port/src/tgfx_gl.c`
+    `near_clip_enabled()`), so a future turn can re-run the experiment without an edit. Per-mesh whole-frame
+    attribution also shows the frame is no longer a uniform bad fill: the big meshes are signed ≈0
+    (mesh 7 +0.66, mesh 10 +0.06, mesh 12 +0.58) and the largest `absmae` draws (15/0/6) are edge/coverage,
+    not tint. Reviewing this item: it is now a **fog-on-clipped-vertices + coverage** problem, not a
+    combiner-shader problem. See
+    [findings/residual-localized-to-one-staged-record.md](findings/residual-localized-to-one-staged-record.md).
   - **iter 24 — the band's blue over-tint is FAR-GEOMETRY BLEED-THROUGH, not a fog-factor error
     (two new instruments; one faithful seam landed).** Built (a) a non-destructive **draw-ID buffer**
     (`TUROK_NATIVE_IDBUF=1`: each native draw paints its mesh index as colour with depth-write forced,

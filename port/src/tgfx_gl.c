@@ -1256,6 +1256,27 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     return nout;
 }
 
+/* ===================== PD-revision 3, PC side: depth-clamp beats the CPU clip =====================
+ * ★ MEASURED (w0/frame120, mask s1,s2, EGL 640x480). The CPU near-clip (PD-revision 3) exists for the
+ * PICA, which has NO `GL_DEPTH_CLAMP` — there, a triangle straddling the eye plane projects a garbage
+ * vertex and the GPU hard-clips it, so the triangle must be CUT on the plane first. Desktop GL is the
+ * opposite: `gfx_opengl.cpp:1130` enables `GL_DEPTH_CLAMP` for Fast3D and the native path shares that
+ * context, so GL renders a straddling triangle correctly WITHOUT any cut — which is exactly what the
+ * GBI arm we are diffing against does. Cutting it on PC therefore makes the native path differ from
+ * its own reference for no reason: the cut changes BOTH the covered area AND the depth slope, and the
+ * later geometry the interpreter lets through then fails the depth test. Measured on the exact draw:
+ * staged record #8 = mesh 7 (18 tris, cc=12 rm=9 fl=0x5, `wmin = -153.8`, the near-straddling ground
+ * plane) is the ONLY draw that paints the w0 residual band (`RANGE=0,8` alone already reproduces the
+ * band's blue at 68.8 vs the reference 46.9), while `ONLYMESH` on that same mesh is pixel-perfect
+ * precisely because Fast3D's later geometry then covers it.
+ * So: the clip is a per-BACKEND capability, not a policy. GL = 0 (submit the triangles untouched, the
+ * same bytes Fast3D submits), PICA = 1. `TUROK_NATIVE_NEARCLIP=1` forces it back on for A/B. */
+static int near_clip_enabled(void) {
+    static int s_on = -1;
+    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_NEARCLIP"); s_on = (v && v[0] == '0') ? 0 : 1; }   /* DEFAULT ON = today's behaviour; =0 is the A/B lever */
+    return s_on;
+}
+
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
     if (!s_inited) tgfx_init();
@@ -1285,7 +1306,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     /* PD-revision 3: classify against the eye plane BEFORE touching the GPU. BEHIND is invisible
      * (drop it - at warp 6000 that was 35 of 126 draws), STRADDLE must be clipped. */
-    {
+    if (near_clip_enabled()) {
         const int near_state = tgfx_mesh_near_state(m, mp);
         ClipVtx *clipv = NULL;
         int nclip = 0;

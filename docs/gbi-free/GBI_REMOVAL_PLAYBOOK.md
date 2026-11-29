@@ -690,3 +690,35 @@ about which draw owns what; and never trust a "first clear of the frame" hook on
 depth more than once per frame.
 
 Finding: [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md)
+
+### ★ Localise the residual to ONE staged record — and don't reason about the near-clip, measure it (iter 27)
+
+Two levers already existed for per-draw isolation and they are **not** interchangeable, which is the
+whole lesson. `TUROK_NATIVE_RANGE=a,b` replays only staging records `[a,b)` — but the marker *replaces*
+the section's `gSPDisplayList`, so a record outside the range is not drawn **at all**, making `RANGE`
+**destructive**: `RANGE=0,8` reads `mae` 26 and looks like "these 8 draws are terrible" when it is
+really "355 sections are missing". `TUROK_NATIVE_ONLYMESH="h,…"` draws the named meshes natively and
+leaves everything else on the GBI path — **non-destructive**, so it answers "is this draw wrong?".
+Bisect *by position* with `RANGE`, bisect *by identity* with `ONLYMESH`, and never read one as the other.
+
+Applied at w0 that pair is decisive: the residual band is staged **record #8 = mesh 7** (18 tris,
+`cc=12 rm=9 fl=0x5`, `wmin=-153.8`, the near-straddling ground plane). `RANGE=0,8` alone reproduces the
+band; `RANGE=0,7` does not; and `ONLYMESH=7` is *pixel-perfect* — because Fast3D's later geometry then
+covers it. So the mesh does not "shade wrong"; the native *composition* of it leaves fogged far-surface
+pixels uncovered. `TUROK_TGFX_FOGVIS` quantifies it: fog **0.35 over the band natively vs 0.00 on the
+GBI path**.
+
+Then the refutation. The obvious inference is "the CPU near-clip is cutting a triangle GL would have
+clamped, so on desktop GL — where `gfx_opengl.cpp:1130` enables `GL_DEPTH_CLAMP` — delete the cut and
+the two arms become identical". **Measured, it is the opposite**: clip OFF gives w0 4.516→4.529,
+w2000 3.662→3.990, **w6000 4.043→12.289**. The cut's value is the `BEHIND ⇒ skip` leg: under
+`GL_DEPTH_CLAMP` a behind-the-eye triangle is *not* clipped, it is rasterised with a garbage projection
+at a clamped (near) depth and therefore paints over everything — so dropping those draws matches the
+reference far better than faithfully drawing them does. The cut stays ON, now behind a documented
+one-word lever (`TUROK_NATIVE_NEARCLIP=0`, `port/src/tgfx_gl.c near_clip_enabled()`) so the experiment
+is repeatable without an edit. Generalisable: "the other path has a hardware feature that makes this
+step unnecessary" is a *hypothesis about depth semantics*, and depth semantics are exactly the thing
+that does not behave the way the API name suggests — A/B it in the straddling-heavy scene, not in the
+one you are debugging.
+
+Finding: [findings/residual-localized-to-one-staged-record.md](findings/residual-localized-to-one-staged-record.md)
