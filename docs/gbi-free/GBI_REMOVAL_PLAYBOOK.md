@@ -3388,3 +3388,42 @@ designing an experiment for it.**
 unlit owners had their shade (a *colour*, not a normal) and their fog factor completely unmeasured across six
 iterations of census work. When a probe family keeps coming back flat, check whether its population excludes the
 thing you are hunting.
+
+## 3DS-6 — a per-draw residual needs a per-draw table, or you will spend one boot per hypothesis (iter 146)
+
+Six iterations of 3DS-6 each named ONE rect's owning draw by hand and then spent a boot on that draw's
+suspected mechanism. The instruments were good; the *experiment shape* was wrong. When a frame contains draws
+that agree to `mae 0.00` **and** draws at `mae 12.44`, a single number for "the residual" cannot be attributed
+by refining one draw at a time — the map is the missing object.
+
+**What was built.** `c3d_census_owner` rasterises the depth winner into a 24x40 probe lattice (every 10 px) with
+the same barycentric + z test the patch census already used, writes the material index to
+`sdmc:/3ds/turok/ownermap.pgm` (with the material table `ownmat <id> cc= fl= nst= fog= tex=` logged beside it),
+and `tools/ppm_ab.py --owner MAP.pgm --owner-log boot.log` scores a window at each probe. Cost: `debug 1` only,
+one SD write per 60 frames, not one boot per question.
+
+**What it bought in one run.** `mae 0.00/0.11/0.15` on mats 4/2/5 (pixel identity — so the seam's compose, depth
+range, viewport, stage chain and bind are all exonerated on the draws that reach them), and 14 draws ranked
+`0.00 … 12.44`. Then the two attributions that six boots had failed to make, both **negative**:
+
+- **The combiner is not the variable.** `cc=12` with identical `flags=00000005` spans `sdB/sdA` 0.52 (mat 17) to
+  1.08 (mat 9); `cc=13` spans 0.78 to 1.00. A TEV-stage mechanism cannot produce that spread, so the stage chain
+  is out for these draws — by the same table that ranked them.
+- **The deficit is detail ENERGY on textured draws only.** Pooled high-pass `sd` ratios: 0.42/0.48/0.53 for
+  mats 17/15/6, ~0.7-0.8 for 10/29/22/8, and exactly 1.00 for the **flat** ones (`sdA 0.4 … 1.3`) — draws with no
+  detail to lose. Identity on flat draws plus a proportional loss on textured ones is the signature of *sampling*,
+  not of any value the seam computes.
+
+**Rule.** Before spending a boot on a mechanism, check that the mechanism can vary across the frame. A table of
+per-draw residuals is cheap enough to build that it should exist *before* the first hypothesis, not after the
+sixth.
+
+**Trap the table sets.** The lattice records the depth winner among *native* draws, not what is visible. Where a
+Fast3D-drawn surface (`s6`, native in neither arm) covers a native draw, the probe's pixels are identical in both
+arms and the ratio reads exactly 1.00. Read energy ratios only in bands both arms actually render — an exact 1.00
+over a whole band is evidence of coverage, not of agreement.
+
+**And the cheap negative**: the arms' samplers differ structurally (`natmipc mip=24 of 60 native draws chains=0`),
+so mips look like the answer — the existing `nativemip 1` lever (no rebuild) moves the frame from `mae 6.0475` to
+`5.9146` and leaves every per-material ratio where it was. **A lever that exists is not a lever that matters:
+flip it before writing a mechanism, and report the delta either way.**

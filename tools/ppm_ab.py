@@ -70,6 +70,14 @@ ill-conditioned (see findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-
 resampling/geometry difference, and it is what these columns exist to show.
 
 Usage:
+`--owner MAP.pgm [--owner-log boot.log]` turns the 3DS-6 owner lattice (`sdmc:/3ds/turok/ownermap.pgm`,
+written by `c3d_owner_dump` in port/src/tgfx_c3d.c) into a PER-MATERIAL residual table: each lattice probe
+names the draw whose triangle wins the depth test at that pixel, and a small window around the probe is
+scored. This is the switch that replaces "one hypothesis per boot" with "every draw on one line, ranked".
+`--owner-window N` sets the half-size (default 2 = 5x5).
+
+  tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter146_A.ppm --owner /tmp/ownermap.pgm --owner-log boot.log
+
   tools/ppm_ab.py A.ppm B.ppm [--metric max] [--thresh 10] [--cells 40] [--json]
 Exit: 0 = measured (always, unless an input is unreadable).
 """
@@ -306,12 +314,110 @@ def shift_stats(w, h, pa, pb, reg, rng):
     return rows, ident
 
 
+def read_pgm(path):
+    """Read a binary PGM (P5). Returns (w, h, data)."""
+    d = open(path, 'rb').read()
+    toks, i = [], 0
+    while len(toks) < 4:
+        while i < len(d) and d[i:i + 1].isspace():
+            i += 1
+        if d[i:i + 1] == b'#':
+            while i < len(d) and d[i:i + 1] != b'\n':
+                i += 1
+            continue
+        j = i
+        while j < len(d) and not d[j:j + 1].isspace():
+            j += 1
+        toks.append(d[i:j]); i = j
+    while i < len(d) and d[i:i + 1].isspace():
+        i += 1
+    if toks[0] != b'P5':
+        raise SystemExit(f"{path}: not a binary PGM (got {toks[0]!r})")
+    w, h = int(toks[1]), int(toks[2])
+    return w, h, d[i:i + w * h]
+
+
+def read_ownmat_log(path):
+    """Parse the `[tgfx3ds] ownmat <id> cc=.. fl=.. nst=.. fog=.. tex=..` lines c3d_owner_dump writes."""
+    tab = {}
+    try:
+        for line in open(path, 'r', errors='replace'):
+            if 'ownmat ' not in line:
+                continue
+            f = line.split('ownmat ', 1)[1].split()
+            if not f:
+                continue
+            rec = {'id': int(f[0])}
+            for kv in f[1:]:
+                if '=' in kv:
+                    k, v = kv.split('=', 1)
+                    try:
+                        rec[k] = int(v, 16) if k == 'fl' else int(v)
+                    except ValueError:
+                        rec[k] = v
+            tab[rec['id']] = rec
+    except OSError:
+        pass
+    return tab
+
+
+def owner_stats(w, h, pa, pb, own, win):
+    """Per-material residual over the owner lattice. See the `--owner` doc block."""
+    ow, oh, om = own
+    sx, sy = max(1, w // ow), max(1, h // oh)
+    acc = {}
+    for j in range(oh):
+        for i in range(ow):
+            m = om[j * ow + i]
+            if not m:
+                continue
+            cx, cy = i * sx + sx // 2, j * sy + sy // 2
+            x0, x1 = max(0, cx - win), min(w, cx + win + 1)
+            y0, y1 = max(0, cy - win), min(h, cy + win + 1)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            s = n = 0
+            la = []
+            lb = []
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    oa = (y * w + x) * 3
+                    ob = oa
+                    s += (abs(pa[oa] - pb[ob]) + abs(pa[oa + 1] - pb[ob + 1]) +
+                          abs(pa[oa + 2] - pb[ob + 2]))
+                    n += 3
+                    la.append(0.299 * pa[oa] + 0.587 * pa[oa + 1] + 0.114 * pa[oa + 2])
+                    lb.append(0.299 * pb[ob] + 0.587 * pb[ob + 1] + 0.114 * pb[ob + 2])
+            if not n:
+                continue
+            ma, mb = sum(la) / len(la), sum(lb) / len(lb)
+            sda = (sum((v - ma) ** 2 for v in la) / len(la)) ** 0.5
+            sdb = (sum((v - mb) ** 2 for v in lb) / len(lb)) ** 0.5
+            a = acc.setdefault(m, {'n': 0, 'mae': 0.0, 'sda': 0.0, 'sdb': 0.0, 'signed': 0.0})
+            a['n'] += 1
+            a['mae'] += s / n
+            a['sda'] += sda
+            a['sdb'] += sdb
+            a['signed'] += mb - ma
+    rows = []
+    for m, a in acc.items():
+        k = a['n']
+        rows.append({'mat': m, 'probes': k, 'mae': a['mae'] / k, 'sda': a['sda'] / k,
+                     'sdb': a['sdb'] / k, 'signed': a['signed'] / k,
+                     'sd_ratio': (a['sdb'] / a['sda']) if a['sda'] > 1e-9 else float('nan')})
+    rows.sort(key=lambda r: -r['mae'])
+    return rows
+
+
 def main(argv):
     args = [a for a in argv[1:]]
     metric, thresh, cells, as_json = 'max', 10, 0, False
     by_luma = False
     by_grad = False
     shift_rng = -1
+    owner_path = None
+    owner_log = None
+    owner_win = 2
     regions = []
     files = []
     k = 0
@@ -331,6 +437,12 @@ def main(argv):
             by_grad = True
         elif a == '--shift':
             k += 1; shift_rng = int(args[k])
+        elif a == '--owner':
+            k += 1; owner_path = args[k]
+        elif a == '--owner-log':
+            k += 1; owner_log = args[k]
+        elif a == '--owner-window':
+            k += 1; owner_win = int(args[k])
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -421,6 +533,30 @@ def main(argv):
                             'b_mean': [round(v, 2) for v in bm],
                             'a_sd': round(st['a_sd'], 2), 'b_sd': round(st['b_sd'], 2),
                             'eq_pct': round(st['eq_pct'], 2), 'mae': round(st['mae'], 4)})
+    owner_out = []
+    if owner_path:
+        own = read_pgm(owner_path)
+        rows = owner_stats(w, h, pa, pb, own, owner_win)
+        tab = read_ownmat_log(owner_log) if owner_log else {}
+        if not as_json:
+            print(f"  per-material residual over the owner lattice {owner_path} "
+                  f"({own[0]}x{own[1]}, window +-{owner_win}):")
+            print(f"    {'mat':>5} {'probes':>7} {'mae':>7} {'sdA':>6} {'sdB':>6} {'sdB/sdA':>8} "
+                  f"{'signed':>7}  cc  flags")
+        for r in rows:
+            t = tab.get(r['mat'], {})
+            if not as_json:
+                print(f"    {r['mat']:>5} {r['probes']:>7} {r['mae']:7.2f} {r['sda']:6.1f} "
+                      f"{r['sdb']:6.1f} {r['sd_ratio']:8.2f} {r['signed']:+7.2f}  "
+                      f"{t.get('cc', '-'):>2}  {t.get('fl', 0):08x}" if t else
+                      f"    {r['mat']:>5} {r['probes']:>7} {r['mae']:7.2f} {r['sda']:6.1f} "
+                      f"{r['sdb']:6.1f} {r['sd_ratio']:8.2f} {r['signed']:+7.2f}   ?  ?")
+            owner_out.append({'mat': r['mat'], 'probes': r['probes'], 'mae': round(r['mae'], 4),
+                              'sd_a': round(r['sda'], 2), 'sd_b': round(r['sdb'], 2),
+                              'sd_ratio': round(r['sd_ratio'], 3) if r['sd_ratio'] == r['sd_ratio'] else None,
+                              'signed': round(r['signed'], 2),
+                              **{k: t[k] for k in ('cc', 'fl', 'nst', 'fog', 'tex') if k in t}})
+
     luma_out = []
     if by_luma:
         # Residual conditioned on A's own luma: the additive-vs-blend discriminator (see module docstring).
@@ -503,6 +639,8 @@ def main(argv):
         import json
         if reg_out:
             out['regions'] = reg_out
+        if owner_out:
+            out['owner'] = owner_out
         if luma_out:
             out['by_luma'] = luma_out
         if grad_out:

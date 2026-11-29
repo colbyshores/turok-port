@@ -2357,9 +2357,21 @@ static int       s_nfog_pv, s_nfog_pd, s_nfog_off;   /* NOT s_fog_*: those are t
  * `pervertex`/`perdraw` so "the arm moved no pixel" can be told from "the arm was never taken". */
 static int       s_nfog_pre;
 
+/* (defined with the 3DS-6 owner-lattice instrument, below the census) */
+static void c3d_owner_dump(void);
+static void c3d_census_patch_reset(void);
+static int  s_own_frames;
+
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
 void tgfx_c3d_native_frame_reset(void)
 {
+    /* ★ 3DS-6 (iter 146): the owner lattice is a PER-FRAME accumulation, so it is written and cleared
+     * here — before the material table it indexes into is dropped. Every 300th frame (the capture cadence)
+     * keeps the SD write out of the steady-state cost; the frame it lands on is reported on its own boot
+     * line, and 300 is the index the parity captures use, so the lattice describes the captured frame. */
+    if (s_own_frames % 300 == 0) c3d_owner_dump();
+    s_own_frames++;
+    c3d_census_patch_reset();
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_near_skip = 0; s_near_strad = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
@@ -2696,7 +2708,24 @@ static struct {
 #define C3D_PATCH_Y1 320.0f
 #define C3D_PATCH_MAX 4
 
-typedef struct { int mat, lit; unsigned cc; float z, shade; } C3dPatchEnt;
+typedef struct {
+    int mat, lit; unsigned cc;
+    float z, shade;
+    /* ★ 3DS-6 (iter 146) — the FOG COLUMN, at the rect's centre pixel, for THIS draw.
+     * `zw`  = the perspective-corrected z/w under the NATIVE compose (what the shader's factor is a
+     *         function of; `z` above is the depth, which the hardware interpolates linearly in window
+     *         space — a different quantity, and the one thing this pair exists to keep apart).
+     * `fa`  = the factor the native arm's varying yields there (the per-vertex factors interpolated the
+     *         way the PICA interpolates PRIMARY.a), i.e. THE VALUE THE TEV MIXES WITH.
+     * `fc`  = the same pixel scored by the interpreter's own expression on the same `mp`
+     *         (`gfx_pc.cpp:1754-1767`: clamp(z/w*fog_mul+fog_offset) or the fog colour's alpha when
+     *         G_FOG is off) — the reference the residual is measured against.
+     * `fg`  = the interpreter's G_FOG bit for this draw, so a `fc` that came from the constant lane can
+     *         never be misread as a formula disagreement. `fa < 0` = this draw applies no vertex fog
+     *         (plan fog mode 0/2), so the column is an ABSENCE, not a zero. */
+    float zw, fa, fc;
+    int fg;
+} C3dPatchEnt;
 static struct {
     int cov;                    /* draws with at least one triangle covering the patch centre */
     int n;                      /* entries filled in `e`, nearest z first */
@@ -2837,13 +2866,16 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
 
 /* Insert `(mat,z)` into s_pat.e keeping the four nearest, one entry per material (a material with many
  * covering triangles contributes its NEAREST one — the one that can win). */
-static void c3d_patch_note(int mat, unsigned cc, float z)
+static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, float fc, int fg)
 {
     int i, slot = -1;
     s_pat.cov++;
     for (i = 0; i < s_pat.n; i++) {
         if (s_pat.e[i].mat == mat) {
-            if (z < s_pat.e[i].z) s_pat.e[i].z = z;   /* keep the NEAREST of this material's triangles */
+            if (z < s_pat.e[i].z) {                   /* keep the NEAREST of this material's triangles */
+                s_pat.e[i].z = z; s_pat.e[i].zw = zw; s_pat.e[i].fa = fa; s_pat.e[i].fc = fc;
+                s_pat.e[i].fg = fg;
+            }
             slot = i;
             goto sort;
         }
@@ -2856,6 +2888,7 @@ static void c3d_patch_note(int mat, unsigned cc, float z)
         return;                                      /* this material cannot win here */
     }
     s_pat.e[slot].mat = mat; s_pat.e[slot].cc = cc; s_pat.e[slot].z = z;
+    s_pat.e[slot].zw = zw; s_pat.e[slot].fa = fa; s_pat.e[slot].fc = fc; s_pat.e[slot].fg = fg;
     s_pat.e[slot].lit = s_shd_dr_lit; s_pat.e[slot].shade = s_shd_dr_shade;
 sort:
     for (i = 1; i < s_pat.n; i++) {          /* insertion sort ascending by z: e[0] is the depth winner */
@@ -2869,12 +2902,27 @@ sort:
 
 /* Project this draw's triangles and note every material whose triangle covers the patch centre.
  * Returns the covering-triangle count (0 = this draw cannot own the patch). */
+/* The interpreter's own per-vertex fog INPUT for one object-space vertex: `z/w` in the GL clip space the
+ * FAST3D arm transforms into, computed from the same `mp` the native draw receives (gfx_pc.cpp:1751-1760:
+ * `fog = clamp(z*winv * fog_mul + fog_offset, 0, 255)`, `winv` floored for a non-positive w). Recomputing it
+ * here rather than reading a stored byte is the point of the probe: the reference side of the comparison must
+ * be produced by the SAME expression the reference arm runs, on the same matrix, at the same vertex. */
+static float c3d_ref_zw(const float *mp, const float *p)
+{
+    float z = p[0] * mp[2] + p[1] * mp[6] + p[2] * mp[10] + mp[14];
+    float w = p[0] * mp[3] + p[1] * mp[7] + p[2] * mp[11] + mp[15];
+    if (w <= 0.001f) w = 0.001f;              /* gfx_pc.cpp:1753-1756 */
+    return z / w;
+}
+
 static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
 {
     C3D_Mtx mvp, mono;
     float cnx, cny;
+    const C3dMatPlan *pl;
     int t, k, hits = 0;
     if (!v || ni < 3 || !mp || mi <= 0 || mi > s_nat_mat_count) return 0;
+    pl = &s_nat_mats[mi - 1].plan;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
     /* the rect's centre, in the NDC the compose above produces (see C3D_VMRECT_X0's map: capture_x <- ny,
@@ -2882,13 +2930,14 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
     cnx = 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H - 1.0f;
     cny = 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W - 1.0f;
     for (t = 0; t + 2 < ni; t += 3) {
-        float pr[3][3];
+        float pr[3][3], pw[3];
         int ok = 1;
         for (k = 0; k < 3; k++) {
             const float *p = &v[(t + k) * 10];
             float x = p[0], y = p[1], z = p[2];
             float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
             if (cw <= 0.0f) { ok = 0; break; }
+            pw[k] = cw;
             pr[k][0] = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
             pr[k][1] = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
             pr[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
@@ -2898,18 +2947,162 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
             /* screen-space barycentrics + the linear-in-window-space z the hardware compares */
             float d = (pr[1][0] - pr[0][0]) * (pr[2][1] - pr[0][1]) -
                       (pr[2][0] - pr[0][0]) * (pr[1][1] - pr[0][1]);
-            float l1, l2, l3;
+            float l[3];
             if (d > -1e-9f && d < 1e-9f) continue;
-            l1 = ((pr[1][0] - cnx) * (pr[2][1] - cny) - (pr[2][0] - cnx) * (pr[1][1] - cny)) / d;
-            l2 = ((pr[2][0] - cnx) * (pr[0][1] - cny) - (pr[0][0] - cnx) * (pr[2][1] - cny)) / d;
-            l3 = 1.0f - l1 - l2;
-            if (l1 < 0.0f || l2 < 0.0f || l3 < 0.0f) continue;
-            c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
-                           l1 * pr[0][2] + l2 * pr[1][2] + l3 * pr[2][2]);
+            l[0] = ((pr[1][0] - cnx) * (pr[2][1] - cny) - (pr[2][0] - cnx) * (pr[1][1] - cny)) / d;
+            l[1] = ((pr[2][0] - cnx) * (pr[0][1] - cny) - (pr[0][0] - cnx) * (pr[2][1] - cny)) / d;
+            l[2] = 1.0f - l[0] - l[1];
+            if (l[0] < 0.0f || l[1] < 0.0f || l[2] < 0.0f) continue;
+            {
+                /* ★ 3DS-6 (iter 146) — THE FOG COLUMN, evaluated at this pixel, both ways.
+                 * Perspective-correct interpolation (the PICA's default for PRIMARY.a and GL's for a
+                 * varying): A_px = sum(l_i*A_i/w_i) / sum(l_i/w_i). Applied to the per-VERTEX FACTOR,
+                 * not to z/w — the TEV mixes with the interpolated factor, and interpolating the factor
+                 * and the factor-of-an-interpolated-z/w are only equal on a linear-in-1/w surface. */
+                float qsum = 0.0f, nsum = 0.0f, rsum = 0.0f, wsum = 0.0f;
+                float fa_px = -1.0f;
+                for (k = 0; k < 3; k++) {
+                    const float *p = &v[(t + k) * 10];
+                    float q = l[k] / pw[k];
+                    float zwg = 2.0f * pr[k][2] + 1.0f;      /* un-do the PICA remap: the shader's units */
+                    float fr;
+                    qsum += q;
+                    wsum += q * zwg;
+                    if (pl->fog == 1) {                       /* 1 = the per-vertex lane (fog_en) */
+                        float fn = pl->fog_mul * zwg + pl->fog_off;
+                        if (fn < 0.0f) fn = 0.0f; if (fn > 255.0f) fn = 255.0f;
+                        nsum += q * fn;
+                    }
+                    if (s_fog_geom) {
+                        float zr = c3d_ref_zw(mp, p);
+                        fr = (float) s_fog_mul * zr + (float) s_fog_off;
+                        if (fr < 0.0f) fr = 0.0f; if (fr > 255.0f) fr = 255.0f;
+                    } else {
+                        fr = (float) s_fog_rgba[3];           /* gfx_pc.cpp:1767 — the constant lane */
+                    }
+                    rsum += q * fr;
+                }
+                if (qsum > 0.0f) {
+                    if (pl->fog == 1) fa_px = nsum / qsum;
+                    c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                                   l[0] * pr[0][2] + l[1] * pr[1][2] + l[2] * pr[2][2],
+                                   wsum / qsum, fa_px, rsum / qsum, s_fog_geom);
+                }
+            }
             hits++;
         }
     }
     return hits;
+}
+
+/* ★ 3DS-6 (iter 146) — THE OWNER LATTICE: which DRAW owns each probe pixel, for the whole frame.
+ *
+ * Why this exists. The iteration's named probe (the fog column) came back with the two arms IDENTICAL at
+ * the patch's centre (`fa=fc=163.6`, `zw=0.993502`), and the residual's FORM refuted the mix family on its
+ * own prediction (a `mix(texel, C, f)` scales detail by `1-f`; the measured high-pass `sd` ratio is 1.00).
+ * What the artifacts then showed is that the residual is not one mechanism over one surface at all: a
+ * 50x50 interior region scores `mae 0.75` while the left strip scores `21.7`, so *some draws agree almost
+ * exactly and others do not*. Six iterations of census work have each re-named ONE rect's owner by hand;
+ * the thing that ends that loop is the map itself.
+ *
+ * So: rasterise the depth winner into a coarse lattice of probe pixels (every 10 px, 24x40 = 960 probes),
+ * write it to `sdmc:/3ds/turok/ownermap.pgm` with the material index as the value, and log the material
+ * table beside it. Offline, `tools/ppm_ab.py --owner ownermap.pgm` turns the two capture arms plus this
+ * map into a PER-MATERIAL residual table — every draw on one line, ranked, with its population. The
+ * question stops being "which draw owns this rect" and becomes "which draws differ", which is the
+ * question the acceptance box actually needs answered.
+ *
+ * Cost: `debug 1` only, and only on the frame it dumps. The test is the same barycentric + z-winner test
+ * `c3d_census_patch` already uses, pruned per triangle by its capture-space bounding box. */
+#define C3D_OWN_NX 24
+#define C3D_OWN_NY 40
+static unsigned char s_own[C3D_OWN_NX * C3D_OWN_NY];
+static float         s_ownz[C3D_OWN_NX * C3D_OWN_NY];
+
+static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
+{
+    C3D_Mtx mvp, mono;
+    int t, k, px, py;
+    if (!v || ni < 3 || !mp || mi <= 0 || mi > s_nat_mat_count) return;
+    c3d_native_tf_mono(&mono);
+    c3d_native_mvp(&mvp, mp, &mono);
+    for (t = 0; t + 2 < ni; t += 3) {
+        float c[3][3];              /* capture px x, capture px y, z_ndc */
+        float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
+        int ok = 1;
+        for (k = 0; k < 3; k++) {
+            const float *p = &v[(t + k) * 10];
+            float x = p[0], y = p[1], z = p[2];
+            float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
+            float nx, ny;
+            if (cw <= 0.0f) { ok = 0; break; }
+            nx = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
+            ny = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
+            c[k][0] = (0.5f + 0.5f * ny) * C3D_CAP_W;   /* the map C3D_PATCH_* rests on */
+            c[k][1] = (0.5f + 0.5f * nx) * C3D_CAP_H;
+            c[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
+            if (c[k][0] < xlo) xlo = c[k][0]; if (c[k][0] > xhi) xhi = c[k][0];
+            if (c[k][1] < ylo) ylo = c[k][1]; if (c[k][1] > yhi) yhi = c[k][1];
+        }
+        if (!ok) continue;
+        {
+            float d = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) -
+                      (c[2][0] - c[0][0]) * (c[1][1] - c[0][1]);
+            int ix0, ix1, iy0, iy1;
+            if (d > -1e-9f && d < 1e-9f) continue;
+            ix0 = (int) (xlo / 10.0f); if (ix0 < 0) ix0 = 0;
+            ix1 = (int) (xhi / 10.0f); if (ix1 > C3D_OWN_NX - 1) ix1 = C3D_OWN_NX - 1;
+            iy0 = (int) (ylo / 10.0f); if (iy0 < 0) iy0 = 0;
+            iy1 = (int) (yhi / 10.0f); if (iy1 > C3D_OWN_NY - 1) iy1 = C3D_OWN_NY - 1;
+            for (py = iy0; py <= iy1; py++) {
+                for (px = ix0; px <= ix1; px++) {
+                    float fx = px * 10.0f, fy = py * 10.0f, l1, l2, l3, z;
+                    int o = py * C3D_OWN_NX + px;
+                    l1 = ((c[1][0] - fx) * (c[2][1] - fy) - (c[2][0] - fx) * (c[1][1] - fy)) / d;
+                    l2 = ((c[2][0] - fx) * (c[0][1] - fy) - (c[0][0] - fx) * (c[2][1] - fy)) / d;
+                    l3 = 1.0f - l1 - l2;
+                    if (l1 < 0.0f || l2 < 0.0f || l3 < 0.0f) continue;
+                    z = l1 * c[0][2] + l2 * c[1][2] + l3 * c[2][2];
+                    if (z < s_ownz[o]) { s_ownz[o] = z; s_own[o] = (unsigned char) mi; }
+                }
+            }
+        }
+    }
+}
+
+static void c3d_owner_dump(void)
+{
+    extern int g_cfg_debug;
+    char lb[192];
+    FILE *fp;
+    int i, filled = 0;
+    if (!g_cfg_debug) return;
+    for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) if (s_own[i]) filled++;
+    snprintf(lb, sizeof lb, "[tgfx3ds] owner f=%d probes=%d/%d mats=%d",
+             s_own_frames, filled, C3D_OWN_NX * C3D_OWN_NY, s_nat_mat_count);
+    plat3dsBootLog(lb);
+    /* The table the lattice's VALUES index into. Logged with the map so the offline tool never has to
+     * guess what "mat 11" was: the combine, the material flags and the stage count are what a residual
+     * difference is explained by, and they are already resolved here. */
+    for (i = 0; i < s_nat_mat_count; i++) {
+        snprintf(lb, sizeof lb, "[tgfx3ds] ownmat %d cc=%u fl=%08x nst=%d fog=%d tex=%d",
+                 i + 1, (unsigned) s_nat_mats[i].mat.key.combine, (unsigned) s_nat_mats[i].mat.key.flags,
+                 s_nat_mats[i].plan.nstages, s_nat_mats[i].plan.fog, (int) s_nat_mats[i].mat.tex1);
+        plat3dsBootLog(lb);
+    }
+    fp = fopen("sdmc:/3ds/turok/ownermap.pgm", "wb");
+    if (!fp) { plat3dsBootLog("[tgfx3ds] owner: fopen sdmc:/3ds/turok/ownermap.pgm FAILED"); return; }
+    fprintf(fp, "P5\n%d %d\n255\n", C3D_OWN_NX, C3D_OWN_NY);
+    fwrite(s_own, 1, sizeof s_own, fp);
+    fclose(fp);
+}
+
+static void c3d_census_patch_reset(void)
+{
+    int i;
+    memset(&s_pat, 0, sizeof s_pat);
+    memset(s_own, 0, sizeof s_own);
+    for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) s_ownz[i] = 1e9f;
 }
 
 static void c3d_census_report(void)
@@ -2989,17 +3182,32 @@ static void c3d_census_report(void)
      * draw's OWN per-draw shade census, which is what separates iter 144 §5's two branches without a
      * second boot. */
     if (s_pat.n > 0) {
-        char pl[512];
+        char pl[768];
         int i;
         int off = snprintf(pl, sizeof pl,
                            "[tgfx3ds] patchc f=%d cov=%d rect=%.0f,%.0f,%.0f,%.0f",
                            f, s_pat.cov, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
                            (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
-        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 64; i++)
-            off += snprintf(pl + off, sizeof pl - (size_t) off,
-                            " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f",
-                            i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
-                            (double) s_pat.e[i].shade, (double) s_pat.e[i].z);
+        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 128; i++) {
+            /* ★ 3DS-6 (iter 146): `zw`/`fa`/`fc` are the fog column at the rect's centre pixel (see
+             * C3dPatchEnt). `fa=-` means this draw applies no per-vertex fog at all — an absence, and the
+             * reason the field is signed rather than zero: a zero factor is a fully-unfogged SURFACE, a
+             * missing lane is a draw this column cannot speak for. `fg` names which reference branch
+             * produced `fc` (1 = the z/w formula, 0 = the fog colour's alpha). */
+            if (s_pat.e[i].fa >= 0.0f)
+                off += snprintf(pl + off, sizeof pl - (size_t) off,
+                                " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f/fa=%.1f/fc=%.1f/fg=%d",
+                                i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
+                                (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
+                                (double) s_pat.e[i].zw, (double) s_pat.e[i].fa,
+                                (double) s_pat.e[i].fc, s_pat.e[i].fg);
+            else
+                off += snprintf(pl + off, sizeof pl - (size_t) off,
+                                " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f/fa=-/fc=%.1f/fg=%d",
+                                i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
+                                (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
+                                (double) s_pat.e[i].zw, (double) s_pat.e[i].fc, s_pat.e[i].fg);
+        }
         plat3dsBootLog(pl);
     } else {
         snprintf(line, sizeof line, "[tgfx3ds] patchc f=%d cov=0 rect=%.0f,%.0f,%.0f,%.0f",
@@ -3113,6 +3321,10 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the
            * rect; this proves WHICH draw's triangle covers its centre and at what z (see C3D_PATCH_X0). */
           c3d_census_patch(s_exp, ni, mp, mi);
+          /* ★ 3DS-6 (iter 146): the same walk, accumulated into the frame's owner lattice (see
+           * c3d_census_owner). One boot then yields a per-material residual table instead of one
+           * material per boot. */
+          c3d_census_owner(s_exp, ni, mp, mi);
           if (flags & 1) {
               static int s_blog;
               if (s_blog < 8) {
