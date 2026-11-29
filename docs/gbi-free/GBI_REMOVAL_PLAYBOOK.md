@@ -274,6 +274,21 @@ Measured-and-refuted, do not re-chase: the iter-15 "alpha-card wedge" is not the
 colour/factor are already interpreter-exact (`fogMul=25600 fogOff=-25344 fogCol=72,88,120` on both
 paths). See [findings/native-gl-state-ownership-and-per-mesh-ab.md](findings/native-gl-state-ownership-and-per-mesh-ab.md)._
 
+### S2 follow-up — the near-clip consumer, and why `diff_pct` is the wrong gate (iter 17)
+PD-revision 3's clipper now has a consumer in `port/src/tgfx_gl.c` (`tgfx_draw_mesh_mvp`): `BEHIND` returns
+before any GPU work, `STRADDLE` is CPU-clipped per triangle with attribute interpolation and submitted as
+clip-space positions with the real `w` under an identity `u_mvp` (the shader's `a_pos` became a `vec4`).
+**But the worst single-mesh error at warp 0 is not a near-clip artifact** — mesh idx 7 looks exactly like a
+behind-the-eye sweep (full-width AABB at constant `ndc y`, `wmin=-153.8`) and its AE did not move at all
+(108 481 → 108 479) because the AABB straddles while no triangle does. Nor is it fog (`NOFOG` inert).
+**The measurement lesson is the reusable part:** bare `AE`/`diff_pct` counts 1-LSB differences, and Turok's
+render modes are `AA`/`RA` (coverage-AA + random dither) which the port does not reproduce bit-exactly, so
+93 % of the frame "differs" while `mae` is 0.046/255. Gate seams on `mae` + `max_delta`, and localize with a
+**fuzz-thresholded difference mask** (`compare -fuzz 4% ... | threshold`), which cleanly isolated the one
+horizontal band. Full numbers + next lead (the band is a flat eye-level surface drawn with
+`G_RM_RA_ZB_OPA_INTER2`, whose N64 blend is `FORCE_BL | (A_IN, 1MA)`, not plain opaque):
+[findings/near-clip-consumer-and-ae-vs-mae.md](findings/near-clip-consumer-and-ae-vs-mae.md).
+
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a

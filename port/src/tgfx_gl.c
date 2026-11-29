@@ -29,7 +29,14 @@
 typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used;
                  int refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
                  /* PD-revision 3: object-space AABB, for the near-plane straddle test. */
-                 float mn[3], mx[3]; } GlMesh;
+                 float mn[3], mx[3];
+                 /* PD-revision 3 CONSUMER: the CPU copy the near-clipper needs. A straddling
+                  * section cannot be handed to GL/PICA as-is (a vertex behind the eye sweeps a
+                  * garbage full-screen triangle: measured 108 481 px of error at warp 0, mesh 7,
+                  * whose AABB has wmin=-153), and the clip has to interpolate attributes, so the
+                  * vertices + indices stay resident here. */
+                 TGfxVtxN64 *verts; int nverts;
+                 uint16_t   *indices; int nindices; } GlMesh;
 typedef struct { GLuint tex; int w, h; uint64_t hash; int used; int refs;
                  /* GBI-free S2 alpha audit (TUROK_NATIVE_ALPHALOG): the decoded texel-alpha
                   * range, so a "card renders opaque" artifact can be attributed to the decode
@@ -125,7 +132,11 @@ static GLuint build_program(void) {
      * (a-b)*c+d with its WRAP/clamp, then fog + alpha test. */
     static const char *VS =
         "#version 130\n"
-        "in vec3 a_pos;\n"
+        /* a_pos is vec4: the static/dyn paths supply 3 components (w defaults to 1), while the
+         * CPU near-clip path supplies the CLIP position with its real w and an identity u_mvp,
+         * so the eye-plane cut survives (w is what perspective interpolation and the fog factor
+         * both divide by - a pre-divided NDC vertex would break both). */
+        "in vec4 a_pos;\n"
         "in vec2 a_uv;\n"
         "in vec4 a_color;\n"
         "uniform mat4 u_mvp;\n"
@@ -158,7 +169,7 @@ static GLuint build_program(void) {
         "  } else {\n"
         "    v_color = a_color;\n"
         "  }\n"
-        "  vec4 p = u_mvp * vec4(a_pos, 1.0);\n"
+        "  vec4 p = u_mvp * a_pos;\n"
         "  v_fog = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0) / 255.0;\n"
         "  gl_Position = p;\n"
         "}\n";
@@ -531,6 +542,16 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
         s_meshes[id].hash = content_hash;
         s_meshes[id].used = 1;
         s_meshes[id].refs = 1;
+        /* PD-revision 3: keep the CPU copy for the near-clip path (see the GlMesh comment). */
+        s_meshes[id].verts = (TGfxVtxN64 *)malloc((size_t)nv * sizeof(TGfxVtxN64));
+        s_meshes[id].nverts = s_meshes[id].verts ? nv : 0;
+        if (s_meshes[id].verts) memcpy(s_meshes[id].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+        s_meshes[id].indices = NULL; s_meshes[id].nindices = 0;
+        if (ni > 0 && idx) {
+            s_meshes[id].indices = (uint16_t *)malloc((size_t)ni * sizeof(uint16_t));
+            if (s_meshes[id].indices) { memcpy(s_meshes[id].indices, idx, (size_t)ni * sizeof(uint16_t));
+                                        s_meshes[id].nindices = ni; }
+        }
         /* PD-revision 3: object-space AABB (only the vertices the index list actually references are
          * needed, but the whole array bounds them too and is cheaper). */
         { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
@@ -558,6 +579,8 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
     s_meshes[i].vbo = s_meshes[i].ibo = 0; s_meshes[i].index_count = 0;
+    free(s_meshes[i].verts);    s_meshes[i].verts = NULL;    s_meshes[i].nverts = 0;
+    free(s_meshes[i].indices);  s_meshes[i].indices = NULL;  s_meshes[i].nindices = 0;
 }
 
 /* PD-revision 4 leak probe (TUROK_NATIVE_RESLOG=1): live handle counts. */
@@ -892,6 +915,124 @@ static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
     }
 }
 
+/* ============================ PD-revision 3 consumer: the CPU near-clip ============================
+ * ★ THE BUG THIS FIXES (measured, not theorised). A world section whose vertices cross the eye plane
+ * (w <= 0) cannot be submitted to GL/PICA as an indexed triangle list: the GPU's clip/cull is defined
+ * on the homogeneous volume and a behind-the-eye vertex projects to a "point at infinity", so the two
+ * front vertices plus it rasterise as a huge wedge sweeping the whole screen. At warp 0 the worst such
+ * section was mesh handle 8 (18 tris, cc=12 rm=9, fogged opaque): its projected AABB is the full screen
+ * width with `wmin = -153.8`, and drawing it natively changed 108 481 px of a 640x480 frame - a
+ * full-width grey band over sky the interpreter leaves alone. So: on a STRADDLE the triangles are cut
+ * on the SAME plane the interpreter cuts them on (TGFX_NEAR_GB, tgfx_clip_near_tri's predicate) and the
+ * cut vertices carry interpolated uv/colour; on BEHIND the draw is dropped outright.
+ *
+ * The clipped vertices go out as CLIP-space positions with the real w and an identity MVP (the vertex
+ * stage then does both the perspective divide and the fog factor on the same z/w the interpreter uses),
+ * which is why the shader's a_pos is a vec4 and why u_texScale is forced to 1 on this path (the uv is
+ * pre-multiplied here). */
+typedef struct { float x, y, z, w, u, v; unsigned char c[4]; } ClipVtx;
+
+/* the clipped fan for the draw in progress (set by tgfx_draw_mesh_mvp, consumed by its GL block) */
+static ClipVtx *s_clipv;
+static int      s_nclip;
+
+static void attribs_clip(void) {
+    glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0, 4, GL_FLOAT,         GL_FALSE, sizeof(ClipVtx), (void*)0);
+    glVertexAttribPointer(1, 2, GL_FLOAT,         GL_FALSE, sizeof(ClipVtx), (void*)16);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE,  sizeof(ClipVtx), (void*)24);
+}
+
+static void clipv_lerp(ClipVtx *o, const ClipVtx *a, const ClipVtx *b, float t)
+{
+    o->x = a->x + t * (b->x - a->x);
+    o->y = a->y + t * (b->y - a->y);
+    o->z = a->z + t * (b->z - a->z);
+    o->w = a->w + t * (b->w - a->w);
+    o->u = a->u + t * (b->u - a->u);
+    o->v = a->v + t * (b->v - a->v);
+    for (int k = 0; k < 4; k++)
+        o->c[k] = (unsigned char)((float) a->c[k] + t * ((float) b->c[k] - (float) a->c[k]) + 0.5f);
+}
+
+/* Sutherland-Hodgman on one triangle against `d = z + w*(1+GB) >= 0`. Returns 0 (all behind) or 3/4.
+ * Deliberately the same predicate AND the same edge walk as tgfx_clip_near_tri (port/src/tgfx_common.c),
+ * which the self-test proves; this copy only adds the attribute interpolation that function leaves to
+ * the caller. */
+static int clipv_tri(const ClipVtx in[3], ClipVtx out[4])
+{
+    float d[3];
+    int np = 0, e;
+
+    for (e = 0; e < 3; e++)
+        d[e] = in[e].z + in[e].w * (1.0f + TGFX_NEAR_GB);
+
+    for (e = 0; e < 3; e++) {
+        const int e2 = (e + 1) % 3;
+        const int ine  = (d[e]  >= 0.0f);
+        const int ine2 = (d[e2] >= 0.0f);
+        if (ine) out[np++] = in[e];
+        if (ine != ine2) {
+            const float t = d[e] / (d[e] - d[e2]);
+            clipv_lerp(&out[np], &in[e], &in[e2], t);
+            np++;
+        }
+    }
+    return (np >= 3) ? np : 0;
+}
+
+/* Transform every vertex once, clip triangle by triangle, fan the results. Returns vertex count. */
+static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVtx **out)
+{
+    static ClipVtx *s_tv, *s_out;
+    static int s_tvcap, s_outcap;
+    GlMesh *gm = &s_meshes[i];
+    int nv = gm->nverts, ni = gm->nindices, t, nout = 0;
+    const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
+
+    if (nv <= 0 || ni < 3 || !gm->verts || !gm->indices || !mp) return 0;
+    if (nv > s_tvcap) {
+        ClipVtx *p = (ClipVtx *) realloc(s_tv, (size_t) nv * sizeof(ClipVtx));
+        if (!p) return 0;
+        s_tv = p; s_tvcap = nv;
+    }
+    for (int k = 0; k < nv; k++) {
+        const TGfxVtxN64 *v = &gm->verts[k];
+        const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
+        ClipVtx *o = &s_tv[k];
+        o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
+        o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
+        o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
+        o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
+        o->u = (float) v->s * ts;
+        o->v = (float) v->t * tt;
+        memcpy(o->c, v->cn.rgba, 4);
+    }
+    {   /* worst case: every triangle fans to two, i.e. 6 output vertices per input triangle */
+        const int need = (ni / 3) * 6 + 6;
+        if (need > s_outcap) {
+            ClipVtx *p = (ClipVtx *) realloc(s_out, (size_t) need * sizeof(ClipVtx));
+            if (!p) return 0;
+            s_out = p; s_outcap = need;
+        }
+    }
+    for (t = 0; t + 2 < ni; t += 3) {
+        ClipVtx in[3], cl[4];
+        int np;
+        for (int k = 0; k < 3; k++) {
+            const int vi = gm->indices[t + k];
+            if (vi < 0 || vi >= nv) { np = 0; break; }
+            in[k] = s_tv[vi];
+            np = 1;
+        }
+        if (np != 1) continue;
+        np = clipv_tri(in, cl);
+        for (int k = 0; k < np; k++) s_out[nout++] = cl[k];
+    }
+    *out = s_out;
+    return nout;
+}
+
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
     if (!s_inited) tgfx_init();
@@ -907,6 +1048,24 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    /* PD-revision 3: classify against the eye plane BEFORE touching the GPU. BEHIND is invisible
+     * (drop it - at warp 6000 that was 35 of 126 draws), STRADDLE must be clipped. */
+    {
+        const int near_state = tgfx_mesh_near_state(m, mp);
+        ClipVtx *clipv = NULL;
+        int nclip = 0;
+        if (near_state == TGFX_NEAR_BEHIND) return;
+        if (near_state == TGFX_NEAR_STRADDLE) {
+            nclip = build_clipped(i, mat, mp, &clipv);
+            if (nclip < 3) return;                 /* nothing survived the clip */
+            if (s_u_mvp >= 0) {                    /* clip-space positions -> identity MVP */
+                float id[16]; mat_identity(id);
+                glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id);
+            }
+            if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+        }
+        s_clipv = clipv; s_nclip = nclip;
+    }
     /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
      * ONCE and uploads the vertex attribute pointers when each shader program is created
      * (gfx_opengl.cpp:94 `gfx_opengl_vertex_array_set_attribs`, :1088 `glBindVertexArray(opengl_vao)`);
@@ -929,12 +1088,21 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
         else glDisable(GL_SCISSOR_TEST);
         glBindVertexArray(s_vao);
-        glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
-        attribs_static();
-        if (s_meshes[i].ibo) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
-            glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
+        if (s_nclip >= 3) {
+            /* PD-revision 3 consumer: the CPU-clipped fan, straight from the dynamic VBO. */
+            glBindBuffer(GL_ARRAY_BUFFER, s_dyn_vbo);
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) s_nclip * sizeof(ClipVtx)), s_clipv, GL_STREAM_DRAW);
+            attribs_clip();
+            glDrawArrays(GL_TRIANGLES, 0, s_nclip);
+        } else {
+            glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+            attribs_static();
+            if (s_meshes[i].ibo) {
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
+                glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
+            }
         }
+        s_clipv = NULL; s_nclip = 0;
         /* hand the context back (VAO restore also restores the element-buffer binding) */
         glScissor(box[0], box[1], box[2], box[3]);
         if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
