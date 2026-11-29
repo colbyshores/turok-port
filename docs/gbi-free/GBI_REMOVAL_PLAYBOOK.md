@@ -2059,3 +2059,27 @@ Two habits follow, and both are cheap:
 And the payoff is worth recording too: with the lever live, the very first measurement
 (minification point, no mip) put the last failing scene **under** the gate — the hypothesis had been right
 the whole time, and two prior iterations had recorded it as refuted.
+
+### A probe scene must first be shown to REACH the state it names
+
+P2's acceptance wants `fx_mode` (glare / to-color / to-transparent) verified on an "enemy-death capture", so the
+cheapest scripted death — `TUROK_KILLALL` setting `m_Health = 0` — looked like the whole job. It is not, and the
+turn that found out is worth more than the box would have been:
+
+* the death genuinely draws (the S9 census climbs to 28 swooshes / 984 verts per frame, all native under
+  `TUROK_NATIVE=all`), yet **kill-vs-no-kill frames are byte-identical** — `compare -metric MAE` = `0 (0)` — because
+  the subject sits outside the player's *real* cull frustum (`TUROK_QA_YAW` moves only the render camera, after the
+  frustum exists), and
+* the `fx_mode` census (`geometry.c:756`) reports **zero sections at nine warps**: a health→0 death enters none of
+  the effects (melt comes only from freeze-explosion, `AI_TYPE2_INSTANTDEATH`, or fire), and no spawn view frames a
+  portal device.
+
+So before an arm-difference test, spend one run on a **state census** that proves the state you named is reached:
+a counter at the seam, printing when it fires. "The feature ran" and "the feature put a pixel on screen" and "the
+feature put a *distinctly different* pixel on screen than the fallback" are three separate claims, and the A/B only
+measures the third. A scene whose arms are identical is worse than no scene, because it converts an untested seam
+into what looks like a passing one — the same failure as an unreachable threshold, one level up.
+
+Corollary for effects specifically: effects are state-gated, so a probe needs a *cause* (a specific weapon's death,
+a specific device in view), not just a trigger. If the cause cannot be scripted, say so and keep the substitute
+instrument rather than manufacturing a scene.

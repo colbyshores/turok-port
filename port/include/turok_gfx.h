@@ -200,6 +200,11 @@ enum {
     TGFX_MF_TEXGEN     = 1u << 3,   /* reflection map */
     TGFX_MF_CLAMP_S    = 1u << 4, TGFX_MF_CLAMP_T  = 1u << 5,
     TGFX_MF_MIRROR_S   = 1u << 6, TGFX_MF_MIRROR_T = 1u << 7,
+    /* ★ RESERVED — nothing sets or consumes these two (audit 2026-11-29: `grep TGFX_MF_DEPTH_*` finds
+     * zero setters in tengine/ and zero consumers in either backend). Depth test/write travel through
+     * `tgfx_set_depth_state(test, update, compare, src_prim, zmode)`, which both backends DO implement,
+     * so an implementer who wires these bits will see them never turn on. Kept only so the bit numbering
+     * of the rest of the key is stable; do not build depth behaviour on them. */
     TGFX_MF_DEPTH_TEST = 1u << 8,  TGFX_MF_DEPTH_WRITE = 1u << 9,
     /* MATERIAL_MASK: DrawSection also emits `gDPSetBlendColor(...,1)` + `gDPSetAlphaCompare(G_AC_THRESHOLD)`,
      * i.e. a second, INDEPENDENT persistent other_mode_l bit (G_MDSFT_ALPHACOMPARE) that Fast3D decodes as

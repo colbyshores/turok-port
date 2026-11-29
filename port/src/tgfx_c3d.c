@@ -14,6 +14,14 @@
  * Until then, mesh/texture creation store CPU copies (linearAlloc) keyed by content hash, and
  * draw/frame state calls are no-ops that don't touch C3D — so Fast3D keeps rendering unchanged
  * and there is no cross-backend C3D state fight (spec §7 risk row).
+ *
+ * ★ MATERIAL-KEY AUDIT (2026-11-29) — the checklist for the S2/C3D pass, measured rather than
+ * assumed. `tgfx_gl.c` consumes 11 of the 13 `TGFX_MF_*` bits (FOG, LIGHTING, CULL_BACK, TEXGEN,
+ * CLAMP_S/T, MIRROR_S/T, ALPHA_MASK, TEX_POINT, NO_MIP); this file consumes NONE of them, so every
+ * PICA path below must eventually read the same flags or the 3DS will silently render the GL look
+ * minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
+ * in `src/PR/tengine` — depth arrives via `tgfx_set_depth_state()` (see the note in turok_gfx.h),
+ * so do NOT implement them here and assume they are live.
  */
 #if defined(PLATFORM_3DS)
 

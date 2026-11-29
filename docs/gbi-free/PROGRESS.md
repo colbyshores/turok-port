@@ -103,7 +103,12 @@
 - [x] **Combiner fidelity (the gating P1 work).** The single generic native shader (`v_color*tex|prim`) does not realize every combine: lit sections carry a NORMAL in `cn` (shade-alpha usage) so they shade wrong; only prelit sections (`flags 0x5/0x1`, `cn` = baked colour) approximate today. Also open in the same pass: the exact fog factor (`s_fog_mul`/`s_fog_off` are never fed to the native path), texcoord/texgen (`TGFX_MF_TEXGEN` reflection map still on Fast3D's CPU transform), the sky (S6) still pale, and morph sections stale. Drive these with `tools/golden_ab.sh --mask <seam>` — the baseline is w0 `diff_pct=99.98% max_delta=167.69`, w2000 `99.05% / 194.00` — and report the numbers per scene.
   - **iter 18:** fresh A/B (replacing a stale report) — w0 `mae=11.82 max_delta=123 diff_pct=92.77%`.
   - → detail: [tex-edge-rule-and-sky-depth.md](findings/tex-edge-rule-and-sky-depth.md), [tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md), [s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md), [residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md)
-- [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>`. **The gate is `mae` (mean absolute error per channel, 0-255), not `diff_pct`** — `diff_pct` marks a pixel different on ANY 1-bit channel change, so a visually identical frame still reports ~50-60% and the threshold is structurally unreachable. and NOT `max_delta` (the single worst pixel: measured 87 on w0 at ONE geometry silhouette while 99.8% of the frame is within 10/255 — one outlier pixel would fail a frame that otherwise matches). The secondary gate is VISIBLE-DIFFERENCE COVERAGE — the % of the frame differing by more than 10/255 (`bad_pct`). `max_delta` and `diff_pct` are reported as diagnostics to LOCATE a residual, not to fail a seam; and a *localized* artifact means a transform/geometry bug while a diffuse one means shading/combiner state. Record the per-seam `mae` threshold you used next to the measured numbers, and tighten it as the seam improves (`mae <= 2` = imperceptible, `<= 1` = correct within rounding). World scenes measured 2026-11-29 03:28 (`mask=s1,s2`): w0 mae 1.23, w6000 mae 0.67, w8000 mae 1.14, tint mae 0.45 — all in the imperceptible band; **`map` (mae 22.08) and `sun` (mae 35.39) are genuinely broken and are the remaining P1 work**. Also: 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
+- [x] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>`. **The gate is `mae` (mean absolute error per channel, 0-255), not `diff_pct`** — `diff_pct` marks a pixel different on ANY 1-bit channel change, so a visually identical frame still reports ~50-60% and the threshold is structurally unreachable. and NOT `max_delta` (the single worst pixel: measured 87 on w0 at ONE geometry silhouette while 99.8% of the frame is within 10/255 — one outlier pixel would fail a frame that otherwise matches). The secondary gate is VISIBLE-DIFFERENCE COVERAGE — the % of the frame differing by more than 10/255 (`bad_pct`). `max_delta` and `diff_pct` are reported as diagnostics to LOCATE a residual, not to fail a seam; and a *localized* artifact means a transform/geometry bug while a diffuse one means shading/combiner state. Record the per-seam `mae` threshold you used next to the measured numbers, and tighten it as the seam improves (`mae <= 2` = imperceptible, `<= 1` = correct within rounding). World scenes measured 2026-11-29 03:28 (`mask=s1,s2`): w0 mae 1.23, w6000 mae 0.67, w8000 mae 1.14, tint mae 0.45 — all in the imperceptible band; **`map` (mae 22.08) and `sun` (mae 35.39) are genuinely broken and are the remaining P1 work**. Also: 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
+  - **CLOSED (iter 94) — PC leg MET:** `docs/gbi-free/ab/AB-REPORT.md` is **11/11 PASS with `bad_pct`
+    literally 0.0000 % on every scene** and the worst scene at `mae 1.14` (w8000), i.e. the whole suite sits
+    inside the "correct within rounding" band with no visible-difference pixel anywhere. The 3DS PROF leg is
+    still `BLOCKED: needs a real 3DS + a PROF capture` (same treatment as P0.2). Evidence +
+    the `fx_mode` dead end: findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md.
   - NOTE (iter 39): the "3DS PROF leg" stays hardware-blocked, but **the PC leg has moved**: the world A/B is
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
@@ -126,7 +131,15 @@
 - [x] **S7 Shadows** (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL`
   (depth bias). Landed as a **constant-draw** seam — the quad (`shadow_vtxs`), the texture (`shadow_texture`
   - → detail: [s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md)
-- [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
+- [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D;  - **NOTE (iter 94) — the parity half is now measured by the full-mask suite (11/11 PASS incl. the HUD
+    scenes); the `fx_mode` half CANNOT be probed with a `TUROK_KILLALL` death and that is now measured, not
+    guessed: the death draws (28 swooshes / 984 verts per frame by frame 375, and all of them native under
+    `TUROK_NATIVE=all`) but lands on ZERO pixels (kill vs no-kill, camera static, = `MAE 0`) because the
+    subject is outside the player's real cull frustum, and the `geometry.c:756` `fx_mode` census reports
+    **0 sections at every warp (0,1000…8000)** — an ordinary health→0 death never enters melt/freeze/glare/
+    to-color. Needs a fire/instant-death kill or a portal in frame. See
+    findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md.
+ `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
   - **NOTE (iter 63) — the `map` residual (the remaining P1 visible-coverage failure) is ATTRIBUTED to a
     depth-tie winner flip, not to shading, and the shading lead above is retracted.** Measured on one binary
     (EGL 640x480, warp 0 + fakeinput 10, frame 200): `ONLYMESH=999999` (every mesh draw back on the GBI path)
@@ -503,3 +516,27 @@
   hardware-blocked — but no scene is over the gate any more.
 - Finding: `docs/gbi-free/findings/s1s2-map-residual-is-the-mip-path.md` (vault:
   `10-projects/turok/findings/gbi-free-map-residual-is-the-mip-path.md`).
+
+### Iter 94 — P1 acceptance closed on the PC leg; the `TUROK_KILLALL` death scene is a provably vacuous probe
+- **Box ticked: P1 acceptance**, on the measurement that already exists rather than a new build — the iter-93
+  `--mask all` report is **11/11 PASS, `bad_pct = 0.0000 %` on every scene, worst `mae` 1.14**. The 3DS PROF leg is
+  recorded BLOCKED (needs a real 3DS + PROF), matching P0.2's treatment. No scene is over the gate.
+- **Attempted P2's `fx_mode` half with a scripted enemy-death capture and FALSIFIED the approach instead of
+  claiming it.** `TUROK_KILLALL` (`ai.c:1872-1881`, health→0 at frames 130-160) does produce fx geometry — the S9
+  census (`fx.c:978-1013`) climbs to **28 swooshes / 984 verts per frame** at warp 0 by frame 375, and with
+  `TUROK_NATIVE=all` all of it is native (`native=28 gbi=0`) — but the two arms are **byte-identical**
+  (`compare -metric MAE` = `0 (0)` at frame 380, static camera; also `0` at `TUROK_QA_YAW` 1.57/3.14/4.71 and at
+  warp 6000). Two independent reasons, both recorded: the subject is outside the player's REAL cull frustum
+  (`TUROK_QA_YAW` only moves the render camera, `camera.c:780-796`, after the frustum is built), and the
+  `fx_mode` census (`geometry.c:756-799`) reports **0 sections at warps 0,1000,2000,3000,4000,5000,6000,7000,8000**
+  — an ordinary health→0 death sets no `m_cMelt` (only freeze-explosion `ai.c:1975`, `AI_TYPE2_INSTANTDEATH`
+  `ai.c:2382`, fire `ai.c:5995`) and no portal device is in frame. `TUROK_FAKEINPUT=7` does differ (`MAE 17.37`)
+  but from camera-path divergence, so it localises nothing. **No `death` golden scene was added** — its arms
+  cannot differ, and adding one would have made a vacuous seam look covered.
+- **Material-key audit carried into the code:** GL consumes 11 of the 13 `TGFX_MF_*` bits, `tgfx_c3d.c` consumes
+  none, and `TGFX_MF_DEPTH_TEST`/`DEPTH_WRITE` have **no setter anywhere** (depth travels via
+  `tgfx_set_depth_state`). Recorded as a RESERVED note on the bits (`port/include/turok_gfx.h:196-205`) and as the
+  S2/C3D checklist block at the top of `port/src/tgfx_c3d.c`, so the backend implementer does not wire dead bits.
+- Finding: `docs/gbi-free/findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md` (vault:
+  `10-projects/turok/findings/gbi-free-p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md`).
+  Playbook: "A probe scene must first be shown to REACH the state it names".
