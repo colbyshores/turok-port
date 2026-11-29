@@ -192,6 +192,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T165925Z.md`
 > sha256 of the pre-compaction file: `2490195df2317cd48f2cab35f2ba2e3439dc50ba45d3ce19d27c6a44cfa302cd`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T171340Z.md`
+> sha256 of the pre-compaction file: `ab5304bc2b54c576cfee8e77e7c42a05f224a26bba93408ec68784a55f53e991`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -421,10 +427,6 @@
   - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
 - [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
   full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
-  REPLAY time. Two instruments, deliberately non-overlapping: a CPU round-trip self-test (tile bijection, ABGR
-  channel order, pad-replicate) which caught the **POT** requirement (`C3D_TexInit` rejects 16×24 — PICA's size
-  register is log2), and a rasterized 2×2 quadrant probe (`nativedrawprobe 2`) which is the only thing PICA
-  answers: four colours, four quadrants, no flips, equal areas, reproducible.
   - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
 - [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
