@@ -225,6 +225,8 @@ void tgfx_c3d_mat_selftest(void);
 void tgfx_c3d_tex_selftest(void);
 /* Defined with the 3DS-5(a) stereo code below; declared here for the same reason. */
 void tgfx_c3d_stereo_selftest(void);
+/* Defined with the 3DS-5(c) hardware-oracle code below; declared here for the same reason. */
+void tgfx_c3d_hw_selftest(void);
 
 /* ============================ lifecycle ============================ */
 const char *tgfx_backend_name(void) { return "Citro3D"; }
@@ -250,6 +252,10 @@ void tgfx_init(void) {
      * sz*c.z + sw*c.w, and the two eyes are exact mirrors of it). Pure CPU, so it runs in the emulator
      * even though the emulator can never arm the right eye (slider reads 0 there). */
     tgfx_c3d_stereo_selftest();
+    /* 3DS-5(c): the two decisions in this file that REAL SILICON makes differently from the emulator
+     * they are developed on — the zero-coverage discard and the write-frequency dedup. Both are
+     * properties of the plan/apply path, so both are assertions here rather than beliefs. */
+    tgfx_c3d_hw_selftest();
 }
 
 void tgfx_shutdown(void) {
@@ -949,6 +955,15 @@ typedef struct {
     C3dTevStage  st[6];
     /* render-mode state, mirrored from tgfx_gl.c apply_render_state */
     int blend, blend_src, blend_dst, depth_test, depth_write, cull, at_en, at_ref;
+    /* ★ 3DS-5(c) — PICA ZERO-COVERAGE DISCARD: a rule about SILICON, not about the frame.
+     * On real PICA200 the SRC_ALPHA / 1-SRC_ALPHA blend intermittently renders alpha==0 fragments as
+     * OPAQUE (angle/scene/frame dependent), so an alpha-blended draw with fully transparent texels can
+     * flicker its transparent regions to a solid coloured quad. Mandarine's HLE blend always honours
+     * alpha 0, so the rule can NEVER be falsified where it is written — it is the same hardware-only
+     * class the Fast3D arm's torch-flame "yellow square" turned out to be (CLAUDE.md, commit
+     * `4510566`; `port/fast3d/gfx_citro3d.cpp:2616-2633`). `zero_cov` records that this plan carries
+     * the discard so `tgfx_c3d_hw_selftest` can assert it is on EVERY blended plan. */
+    int zero_cov;
 } C3dMatPlan;
 
 /* One TEV stage from one N64 cycle: c[4] = {a,b,c,d} raw selectors, `alpha` picks the classifier.
@@ -1121,7 +1136,18 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     if (!dp_write) p->depth_write = 0;               /* the interpreter's word wins over the id */
     /* PICA compare is a GL-style LEqual/Gequal; the port's z-mode is GEQUAL everywhere (the depth
      * clamp in tgfx_gl's apply_depth_state), so LEQUAL from N64 LESS is the only flip. */
-    p->at_ref = (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : p->at_en;
+    /* ★ 3DS-5(c): every alpha-blended plan that is not already a cutout gets the zero-coverage
+     * discard (`C3dMatPlan.zero_cov`). It is a MATHEMATICAL NO-OP for a correct blend — an alpha==0
+     * fragment contributes src*0 + dst*(1-0) = dst, so discarding it yields the identical pixel — so it
+     * cannot harden a soft edge or erase anything that was visible; it only removes the PICA
+     * wrong-opaque artifact. The exclusion the Fast3D arm carries (`!cmd->modulate`) has NO analogue
+     * here yet, and that is a fact about this planner rather than an omission: every blended material
+     * gets SRC_ALPHA/1-SRC_ALPHA above, so the native arm has no destination-multiply blend for the
+     * discard to break. `G_MODULATE_EXT` is not in the material key at all (`gfx_pc.cpp:1981` reads it
+     * from the geometry mode), so when the native arm learns modulate it must clear `zero_cov` for
+     * those draws and teach the selftest assertion the case. */
+    p->zero_cov = (p->blend && !p->at_en) ? 1 : 0;
+    p->at_ref = (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : (p->at_en || p->zero_cov);
     (void) dp_cmp;
     /* The native mesh is submitted with the game's own winding, so the GPU culls. Fast3D instead
      * sets GPU_CULL_NONE and culls on the CPU (gfx_citro3d.cpp:2967) — the native path has no CPU
@@ -1137,6 +1163,11 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
  * unchanged one is not re-sent — identical state, fewer writes. `c3d_mat_invalidate()` drops the
  * shadow when anything else touches C3D state (the Fast3D path, a frame boundary). */
 static struct { int valid, blend, bsrc, bdst, dtest, dwrite, cull, aten, atref; } s_st;
+/* Register-write counters. They exist for ONE reason: "the dedup covers the whole apply path" is a
+ * claim about a hardware-only hazard (re-issuing identical state provokes the PICA opaque-alpha
+ * quirk), so `tgfx_c3d_hw_selftest` measures it — apply the same plan twice, expect zero writes —
+ * instead of a reader having to re-derive it from the branches below. */
+static int s_wr_tev, s_wr_state;
 static int s_applied_nstages = -1;
 static uint32_t s_applied_env[6][4];        /* last TEV stage state, for the stage dedup */
 
@@ -1172,6 +1203,7 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
                 C3D_TexEnvOpAlpha(&env, (GPU_TEVOP_A) s->a_op[0],
                                         (GPU_TEVOP_A) s->a_op[1], (GPU_TEVOP_A) s->a_op[2]);
                 C3D_SetTexEnv(i, &env);
+                s_wr_tev++;
                 memcpy(s_applied_env[i], sig, sizeof sig);
                 any_stage = 1;
             }
@@ -1180,7 +1212,7 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
     if (any_stage) s_applied_nstages = p->nstages;
     /* PICA only chains the stages C3D_SetTexEnv was told about through GPU_PREVIOUS; a chain that
      * got SHORTER must not leave a stale stage feeding PREVIOUS. */
-    for (; i < s_applied_nstages && i < 6; i++) { C3D_TexEnv env; C3D_TexEnvInit(&env); C3D_SetTexEnv(i, &env); }
+    for (; i < s_applied_nstages && i < 6; i++) { C3D_TexEnv env; C3D_TexEnvInit(&env); C3D_SetTexEnv(i, &env); s_wr_tev++; }
     s_applied_nstages = p->nstages;
 
     if (!s_st.valid || s_st.blend != p->blend || s_st.bsrc != p->blend_src || s_st.bdst != p->blend_dst) {
@@ -1189,21 +1221,25 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
                                      (GPU_BLENDFACTOR) p->blend_src, (GPU_BLENDFACTOR) p->blend_dst);
         else          C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
         s_st.blend = p->blend; s_st.bsrc = p->blend_src; s_st.bdst = p->blend_dst;
+        s_wr_state++;
     }
     if (!s_st.valid || s_st.dtest != p->depth_test || s_st.dwrite != p->depth_write) {
         C3D_DepthTest(p->depth_test ? true : false,
                       (GPU_TESTFUNC) (s_dp_cmp ? GPU_GEQUAL : GPU_LEQUAL),
                       p->depth_write ? GPU_WRITE_DEPTH : GPU_WRITE_COLOR);
         s_st.dtest = p->depth_test; s_st.dwrite = p->depth_write;
+        s_wr_state++;
     }
     if (!s_st.valid || s_st.cull != p->cull) {
         C3D_CullFace((GPU_CULLMODE) p->cull);
         s_st.cull = p->cull;
+        s_wr_state++;
     }
     if (!s_st.valid || s_st.aten != p->at_ref) {
         if (p->at_ref) C3D_AlphaTest(true, GPU_GREATER, 0);
         else           C3D_AlphaTest(false, GPU_ALWAYS, 0);
         s_st.aten = p->at_ref;
+        s_wr_state++;
     }
     s_st.valid = 1;
 }
@@ -1302,6 +1338,81 @@ void tgfx_c3d_mat_selftest(void)
             s_fog_valid = 0; s_fog_mul = 0; s_fog_off = 0;
         }
     }
+}
+
+/* ==================== 3DS-5(c): HARDWARE-ONLY RULES, ASSERTED WHERE THEY CAN BE ====================
+ *
+ * The emulator is not a hardware oracle. This file contains two decisions that REAL PICA silicon makes
+ * for itself and that Mandarine cannot disagree with, so neither can be verified where it is developed:
+ *
+ *  A. ZERO-COVERAGE DISCARD (`C3dMatPlan.zero_cov`). On hardware, an alpha==0 fragment of a
+ *     SRC_ALPHA-blended draw intermittently renders OPAQUE; in the emulator it always blends away. The
+ *     plan therefore enables the alpha test on every blended draw, and the sweep below is what keeps
+ *     that true for the WHOLE game — a new blended render mode added without the discard shows up as
+ *     `NO_DISCARD>0` at boot instead of as a flickering quad on a console, months later.
+ *  B. WRITE-FREQUENCY DEDUP. The same quirk is provoked by re-ISSUING identical register state, which
+ *     is why `c3d_mat_apply` shadows it. That shadow is only worth having if it covers the whole path,
+ *     so it is measured: apply one plan, then apply it again, and require ZERO GPU writes.
+ *
+ * Both are falsifiable without a GPU, which is the entire point of putting them here rather than in a
+ * note. What this CANNOT say is that hardware renders correctly — that is a device run, and the class
+ * is recorded in the hardware-oracle register (docs/gbi-free/HW_ORACLE.md).
+ *
+ * Free unless `turok.cfg debug 1` (like every other 3DS-side instrument), because part B issues real
+ * register writes and a normal boot should keep its hands off the GPU. */
+void tgfx_c3d_hw_selftest(void)
+{
+    extern int g_cfg_debug;
+    int rm, comb, two, nblend = 0, ndisc = 0, ncut = 0, nodisc = 0, dedup_wr = -1;
+    if (!g_cfg_debug) return;
+
+    /* ---- A. the sweep: every (render mode x combine x cycle count) the game can produce. */
+    for (rm = 0; rm < (int) TGFX_RM_COUNT; rm++) {
+        for (comb = 0; comb < TGFX_CC_COUNT; comb++) {
+            for (two = 0; two <= 1; two++) {
+                TGfxMaterial m;
+                C3dMatPlan p;
+                memset(&m, 0, sizeof m);
+                m.key.combine = (uint16_t) comb;
+                m.key.render  = (uint16_t) rm;
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, &p);
+                if (!p.blend) continue;
+                nblend++;
+                if (p.at_en) ncut++;
+                else if (p.zero_cov) ndisc++;
+                else nodisc++;
+            }
+        }
+    }
+
+    /* ---- B. the dedup, measured. An XLU material is the case the hardware quirk hit first. */
+    {   TGfxMaterial m;
+        C3dMatPlan p;
+        int w0;
+        memset(&m, 0, sizeof m);
+        m.key.combine = TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2;   /* id 0: the species/particle combine */
+        m.key.render  = TGFX_RM_XLU_SURF;
+        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, &p);
+        tgfx_mat_invalidate();
+        c3d_mat_apply(&p, &m);                    /* first apply: fills the shadow */
+        w0 = s_wr_tev + s_wr_state;
+        c3d_mat_apply(&p, &m);                    /* identical plan: must write nothing */
+        dedup_wr = (s_wr_tev + s_wr_state) - w0;
+        tgfx_mat_invalidate();                    /* leave no shadow for the first real frame */
+    }
+
+    {   char line[224];
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] hw oracle: blended=%d discard=%d cutout=%d NO_DISCARD=%d "
+                 "dedup_rewrites=%d -> %s",
+                 nblend, ndisc, ncut, nodisc, dedup_wr,
+                 (nodisc == 0 && dedup_wr == 0) ? "PASS" : "FAIL");
+        plat3dsBootLog(line);
+    }
+    /* The dedup count is also a *witness*: 0 rewrites on a second identical apply means the shadow
+     * really covers the TEV stages AND the five state blocks. Raise it here if a future field is added
+     * to the plan and applied without a shadow. */
+    s_wr_tev = 0; s_wr_state = 0;
 }
 /* ==================== 3DS-3: the draw ====================
  *

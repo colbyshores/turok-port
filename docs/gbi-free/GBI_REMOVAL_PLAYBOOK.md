@@ -2792,3 +2792,50 @@ still carried only the 3DS-5a child and the 5b link dangling off 5a's detail lin
 box of its own is exactly the state where the next iteration re-derives work already paid for — the finding was
 correct, the ledger was correct, the progress tree was not. Write the child bullet in the same turn as the
 finding.
+
+## Iter 120 — a rule only silicon can falsify still has an assertable half
+
+3DS-5's third sub-step is "the emulator is not a hardware oracle", a sentence that is true and, on its own,
+useless: it licenses either shipping blind or refusing to write the renderer. The usable form is a question asked
+of every hardware-only rule — **is there a CPU-reachable state that is false exactly when the rule is missing?**
+Twice out of twice, here, yes.
+
+**The rule that had gone missing without anyone noticing.** Turok's native planner set its alpha test only for
+`TGFX_MF_ALPHA_MASK` draws and the TEX_EDGE cutout modes. Every XLU/CLD/PCL material — flames, spider webs, smoke,
+the HUD's overlays — therefore planned `C3D_AlphaTest(false, …)`. On real PICA the `SRC_ALPHA`/`1-SRC_ALPHA` blend
+intermittently renders alpha==0 fragments **opaque**; that is the hardware-confirmed torch-flame "yellow square"
+(commit `4510566`, `port/fast3d/gfx_citro3d.cpp:2616-2633`), and its fix — discard zero-coverage with a `GREATER 0`
+alpha test — lived only in the *other* arm. This is what a second renderer costs: a bug fixed once in one code path
+is absent from the path written afterwards, and no PC test can see it because PC GL honours alpha 0 too. Carry the
+rule across as a field on the plan (`C3dMatPlan.zero_cov`, `port/src/tgfx_c3d.c:1149`) and the assertable half is
+the whole sweep: 1 440 blended (render-mode × combine × cycle) plans, and **zero** may lack it.
+
+**The exclusion that does not transfer, stated where it bites.** The Fast3D arm exempts modulate draws
+(`!cmd->modulate`) because a destination-multiply blend spends alpha as a factor, not as coverage — discarding there
+would delete a real multiply. The native planner has no such draw *today* for a reason worth writing down rather
+than inheriting as folklore: it hardwires `SRC_ALPHA`/`1-SRC_ALPHA` for every blended material
+(`port/src/tgfx_c3d.c:1134`), so there is no multiply blend for the discard to break, and `G_MODULATE_EXT` is not in
+the material key at all (`gfx_pc.cpp:1981` reads it from the geometry mode). The note goes on the field, on the rule
+and in the register, because the next reader's likely move is to copy `!modulate` and then hunt for the flag.
+
+**Measure the dedup, don't re-assert why it is there.** The same quirk has a second face: *re-issuing identical
+register state* is what provokes it, which is why `c3d_mat_apply` shadows the last applied state. A shadow is worth
+nothing if it misses a field, and the emulator cannot say either way — so the selftest applies one plan twice and
+requires **zero** writes the second time. Two counters exist only to make that number observable
+(`port/src/tgfx_c3d.c:1170`); `dedup_rewrites=0` is the witness that the shadow covers the TEV chain *and* the five
+state blocks. Boot line: `blended=1440 discard=1224 cutout=216 NO_DISCARD=0 dedup_rewrites=0 -> PASS`.
+
+**Everything without such a half becomes a register row, not a shrug.** `docs/gbi-free/HW_ORACLE.md` lists each
+hardware-vs-emulator rule classed **E** (arithmetic — the emulator is a valid oracle), **A** (converted into a boot
+assertion) or **H** (device-gated), with its code citation and an explicit status. Two rows are **open by
+construction** and say so: H3, the mid-frame z-clear that keeps the first-person weapon on top on a part with no
+depth clamp (the Fast3D arm re-issues it at `port/fast3d/gfx_pc.cpp:3117`; the native path has no equivalent), and
+H4, no anisotropic filtering (3DS-4 shipped level 0 only). The payoff is that 3DS-6 stops being "compare some
+captures" and becomes an ordered question list: transparent surfaces in motion, then a dense scene over minutes
+(the Lost City flicker-then-freeze shape), then walls and the viewmodel, then mip distortion.
+
+**Generalize:** when a claim can only be settled by hardware, do not convert it into prose and do not convert it
+into silence. Convert as much of it as possible into a boot-time invariant over CPU-reachable state — a field on the
+plan, a write count on the apply path — and register the remainder with the device test that would settle it. The
+class matters as much as the claim: "the emulator agreed" and "the silicon agreed" are different evidence, and a
+green suite that conflates them is how the sibling port shipped four hardware bugs.

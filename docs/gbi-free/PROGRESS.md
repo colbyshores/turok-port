@@ -446,7 +446,7 @@
 - [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
   full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
   - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
-- [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** Three sub-steps, each with its own evidence:
+- [x] **3DS-5 — the 3DS-specific hazards the PC leg never had.** Three sub-steps, each with its own evidence:
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
     `mvp = tf × mp` with `tf` = **the frame's own per-eye transform** (the matrix `replayRange` uploads to the
     Fast3D arm in the same pass), not a re-derived copy — so a native cmd and a Fast3D cmd in one eye cannot
@@ -454,6 +454,29 @@
     queued cmd replay-safe for the second eye. A boot-time CPU selftest (`tgfx_c3d_stereo_selftest`) pins the three
     properties and **failed on its first run**, catching (i) the old copy re-applying the `(z-w)/2` PICA depth remap
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
+  - [x] **3DS-5b — linear memory discipline. DONE (iter 118).** The lock belongs to the ALLOCATOR, not to its
+    callers: `Makefile.3ds:111` `--wrap`s `linearAlloc`/`linearMemAlign`/`linearFree` into
+    `port/src/linheap_3ds.c:100-127` (one recursive lock), so the allocation `C3D_TexInit` makes *inside*
+    `libcitro3d.a` is covered without a call-site edit — `objdump --disassemble=C3D_TexInitWithParams` shows the
+    calls resolving to `__wrap_linearAlloc`. On-device two-arm churn test: **CLEAN with the lock, free-tree
+    corruption in under a second without it**.
+  - → detail: [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
+  - [x] **3DS-5c — hardware-vs-emulator: an unfalsifiable-where-written rule still has an assertable half. DONE
+    (iter 120).** The task is not "trust hardware" or "worry about it later" — it is to find, for each
+    hardware-only rule, a CPU-reachable state that is false exactly when the rule is missing. Found two: (1) the
+    PICA zero-coverage discard — on real silicon alpha==0 fragments of an `SRC_ALPHA` blend intermittently render
+    OPAQUE and the HLE blend never shows it, and the native planner had **no** such rule (`at_ref` was set only for
+    `TGFX_MF_ALPHA_MASK`/TEX_EDGE), i.e. the hardware-confirmed torch-flame bug reintroduced by a new code path; now
+    `C3dMatPlan.zero_cov` (`port/src/tgfx_c3d.c:1149`); (2) the write-frequency dedup — the quirk's other face —
+    measured as a write count instead of asserted. Boot line: **`blended=1440 discard=1224 cutout=216
+    NO_DISCARD=0 dedup_rewrites=0 -> PASS`**. Everything with no CPU-reachable half (no depth clamp → no native
+    mid-frame z-clear; no anisotropic filtering → level 0 only) is not dropped but *registered* as an **H** row with
+    the device test that settles it, in [HW_ORACLE.md](HW_ORACLE.md) — which is what makes 3DS-6 an ordered question
+    list (H1 transparent surfaces in motion → H2 a dense scene over minutes → H3 wall/viewmodel → H4 mip distortion)
+    instead of "compare some captures".
+  - → detail: [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md), [HW_ORACLE.md](HW_ORACLE.md)
+  - **Not closed by 3DS-5:** whether hardware actually renders correctly. That is 3DS-6, and rows H1-H4 are its
+    question list; H3/H4 are *open by construction* (the native arm has no mid-frame z-clear and no mip chain).
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
