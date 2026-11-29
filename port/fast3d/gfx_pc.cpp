@@ -2861,9 +2861,71 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
     }
 }
 
+#ifdef PLATFORM_PORT
+/* ★ TEXRECT CENSUS PROBE (iter 76) — "the quads are never built" vs "the quads are built and dropped".
+ * findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md demanded exactly this
+ * count before any theory: the 5-ghost lens-flare residual is a *2D* COnScreen__* draw
+ * (COnScreen__DrawLensFlare -> COnScreen__Draw16BitScaledTexture -> gSPScisTextureRectangle), and both
+ * arms run identical C, so whether the rects reach the interpreter at all decides which seam owns it.
+ *
+ * Turok's onscreen pass is the ideal comparator because it tags every one of these draws differently
+ * from the rest of the HUD: the flares (and only the flares) set G_TF_BILERP right before drawing,
+ * whereas COnScreen__Init16BitDraw leaves the filter at G_TF_POINT. So `bilerp` below isolates the
+ * flare chain without needing a source change in game code.
+ *
+ *   TUROK_GBI_TEXRECT=1        -> log every rect, every frame
+ *   TUROK_GBI_TEXRECT=<n>      -> log every rect on presented frame n only
+ *   TUROK_GBI_TEXRECT=<a>-<b>  -> ... on frames a..b
+ * The per-frame line prints unconditionally once armed, so a frame with zero rects is still visible
+ * (absence must not read as zero — the same rule the netlog contract exists for). */
+/* s_txr_env: -1 = not parsed yet, -2 = parsed and OFF (stay silent), 1 = armed. */
+static int s_txr_env = -1, s_txr_f0 = -1, s_txr_f1 = -1;
+static unsigned s_txr_frame = 0, s_txr_n = 0, s_txr_bilerp = 0, s_txr_env24 = 0;
+
+static void gb_texrect_probe_arm(void) {
+    const char *e = getenv("TUROK_GBI_TEXRECT");
+    if (e == NULL || e[0] == '\0') {
+        s_txr_env = -2;       /* not configured — stay silent forever */
+        return;
+    }
+    if (strcmp(e, "1") == 0 || strcmp(e, "all") == 0) {
+        s_txr_f0 = 0; s_txr_f1 = 0x7fffffff; s_txr_env = 1; return;
+    }
+    s_txr_env = 1;
+    s_txr_f0 = atoi(e);
+    s_txr_f1 = s_txr_f0;
+    { const char *d = strchr(e, '-'); if (d != NULL) s_txr_f1 = atoi(d + 1); }
+    if (s_txr_f0 < 0) s_txr_f0 = 0;
+}
+
+static void gb_texrect_probe(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, int tile) {
+    if (s_txr_env == -1) gb_texrect_probe_arm();
+    if (s_txr_env <= 0) return;
+
+    s_txr_n++;
+    const int linear = (rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT;
+    if (linear) s_txr_bilerp++;
+    if (rdp.env_color.a == 24) s_txr_env24++;
+
+    if ((int) s_txr_frame < s_txr_f0 || (int) s_txr_frame > s_txr_f1)
+        return;
+    fprintf(stderr, "[texrect] f=%u rect=%d,%d..%d,%d tile=%u lin=%d envA=%u cyc=%u fmt=%u siz=%u wh=%ux%u\n",
+            s_txr_frame, (int) (ulx >> 2), (int) (uly >> 2), (int) (lrx >> 2), (int) (lry >> 2),
+            (unsigned) tile, linear, (unsigned) rdp.env_color.a,
+            (unsigned) ((rdp.other_mode_h >> G_MDSFT_CYCLETYPE) & 3u),
+            (unsigned) rdp.texture_tile[rdp.first_tile_index].fmt,
+            (unsigned) rdp.texture_tile[rdp.first_tile_index].siz,
+            (unsigned) rdp.texture_tile[rdp.first_tile_index].width,
+            (unsigned) rdp.texture_tile[rdp.first_tile_index].height);
+}
+#endif
+
 static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint8_t tile, int16_t uls,
                                      int16_t ult, int16_t dsdx, int16_t dtdy, bool flip) {
     uint64_t saved_combine_mode = rdp.combine_mode;
+#ifdef PLATFORM_PORT
+    gb_texrect_probe(ulx, uly, lrx, lry, (int) tile);
+#endif
     if ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_COPY) {
         // Per RDP Command Summary Set Tile's shift s and this dsdx should be set to 4 texels
         // Divide by 4 to get 1 instead
@@ -3950,6 +4012,14 @@ extern "C" void gfx_run_dl_facade_register(Gfx* commands) {
 extern "C" void gfx_end_frame(void) {
     BK_TR(BK_TR_PRESENT, "gfx_end_frame dropped=%d dls_this_frame=%u", (int)dropped_frame, num_dls);
 #ifdef PLATFORM_PORT
+    /* texrect census: per-frame totals, printed even when zero (absence must not read as zero). */
+    if (s_txr_env == -1) gb_texrect_probe_arm();
+    if (s_txr_env > 0) {
+        fprintf(stderr, "[texrect] f=%u total=%u bilerp=%u envA24=%u\n",
+                s_txr_frame, s_txr_n, s_txr_bilerp, s_txr_env24);
+    }
+    s_txr_frame++;
+    s_txr_n = s_txr_bilerp = s_txr_env24 = 0;
     if (s_dlcount_env < 0) { const char *e = getenv("TUROK_NATIVE_DLCOUNT"); s_dlcount_env = (e && e[0] && e[0] != '0') ? 1 : 0; }
     if (s_dlcount_env) {
         static unsigned s_dl_frames = 0;

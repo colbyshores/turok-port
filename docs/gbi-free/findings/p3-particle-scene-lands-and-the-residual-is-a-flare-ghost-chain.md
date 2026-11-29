@@ -1,7 +1,7 @@
 ---
-title: "P3 gets a particle scene that owns pixels; its residual is a 5-ghost lens-flare chain missing from the native arm"
+title: "[RETRACTED] P3 gets a particle scene that owns pixels; its residual is a 5-ghost lens-flare chain missing from the native arm"
 type: finding
-status: active
+status: superseded
 created: 2026-11-29
 updated: 2026-11-29
 source: ralph
@@ -9,7 +9,20 @@ confidence: high
 project: turok
 tags: [finding, gbi-free, p3, s8, s10, s12]
 ---
-# P3 gets a particle scene that owns pixels; its residual is a 5-ghost lens-flare chain missing from the native arm
+# [RETRACTED — see the banner] P3 gets a particle scene that owns pixels; its residual is a 5-ghost lens-flare chain missing from the native arm
+
+## ⚠️ RETRACTED (iter 76) — read this first
+
+The attribution below ("the residual is the lens-flare ghost chain, i.e. S10/S12") is **wrong** and was
+retired by the count this note itself asked for. See
+[`p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md`](p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md):
+the new `TUROK_GBI_TEXRECT` census shows frame 200 emitting **8 texture rectangles in both arms,
+byte-identical, all point-filtered with `envA=255`** — zero bilerp / zero `envA=24`, i.e.
+`COnScreen__DrawLensFlare` drew nothing in either arm. The five blobs are the **S8 particle
+billboards**, which the native arm *submits* and then loses to a depth **compare** the reference does
+not perform. Everything below from "The scene" and "The measurement" (the scene row and the metrics)
+still stands; only the localisation is retracted.
+
 
 ## Finding
 

@@ -238,7 +238,15 @@
 ## Phase 3 — Dynamic geometry (S8, S9)
 - [x] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.
   - PARTIAL (iter 42): **the per-particle native draw landed on the EXISTING S2 dynamic marker transport — no new
-  - → detail: [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md)
+  - **★ REGRESSION-CLASS DEFECT FOUND (iter 76), seam not actually correct:** the `particles` scene shows the seam
+    **submitting** its billboards (20+ `D-1 cc=29 rm=13` draws over the watched pixel, right texture/blend/z) and
+    **none of them painting** — they are depth-*compared* against the world while the reference's measured
+    render-mode word (`0xc8112478`) has `Z_CMP` clear, i.e. the interpreter runs them `GL_ALWAYS`. The native
+    replay's compare comes from the state published at the marker (the world batch's), because
+    `tgfx_native_stage_dyn` (`port/src/tgfx_common.c:742`) stores `mesh/mat/dyn/ndyn/prim` and **no depth state**.
+    That is why the S8 note's `mae 0.00` looked clean: its scene set had no particle that owned a pixel. Fix
+    direction: snapshot `gfx_compute_depth_state()` at emit time into the staged record and apply it per record.
+  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md)
 - [x] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
   - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
@@ -252,7 +260,21 @@
     (`src/PR/tengine/onscrn.c:1218`, called `:1188`) → the seven-ghost `lens[]` chain (`:1311`) — a 2D
     `COnScreen__*` draw, i.e. S10/S12 work. Next instrument: count whether the flare texrects are submitted at
     all under `TUROK_NATIVE=all` (both "never built" and "built and dropped" are distinguishable by a count).
-  - side observation: `docs/gbi-free/golden/` has no `fx6000.png` although `SCENES` lists that scene — a
+  - **★★ CORRECTED (iter 76) — the S10/S12 attribution above is RETRACTED; the residual is S8.** The count the
+    note asked for was run and it kills the flare hypothesis: the new `TUROK_GBI_TEXRECT` census shows frame 200 of
+    the `particles` scene emits **8 texture rectangles in BOTH arms, byte-identical** — all point-filtered,
+    `envA=255`, `fmt=0 siz=2` (RGBA16 HUD), at the health cluster and the air bar. **Zero bilerp / zero `envA=24`**
+    rects, i.e. `COnScreen__DrawLensFlare` (`alpha[]=24`, `G_TF_BILERP`) drew nothing in either arm. The five blobs
+    are instead the **S8 particle billboards**: the interpreter pixel watch at `(320,116)` names the owner as an
+    8-triangle batch at `depth 0.991939` sampling a **32x32 CI4 sprite** (`fmt=0200 bytes=512`) with
+    `prim=e3f517ff`. The **native arm submits 20+ dynamic draws over that pixel** (`D-1 cc=29 rm=13`, right
+    texture/blend/z) and **none changes it**. Mechanism named: the reference's measured render-mode word
+    `0xc8112478` has `Z_CMP`/`Z_UPD` clear, so the interpreter runs those billboards with **no depth compare**
+    (`GL_ALWAYS`) — while the native replay applies `compare=1` (the state published at the *marker*, i.e. the
+    world batch's, since `tgfx_native_stage_dyn` carries no depth state) and so rejects all 20 against a world
+    surface at the same depth. Fix direction: give the staged record a depth field snapshotted at emit time.
+  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md)
+  - side observation: `docs/gbi-free/golden/` has no `fx6000.png` although `SCENES` lists that scene although `SCENES` lists that scene — a
     pre-existing gap in the P0.3 set (every other scene has its golden). `particles.png` was captured this turn.
   - → detail: [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)
 
