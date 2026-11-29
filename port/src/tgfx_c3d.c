@@ -2258,12 +2258,22 @@ static int       s_near_skip, s_near_strad;
  * cannot be a mip disagreement and the next lever is elsewhere; if it is a large share of the draws then
  * a chain is worth building. Printed by the per-frame census beside `wrapc`. */
 static int       s_mip_nr;
+/* ★ 3DS-6 (iter 139) — which fog CHANNEL each staged plan ended up with (0 = no fog stage, 1 =
+ * per-vertex factor on PRIMARY.a, 2 = per-DRAW factor in the stage constant). The residual measured in
+ * findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md is a mix toward a constant at a
+ * per-draw fraction, which is what mode 2 produces, so the population is the falsifiable half: if the
+ * band's draws are all mode 1 the fog channel is not the residual. Printed by the per-frame census. */
+static int       s_nfog_pv, s_nfog_pd, s_nfog_off;   /* NOT s_fog_*: those are the interpreter's fog
+                                                        * offset/shadow (tgfx_set_fog) — a duplicate
+                                                        * tentative `static int` name silently shares the
+                                                        * object in C, which zeroed the fog offset. */
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
 void tgfx_c3d_native_frame_reset(void)
 {
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_near_skip = 0; s_near_strad = 0;
+    s_nfog_pv = s_nfog_pd = s_nfog_off = 0;
 }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
@@ -2274,15 +2284,26 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     C3dNatMat *e;
     if (!m || m->key.combine >= TGFX_CC_COUNT) return 0;
     if (s_nat_mat_count >= MAX_NAT_MATS) return 0;
-    c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
-                   s_dp_test, s_dp_write, s_dp_cmp,
-                   c3d_mat_wants_fog(m) ? 1 : 0, &p);
+    {   /* turok.cfg `nativefog` (-1 = the plan decides). 
+         * 3DS-6 (iter 139) — this exists because the residual measured in
+         * findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md is a MIX TOWARD A
+         * CONSTANT at a per-draw fraction (residual crosses zero at luma ~56, vanishes on the flat sky
+         * patch at mae 0.15) while the band's local gradient energy is HALF the reference's. A per-DRAW
+         * fog factor is exactly that operator: one average per section replaces the gradient. Making the
+         * fog stage switchable turns that from a hypothesis into an arm. */
+        extern int g_cfg_nativefog;
+        int fm = c3d_mat_wants_fog(m) ? 1 : 0;
+        if (g_cfg_nativefog >= 0) fm = g_cfg_nativefog;
+        c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
+                       s_dp_test, s_dp_write, s_dp_cmp, fm, &p);
+    }
     /* 3DS-3d: the per-draw factor, only for the plan that needs it (mode 2). */
     if (p.fog == 2) p.fog_alpha = c3d_nat_fog_alpha(v, n, mp);
     e = &s_nat_mats[s_nat_mat_count];
     e->plan = p;
     e->mat  = *m;
     s_nat_mat_count++;
+    if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
     /* ★ 3DS-6 (iter 130) — NAME the first world materials that ask for a non-repeat wrap. This is the
      * falsifiable half of the change: if NO world material carries CLAMP/MIRROR then the wrap rule can
      * move no pixel, and that has to be an observation in the boot log rather than an inference from
@@ -2614,6 +2635,11 @@ static void c3d_census_report(void)
     snprintf(line, sizeof line,
              "[tgfx3ds] natmipc f=%d mip=%d of %d native draws chains=%d uploads %d tex slots linFreeKB=%u",
              f, s_mip_nr, s_cen.draws, s_nmipchain, s_ntex, (unsigned) (linearSpaceFree() / 1024));
+    plat3dsBootLog(line);
+    /* iter 139: the fog-channel population (see s_nfog_pv/s_nfog_pd). `pd` is the population the
+     * per-draw-average hypothesis needs to be non-empty. */
+    snprintf(line, sizeof line, "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d of %d native draws",
+             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are

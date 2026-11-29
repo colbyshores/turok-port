@@ -3246,3 +3246,31 @@ Survivors, and they are decidable by one census line rather than another frame s
 combiner **constant fold** (`const_collide` resolves **first-wins** at `port/src/tgfx_c3d.c:1228-1231`, while the
 reference takes **vertex 0's** constant by `SHADER_INPUT` at `port/fast3d/gfx_citro3d.cpp:2272-2286` — where the
 two disagree, the arms mix toward different colours), and a second unrepeated pass over the same surface.
+
+**Iter 139 — ablate the mechanism, and count its population before decomposing it.** The band residual above
+was characterised as "a mix toward a constant at a per-draw fraction"; a per-draw fog factor *is* that
+operator, so the fog stage was made switchable (`turok.cfg nativefog`, `port/src/tgfx_c3d.c:2292`) and ablated
+on device. Two results, one of which cost one line: **the per-draw fog channel is never used** —
+`[tgfx3ds] natfogc … perdraw=0 of 60 native draws` (`port/src/tgfx_c3d.c:2306`, `:2642`), which retires the
+per-draw-average reading of the residual for this scene; and deleting the stage **improves the band** (mae
+10.77 → 9.68, luma sd 14.70 → 16.07 against the reference's 16.96) while **more than doubling the frame's**
+error (6.05 → 14.19). That asymmetry is the lesson: **an ablation whose total and whose region disagree is two
+mechanisms, and only the region's number is interpretable.** Conditioned on the reference's own luma, the fog's
+contribution is +6.6 luma at the band's 25–49 bucket and exactly **0.00** at 75+ — so the fog only touches the
+band's *dark* half, and the bright cells the previous iteration named are not fogged at all.
+* **Check "the matrix was remapped under this expression" at the UNIFORM UPLOAD, not in the shader.** The
+  vertex shader indexes fog with `z/w` taken from a clip position whose z the CPU already remapped
+  (`port/src/tgfx_c3d.c:2032`), i.e. `(z/w−1)/2` — it reads like a systematic over-fog and it is not:
+  `fogv = (2·fm, fm+fo)` at `port/src/tgfx_c3d.c:2098` restores exactly `fm·z/w + fo`, and the C-side per-draw
+  path had the same compensation written down at `port/src/tgfx_c3d.c:2229`. Un-remapping in the shader would
+  have **double-corrected**. (Also: picasso cannot take a `constf` as `add`'s source2, so the naive in-shader
+  `+1` does not assemble — a compiler is a cheaper reviewer than a device boot.)
+* **Never name a new file-scope `static` after an existing one.** The counter was first called `s_fog_off`,
+  which is already the interpreter's raw fog offset (`port/src/tgfx_c3d.c:398`). Two uninitialised `static int`
+  declarations of one name are a **tentative definition**: C shares one object, silently. The symptom was a
+  census printing `off=-15743` *and* a per-frame reset zeroing live fog state. Renamed `s_nfog_*`.
+* **Name what a mix goes toward before naming its fraction.** The next two levers are the frozen fog COLOUR per
+  band draw (`plan.fog_rgba` vs the reference's `stFogColor`, `port/fast3d/gfx_citro3d.cpp:2272-2300`) and the
+  fog GATE (`c3d_mat_wants_fog`, `port/src/tgfx_c3d.c:1788`, answers with two recorded bits where the reference
+  gates on the interpreter's live `G_FOG` plus the combiner's `opt_fog`) — a native draw that gets a stage the
+  reference does not is over-application with a perfectly correct factor.

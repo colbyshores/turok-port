@@ -201,9 +201,14 @@
 	; perVertexFog/perDrawFog split: this lane is only valid for draws whose output alpha does
 	; not depend on the shade, so 3DS-2 must route shade-alpha materials to a per-DRAW factor in
 	; a TEV stage constant instead of relying on it.
+	; ★★ 3DS-6 (iter 139) — CHECKED, NOT A BUG: the mvp folds the PICA depth remap (c3d_native_mvp makes
+	; z' = (z-w)/2), so r0.z/r0.w here is (z/w - 1)/2 and NOT the interpreter's clip z/w. That is
+	; compensated where the uniform is uploaded — fogv = (2*fm, fm+fo) at tgfx_c3d.c:2098 — so this line
+	; evaluates exactly the reference's fm*z/w + fo. Recorded because it reads like an off-by-remap, and
+	; the "obvious" fix (un-remapping here) would double-correct it.
 	ifu fog_en
 		rcp r7.x, r0.w                   ; 1/w
-		mul r7.x, r0.z, r7.x             ; z/w
+		mul r7.x, r0.z, r7.x             ; z/w (PICA range; fogv is pre-scaled, see the block comment)
 		mul r7.x, fogv[0].x, r7.x        ; * fog_mul
 		add r7.x, fogv[0].y, r7.x        ; + fog_off
 		max r7.x, zerovec.x, r7.x

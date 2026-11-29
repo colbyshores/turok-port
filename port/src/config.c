@@ -136,6 +136,18 @@ int   g_cfg_nativemip    = 0;        /* turok.cfg `nativemip <0|1>` — 3DS-6 A/
                                         and a per-draw LOD range (plan.mip ? full chain : level 0 only). Costs ~33 % of
                                         the linear heap per world texture, which is why it is a knob and why the
                                         upload census prints linFreeKB beside the chain count. */
+int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
+                                        CHANNEL. The native plan appends a TEV fog stage whose factor rides either
+                                        PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
+                                        average per section) when the material's alpha pipe already uses the
+                                        shade (`c3d_plan_fog`, tgfx_c3d.c). A per-draw factor is FLAT across a
+                                        draw, so it removes the fog gradient the reference keeps — the shape of
+                                        a contrast loss that vanishes on flat content. This knob makes "the fog
+                                        stage is the residual" falsifiable in one boot instead of a hypothesis:
+                                        -1 = the plan decides (shipped default, unchanged), 0 = no fog stage at
+                                        all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
+                                        the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
+                                        plan (the control arm for "per-draw is wrong"). */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -424,6 +436,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
+        else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -499,6 +512,7 @@ void turokConfigSave(void)
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
+    fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

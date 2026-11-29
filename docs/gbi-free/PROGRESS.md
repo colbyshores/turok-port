@@ -1684,3 +1684,41 @@ shape**: *interior drops, band does not move*.
   (`tgfx_c3d.c`'s `uvx[0]` block currently centres with `0.5/pw`), scored by the band-restricted mae
   (`10.4092`) with the prediction *band drops, interior does not*; then the interior's remaining per-draw min
   FILTER (`TGFX_MF_TEX_POINT` is still create-time on this backend), and `cc=12/13` stage precision.
+
+### Iter 139 — 3DS-6: the fog stage carries ~6 luma of the band, the per-draw channel is empty, and the factor is exonerated
+
+**Box NOT ticked** (device parity still `mae 6.05`). The previous note's two survivors became one measured
+mechanism and lost a member.
+
+* **Lever + counter, neutral asserted first.** `turok.cfg nativefog` (`port/src/config.c:139`, `-1` shipped /
+  `0` no fog stage / `1` per-vertex / `2` per-draw), consumed at plan time (`port/src/tgfx_c3d.c:2292`) with a
+  per-frame population line `[tgfx3ds] natfogc … pervertex= perdraw= off= of N native draws`
+  (`port/src/tgfx_c3d.c:2306`, `:2642`). The default arm's capture is **`cmp`-identical** to `/tmp/iter130_B.ppm`,
+  so lever + counter moved no pixel.
+* **The per-draw channel is empty: `perdraw=0` of 60 draws** at warp 2000, and all eight `bandd` owners report
+  `fog=1`. That retires the per-draw-average reading of the residual for this scene. `pervertex` swings 1→29 of
+  60 across frames (the level streams), so the fogged population is a moving share of the frame.
+* **Ablation (`nativefog 0`, same binary, frame-locked capture 300, `tools/ppm_ab.py`):** whole frame
+  6.0475 → **14.1942** (`bad_pct` 27.39 → 55.74) while the band `0,0,39,400` goes 10.77 → **9.68** and its luma
+  sd 14.70 → 16.07 (reference 16.96). Band by-luma: the fog contributes **+6.59** at the 25–49 bucket, **+6.22**
+  at 50–74 and **exactly 0.00 at 75+** — so it lifts the band's dark half toward grey and does not touch the
+  bright cells the previous iteration named. ⇒ the band residual has a fog component, and on those draws the
+  native fog is over-applied relative to the reference.
+* **The factor was checked and exonerated, in writing.** The shader's `z/w` comes from a clip position whose z
+  the CPU already remapped (`port/src/tgfx_c3d.c:2032`), so it reads `(z/w-1)/2` — but `fogv=(2·fm, fm+fo)` at
+  `port/src/tgfx_c3d.c:2098` restores the reference's `fm·z/w + fo`, and the C-side per-draw path had already
+  written the same compensation down (`port/src/tgfx_c3d.c:2229`). Recorded beside the expression in
+  `port/fast3d/shaders/tgfx_native.v.pica:204`; the "obvious" un-remap would double-correct, and picasso cannot
+  even take a `constf` as `add`'s source2.
+* **Harness defect found and fixed:** the new counter was first named `s_fog_off`, which is also the
+  interpreter's raw fog offset (`port/src/tgfx_c3d.c:398`) — two uninitialised `static int`s of one name are a
+  **tentative definition** in C, so they shared storage and the per-frame reset zeroed live fog state
+  (census printed `off=-15743`). Renamed `s_nfog_*` (`port/src/tgfx_c3d.c:2266`); all numbers above are the
+  renamed build.
+
+- → detail: [findings/3ds6-the-fog-stage-carries-six-luma-of-the-band.md](findings/3ds6-the-fog-stage-carries-six-luma-of-the-band.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), two device arms `BOOT_OK`
+  (`nativefog` absent → neutrality; `nativefog 0` → the ablation), warp 2000, capture_frame 300.
+- **NEXT:** name what the fog mixes toward — print the frozen `plan.fog_rgba` (+`fog_mul`/`fog_off`) on the
+  `bandd` line and compare with the reference's `stFogColor` (`port/fast3d/gfx_citro3d.cpp:2272-2300`); then
+  audit the fog GATE (`c3d_mat_wants_fog`, `port/src/tgfx_c3d.c:1788`) against the interpreter's live bits.
