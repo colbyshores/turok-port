@@ -186,6 +186,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T164842Z.md`
 > sha256 of the pre-compaction file: `f4b1970c9897b0c99b2aa01a805c54ea1a24c16bfe599311991641af94baf5f1`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T165925Z.md`
+> sha256 of the pre-compaction file: `2490195df2317cd48f2cab35f2ba2e3439dc50ba45d3ce19d27c6a44cfa302cd`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -412,23 +418,7 @@
   - → detail: [3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md](findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md)
 - [x] **3DS-3 — `C3D_BufInfo` + the draw.** (DONE iter 115, with one documented deviation.) The draw executes IN
   STREAM ORDER and lands on the top screen at a derived, pixel-exact place. Deviation: it does **not** install a
-  private `C3D_BufInfo`/`AttrInfo` — the vertices go into the backend's own streaming VBO and reuse the single
-  GLOBAL attribute state (the vault's `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent` hazard is removed
-  from the path rather than debugged), and the retained mesh's index list is expanded because `DrawElements`'
-  indices would have to be rebased onto a u16 range `sVbo` exceeds. `tgfx_native_draw_supported()` stays 0: the
-  world path is now blocked only on the MATERIAL being recorded per cmd (3DS-3c), not on the draw.
-  → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
-  - Vault hazards this box was opened with, all three now RESOLVED by the queued-into-`sVbo` design:
-    `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent` (no BufInfo is ever created or edited — the
-    global one from `init` is reused), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic` (the queue is
-    bounded: `MAX_NAT_DRAWS`/`MAX_DRAW_CMDS`/`VBO_MAX_VERTS`, a rejected queue logs once and returns 0 instead of
-    overflowing), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite` (vertices are appended to the frame's
-    streaming VBO and never rewritten during the frame; `sVbo` is reset only in `start_frame`).
-  - **Still open under this box (3DS-3c): record the MATERIAL per native cmd.** `NatDraw` carries 3DS-2's `C3dMatPlan` + its texture ids so
-  `replayRange` applies TEV/blend/depth at replay time (today only the probe's flat fill does). Then
-  `tgfx_draw_mesh_mvp` records instead of drawing, `tgfx_native_draw_supported()` → 1, and `nativedrawprobe` is
-  retired. Open sub-questions: mesh verts → float layout (expand at create vs de-index at record — measure on the
-  ARM11), and the per-draw uniforms (mp is already queued).
+  - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
 - [ ] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** Decode the N64 texture, apply the PICA swizzle (Turok's own `port/fast3d/gfx_citro3d.cpp` already has the swizzle path for the Fast3D route) and upload with `C3D_TexInit`/`C3D_TexInitMipmap` + `C3D_TexBind`. Vault: `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md` (every linearAlloc caller must take the same lock), `fast3d-cache-node-default-sampler-is-a-no-op-before-upload.md` (the default sampler is a no-op until the texture is uploaded).
 - [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
