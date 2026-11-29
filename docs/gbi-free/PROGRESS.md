@@ -377,6 +377,23 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
+  - NOTE (iter 50): **★ THE WEDGE IS FIXED — it was a shared-GL-context BINDING leak in the mesh CREATE path, not a
+    shading/geometry bug.** `tgfx_mesh_create` bound its new VBO to `GL_ARRAY_BUFFER` and never restored the
+    previous binding; Fast3D uploads its vertex stream with `glBufferData(GL_ARRAY_BUFFER, …)` on whatever is bound
+    (`port/fast3d/gfx_opengl.cpp:897`, having bound `opengl_vbo` once at `:1119-1120`), so a mesh created mid-frame
+    (cart streaming) had its static VBO overwritten with Fast3D's float vertices — the section then rasterised
+    foreign geometry. That is why every CPU-side reading matched the reference (the AABB *was* right; the buffer
+    was not). Instrument (the VBO readback in `meshlog_draw`): pre-fix 356/41 547 draws mismatched, confined to
+    3 slots, `bufsize=168` vs `want=112` (168 = 4·`buf_vbo_len` bytes of floats, `c=0000803f` = 1.0f); the upload
+    verified byte-exact at create time (`TUROK_NATIVE_MESHTRACE`) and no release/alias ever happened ⇒ written
+    through by the other subsystem. Fix = save/restore `GL_VERTEX_ARRAY_BINDING` + `GL_ARRAY_BUFFER_BINDING`
+    (bind this module's own VAO for the create, so Fast3D's VAO element binding is untouched too) — the same
+    hand-back contract the draw path already documented for VAO 0. Measured, same binary: `--mask s1,s2,s7 w8000`
+    **6.99 → 1.14 (max_delta 84 → 28, PASS)**; `--mask s1,s2,s3,s5,s6,s7 w8000` **7.28 → 1.50 (PASS)**; post-fix
+    census **0/41 547 mismatches, 0 aliases**. So the S7 leg of the P1 tail is CLOSED and the only remaining P1
+    scene above the `mae<=2` gate is `sun` (S12, Phase 5). PC `GFX=egl` build green; 3DS untouched (the file is
+    `PLATFORM_PORT && !PLATFORM_3DS`), so no emu run was spent. See
+    [findings/s7-wedge-is-a-foreign-vbo-upload.md](findings/s7-wedge-is-a-foreign-vbo-upload.md).
   - NOTE (iter 49): **two S7 hypotheses measured dead, and the attribution now contradicts itself.** w8000/frame120,
     `--mask s1,s2,s7`: baseline `mae 6.99`; `TUROK_NATIVE_NEARCLIP=0` → **7.99 (worse)** ⇒ the CPU near-clip fan is
     not the cause; `TUROK_NATIVE_SKIPMESH=14` (the shadow's own slot) → **bit-identical 6.99, 0 px** ⇒ the
@@ -609,6 +626,13 @@
     `tgfx_native_draw_supported()==0`, the QA lever defaults off). See
     [findings/s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md).
 
+
+  - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
+    left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,
+    `port/fast3d/gfx_opengl.cpp:897`) overwrote a mid-frame-created mesh's static VBO with its float vertex
+    stream and that section drew foreign geometry. Fixed by saving/restoring the VAO + array-buffer binding
+    around the create. `--mask s1,s2,s7 w8000` 6.99 → **1.14**, full `s1,s2,s3,s5,s6,s7` 7.28 → **1.50 (PASS)**.
+    See [findings/s7-wedge-is-a-foreign-vbo-upload.md](findings/s7-wedge-is-a-foreign-vbo-upload.md).
 ## Phase 3 — Dynamic geometry (S8, S9)
 - [x] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.
   - PARTIAL (iter 42): **the per-particle native draw landed on the EXISTING S2 dynamic marker transport — no new

@@ -1132,3 +1132,23 @@ AABB is a cached `mn/mx`, and a stale box also makes `near_state` say `IN` (skip
 instrument recomputes the box from the vertex buffer at log time. Note the two probe namespaces again:
 `ONLYMESH` compares the handle, `SKIPMESH`/`IDBUF`/`MESHLOG` the slot (off by one). Detail:
 [findings/s7-wedge-attribution-contradiction.md](findings/s7-wedge-attribution-contradiction.md).
+
+### S7, iter 50 — SOLVED: the mesh CREATE path was leaking the GL buffer binding into Fast3D
+The wedge was never a shading or transform bug: `tgfx_mesh_create` bound the new VBO to `GL_ARRAY_BUFFER`
+and did not restore the previous binding, and **Fast3D uploads its vertex stream on whatever buffer is
+currently bound** (`port/fast3d/gfx_opengl.cpp:897`; it binds `opengl_vbo` once at `:1119-1120` and never
+rebinds). Any mesh created mid-frame (the cart cache streams during play) therefore had its static VBO
+**overwritten with Fast3D's float vertices**, so that section rasterised foreign geometry — a screen-filling
+fog-coloured wedge — while every CPU-side reading (AABB, projected vertices, indices) agreed with the
+reference. Fix = save/restore `GL_VERTEX_ARRAY_BINDING` + `GL_ARRAY_BUFFER_BINDING` around the create (and
+bind this module's own VAO for the IBO half, since the element binding is VAO state). Measured on the same
+binary: `--mask s1,s2,s7 w8000` **6.99 → 1.14**, `--mask s1,s2,s3,s5,s6,s7 w8000` **7.28 → 1.50 (PASS)**.
+The instrument that proved it (and is worth keeping): `meshlog_draw` now reads the slot's VBO back with
+`glGetBufferSubData` and `memcmp`s it against the CPU copy, prints `GL_BUFFER_SIZE` beside the size we
+allocated, and checks every index against `nv`; a **size mismatch** (`168` vs `112` = `4·buf_vbo_len`, and
+`c=0000803f` = 1.0f) is the fingerprint of a foreign upload. Pre-fix 356/41 547 draws mismatched on 3 slots;
+post-fix 0/41 547. Two dead hypotheses confirm the shape of the trap: `NEARCLIP=0` made it *worse*, and
+skipping the shadow's own slot changed nothing, because the bug was never in the draw. **Rule: on a
+mixed-mode GBI+native renderer, a CREATE path mutates the same shared context state as a draw — hand the
+context back on every path that binds, and debug with buffer readback, not with the mesh description.**
+Detail: [findings/s7-wedge-is-a-foreign-vbo-upload.md](findings/s7-wedge-is-a-foreign-vbo-upload.md).

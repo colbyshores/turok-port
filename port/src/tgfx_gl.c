@@ -830,7 +830,29 @@ void tgfx_tex_release(TGfxTex t) {
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
-/* ============================ meshes ============================ */
+/* ============================ meshes ============================
+/* ★ RESOURCE LIFECYCLE TRACE (TUROK_NATIVE_MESHTRACE=<slot>). The iter-50 measurement found
+ * that three live slots hold a GL buffer whose CONTENTS are not the vertices we uploaded (the
+ * readback decodes as float data — `c=0000803f` is 1.0f little-endian — and projects to a
+ * screen-filling wedge), which only has one explanation: the GL buffer NAME was deleted while the
+ * slot still pointed at it, so glGenBuffers handed the same name to somebody else (Fast3D's own
+ * float vertex buffers). This trace prints every create / final release of one slot with the
+ * generated name and the owner, so the delete-vs-use ordering is read off the timeline instead
+ * of guessed. */
+static int mtrace_wanted(int slot)
+{
+    static int s_slot = -2;
+    if (s_slot == -2) { const char *v = getenv("TUROK_NATIVE_MESHTRACE");
+                        s_slot = v ? atoi(v) : -1; }
+    return s_slot >= 0 && slot == s_slot;
+}
+static void mtrace(const char *op, int slot, int refs, unsigned vbo, int nv)
+{
+    static unsigned s_seq;
+    if (!mtrace_wanted(slot)) return;
+    fprintf(stderr, "[mtrace] n=%u op=%s slot=%d h=%d refs=%d vbo=%u nv=%d\n",
+            s_seq++, op, slot, slot + 1, refs, vbo, nv);
+}
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxMesh h = tgfx_mesh_lookup(content_hash);
@@ -855,9 +877,47 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             id = s_nmesh++;
         }
         memset(&s_meshes[id], 0, sizeof(s_meshes[id]));
+        /* ★ MIXED-MODE HAZARD #2 (iter 50): Fast3D uploads its interleaved vertex stream with
+         * `glBufferData(GL_ARRAY_BUFFER, ...)` on **whichever buffer is currently bound**
+         * (port/fast3d/gfx_opengl.cpp:897); it binds `opengl_vbo` once at init
+         * (port/fast3d/gfx_opengl.cpp:1119-1120) and never rebinds. So a mesh CREATED mid-frame (the
+         * cart cache streams a block during play) used to leave OUR static VBO bound, and the
+         * interpreter's next upload overwrote it with its float vertex stream: the section then
+         * rasterised foreign geometry (measured at warp 8000 / slot 224 — the buffer read back as
+         * 168 bytes of floats, `c=0000803f` = 1.0f, a screen-filling 32 718-px fog wedge, while
+         * every CPU-side reading of that mesh stayed a 2-px sliver). The draw path already hands the
+         * context back exactly as it found it (see tgfx_draw_mesh_mvp); the CREATE path must too.
+         * Binding our own VAO around the IBO creation also keeps Fast3D's VAO element binding
+         * untouched (ELEMENT_ARRAY_BUFFER is VAO state). */
+        GLint cre_vao = 0, cre_abuf = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cre_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &cre_abuf);
+        glBindVertexArray(s_vao);
         glGenBuffers(1, &s_meshes[id].vbo);
+        mtrace("create", id, 1, (unsigned) s_meshes[id].vbo, nv);
+        /* ★ NAME-ALIAS GUARD (iter 50): a GL buffer name that two live slots both point at means
+         * one of them will delete the other's storage (and a later glGenBuffers hands that name to a
+         * different subsystem, which is how a static mesh ends up uploading 168 bytes of somebody
+         * else's float vertices into the slot that draws a screen-filling wedge). Cheap enough to
+         * leave on: s_nmesh is a few hundred and this runs once per create. */
+        for (int j = 0; j < s_nmesh; j++)
+            if (j != id && s_meshes[j].used && s_meshes[j].vbo &&
+                s_meshes[j].vbo == s_meshes[id].vbo)
+                fprintf(stderr, "[vboalias] create slot=%d name=%u already held by live slot=%d (hash=%016llx)\n",
+                        id, (unsigned) s_meshes[id].vbo, j, (unsigned long long) s_meshes[j].hash);
         glBindBuffer(GL_ARRAY_BUFFER, s_meshes[id].vbo);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v, GL_STATIC_DRAW);
+        if (mtrace_wanted(id)) {   /* does the upload land at once? (separates "bad upload" from
+                                    * "someone overwrote the name later") */
+            TGfxVtxN64 *rb = (TGfxVtxN64 *) malloc((size_t) nv * sizeof(TGfxVtxN64));
+            if (rb) {
+                const GLint e0 = (GLint) glGetError();
+                glGetBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxN64)), rb);
+                fprintf(stderr, "[mtrace]   upload verify slot=%d nv=%d match=%d glerr(pre=%d,post=%d)\n",
+                        id, nv, memcmp(rb, v, (size_t) nv * sizeof(TGfxVtxN64)) ? 0 : 1, (int) e0, (int) glGetError());
+                free(rb);
+            }
+        }
         {
             GLuint ibo = 0;
             if (ni > 0 && idx) {
@@ -867,6 +927,8 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             }
             s_meshes[id].ibo = ibo;
         }
+        glBindVertexArray((GLuint) cre_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint) cre_abuf);
         s_meshes[id].index_count = (GLsizei)ni;
         s_meshes[id].hash = content_hash;
         s_meshes[id].used = 1;
@@ -903,7 +965,13 @@ void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     /* PD-revision 4: refcounted — see tgfx_tex_release. */
+    mtrace((s_meshes[i].refs <= 1) ? "release+free" : "release", i, s_meshes[i].refs,
+           (unsigned) s_meshes[i].vbo, s_meshes[i].nverts);
     if (--s_meshes[i].refs > 0) return;
+    for (int j = 0; j < s_nmesh; j++)
+        if (j != i && s_meshes[j].used && s_meshes[j].vbo && s_meshes[j].vbo == s_meshes[i].vbo)
+            fprintf(stderr, "[vboalias] release slot=%d name=%u ALSO held by live slot=%d -> deleting its storage\n",
+                    i, (unsigned) s_meshes[i].vbo, j);
     glDeleteBuffers(1, &s_meshes[i].vbo);
     if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
@@ -1323,14 +1391,107 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
                 if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
                 if (z / w > zw1) zw1 = z / w; }
         }
+        /* ★ CROSS-CHECK THE AABB AGAINST THE DATA THE GPU ACTUALLY GETS (iter 50). The iter-49
+         * measurement left the frame contradicting its own attribution: slot 224 owns 32 718 wedge
+         * px while its cached AABB projects to a 2-px sliver. Three independent readings split that
+         * contradiction: (a) the AABB recomputed from `verts` NOW (a stale/clobbered mn/mx would
+         * differ), (b) the NDC box of the REAL vertices (`verts`), which is a bound on what the
+         * draw can cover only if it matches (a), and (c) whether the VBO GL holds is the same bytes
+         * as `verts` (a recycled/overwritten buffer name would paint another mesh's geometry while
+         * every CPU-side reading stays small), (d) any index >= nv (GL reads past the buffer).
+         * NB the whole point is that these are INDEPENDENT of the slot-numbered instruments
+         * (IDBUF/SKIPMESH agree with each other by construction). */
+        float rmn[3], rmx[3], vx0 = 1e30f, vx1 = -1e30f, vy0 = 1e30f, vy1 = -1e30f;
+        int vbehind = 0, maxidx = -1, nbadidx = 0, vbodiff = -1, bmatch = -1, vbo_size = -1;
+        float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f;
+        rmn[0] = rmn[1] = rmn[2] = 1e30f; rmx[0] = rmx[1] = rmx[2] = -1e30f;
+        if (s_meshes[i].verts) {
+            for (int k = 0; k < s_meshes[i].nverts; k++) {
+                const TGfxVtxN64 *v = &s_meshes[i].verts[k];
+                const float p[3] = { (float) v->x, (float) v->y, (float) v->z };
+                for (int c = 0; c < 3; c++) { if (p[c] < rmn[c]) rmn[c] = p[c]; if (p[c] > rmx[c]) rmx[c] = p[c]; }
+                {
+                    const float X = p[0]*mp[0] + p[1]*mp[4] + p[2]*mp[8]  + mp[12];
+                    const float Y = p[0]*mp[1] + p[1]*mp[5] + p[2]*mp[9]  + mp[13];
+                    const float W = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+                    if (W > 1e-6f) { const float nx = X / W, ny = Y / W;
+                        if (nx < vx0) vx0 = nx; if (nx > vx1) vx1 = nx;
+                        if (ny < vy0) vy0 = ny; if (ny > vy1) vy1 = ny; }
+                    else vbehind++;
+                }
+            }
+            for (int k = 0; k < s_meshes[i].nindices; k++) {
+                const int vi = (int) s_meshes[i].indices[k];
+                if (vi > maxidx) maxidx = vi;
+                if (vi < 0 || vi >= s_meshes[i].nverts) nbadidx++;
+            }
+            /* does the GPU-side buffer still hold what we uploaded? */
+            if (s_meshes[i].vbo && s_meshes[i].nverts > 0) {
+                static TGfxVtxN64 *s_rb; static int s_rbcap;
+                const int nv = s_meshes[i].nverts;
+                if (nv > s_rbcap) { TGfxVtxN64 *p2 = (TGfxVtxN64 *) realloc(s_rb, (size_t) nv * sizeof(*p2));
+                                    if (p2) { s_rb = p2; s_rbcap = nv; } }
+                if (s_rb) {
+                    GLint prev = 0;
+                    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev);
+                    glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+                    glGetBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxN64)), s_rb);
+                    glGetBufferParameteriv(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &vbo_size);
+                    vbodiff = memcmp(s_rb, s_meshes[i].verts, (size_t) nv * sizeof(TGfxVtxN64)) ? 1 : 0;
+                    glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev);
+                    if (vbodiff) {
+                        /* WHICH geometry does the GPU actually hold? Project the readback and
+                         * find the live slot whose CPU copy it byte-matches: that names the mesh
+                         * whose triangles this draw really rasterises. */
+                        int k, j;
+                        int fd = -1;
+                        const int bsz = vbo_size;
+                        for (k = 0; k < nv; k++)
+                            if (memcmp(&s_rb[k], &s_meshes[i].verts[k], sizeof(TGfxVtxN64))) { fd = k; break; }
+                        if (fd >= 0) {
+                            const TGfxVtxN64 *a = &s_meshes[i].verts[fd], *b = &s_rb[fd];
+                            fprintf(stderr, "[vbodiff] mesh=%d k=%d/%d glerr=%d bufsize=%d want=%d st=(%d,%d,%d s=%d t=%d c=%02x%02x%02x%02x)"
+                                            " vb=(%d,%d,%d s=%d t=%d c=%02x%02x%02x%02x)\n",
+                                    i, fd, nv, (int) glGetError(), (int) bsz, (int) ((size_t) nv * sizeof(TGfxVtxN64)),
+                                    (int) a->x, (int) a->y, (int) a->z, (int) a->s, (int) a->t,
+                                    a->cn.rgba[0], a->cn.rgba[1], a->cn.rgba[2], a->cn.rgba[3],
+                                    (int) b->x, (int) b->y, (int) b->z, (int) b->s, (int) b->t,
+                                    b->cn.rgba[0], b->cn.rgba[1], b->cn.rgba[2], b->cn.rgba[3]);
+                        }
+                        for (k = 0; k < nv; k++) {
+                            const float p[3] = { (float) s_rb[k].x, (float) s_rb[k].y, (float) s_rb[k].z };
+                            const float X = p[0]*mp[0] + p[1]*mp[4] + p[2]*mp[8]  + mp[12];
+                            const float Y = p[0]*mp[1] + p[1]*mp[5] + p[2]*mp[9]  + mp[13];
+                            const float W = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+                            if (W > 1e-6f) { const float nx = X / W, ny = Y / W;
+                                if (nx < bx0) bx0 = nx; if (nx > bx1) bx1 = nx;
+                                if (ny < by0) by0 = ny; if (ny > by1) by1 = ny; }
+                        }
+                        for (j = 0; j < s_nmesh; j++)
+                            if (j != i && s_meshes[j].used && s_meshes[j].verts &&
+                                s_meshes[j].nverts == nv &&
+                                !memcmp(s_meshes[j].verts, s_rb, (size_t) nv * sizeof(TGfxVtxN64)))
+                                { bmatch = j; break; }
+                    }
+                }
+            }
+        }
         fprintf(stderr, "[mesh] d=%u mesh=%d hash=%016llx vbo=%u ni=%d nv=%d cc=%u rm=%u tex=%u"
-                        " depth=%d,%d,%d,%d zm=%d ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zwmax=%.6f\n",
+                        " depth=%d,%d,%d,%d zm=%d ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zwmax=%.6f"
+                        " aabb_re=((%.1f,%.1f,%.1f)..(%.1f,%.1f,%.1f))"
+                        " ndc_v=(%.2f..%.2f, %.2f..%.2f) wbehind=%d maxidx=%d nbadidx=%d vbodiff=%d"
+                        " vbo_ndc=(%.2f..%.2f, %.2f..%.2f) vbo_src=%d\n",
                 s_draw++, i, (unsigned long long) s_meshes[i].hash,
                 (unsigned) s_meshes[i].vbo, (int) s_meshes[i].index_count, s_meshes[i].nverts,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
                 mat ? mat->tex : 0u,
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
-                (double) x0, (double) x1, (double) y0, (double) y1, (double) wmin, (double) zw1);
+                (double) x0, (double) x1, (double) y0, (double) y1, (double) wmin, (double) zw1,
+                (double) rmn[0], (double) rmn[1], (double) rmn[2],
+                (double) rmx[0], (double) rmx[1], (double) rmx[2],
+                (double) vx0, (double) vx1, (double) vy0, (double) vy1,
+                vbehind, maxidx, nbadidx, vbodiff,
+                (double) bx0, (double) bx1, (double) by0, (double) by1, bmatch);
     }
 }
 
