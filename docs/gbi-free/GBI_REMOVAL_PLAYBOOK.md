@@ -329,6 +329,25 @@ luminance agrees to ~1 LSB on both scenes, so nothing is dimmed or missing a lay
 [findings/adversarial-draw-order-inversion.md](findings/adversarial-draw-order-inversion.md).
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
+### S2 — the sampler policy is part of the reference image (iter 22)
+The A/B residual after the ordering fix is *speckled inside correct geometry* — a fine per-texel
+pattern over the left cliff at w0, bounded by polygon edges. That signature is sampler state, not
+combiner math (a combiner error flattens a whole draw to the wrong colour; a sampling error is
+high-frequency noise inside the right silhouette). `tgfx_tex_create` (`port/src/tgfx_gl.c`) was
+uploading level 0 only with `GL_LINEAR` min filtering, while the GBI reference uploads mipmaps and
+samples `GL_LINEAR_MIPMAP_LINEAR` under its defaults (`port/fast3d/gfx_opengl.cpp:725`,
+`:746-758`, `:64-65`; `gen_mipmaps = rdp.tex_lod` from `gfx_pc.cpp:1264-1290`). Mirroring it
+(`glGenerateMipmap` + mipmapped-bilinear min filter, POT-guarded because an incomplete mip chain
+samples as black) gave w0 `mae 5.67 → 5.47` / w2000 `mae 4.98 → 4.80` (`max_delta 58 → 55`,
+`diff_pct 96.77 → 94.35`). **The small size is the useful result**: it *retires* "the residual is
+minification aliasing", so the remaining error is per-material and the next seam must be chosen
+from a fresh residual map — and the iter-20 lead is now stale (the w2000 sky band is no longer the
+worst region; the scene body at y≈240..480 is). Transferable: (1) treat the interpreter's filter /
+LOD / wrap defaults as part of the golden, and write the default values down next to your upload
+code because they are bare file-static variables a future interpreter change would move silently;
+(2) a texture/LOD change must keep the POT guard, or you trade a filtering diff for a black draw.
+Full write-up: [findings/native-texture-lod-parity.md](findings/native-texture-lod-parity.md).
+
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
 native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a

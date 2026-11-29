@@ -572,7 +572,26 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             GLint ifmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_R8 : GL_RGBA8;
             GLenum efmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_RED : GL_RGBA;
             glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, efmt, GL_UNSIGNED_BYTE, texels);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            /* RDP LOD parity. The GBI path (port/fast3d/gfx_opengl.cpp:725 + :746-758) uploads
+             * mipmaps and samples with GL_LINEAR_MIPMAP_LINEAR under its default config
+             * (current_filter_mode = FILTER_LINEAR, current_mipmap_filter_mode = MIPMAP_LINEAR,
+             * :64-65), because the N64 RDP picks a mip level from screen-space derivatives. With
+             * only level 0 + GL_LINEAR the native path aliased every minified surface (rocks/ground
+             * at range read as texture noise), which is what the A/B showed as a speckled
+             * high-diff field over the textured geometry. Mirror the reference policy.
+             * ★ OPEN: the per-draw TEXTFILT bit (other_mode_h & (3<<G_MDSFT_TEXTFILT) == G_TF_POINT,
+             * gfx_pc.cpp:1952) selects GL_NEAREST on the GBI path; TGfxMaterialKey has no filter
+             * field yet, so a point-sampled draw still gets bilinear here. */
+            glGenerateMipmap(GL_TEXTURE_2D);
+            /* Guard the sampler to POT textures: a non-POT/odd size would leave the mip chain
+             * incomplete and GL then returns (0,0,0,1) for every sample of that texture — a
+             * black-draw regression, not a filtering nicety. (textload.c only feeds POT tiles,
+             * so this is belt-and-braces for a future/odd texture.) */
+            {
+                int pot = (w > 0) && (h > 0) && !(w & (w - 1)) && !(h & (h - 1));
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                                pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+            }
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);

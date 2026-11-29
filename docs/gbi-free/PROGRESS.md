@@ -91,6 +91,23 @@
     `GFX=egl` build green. See [findings/tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md).
   - **★ A/B INSPECTION (2026-11-29 00:15, fresh EGL build, `mask=s1,s2`, w0/frame120):** the native path DOES draw the world now (sky + water/fog + rock geometry + Fast3D weapon), so the ~99.7% diff is NOT "nothing renders". The dominant error is a **large translucent blue overlay covering roughly the upper-left 60% of the frame** — big wedge-shaped shards over the sky, consistent with a wrong transform / degenerate or mis-projected polygon (the sky's radial rays, S6, or a bad projection) rather than subtle shading. SECONDARY: per-mask check — `mask=0`, `mask=s1` and `mask=s2` are byte-identical to each other (31982 colours, mean brightness 0.2076), i.e. the draw is correctly gated on the S2 seam; only `mask=s1,s2` (and `all`) differ (8407 colours, mean 0.2928). Note the `ab/png/` images in the repo are STALE (from the 23:50 run, before the iter-12 fog/texcoord unit-chain fix) — re-run with `--keep` before judging a frame. Work the overlay artifact first: it dominates the pixel diff and is a transform/projection bug, not a combiner bug.
   - NOTE: `tools/golden_ab.sh` reuses the scene table from `tools/golden_capture.sh`; the A/B frames must be captured with the SAME build config as the goldens (GFX=egl) or the diff is meaningless.
+  - **iter 22 — TEXTURE SAMPLER PARITY landed (one real gap in this item closed).** `tgfx_tex_create`
+    (`port/src/tgfx_gl.c`) uploaded world textures as a single level with `GL_LINEAR` min
+    filtering, while the GBI reference uploads mipmaps and samples `GL_LINEAR_MIPMAP_LINEAR`
+    (`port/fast3d/gfx_opengl.cpp:725` + `:746-758`, defaults `FILTER_LINEAR`/`MIPMAP_LINEAR` at
+    `:64-65`, `gen_mipmaps = rdp.tex_lod` from `gfx_pc.cpp:1264-1290`). Now: `glGenerateMipmap` +
+    mipmapped-bilinear min filter, POT-guarded (an incomplete mip chain samples as black).
+    `--mask s1,s2` (EGL, 640x480): **w0 `mae 5.67 → 5.47`, `diff_pct 88.09 → 87.06`;
+    w2000 `mae 4.98 → 4.80`, `max_delta 58 → 55`, `diff_pct 96.77 → 94.35`.** Small and uniform —
+    which retires the "the residual is minification aliasing" hypothesis: what is left is
+    per-material. Residual map after the fix: w0 8.85 % of pixels >16 concentrated on the LEFT
+    cliff (x 0..160, all rows); w2000 7.55 % in a horizontal band y≈300..360 + a vertical strip
+    x≈560..640. ★ Still open in this item: the per-draw `TEXTFILT == G_TF_POINT` filter switch
+    (no `TGfxMaterialKey` field yet), texgen, the sky (S6), morph staleness. Also note the stale
+    lead above — the **w2000 top-60-row sky band is no longer the worst region** (top rows now
+    `mae ≈ 3.1`, the y=240..480 body is `mae ≈ 7.3`), so the next seam should be picked from the
+    current residual map, not from the iter-20 note. See
+    [findings/native-texture-lod-parity.md](findings/native-texture-lod-parity.md).
   - **ROOT-CAUSED (iter 15, supersedes the "wrong transform" hypothesis above): the overlay is an ALPHA-COVERAGE draw, not a transform bug.** Built a per-draw bisect (`TUROK_NATIVE_BOXLOG` = per-draw projected-AABB dump, `TUROK_NATIVE_RANGE=a,b` = replay only staged records [a,b), `TUROK_NATIVE_SKIPMESH="185,195"` = skip by mesh handle; all env-gated in `port/src/tgfx_gl.c` + `port/src/tgfx_common.c`). 364 staged draws/frame at warp 0. The wedge comes from **`TGfxMesh` #185 (50 tris, combine=4 `SELFILLUM_PSEUDO_LIT`, render=1 `FOG_SHADE_A_XLU_SURF`, flags=0x3) replayed ~24×/frame with 24 DIFFERENT textures** — i.e. the foliage/alpha-card family rasterising at full coverage and mixing to the fog colour. `SKIPMESH=185` alone removes the wedge entirely; the rest of the scene then matches the reference (textured rock, horizon, green shapes). Counter-checked that the biggest projected AABBs are innocent (skipping `mesh=68` with `wmin=0.762, ndc 4.6..104.8` changes nothing; same for 1/2/7) — a huge AABB is NOT evidence of a bad draw. **Next (iter 16): instrument that draw's `c.a` (texel alpha vs combiner alpha selector vs `u_opaque`/`u_edge`) and audit `tgfx_tex_create`'s decoded alpha for the formats those textures use** — if texel alpha arrives as 255 the defect is the decode path (`textload.c`→`tgfx_tex_create`), else the shader's alpha pipe. See [findings/alpha-card-wedge-and-draw-bisect.md](findings/alpha-card-wedge-and-draw-bisect.md).
   - **ITER 17 — the near-clip CONSUMER landed, and it is NOT the band.** `port/src/tgfx_gl.c`
     `tgfx_draw_mesh_mvp`: `tgfx_mesh_near_state()` now gates the draw — `BEHIND` returns without touching the GPU
