@@ -70,3 +70,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T06:15:17Z | 60 | deepseek-v4.1-flash-th | done | n/a | c7fdf4f | 3 | P1 acceptance (all-seam A/B re-measurement) — done (9/10 PASS; `map` attributed to S11 missing segments) — build green |
 | 2026-11-29T06:43:50Z | 61 | deepseek-v4.1-flash-th | done | green | c746009 | 5 | S11 map residual re-attribution (measurement) — done — build green [emu:BOOT_OK] |
 | 2026-11-29T07:11:27Z | 62 | deepseek-v4.1-flash-th | ran | green | 4391e1d | 2 | Files touched: `docs/gbi-free/findings/s11-map-residual-is-s1s2-world-shading.md`, `port/src/tgfx_gl.c`, `docs/gbi-free/ab/AB-REPORT.md` (harness output), + vault note. Left uncommitted for the loop's ledger commit. [emu:BOOT_OK] [review:FAIL] |
+| 2026-11-29T07:31:49Z | 63 | deepseek-v4.1-flash-th | ran | green | f2029bb | 5 | S2/map-residual — depth-tie attribution + pixel-watch probe landed — build green [emu:BOOT_OK] |
