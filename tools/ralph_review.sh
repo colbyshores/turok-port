@@ -253,6 +253,14 @@ check_ab_report() {
   # different, so a visually identical frame still reports diff_pct ~50%.
   local mae thr maev
   thr="$(grep -oE 'mae <= [0-9.]+' "$r" | head -1 | grep -oE '[0-9.]+$')"
+  local bthr brow
+  bthr="$(grep -oE 'coverage<=[0-9.]+%' "$r" | head -1 | grep -oE '[0-9.]+' | head -1)"
+  if [ -n "$bthr" ]; then
+    brow="$(sed -n '/| scene/,$p' "$r" | awk -F'|' 'NF>5 {gsub(/[ %]/,"",$4); if ($4+0>0) print $4}' | sort -rn | head -1)"
+    if [ -n "$brow" ] && awk -v b="$brow" -v t="$bthr" 'BEGIN{exit !(t>0 && b>t*100)}'; then
+      warn "A/B visible-coverage threshold is unreachable: measured bad_pct=${brow}% vs threshold ${bthr}% (>100x). Re-derive it from the measurement."
+    fi
+  fi
   while IFS='|' read -r _s _p _d _e _v; do
     case "$_e" in ''|*[!0-9.]*) continue ;; esac
     maev="$_e"
