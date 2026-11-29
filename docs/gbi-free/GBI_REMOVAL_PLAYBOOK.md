@@ -2106,3 +2106,25 @@ staged" is usually smaller than the parity table implies. Here a single `[hud] b
 i.e. three named draw sites (large font `onscrn.c:2793`, small font `:2829`, health bar `:2509`)
 that the next turn must own. A parity number is a claim about the pixels the *seam* produced —
 scope it with a count, or it silently claims the whole frame.
+
+## iter 95 — a surviving seam can pass the gate and still be the wrong thing to enable
+
+`COnScreen__DrawFontTexture`/`DrawSmallFontTexture` were the last 2-D consumers drawn by the interpreter
+in *both* A/B arms, so every "text is at parity" claim for `pause`/`w0` was vacuous. Migrating them (one
+`TGFX_TF_RGBA32` precombine of the I4×I4 `G_CC_MULTIBIT_ALPHA` pair, staged over the existing
+`TGFX_PRIM_QUADS_NDC` transport with `TGFX_CC_MODULATERGBA`) produced `pause` mae 0.93 / bad_pct 0.2428 % /
+max_delta 111 — versus 0.73 / 0.0000 % / 18 with the glyphs left on GBI.
+
+It PASSES the gate (0.2428 % ≤ 0.5 %). It is still a regression: P1 acceptance was closed at bad_pct
+0.0000 % on every scene. So the seam landed **behind `TUROK_NATIVE_FONT=1`, default off**, and the finding
+records the numbers rather than the argument.
+
+**Rule:** "passes the gate" and "is better than the thing it replaces" are different claims. A seam that is
+*already* at parity with the GBI cannot be improved by migration, only matched or worsened — so the only
+useful question for such a seam is the A/A control (same binary, one lever, everything else native). Run it
+before flipping any default, and never let a passing number hide a residual the milestone had eliminated.
+
+Also this turn: `on16_stage_uv` had dropped `mat.tex_q_s/tex_q_t = 0`. `mat` is an uninitialised stack
+struct and `upload_uv_uniforms` reads those fields unconditionally (`port/src/tgfx_gl.c:1349`), so the
+`TGFX_PRIM_QUADS_NDC` branch "not needing" them did not make leaving them unset safe. A new consumer that
+stops using a material field is not licence to stop initialising it.

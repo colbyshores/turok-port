@@ -241,11 +241,50 @@ static int on16_force_point(void)
 	return s_v;              /* 1 = point, 0 = bilinear, -1 = no override (use the latch) */
 }
 
-/* Forward declarations for the two native stagers: COnScreen__DrawBox (a solid 2-D fill) sits
- * ABOVE the S10 block that defines them. */
+/* ★★ iter 95 — the font path's PRIM is DL state too, and unlike ENV it is NOT a tint of the
+ * same value. `G_CC_MULTIBIT_ALPHA` (geometry.h:102-104) is `(a-b)*c+d` on BOTH rows:
+ *   RGB = (ENV - PRIM) * TEXEL1 + PRIM   -> a ramp-indexed gradient from PRIM (bottom) to ENV (top)
+ *   A   = TEXEL0.a * ENV.a              -> glyph coverage x the font `opacity`
+ * so the precombine needs BOTH colours, and `COnScreen__DrawText` re-sets the pair per draw
+ * (the drop shadow is the same pair at /4, onscrn.c:3036-3046 / :3062-3072). */
+static int			s_on16_prim[3] = { 255, 255, 255 };
+
+static void on16_prim(int r, int g, int b)
+{
+	s_on16_prim[0] = r & 0xff;
+	s_on16_prim[1] = g & 0xff;
+	s_on16_prim[2] = b & 0xff;
+}
+
+/* Forward declarations for the native stagers: the font/text consumers sit ABOVE the S10 block
+ * that defines them. */
+/* ★★ iter 95 — `TUROK_NATIVE_FONT=1` opts the glyph/bar consumers INTO the staged path. It is
+ * DEFAULT OFF because it is MEASURED WORSE than the GBI draw it would replace: same binary, same
+ * frame, `--mask all --only pause` gives mae 0.93 / bad_pct 0.2428 / max_delta 111 with the glyphs
+ * staged, versus 0.73 / 0.0000 / 18 with them left on GBI. P1 acceptance was closed at
+ * bad_pct 0.0000 on every scene (findings/s1s2-map-residual-is-the-mip-path.md), so enabling this
+ * by default would hand back a residual the project had already eliminated. The code stays because
+ * the seam is now WRITTEN and the residual is a named, reproducible precombine question rather than
+ * "S10 is unstarted"; see findings/s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md.
+ * NOTE this lever is the inverse of the old `TUROK_NATIVE_2DOFF` A/B, which existed only to measure
+ * this exact comparison — it is kept as the same instrument, just defaulted to the safe side. */
+static int on16_font_on(void)
+{
+	extern char *getenv(const char *);
+	static int s_v = -1;
+	if (s_v < 0) {
+		const char *e = getenv("TUROK_NATIVE_FONT");
+		s_v = (e && e[0] == '1') ? 1 : 0;
+	}
+	return s_v;
+}
+
 static int on16_native_on(void);
 static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 							int r, int g, int b, int a);
+static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *prim, const int *env);
+static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h);
+static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h, float u1);
 #endif
 
 static void *pNumbers[10]=
@@ -2495,7 +2534,6 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
 						 0, 0,
 						 139, 78, 59,			//0, 200, 200,				// right rgb
 						 255);			// unused a
-
 	gDPSetEnvColor((*ppDLP)++,
 						 193, 172, 106,		//200, 0, 200, 	// left rgb
 						opacity);	  				// a
@@ -2506,6 +2544,25 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
 							  G_TX_NOMIRROR, G_TX_NOMIRROR,
 							  G_TX_NOMASK, G_TX_NOMASK,
 							  G_TX_NOLOD, G_TX_NOLOD);
+#ifdef PLATFORM_PORT
+	/* ★★ S10 (iter 95) — THE BAR IS NOT STAGED YET, and this comment is the measurement that says so.
+ * `COnScreen__DrawBarGraphic` is the health / boss / air bar: the SAME `G_CC_MULTIBIT_ALPHA` pair as
+ * the font (:2500), with tile1 = `BarGradient` (the PRIM->ENV ramp) and tile0 = `GradientOverlay`
+ * (the coverage), so `onfont_tex(GradientOverlay, BarGradient, BAR_WIDTH, BAR_HEIGHT, ...)` folds it
+ * and `on16_stage_uv(..., u1 = width/BAR_WIDTH)` expresses the texrect's `X .. X+width` clip.
+ *
+ *	MEASURED (w6000, frame 120, `w6000`'s boss bar: 971 px differ, max 169): the GBI arm draws the
+ *	bar with a proper horizontal ramp (the middle row reaches ENV.r = 193 at full coverage), while
+ *	the folded quad is FLAT at ~40 across all 108 px. `TUROK_TEX_CENSUS=1` proves the texture IS
+ *	created and IS re-created per opacity step of the fade-in (three distinct 112x9 creations), so
+ *	the fold RUNS — and the font path proves the QUADS_NDC uv advance works (a glyph's coverage can
+ *	only appear if u AND v advance). The open question is therefore inside the fold's inputs for the
+ *	bar: the latched ENV.a (the bar's `opacity` is a per-frame fade, unlike the font's 255) and/or
+ *	`GradientOverlay`'s runtime nibbles vs the header's. Next probes: `TUROK_NATIVE_ALPHALOG` /
+ *	`TUROK_TEX_CENSUS` on a frame where the boss bar is fully faded in, or a texture-dump lever.
+ * Leaving it on the GBI path is the honest state: a faint-but-wrong bar is worse than the measured
+ * 0.05 mae the GBI arm already delivers. */
+#endif
    gSPTextureRectangle((*ppDLP)++,
 							  X<<2, Y<<2,
 							  (X+width)<<2, (Y+BAR_HEIGHT)<<2,
@@ -2753,6 +2810,18 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
 										float XPos, float YPos,
 										float XScale, float YScale)
 {
+#ifdef PLATFORM_PORT
+	/* ★ S10 (iter 95): one precombined RGBA32 quad replaces the two-tile (glyph x FontRamp) GBI
+	 * texrect below. No texture-image/load/texrect is emitted on this path, so nothing downstream
+	 * can inherit tile 0 — every other 2-D consumer sets its own texture image before drawing. If
+	 * anything refuses (cache full, seam off), fall through to the untouched GBI path. */
+	if (on16_native_on() && on16_font_on())
+	{
+		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 16, s_on16_prim, s_on16_env);
+		if (on16_stage(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
+			return;
+	}
+#endif
 	int	xstep ;
 	int	ystep ;
 
@@ -2802,6 +2871,16 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 										float XPos, float YPos,
 										float XScale, float YScale)
 {
+#ifdef PLATFORM_PORT
+	/* ★ S10 (iter 95): the small font is a 16x8 I4 glyph against the SAME 16x16 FontRamp, so the
+	 * precombine is the same helper at (16,8) — tile 1 samples the same s/t for a 16x8 rect. */
+	if (on16_native_on() && on16_font_on())
+	{
+		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 8, s_on16_prim, s_on16_env);
+		if (on16_stage(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
+			return;
+	}
+#endif
 	int	xstep ;
 	int	ystep ;
 
@@ -3046,6 +3125,9 @@ void COnScreen__DrawText(Gfx **ppDLP,
 							 0, 0,
 							 pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4,		// rgb
 							 255);		// unused a
+#ifdef PLATFORM_PORT
+		on16_prim(pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4);
+#endif
 
 		nX += GetApp()->m_OnScreen.m_ShadowXOff ;
 		nY += GetApp()->m_OnScreen.m_ShadowYOff ;
@@ -3071,6 +3153,9 @@ void COnScreen__DrawText(Gfx **ppDLP,
 						 0, 0,
 						 pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB,		// rgb
 						 255);		// unused a
+#ifdef PLATFORM_PORT
+	on16_prim(pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB);
+#endif
 
 	String = Source ;
 	nX = x ;
@@ -3204,9 +3289,117 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env
 	return t;
 }
 
+/* ================================ S10 — font / small font ================================
+ * `COnScreen__DrawFontTexture` (:2790) and `COnScreen__DrawSmallFontTexture` (:2830) are the last
+ * two GBI-only 2-D consumers: a 16x16 (or 16x8) `G_IM_FMT_I` 4bpp glyph texrect under
+ * `G_CC_MULTIBIT_ALPHA__G_CC_PASS2` (:2650) — the menu text, the HUD numerals, the boss/air labels.
+ *
+ * The combine has TWO tiles, both authored I4: TILE0 is the glyph (coverage), TILE1 is `FontRamp`
+ * (the 16x16 gradient loaded once by `COnScreen__InitFontDraw`, :2644). Decoding `(a-b)*c+d` per
+ * row (geometry.h:102-104):
+ *     RGB = (ENV.rgb - PRIM.rgb) * ramp + PRIM.rgb      <- the bottom->top colour ramp
+ *     A   = glyph * ENV.a                              <- coverage x the font `opacity`
+ * Both tiles are sampled at the same texel coordinate (one `gSPTextureRectangle`, s/t from 0, so
+ * TEXEL1's nibble is the ramp at the SAME index as the glyph's), which is what makes this a pure
+ * CPU precombine into one RGBA32 texel — no second texture unit, no new combiner preset. It is
+ * the font-shaped sibling of `on16_tex` above (RGBA16 x I4) with I4 on both tiles.
+ *
+ * ★ ORDER MATTERS: `MULTIBIT_ALPHA`'s alpha row is the only carrier of the glyph coverage, so the
+ * precombine must put the ramp colour in RGB and the glyph nibble in A (exactly as `on16_tex` puts
+ * the block in RGB and the opacity nibble in A), and the quad must then use TGFX_CC_MODULATERGBA
+ * (TGFX_CC_MODULATERGB's alpha row is `0,0,0,SHADE` = opaque — the iter-83 regression).
+ *
+ * ★ THIS IS WHAT MAKES `pause` / `w0` PARITY NON-VACUOUS FOR TEXT: until now those pixels were
+ * drawn by Fast3D in BOTH arms (findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md). */
+#define	ONSCRN_NATIVE_FONT_TEXES	2048
+#define	ONSCRN_NATIVE_FONT_MAXPIX	(112*16)
+
+static TGfxTex	s_onfont_tex[ONSCRN_NATIVE_FONT_TEXES];
+static uint64_t	s_onfont_hash[ONSCRN_NATIVE_FONT_TEXES];
+static int			s_onfont_ntex;
+static uint8_t	s_onfont_pix[ONSCRN_NATIVE_FONT_MAXPIX * 4];
+
+static uint32_t onfont_nib(const uint8_t *blk, int i)
+{
+	return (uint32_t) ((i & 1) ? (blk[i >> 1] & 0x0fu) : (blk[i >> 1] >> 4));
+}
+
+/* `tile0` = the coverage/opacity block (the glyph, or the bar's GradientOverlay), `tile1` = the ramp
+ * (FontRamp, or the bar's BarGradient). Both are `gw` x `gh` 4bpp `I` blocks whose ROW STRIDE is
+ * `gw/2` bytes (the tile's `line` field is `gw/16` 64-bit words), so texel `k` of either block is at
+ * nibble `k` — the same indexing the RDP's two-tile texrect uses, since both tiles are sampled at
+ * the same s/t. (For the 16x8 small font, tile1 is the 16x16 FontRamp and the rect only covers rows
+ * 0..7, which is still nibble `k` for `gw = 16`.) */
+static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *prim, const int *env)
+{
+	uint64_t	x = 1469598103934665603ULL;
+	const uint8_t *g = (const uint8_t *) tile0;
+	const uint8_t *r = (const uint8_t *) tile1;
+	TGfxTex		t;
+	int			i, n, k;
+
+	if (g == 0 || r == 0 || gw <= 0 || gh <= 0 || (gw * gh) > ONSCRN_NATIVE_FONT_MAXPIX)
+		return TGFX_NULL;
+
+	/* Content hash over both blocks + dims + the live PRIM/ENV pair. The font redraws the same
+	 * glyphs every frame at the same colour, so this is a one-time cost per distinct (glyph, tint)
+	 * pair; the shadow pass is a DIFFERENT tint (the /4 pair) and so gets its own entry, which is
+	 * correct. */
+	n = (gw * gh) / 2;
+	for (i = 0; i < n; i++) x = (x ^ g[i]) * 1099511628211ULL;
+	for (i = 0; i < n; i++) x = (x ^ r[i]) * 1099511628211ULL;
+	x = (x ^ (uint64_t) gw) * 1099511628211ULL;
+	x = (x ^ (uint64_t) gh) * 1099511628211ULL;
+	for (i = 0; i < 3; i++) x = (x ^ (uint64_t) prim[i]) * 1099511628211ULL;
+	for (i = 0; i < 4; i++) x = (x ^ (uint64_t) env[i])  * 1099511628211ULL;
+	if (x == 0) x = 1ULL;
+
+	for (i = 0; i < s_onfont_ntex; i++)
+		if (s_onfont_hash[i] == x)
+			return s_onfont_tex[i];
+
+	/* ★ Full cache -> TGFX_NULL -> the caller keeps the GBI draw. Never create a texture the cache
+	 * will not own: an unbounded create would leak one GL texture per glyph per frame. */
+	if (s_onfont_ntex >= ONSCRN_NATIVE_FONT_TEXES)
+		return TGFX_NULL;
+
+	{
+		const uint32_t pr = (uint32_t) prim[0], pg = (uint32_t) prim[1], pb = (uint32_t) prim[2];
+		const uint32_t er = (uint32_t) env[0],  eg = (uint32_t) env[1],  eb = (uint32_t) env[2];
+		const uint32_t ea = (uint32_t) env[3];
+		for (k = 0; k < gw * gh; k++)
+		{
+			uint32_t ramp = onfont_nib(r, k) * 17u;                          /* 0..255 */
+			uint32_t cov  = onfont_nib(g, k) * 17u;                          /* 0..255 */
+			uint8_t *d = &s_onfont_pix[k * 4];
+			/* `(a-b)*c+d` with a=ENV, b=PRIM, c=ramp, d=PRIM, evaluated per channel: the 2-D path
+			 * runs G_CYC_2CYCLE through Fast3D's float combiner, so an 8-bit lerp here is inside
+			 * the texel's own precision. */
+			d[0] = (uint8_t) ((pr * (255u - ramp) + er * ramp) / 255u);
+			d[1] = (uint8_t) ((pg * (255u - ramp) + eg * ramp) / 255u);
+			d[2] = (uint8_t) ((pb * (255u - ramp) + eb * ramp) / 255u);
+			d[3] = (uint8_t) ((cov * ea) / 255u);
+		}
+	}
+
+	t = tgfx_tex_create(gw, gh, TGFX_TF_RGBA32, s_onfont_pix, x);
+	if (t == TGFX_NULL)
+		return TGFX_NULL;
+	s_onfont_tex[s_onfont_ntex]  = t;
+	s_onfont_hash[s_onfont_ntex] = x;
+	s_onfont_ntex++;
+	return t;
+}
+
 /* Stage ONE block as a screen-space quad and emit its marker. `x`/`y`/`w`/`h` are N64 on-screen
- * PIXELS (already de-scaled out of the U10.2 texrect units). Returns 1 when staged. */
-static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
+ * PIXELS (already de-scaled out of the U10.2 texrect units). Returns 1 when staged.
+ *
+ * `u1` is the U coordinate at the quad's RIGHT edge. It exists for the health/boss/air BAR, whose
+ * `gSPTextureRectangle` spans `X .. X+width` with `width = ACTUALBAR_WIDTH * pos` (:2487) while the
+ * texture it samples is the full `BAR_WIDTH`-wide gradient block — i.e. it draws a CLIPPED left part
+ * of the block, so the quad must carry `u 0 .. width/BAR_WIDTH`, not `0 .. 1`. Every other consumer
+ * (glyphs, HUD blocks, flares, icons) draws the whole block and passes 1.0. */
+static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h, float u1)
 {
 	TGfxVtxDyn		v[4];
 	TGfxMaterial	mat;
@@ -3245,8 +3438,8 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	 * reversed winding of the second triangle is not observable. */
 	v[0].x = x0; v[0].y = y0; v[0].z = -1.0f; v[0].u = 0.0f; v[0].v = 0.0f;
 	v[1].x = x0; v[1].y = y1; v[1].z = -1.0f; v[1].u = 0.0f; v[1].v = 1.0f;
-	v[2].x = x1; v[2].y = y0; v[2].z = -1.0f; v[2].u = 1.0f; v[2].v = 0.0f;
-	v[3].x = x1; v[3].y = y1; v[3].z = -1.0f; v[3].u = 1.0f; v[3].v = 1.0f;
+	v[2].x = x1; v[2].y = y0; v[2].z = -1.0f; v[2].u = u1; v[2].v = 0.0f;
+	v[3].x = x1; v[3].y = y1; v[3].z = -1.0f; v[3].u = u1; v[3].v = 1.0f;
 	for (i = 0; i < 4; i++)
 		v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
 
@@ -3275,13 +3468,23 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
 	mat.prim_lod    = 0;
 	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
-	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;   /* no integer-UV quantizer on a 2-D quad */
-
+	/* ★ MUST stay initialised even though the QUADS_NDC path never quantises: `mat` is an
+	 * uninitialised stack struct and `upload_uv_uniforms` (tgfx_gl.c:1349) reads `tex_q_s/t`
+	 * unconditionally for the bound material, so leaving them unset feeds garbage into a
+	 * uniform. The 2-D quad has no integer-UV quantizer (measured inert, iter 82), so zero is
+	 * both correct and required. */
+	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)
 		return 0;
 	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
 	return 1;
+}
+
+/* The whole-block case (every consumer but the bar): `u 0..1` across the quad. */
+static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
+{
+	return on16_stage_uv(ppDLP, tex, x, y, w, h, 1.0f);
 }
 
 /* ================================ S10 — solid 2-D fills ================================

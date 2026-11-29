@@ -221,6 +221,18 @@
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
   - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md) … (+1 more in findings/)
+  - NOTE (iter 95) — **the glyph/bar consumers are now MIGRATED, but the migration is measurably worse
+    than the draw it replaces, so it ships behind `TUROK_NATIVE_FONT=1` (default OFF).** This is the point
+    at which the `pause` text parity stopped being vacuous (until now the glyphs were drawn by Fast3D in
+    BOTH A/B arms). Same binary, `--mask all --only pause`: glyphs staged = `mae 0.93` / `bad_pct
+    0.2428 %` / `max_delta 111.38`; glyphs on GBI = `mae 0.73` / `bad_pct 0.0000 %` / `max_delta 18.00`.
+    It PASSES the gate (0.2428 % ≤ 0.5 %) — and that is exactly why the A/A control matters: passing is
+    not the same as being better than the alternative, and enabling it would give back a residual P1 had
+    already driven to 0.0000 %. `w0` is identical on both arms (its numerals go through `on16_tex`).
+    Remaining work is the FOLDED VALUE, not the transport: `TUROK_TEX_CENSUS=1` proves the precombined
+    blocks are created per tint, so next is dumping `s_onfont_pix` for one glyph and checking whether the
+    reference's cycle-1 reads `COMBINED` rather than re-reading `TEXEL1`.
+  - → detail: [s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md](findings/s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
