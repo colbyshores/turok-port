@@ -80,7 +80,7 @@ pre-projected).
   alpha `(TEXEL1,TEXEL0,0,TEXEL0)` = `G_CC_TRILERP` verbatim (`lib/ultralib/include/PR/gbi.h:520`), but
   its cycle-1 half (`cm>>28`) does not decode either.
 
-`gfx_pc`'s decode (`:3464-3467`) and libultra's pack (`gbi.h:3045-3059`) were checked field-by-field and
+`gfx_pc`'s decode (`:3464-3467`) and libultra's pack (`lib/ultralib/include/PR/gbi.h:3045-3059`) were checked field-by-field and
 agree, so this is not a mis-decode of a well-formed word. Two candidates remain:
 
 1. **A batch may hold more than one combine.** A combine change only flushes when it changes the

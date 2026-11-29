@@ -243,6 +243,18 @@
   - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
 - [ ] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
+  - PARTIAL (iter 75): **the oracle scene now exists and the seam is no longer vacuous.** Added
+    `particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5` to the `SCENES` table (particles at `zw ≈ 0.95` in
+    frustum, vs `0.99989` in every pre-existing scene) and measured `--mask all`: `mae 1.48` (inside the 2.0
+    gate), `bad_pct 0.5804 %` (**outside** the 0.5 % gate), `max_delta 120`. The gate population is not S8:
+    1032 of 1783 differing px (58 %) are **five ~20x31 blobs evenly spaced 65.7 px apart on the vertical
+    centre line**, absent (not recoloured) in the native arm, and their producer is `COnScreen__DrawParticleLensFlares`
+    (`src/PR/tengine/onscrn.c:1218`, called `:1188`) → the seven-ghost `lens[]` chain (`:1311`) — a 2D
+    `COnScreen__*` draw, i.e. S10/S12 work. Next instrument: count whether the flare texrects are submitted at
+    all under `TUROK_NATIVE=all` (both "never built" and "built and dropped" are distinguishable by a count).
+  - side observation: `docs/gbi-free/golden/` has no `fx6000.png` although `SCENES` lists that scene — a
+    pre-existing gap in the P0.3 set (every other scene has its golden). `particles.png` was captured this turn.
+  - → detail: [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.

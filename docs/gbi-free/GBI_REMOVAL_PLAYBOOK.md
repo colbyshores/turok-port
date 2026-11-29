@@ -1619,8 +1619,23 @@ on `prg != rendering_state.shader_program` (`:2047`), not on a key change, so tw
 same program (e.g. differing only in alpha selectors, which are cleared when `!use_alpha`, `:1963`) share one batch.
 A batch-level attribution is therefore *partial by construction*; when a decode does not land on a table row, check
 for a multi-key batch before suspecting the decoder (the decoder was verified field-for-field against libultra's
-`GCCc0w0/GCCc0w1/GCCc1w0/GCCc1w1` pack, `gbi.h:3045-3059`, and is correct).
+`GCCc0w0/GCCc0w1/GCCc1w0/GCCc1w1` pack, `lib/ultralib/include/PR/gbi.h:3045-3059`, and is correct).
 Second rule, cheap to apply: when two arms must be compared field-for-field, **publish the same field on both arms
 in the same turn** (`cyc=` here). It immediately refuted the strongest surviving hypothesis for `map`'s colour ratio
 ("1-cycle vs 2-cycle double-modulation") — both arms print `cyc=1`, so the ratio cannot be a cycle mismatch, and
 that theory is now dead by measurement rather than by argument.
+Third rule, and the cheapest of the three: **a parity gate whose subject owns no pixels is vacuous, so give every
+seam a scene where its subject is provably on screen** (vault:
+`30-architecture/patterns/build-invariant-guards-must-be-proven-non-vacuous.md`). S8's acceptance had been "measured"
+at `mae 0.00` on `w0`/`w2000`/`w6000` — not because the seam matched but because every staged particle sat at
+`zw = 0.99989` against the far plane and lost the depth test in both arms. Adding one scene
+(`particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5`, `tools/golden_capture.sh`) put particles at `zw ≈ 0.95` in
+frustum and produced a real number immediately: `mae 1.48` (inside gate), `bad_pct 0.5804 %` (outside). The
+diagnosis then took one command, not a theory: mask the >10/255 differences and run `-connected-components 8` — 58 %
+of the failing population was **five ~20x31 blobs evenly spaced (65.7 px) on the vertical centre line**, and the
+producer is named in the source as a seven-ghost chain (`lens[]`, `src/PR/tengine/onscrn.c:1311`). When a residual
+is a small number of *symmetric, evenly-spaced* shapes, run connected components before forming any hypothesis: the
+geometry of the failure often names the emitter outright.
+Also: check which arm is MISSING something before asking why it differs — here the native pixel at every blob centre
+was one constant value equal to the pixel just above the blob, i.e. the draw was absent, not recoloured. Compare a
+pixel *between* the blobs to prove it.
