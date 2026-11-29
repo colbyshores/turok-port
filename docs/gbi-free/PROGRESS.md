@@ -187,6 +187,23 @@
     static mesh** ("morph sections stale" is already open above). Cheapest next probe:
     `TUROK_NATIVE_MORPHLOG=1` at warp 0 — a morph hit at the fire pit settles it without new code.
     See [findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md](findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md).
+  - NOTE (iter 57): **iter 56's "missing bright draw" is RETRACTED — the w0 blob is a per-pixel DEPTH
+    WINNER FLIP between the fire-pit well and the cliff wall behind it, and it was attributed by an exact
+    ablation, not by statistics.** Baseline reproduced (`--mask s1,s2 --only w0`, `mae 1.23 / max_delta 87`,
+    132 px `>40`, 102 inside `x[136,184] y[199,269]`). `TUROK_NATIVE_IDBUF=1` names the native owners
+    (mesh indices **16/18/17** — one small 3-object stack); `TUROK_NATIVE_SKIPMESH=16,17,18` makes the
+    native arm equal the reference at those pixels to **1 LSB** (`(159,206)` ref `[89,95,98]` = skip
+    `[89,95,98]`), and the freed pixels then decode to mesh **15** (the cliff wall, `cc=12 rm=9 zm=1`).
+    The well is **not** missing from the reference: where the wall does not cover it both arms show its
+    green (`(155,240)` ref `[73,96,50]` vs native `[64,89,42]`). Depth STATE is excluded — the native
+    `apply_depth_state` (`port/src/tgfx_gl.c:658-689`) mirrors `gfx_opengl_set_depth_mode`
+    (`port/fast3d/gfx_opengl.cpp:795-832`) verbatim (incl. `ZMODE_DEC`'s `glPolygonOffset(-2,-2)`), and
+    `set_depth_range` is never called so both arms share one 24-bit buffer in one context. `MORPHLOG=1` at
+    warp 0 = 32 morph sections all still on the GBI path, so a stale morph mesh cannot own a native-only
+    pixel. Remaining (scattered single-pixel, contact-region) = coverage/interpolated-depth at a hair;
+    named next probe: compare the well's three textures' **alpha** (`tex=13/14/15`, native
+    `TUROK_TEX_CENSUS` vs reference `[gbitex]` — note the prefix, `grep texcen` silently returns nothing).
+    See [findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

@@ -1294,3 +1294,23 @@ parity chase): once `mae` is ~1 LSB, attribute a localized `max_delta` blob agai
 **neighbourhood on both arms** before drafting a shading/combine theory — "equals its own
 neighbourhood on one arm" means a missing draw, and shading theories about it are wasted turns.
 Detail: [`findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md`](findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md).
+
+**iter 57 — an ablation beats a statistic, and the statistic had already picked the wrong theory.** The
+w0 `max_delta` blob is *not* a missing draw: it is the **fire-pit well (mesh indices 16/17/18) and the cliff
+wall behind it (mesh 15) disagreeing per-pixel about who wins the depth test**, with the reference showing the
+wall in the contact region and the native arm showing the well. Three probes, two of them pre-existing, settled
+it in one pass: `TUROK_NATIVE_IDBUF=1` **names** the owner of the failing pixels, `TUROK_NATIVE_SKIPMESH=16,17,18`
+**proves** the name (native then equals the reference at those pixels to 1 LSB — `[89,95,98]` vs `[89,95,98]`),
+and the same pixels re-decode to the wall, whose grey is what the reference was showing all along. The
+neighbourhood-mean statistic iter 56 leaned on could not tell "background" from "the other surface of the same
+object", which is why it produced a shading/missing-geometry theory instead of a depth-contest one: **when a
+blob survives at `mae ≈ 1`, replace it with an exact ablation and diffs, and only then name a cause.** Two
+further reading-level exclusions fell out for free: the *depth state* cannot be the difference (the native
+`apply_depth_state` mirrors `gfx_opengl_set_depth_mode` verbatim, `ZMODE_DEC` polygon offset included, and
+`set_depth_range` is never called, so both arms rasterise into one 24-bit buffer in one context), and a *stale
+morph section* cannot own a native-only pixel (`MORPHLOG` at warp 0 = 32 morph sections, all still on the GBI
+path). Generalisable residue: residuals at `mae ≈ 1` are pixel-winner/coverage contests at near-coplanar
+contacts, not missing geometry — and the cheapest instrument for the texture-alpha half of that is the *existing*
+`TUROK_TEX_CENSUS` / `[gbitex]` pair (read the probe prefix from the source; `grep texcen` silently returns
+nothing and looks like "the reference has no census").
+Detail: [`findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md`](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md).
