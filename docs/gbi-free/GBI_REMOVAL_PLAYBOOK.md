@@ -1520,3 +1520,22 @@ a **fog-term** difference on the S7 material, the seam's known open art question
 frame" and "present but covering a different pixel" are different bugs — only an all-draws census separates them;
 (2) a blend factor is not the framebuffer alpha channel (read the colour delta of the first blend in the stack);
 (3) frame-gate every probe you intend to align with another probe (a cumulative draw ordinal cannot be aligned).
+
+**Iter 69 — a "ratio lever" that is really a step: Turok's fog factor is a cancellation
+(findings/p1-fog-factor-is-a-cancellation-not-a-gradient.md).** Validating the lever iter 68 §5 named
+(`TUROK_TGFX_FOGSCALE`, documented as "measure the RATIO between the native and the GBI fog factor") produced a
+non-result that turned out to be the finding: **every** scale ≤ 0.99 renders a frame pixel-identical to
+`TUROK_TGFX_NOFOG=1` (`mae 17.2093 / bad_pct 42.58 %` vs 0.9255 / 0.9775 % at 1.0), and the `FOGVIS` factor
+image shows the collapse is linear-then-clamped (mean fog `0.3197 → 0.3190 → 0.2486 → 0.0308` for
+`1.0 → 0.99999 → 0.999 → 0.99`), i.e. **1 % of the multiplier is 29 % of the fog range**. A one-line print of the
+uploaded uniforms gave the reason: at warp 0 `rsp.fog_mul = 16000`, `rsp.fog_offset = -15744` (from
+`gSPFogPosition(m_FogStart, 1000)`), so `fg = clamp(z/w*16000 − 15744, 0, 255)` — a difference of two ~1.6e4 terms
+whose entire 0-255 ramp lives inside `z/w ∈ [0.98400, 0.99994]`. Consequences recorded: **retract** every
+fog-*ratio* reading taken from this lever (the iter-54 sweep's `0.80/0.90/0.95 → 14.65` vs `1.05/1.10/1.20 → 24.38`
+is the same two-state signature, not five ratios), and **remove "the native fog factor is wrong" from the `map`
+residual's suspect list** — the expression is symmetric (reference: `gfx_pc.cpp:1687`, same `int16` words, same
+float math), so fog is a ~63x *amplifier* of any `z/w` disagreement and the two arms agree exactly where `z/w` was
+measured (iter 63's `z24 4275317502` tie). Rules: (1) before believing a diagnostic sweep, check it is monotone —
+two distinct settings that produce a byte-identical image is one `compare` away and marks the lever as a switch;
+(2) print the live uniform values before theorising about a shader's sensitivity; (3) an amplifier that makes a
+lever useless is still the most sensitive available *cross-check* — use it as evidence, not as a knob.

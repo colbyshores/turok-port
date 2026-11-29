@@ -82,6 +82,22 @@
     (hash `f071b3a8f0682d74`, `q=0.03125`). A different texel also explains iter 66's non-uniform channel ratio.
     Open: native `prim`/`env` are not yet printed (not comparable), and whether native mesh `101` groups several
     per-section materials. → detail: [p1-third-paint-binds-a-different-texture.md](findings/p1-third-paint-binds-a-different-texture.md)
+  - NOTE (iter 68): that texture reading is **retracted** — a frame-gated census of all 404 native draws at frame 200
+    finds the reference's α-150 material on 16 draws (all the S7 blob shadow, none of which covers `(320,300)`), so the
+    two arms were landing *different draws* on that pixel. On `(320,399)`, a pixel **both** arms paint with the α-150
+    stack, S7 coverage parity holds and the native shadow darkens ~15 LSB less (measured, not inferred).
+    → detail: [p1-shadow-already-covers-the-third-paint.md](findings/p1-shadow-already-covers-the-third-paint.md)
+  - NOTE (iter 69): the `map` gate did **not** move (still `mae 0.9255`, `bad_pct 0.9775%`); this turn validated the
+    fog lever that iter 68 §5 named and found it unusable as a ratio knob — `TUROK_TGFX_FOGSCALE` is a **step** at 1.0
+    (every value ≤0.99 renders a frame pixel-identical to `TUROK_TGFX_NOFOG=1`), because Turok's fog factor is a
+    cancellation: `fg = clamp(z/w*16000 - 15744, 0, 255)` at warp 0 (`rsp.fog_mul/fog_offset` = `(16000, -15744)`, from
+    `gSPFogPosition(m_FogStart, 1000)`), i.e. the whole fog ramp lives in `z/w ∈ [0.984, 0.99994]` and 1 % of the mul is
+    29 % of the range. Two consequences recorded: (a) retract any fog-*ratio* reading taken from `FOGSCALE` (the iter-54
+    sweep numbers cluster by side of 1.0 = the same signature); (b) fog parity is a 63x amplifier of `z/w`, which the two
+    arms demonstrably agree on at the one pixel measured — so "the fog factor is wrong" is removed from the residual's
+    suspect list and the next probe is the **fog colour / source colour** (`u_fogColor` ↔ `rdp.fog_color`) plus the
+    reference's per-vertex fog byte(`loaded_vertices[i].fog`). → detail:
+    [p1-fog-factor-is-a-cancellation-not-a-gradient.md](findings/p1-fog-factor-is-a-cancellation-not-a-gradient.md)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
