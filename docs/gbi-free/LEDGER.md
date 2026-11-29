@@ -68,3 +68,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T06:05:35Z | 58 | deepseek-v4.1-flash-th | done | n/a | c6ba735 | 2 | P1 residual probe (texture/alpha census on both arms) — done — build green |
 | 2026-11-29T06:10:20Z | 59 | deepseek-v4.1-flash-th | ran | green | 76b045a | 5 | S10 HUD/2D seam — partial (design + `TGFX_PRIM_QUADS_NDC` replay landed; consumers next) — build green. [emu:BOOT_OK] |
 | 2026-11-29T06:15:17Z | 60 | deepseek-v4.1-flash-th | done | n/a | c7fdf4f | 3 | P1 acceptance (all-seam A/B re-measurement) — done (9/10 PASS; `map` attributed to S11 missing segments) — build green |
+| 2026-11-29T06:43:50Z | 61 | deepseek-v4.1-flash-th | done | green | c746009 | 5 | S11 map residual re-attribution (measurement) — done — build green [emu:BOOT_OK] |
