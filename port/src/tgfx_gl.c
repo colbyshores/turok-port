@@ -1712,9 +1712,9 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
          * key space, so prim/env and the texture identity are the only directly comparable
          * material fields — and prim ALPHA is a blend input, which a "different texel" reading has
          * to exclude before it can be believed. */
-        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) fogCol=%u,%u,%u fogMul=%d fogOff=%d fogOn=%d dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
+        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u cyc=%d prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) fogCol=%u,%u,%u fogMul=%d fogOff=%d fogOn=%d dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
                 watch_nlog++, kind, id,
-                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u, s_cycle_2cyc,
                 mat ? mat->prim[0] : 0u, mat ? mat->prim[1] : 0u,
                 mat ? mat->prim[2] : 0u, mat ? mat->prim[3] : 0u,
                 mat ? mat->env[0] : 0u, mat ? mat->env[1] : 0u,

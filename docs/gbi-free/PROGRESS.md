@@ -87,6 +87,21 @@
     two arms were landing *different draws* on that pixel. On `(320,399)`, a pixel **both** arms paint with the α-150
     stack, S7 coverage parity holds and the native shadow darkens ~15 LSB less (measured, not inferred).
     → detail: [p1-shadow-already-covers-the-third-paint.md](findings/p1-shadow-already-covers-the-third-paint.md)
+  - NOTE (iter 74): the flush-time material publish was **one combiner AHEAD** (instrument defect, fixed).
+    `gfx_sp_tri1` moves `prev_combiner` to the NEW key (`:1967`) and only then flushes the OLD batch (`:2047`),
+    so every combine-change boundary reported the *next* material against the *current* triangles. Fixed by
+    `gb_material_snapshot()` at the batch's first triangle. Effect, same run: the 3rd paint at `(320,385)`
+    changed from `prim=ffffff96`/16x16 (a *different* draw — the S7 α-150 shadow) to `prim=e3f517ff`/32x32,
+    which is **byte-identical to the native arm's mesh 101 row** — so the owner is the SAME draw, retiring
+    iter 67/68's "the arms land different draws". Also published the cycle type on both arms: **both print
+    `cyc=1` (2-cycle)** at that draw → the "1-cycle vs 2-cycle double-modulation = the observed ~1.76× ratio"
+    theory is refuted by measurement. State of the residual: paints #1/#2 agree Δ≤1, paint #3 is one draw
+    leaving `(106,90,62)` (ref) vs `(62,51,34)` (native) at the same six-digit depth — i.e. *inside* one draw's
+    evaluation. Remaining blocker: `cm`'s cycle-0 fields decode as a real table row for some flushes (ref#1 =
+    `G_CC_TRILERP` verbatim) but not all (ref#2 = all-ones), because a batch may hold **more than one combine**
+    — a combine change only flushes when it changes the *shader program* (`:2047`), not when the key changes.
+    Next instrument: per-TRIANGLE combine key (not per batch). Gate unchanged (`mae 0.9255`, `bad_pct 0.9775 %`).
+    → detail: [p1-flush-time-material-was-one-combiner-ahead.md](findings/p1-flush-time-material-was-one-combiner-ahead.md)
   - NOTE (iter 69): the `map` gate did **not** move (still `mae 0.9255`, `bad_pct 0.9775%`); this turn validated the
     fog lever that iter 68 §5 named and found it unusable as a ratio knob — `TUROK_TGFX_FOGSCALE` is a **step** at 1.0
     (every value ≤0.99 renders a frame pixel-identical to `TUROK_TGFX_NOFOG=1`), because Turok's fog factor is a

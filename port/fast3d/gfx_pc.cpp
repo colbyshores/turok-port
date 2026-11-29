@@ -331,6 +331,7 @@ extern "C" {
     unsigned long long g_gbiflush_cm;      /* rdp.combine_mode, the GBI truth */
     unsigned int g_gbiflush_rm;            /* rdp.other_mode_l (the low half carries the render mode) */
     unsigned int g_gbiflush_fl;            /* rsp.geometry_mode */
+    unsigned int g_gbiflush_cyc;           /* other_mode_h cycle type (0=1cyc 1=2cyc 2=copy 3=fill) */
     unsigned int g_gbiflush_prim;          /* rdp.prim_color as RGBA8 */
     unsigned int g_gbiflush_env;           /* rdp.env_color as RGBA8 */
     unsigned long g_gbiflush_texaddr;      /* drawn tile's loaded source bytes (host pointer) */
@@ -352,6 +353,48 @@ extern "C" {
 float g_foglog_mn = 1e9f, g_foglog_mx = -1e9f;
 long  g_foglog_n = 0;
 #endif
+
+/* ★ GBI-FREE PROBE FURNITURE: publish the MATERIAL IDENTITY of the batch that is about to be
+ * queued, so a backend-side probe speaks the same vocabulary as the native one (`[mesh] ... cc=
+ * rm= tex=`, port/src/tgfx_gl.c). The GBI-arm pixel watch (port/fast3d/gfx_opengl.cpp
+ * gfx_opengl_gbiwatch) could name the covering triangle and its interpolated z but not WHAT that
+ * triangle was drawn with, so "the owner paints a different colour" could not be compared
+ * field-for-field with the native probe's row. The expensive part (hashing the source bytes)
+ * happens only inside the armed probe.
+ *
+ * ★ MEASURED BUG THIS FIXES (iter 74): this used to read the live state at FLUSH time, which is one
+ * combiner AHEAD whenever the batch boundary was caused by a combine/shader change — gfx_sp_tri1
+ * loads the new shader (`gfx_lookup_or_create_shader_program` → `prev_combiner` moves to the NEW
+ * combiner) and only THEN calls gfx_flush() for the previous batch. Every `[gbiwatch]` row therefore
+ * printed a material word belonging to a *different* row of Turok's table and `ccid=-1` (undecodable).
+ * Snapshotting at the batch's FIRST triangle fixes the attribution. */
+static void gb_material_snapshot(void) {
+    const int ft = rdp.first_tile_index;
+    const int tmem = rdp.texture_tile[ft].tmem;
+    const struct LoadedTexture *lt = &rdp.loaded_texture[tmem];
+    uint64_t id0 = 0;
+    if (prev_combiner != color_combiner_pool.end())
+        id0 = prev_combiner->second.shader_id0;
+    g_gbiflush_cc = id0;
+    g_gbiflush_cm = rdp.combine_mode;
+    g_gbiflush_rm = rdp.other_mode_l;
+    g_gbiflush_fl = (unsigned) rsp.geometry_mode;
+    g_gbiflush_cyc = (rdp.other_mode_h >> G_MDSFT_CYCLETYPE) & 3u;
+    g_gbiflush_prim = ((unsigned) rdp.prim_color.r << 24) | ((unsigned) rdp.prim_color.g << 16)
+                    | ((unsigned) rdp.prim_color.b << 8) | (unsigned) rdp.prim_color.a;
+    g_gbiflush_env = ((unsigned) rdp.env_color.r << 24) | ((unsigned) rdp.env_color.g << 16)
+                   | ((unsigned) rdp.env_color.b << 8) | (unsigned) rdp.env_color.a;
+    g_gbiflush_texaddr = (unsigned long) (uintptr_t) lt->addr;
+    g_gbiflush_texbytes = lt->size_bytes;
+    g_gbiflush_texdims = ((unsigned) rdp.texture_tile[ft].width << 16) | (unsigned) rdp.texture_tile[ft].height;
+    g_gbiflush_texfmt = ((unsigned) rdp.texture_tile[ft].fmt << 8) | (unsigned) rdp.texture_tile[ft].siz;
+    g_gbiflush_fogcol = ((unsigned) rdp.fog_color.r << 16) | ((unsigned) rdp.fog_color.g << 8)
+                      | (unsigned) rdp.fog_color.b;
+    g_gbiflush_fogmul = (int) rsp.fog_mul;
+    g_gbiflush_fogoff = (int) rsp.fog_offset;
+    g_gbiflush_geomfog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
+}
+
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
         g_turok_tris += buf_vbo_num_tris;
@@ -493,39 +536,6 @@ static void gfx_flush(void) {
             }
         }
 #endif
-        /* ★ GBI-FREE PROBE FURNITURE: publish THIS flush's material identity so a backend-side
-         * probe speaks the same vocabulary as the native one (`[mesh] ... cc= rm= tex=`,
-         * port/src/tgfx_gl.c). The GBI-arm pixel watch (port/fast3d/gfx_opengl.cpp
-         * gfx_opengl_gbiwatch) could name the covering triangle and its interpolated z but not
-         * WHAT that triangle was drawn with, so "the owner paints a different colour" could not be
-         * compared field-for-field with the native probe's row. Six stores per flush; the
-         * expensive part (hashing the source bytes) happens only inside the armed probe.
-         * See findings/gbi-arm-pixel-watch-owner-colour-differs.md §next-instrument. */
-        {
-            const int ft = rdp.first_tile_index;
-            const int tmem = rdp.texture_tile[ft].tmem;
-            const struct LoadedTexture *lt = &rdp.loaded_texture[tmem];
-            uint64_t id0 = 0;
-            if (prev_combiner != color_combiner_pool.end())
-                id0 = prev_combiner->second.shader_id0;
-            g_gbiflush_cc = id0;
-            g_gbiflush_cm = rdp.combine_mode;
-            g_gbiflush_rm = rdp.other_mode_l;
-            g_gbiflush_fl = (unsigned) rsp.geometry_mode;
-            g_gbiflush_prim = ((unsigned) rdp.prim_color.r << 24) | ((unsigned) rdp.prim_color.g << 16)
-                            | ((unsigned) rdp.prim_color.b << 8) | (unsigned) rdp.prim_color.a;
-            g_gbiflush_env = ((unsigned) rdp.env_color.r << 24) | ((unsigned) rdp.env_color.g << 16)
-                           | ((unsigned) rdp.env_color.b << 8) | (unsigned) rdp.env_color.a;
-            g_gbiflush_texaddr = (unsigned long) (uintptr_t) lt->addr;
-            g_gbiflush_texbytes = lt->size_bytes;
-            g_gbiflush_texdims = ((unsigned) rdp.texture_tile[ft].width << 16) | (unsigned) rdp.texture_tile[ft].height;
-            g_gbiflush_texfmt = ((unsigned) rdp.texture_tile[ft].fmt << 8) | (unsigned) rdp.texture_tile[ft].siz;
-            g_gbiflush_fogcol = ((unsigned) rdp.fog_color.r << 16) | ((unsigned) rdp.fog_color.g << 8)
-                              | (unsigned) rdp.fog_color.b;
-            g_gbiflush_fogmul = (int) rsp.fog_mul;
-            g_gbiflush_fogoff = (int) rsp.fog_offset;
-            g_gbiflush_geomfog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
-        }
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
@@ -2062,6 +2072,8 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct GfxClipParameters clip_parameters = gfx_rapi->get_clip_parameters();
 
     { extern int g_gbiflush_fogmn, g_gbiflush_fogmx; g_gbiflush_fogmn = 999; g_gbiflush_fogmx = -1; }
+    /* ★ attribute the batch to the material it was QUEUED with, not the live state at flush */
+    if (buf_vbo_num_tris == 0) gb_material_snapshot();
     for (int i = 0; i < 3; i++) {
         float z = v_arr[i]->z, w = v_arr[i]->w;
         if (clip_parameters.z_is_from_0_to_1) {

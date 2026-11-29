@@ -913,6 +913,38 @@ static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
  *
  * COST: gated by env var AND by frame number, ~5.8k readbacks + bbox tests for the one frame.
  * Never armed in a normal run. Same shape as pixwatch_draw (port/src/tgfx_gl.c:1556). */
+/* ★ COMBINER-VOCABULARY BRIDGE (iter 74). The two arms print the SAME surface with two
+ * DIFFERENT names for its combiner: the native probe prints Turok's `G_CC_*` preset id
+ * (`mat->key.combine`, src/PR/tengine/geometry.c:623), the reference prints the interpreter's
+ * packed `rdp.combine_mode`. Two iterations (71, 72) named that as the one blocker left before a
+ * class-scoped two-arm ablation, so decode the packed word HERE into the game's own id by
+ * re-packing each row of the game's selector table with the SAME shift arithmetic
+ * gfx_dp_set_combine_mode uses (port/fast3d/gfx_pc.cpp:2706) and comparing.
+ * This is not a second source of truth: the table IS the game's emit table, so a match means the
+ * two arms were handed the same 16 selectors, and a mismatch is a decoded fact rather than an
+ * inference. Returns -1 when the reference's pair is not one of the game's emitted presets. */
+extern "C" const unsigned char g_turok_cc_selectors[][16];   /* TGFX_CC_COUNT rows, geometry.c */
+#define GBW_CC_COUNT 35
+static int gbw_decode_cc(unsigned long long cm)
+{
+    const unsigned rgbv[2] = { (unsigned) (cm & 0xffffu), (unsigned) ((cm >> 28) & 0xffffu) };
+    const unsigned alpv[2] = { (unsigned) ((cm >> 16) & 0xfffu), (unsigned) ((cm >> 44) & 0xfffu) };
+    unsigned char sel[16];
+    for (int c = 0; c < 2; c++) {
+        sel[c * 8 + 0] = (unsigned char) (rgbv[c] & 0xfu);
+        sel[c * 8 + 1] = (unsigned char) ((rgbv[c] >> 4) & 0xfu);
+        sel[c * 8 + 2] = (unsigned char) ((rgbv[c] >> 8) & 0x1fu);
+        sel[c * 8 + 3] = (unsigned char) ((rgbv[c] >> 13) & 0x7u);
+        sel[c * 8 + 4] = (unsigned char) (alpv[c] & 0x7u);
+        sel[c * 8 + 5] = (unsigned char) ((alpv[c] >> 3) & 0x7u);
+        sel[c * 8 + 6] = (unsigned char) ((alpv[c] >> 6) & 0x7u);
+        sel[c * 8 + 7] = (unsigned char) ((alpv[c] >> 9) & 0x7u);
+    }
+    for (int id = 0; id < GBW_CC_COUNT; id++)
+        if (memcmp(sel, g_turok_cc_selectors[id], 16) == 0) return id;
+    return -1;
+}
+
 extern "C" unsigned tgfx_native_frame_no(void);   /* HAL frame ordinal — advances on BOTH arms */
 static int gbw_on = -1, gbw_x, gbw_y, gbw_frame = 200, gbw_w = 640, gbw_h = 480, gbw_n;
 static void gbw_init(void)
@@ -996,6 +1028,7 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
          * over the drawn tile's loaded source bytes, capped at 4 KiB, computed ONLY here. */
         extern unsigned long long g_gbiflush_cc, g_gbiflush_cm;
         extern unsigned int g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env;
+        extern unsigned int g_gbiflush_cyc;
         extern unsigned int g_gbiflush_texbytes, g_gbiflush_texdims, g_gbiflush_texfmt;
         extern unsigned long g_gbiflush_texaddr;
         unsigned th = 2166136261u;
@@ -1010,9 +1043,10 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
         extern unsigned int g_gbiflush_fogcol;
         extern int g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog;
         extern int g_gbiflush_fogmn, g_gbiflush_fogmx;
-        fprintf(stderr, "[gbiwatch]   mat cc=%016llx cm=%016llx rm=%08x geo=%08x prim=%08x env=%08x"
+        fprintf(stderr, "[gbiwatch]   mat cc=%016llx cm=%016llx ccid=%d cyc=%u rm=%08x geo=%08x prim=%08x env=%08x"
                 " tex=%08x %ux%u fmt=%04x bytes=%u fogcol=%06x fogMul=%d fogOff=%d geoFog=%d fogByte=%d..%d\n",
                 (unsigned long long) g_gbiflush_cc, (unsigned long long) g_gbiflush_cm,
+                gbw_decode_cc(g_gbiflush_cm), g_gbiflush_cyc,
                 g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env,
                 th, (unsigned) (g_gbiflush_texdims >> 16), (unsigned) (g_gbiflush_texdims & 0xffffu),
                 g_gbiflush_texfmt, g_gbiflush_texbytes,

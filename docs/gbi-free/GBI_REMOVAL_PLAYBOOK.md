@@ -1606,3 +1606,21 @@ reference's `fogByte=min..max` is reset per *triangle* at `port/fast3d/gfx_pc.cp
 `v_arr[0..2]` (`:2180-2182`), so reading it as "the batch's fog range" fabricates a contradiction with the covering
 triangle's depth (it did, for one turn). Print the *window* a diagnostic range covers, or it will be read as the
 wider one.
+
+**Iter 74 addendum — a probe that publishes interpreter state at FLUSH time is reading the NEXT batch.**
+`gfx_sp_tri1` resolves the new combiner first (`gfx_lookup_or_create_color_combiner`, `gfx_pc.cpp:1967` — this
+moves `prev_combiner`) and only then calls `gfx_flush()` for the previous batch (`:2047`), so a material publish
+placed in the flush reports the coming material against the outgoing triangles. Turok changes combiner at almost
+every section boundary, so the defect fired constantly: the row that iterations 67/68 read as "the arms land
+different draws" in fact named a different draw. Take any per-batch publish at the **batch's first triangle**
+(`buf_vbo_num_tris == 0`), never at the flush, and make the probe print the granularity it attributes at.
+Corollary that cost a turn of theory: a combine change does **not** necessarily end a batch — `gfx_sp_tri1` flushes
+on `prg != rendering_state.shader_program` (`:2047`), not on a key change, so two table rows that compile to the
+same program (e.g. differing only in alpha selectors, which are cleared when `!use_alpha`, `:1963`) share one batch.
+A batch-level attribution is therefore *partial by construction*; when a decode does not land on a table row, check
+for a multi-key batch before suspecting the decoder (the decoder was verified field-for-field against libultra's
+`GCCc0w0/GCCc0w1/GCCc1w0/GCCc1w1` pack, `gbi.h:3045-3059`, and is correct).
+Second rule, cheap to apply: when two arms must be compared field-for-field, **publish the same field on both arms
+in the same turn** (`cyc=` here). It immediately refuted the strongest surviving hypothesis for `map`'s colour ratio
+("1-cycle vs 2-cycle double-modulation") — both arms print `cyc=1`, so the ratio cannot be a cycle mismatch, and
+that theory is now dead by measurement rather than by argument.
