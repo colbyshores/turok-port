@@ -278,11 +278,24 @@ static GLuint build_program(void) {
          * dot the RAW int8 normal against the transformed lookat axis, /127, clamp, then
          * (d+1)/4 (G_TEXTURE_GEN; Turok never sets G_TEXTURE_GEN_LINEAR, geometry.c:1256) and
          * scale by the material tex_scale, which already carries the reflect-map
-         * `1<<(6+widthShift)` override from geometry.c:646-651. */
+         * `1<<(6+widthShift)` override from geometry.c:646-651 (mirrored at geometry.c:822-827).
+         *
+         * ★★ iter 88 — THE `* 65536` IS NOT OPTIONAL (it is the whole `map`/`particles`/`w6000`
+         * residual). tex_scale is `(multU/65536)/32/texW` (geometry.c:829-831): the `/65536` is
+         * there because the ORDINARY texcoord path gets that factor for free, from
+         * `(tc*sc)>>16` in the interpreter (gfx_pc.cpp:1524 / gfx_sp_vertex). The TEXGEN path has
+         * NO `>>16` — it is literally `U = (int32)(dotx * texture_scaling_factor.s)` with
+         * `texture_scaling_factor.s == multU` (gfx_pc.cpp:1710-1717) — so the reflect-map uv must
+         * be scaled by `multU`, i.e. by `tex_scale * 65536`, not by tex_scale.
+         * MEASURED (map, frame 200, px 320,300, same covering triangle on both arms — identical
+         * NDC to 1e-5, identical barycentrics, identical depth 671.009244541): the reference
+         * interpolates uv=0.854419,0.577403 and the native arm uv=0.000013,0.000009 — a factor of
+         * 65536 with the reflect map sampling the texel at (0,0) instead of (27,18), which is why
+         * the map surface read as a uniform ~0.54 same-hue scale (iter 86). */
         "  if (u_texgen == 1) {\n"
         "    float dx = clamp(dot(nrm, u_lookat[0]) / 127.0, -1.0, 1.0);\n"
         "    float dy = clamp(dot(nrm, u_lookat[1]) / 127.0, -1.0, 1.0);\n"
-        "    v_uv = vec2(dx + 1.0, dy + 1.0) * 0.25 * u_texScale;\n"
+        "    v_uv = vec2(dx + 1.0, dy + 1.0) * 0.25 * u_texScale * 65536.0 + u_uvBias;\n"
         "  } else if (u_texQ.x != 0.0 && u_texQ.y != 0.0) {\n"
         "    v_uv = floor(a_uv * u_texQ) * u_uvStep + u_uvBias;\n"
         "  } else {\n"
@@ -1695,7 +1708,127 @@ static void pixwatch_init(void)
     fprintf(stderr, "[watch] armed px=(%d,%d) frame=%d size=%dx%d\n",
             watch_x, watch_y, watch_frame, watch_w, watch_h);
 }
-static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
+typedef struct { float x, y, z, w, u, v; unsigned char c[4]; } ClipVtx;
+
+/* the clipped fan for the draw in progress (set by tgfx_draw_mesh_mvp, consumed by its GL block) */
+static ClipVtx *s_clipv;
+static int      s_nclip;
+/* iter 88: the SAME fan, kept past the draw so the pixel watch can ask which triangle covered the
+ * watched pixel. With TUROK_NATIVE_NEARCLIP/pre-projection the submitted geometry is the CPU fan,
+ * not mesh+mvp, so a coverage test that recomputed from the mesh would test geometry GL never saw. */
+static ClipVtx *s_wclipv;
+static int      s_wnclip;
+
+/* ★ iter 88 — THE COVERING-TRIANGLE PROBE (the probe iter 87 named).
+ *
+ * The two arms have only ever been compared as POPULATIONS: the reference's `[gbiwatch]` prints the
+ * barycentric weights of every triangle of a *batch* that contains the pixel, and the native watch
+ * prints the whole *mesh*'s uv span. A span over two different populations cannot be compared —
+ * Fast3D splits one section mesh into multiple G_VTX-sized batches (the two_wire DL loads ≤32 verts
+ * at a time), so "the reference U∈[48..967] and the native U∈[-511..319] are disjoint" (iter 87)
+ * is an artefact of the populations, not yet a fact about a texel fetch.
+ *
+ * This prints, for the covering triangles of the mesh the native arm is about to draw, exactly the
+ * reference's datum AND the one it is missing: the barycentric weights plus the PERSPECTIVE-CORRECT
+ * interpolated NORMALISED uv (`Σλ·uv/w / Σλ·1/w`) — the two floats the sampler actually consumes.
+ * If the reference and the native arm print the same uv at the same pixel, the fetch inputs agree
+ * and the residual is inside the texel decode; if they differ, the difference IS the residual's
+ * cause and its magnitude says whether it is a partition or a staging bug.
+ *
+ * Uses the SAME expression the reference uses (gfx_opengl.cpp gfx_opengl_gbiwatch: window coords
+ * from clip via the live GL viewport, half-pixel centre, 1e-3 edge slack, perspective-correct z),
+ * so a disagreement is a difference in the submitted vertices, not in the probe. */
+static void pixwatch_cover(const GlMesh *g, int i, const TGfxMaterial *mat, const float *mp)
+{
+    if (!g || !g->verts || !g->indices || !mat || !mp) return;
+    /* the run in progress may be the CPU clip/project fan, whose vertices are ALREADY clip-space
+     * under an identity MVP; otherwise the mesh verts go through mp exactly as the shader does. */
+    const int use_clip = (s_wnclip >= 3 && s_wclipv != NULL);
+    const int nv_clip = use_clip ? s_wnclip : 0;
+    const int ntri = use_clip ? nv_clip / 3 : g->index_count / 3;
+    const double sx = watch_x + 0.5, sy = (watch_h - 1 - watch_y) + 0.5;
+    int printed = 0;
+    for (int t = 0; t < ntri && printed < 4; t++) {
+        double cx[3], cy[3], cz[3], uz[3], vz[3], iow[3], nx[3], ny[3];
+        int ok = 1;
+        for (int k = 0; k < 3; k++) {
+            float p[4], nu, nvv;
+            if (use_clip) {
+                const ClipVtx *q = &s_wclipv[t * 3 + k];
+                p[0] = q->x; p[1] = q->y; p[2] = q->z; p[3] = q->w; nu = q->u; nvv = q->v;
+            } else {
+                const TGfxVtxN64 *q = &g->verts[g->indices[t * 3 + k]];
+                float vv[4];
+                vv[0] = (float) q->x; vv[1] = (float) q->y; vv[2] = (float) q->z; vv[3] = 1.0f;
+                for (int r = 0; r < 4; r++)
+                    p[r] = mp[r * 4 + 0] * vv[0] + mp[r * 4 + 1] * vv[1]
+                         + mp[r * 4 + 2] * vv[2] + mp[r * 4 + 3] * vv[3];
+                nu  = (float) q->s * mat->tex_scale_s;
+                nvv = (float) q->t * mat->tex_scale_t;
+            }
+            const double w = (p[3] != 0.0f) ? (double) p[3] : 1.0;
+            cx[k] = s_vp[0] + ((double) p[0] / w * 0.5 + 0.5) * s_vp[2];
+            cy[k] = s_vp[1] + ((double) p[1] / w * 0.5 + 0.5) * s_vp[3];
+            cz[k] = (double) p[2] / w;
+            nx[k] = (double) p[0] / w;
+            ny[k] = (double) p[1] / w;
+            iow[k] = 1.0 / w;
+            uz[k] = (double) nu / w;
+            vz[k] = (double) nvv / w;
+        }
+        const double d = (cy[1] - cy[2]) * (cx[0] - cx[2]) + (cx[2] - cx[1]) * (cy[0] - cy[2]);
+        if (d == 0.0) continue;
+        const double l0 = ((cy[1] - cy[2]) * (sx - cx[2]) + (cx[2] - cx[1]) * (sy - cy[2])) / d;
+        const double l1 = ((cy[2] - cy[0]) * (sx - cx[2]) + (cx[0] - cx[2]) * (sy - cy[2])) / d;
+        const double l2 = 1.0 - l0 - l1;
+        if (l0 < -1e-3 || l1 < -1e-3 || l2 < -1e-3) continue;
+        (void) ok;
+        const double iw = l0 * iow[0] + l1 * iow[1] + l2 * iow[2];
+        const double zi = (l0 * cz[0] + l1 * cz[1] + l2 * cz[2]) / iw;
+        const double uv_u = (l0 * uz[0] + l1 * uz[1] + l2 * uz[2]) / iw;
+        const double uv_v = (l0 * vz[0] + l1 * vz[1] + l2 * vz[2]) / iw;
+        /* the 3 vertex NDC positions: "same 3 positions" ⇒ the mesh builder staged these verts,
+         * "different 3" ⇒ partition/over-draw. Printed because a z/uv match alone cannot tell
+         * two coplanar triangles of the same surface apart. */
+        fprintf(stderr, "[watch]   cover M%d t%d k=%s n=%d z=%.9f z24=%u l=%.4f/%.4f/%.4f uv=%.6f,%.6f"
+                        " ndc=(%.4f,%.4f)(%.4f,%.4f)(%.4f,%.4f)\n",
+                i + 1, t, use_clip ? "clip" : "mesh", ntri, zi, (unsigned) (zi * 16777215.0f),
+                l0, l1, l2, uv_u, uv_v,
+                nx[0], ny[0], nx[1], ny[1], nx[2], ny[2]);
+        printed++;
+    }
+    if (printed == 0) {
+        /* the population's own NDC box: a miss is either "the geometry is not here" (box far from
+         * the pixel) or "the geometry is here but no triangle contains it" (box covers it). */
+        double bx0 = 1e30, bx1 = -1e30, by0 = 1e30, by1 = -1e30;
+        const int nvt = use_clip ? nv_clip : g->nverts;
+        for (int k = 0; k < nvt; k++) {
+            double x, y;
+            if (use_clip) {
+                const ClipVtx *q = &s_wclipv[k];
+                const double w = q->w != 0.f ? (double) q->w : 1.0;
+                x = (double) q->x / w; y = (double) q->y / w;
+            } else {
+                const TGfxVtxN64 *q = &g->verts[k];
+                float vv[4]; vv[0] = (float) q->x; vv[1] = (float) q->y; vv[2] = (float) q->z; vv[3] = 1.0f;
+                float p[4];
+                for (int r = 0; r < 4; r++)
+                    p[r] = mp[r * 4 + 0] * vv[0] + mp[r * 4 + 1] * vv[1]
+                         + mp[r * 4 + 2] * vv[2] + mp[r * 4 + 3] * vv[3];
+                const double w = p[3] != 0.f ? (double) p[3] : 1.0;
+                x = (double) p[0] / w; y = (double) p[1] / w;
+            }
+            if (x < bx0) bx0 = x; if (x > bx1) bx1 = x;
+            if (y < by0) by0 = y; if (y > by1) by1 = y;
+        }
+        fprintf(stderr, "[watch]   cover M%d NONE (ntri=%d nv=%d k=%s vp=%d,%d %dx%d px=%d,%d proj=%d"
+                        " ndcbox=(%.4f..%.4f,%.4f..%.4f))\n",
+                i + 1, ntri, nvt, use_clip ? "clip" : "mesh", s_vp[0], s_vp[1], s_vp[2], s_vp[3],
+                watch_x, watch_y, watch_proj, bx0, bx1, by0, by1);
+    }
+}
+
+static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat, const float *mp)
 {
     static unsigned char last[4];
     static int have;
@@ -1775,6 +1908,16 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
                 (unsigned) dfn, (int) glIsEnabled(GL_POLYGON_OFFSET_FILL), watch_proj,
                 have ? "was" : "init", px[0], px[1], px[2], px[3]);
+        /* iter 88: WHICH uv branch this material's draw can take. The reference gates texgen on
+         * `geometry_mode & G_TEXTURE_GEN` (gfx_pc.cpp:1679) and computes u from the NORMAL; the
+         * native clip path gates it on `key.flags & TGFX_MF_TEXGEN` AND `s_tg_valid`
+         * (tgfx_gl.c:2086). If those disagree the two arms fetch different texels from the SAME
+         * three vertices — which is exactly what the covering-triangle probe now measures. */
+        fprintf(stderr, "[watch]   uvbranch tgflag=%d tgvalid=%d mattexgen=%d\n",
+                (mat && (mat->key.flags & TGFX_MF_TEXGEN)) ? 1 : 0, s_tg_valid,
+                (mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0);
+        if (kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].used)
+            pixwatch_cover(&s_meshes[id - 1], id - 1, mat, mp);
         /* iter 87: the fetch inputs in the reference's units (`sc=` uint16 gSPTexture scale,
          * `U=` the (tc*sc)>>16 span), so the two arms' UV stages can be diffed numerically. */
         if (mat)
@@ -1904,11 +2047,6 @@ static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
  * stage then does both the perspective divide and the fog factor on the same z/w the interpreter uses),
  * which is why the shader's a_pos is a vec4 and why u_texScale is forced to 1 on this path (the uv is
  * pre-multiplied here). */
-typedef struct { float x, y, z, w, u, v; unsigned char c[4]; } ClipVtx;
-
-/* the clipped fan for the draw in progress (set by tgfx_draw_mesh_mvp, consumed by its GL block) */
-static ClipVtx *s_clipv;
-static int      s_nclip;
 
 static void attribs_clip(void) {
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
@@ -1968,14 +2106,19 @@ static void clipv_uv(ClipVtx *o, const TGfxVtxN64 *v, const TGfxMaterial *mat,
 {
     if (mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) {
         /* mirror the shader: dot(RAW int8 normal, lookat axis) / 127, clamp, (d+1)/4 * tex_scale
-         * (gfx_pc.cpp:1560-1602 for the reference, tgfx_gl.c's VS for the shader form) */
+         * (gfx_pc.cpp:1560-1602 for the reference, tgfx_gl.c's VS for the shader form).
+         * ★ iter 88: `* 65536` for the same reason as the shader — the TEXGEN path has no `>>16`,
+         * so the `/65536` baked into tex_scale must be undone here (see the VS comment). */
         const float n0 = (float) v->cn.nrm[0], n1 = (float) v->cn.nrm[1], n2 = (float) v->cn.nrm[2];
         float d0 = (n0 * s_lookat[0][0] + n1 * s_lookat[0][1] + n2 * s_lookat[0][2]) / 127.0f;
         float d1 = (n0 * s_lookat[1][0] + n1 * s_lookat[1][1] + n2 * s_lookat[1][2]) / 127.0f;
         if (d0 < -1.0f) d0 = -1.0f; else if (d0 > 1.0f) d0 = 1.0f;
         if (d1 < -1.0f) d1 = -1.0f; else if (d1 > 1.0f) d1 = 1.0f;
-        o->u = (d0 + 1.0f) * 0.25f * ts;
-        o->v = (d1 + 1.0f) * 0.25f * tt;
+        /* ★ the reference's linear-filter half-texel also applies to the generated uv: it adds
+         * `u += 0.5` in U units BEFORE the /width normalisation (gfx_pc.cpp:2187-2191), i.e. a
+         * `0.5/texW` bias on the normalised coordinate — `biasS/biasT` are exactly that. */
+        o->u = (d0 + 1.0f) * 0.25f * ts * 65536.0f + biasS;
+        o->v = (d1 + 1.0f) * 0.25f * tt * 65536.0f + biasT;
         return;
     }
     o->u = ((qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts) + biasS;
@@ -2257,6 +2400,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
                 glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
             }
         }
+        s_wclipv = s_clipv; s_wnclip = s_nclip;   /* iter 88: pixwatch_cover reads what was SUBMITTED */
         s_clipv = NULL; s_nclip = 0;
         /* hand the context back (VAO restore also restores the element-buffer binding) */
         glScissor(box[0], box[1], box[2], box[3]);
@@ -2264,7 +2408,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }
-    pixwatch_draw('M', i, mat);
+    pixwatch_draw('M', i, mat, mp);
 }
 
 /* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn() and replayed by
@@ -2531,7 +2675,7 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }
-    pixwatch_draw('D', -1, mat);
+    pixwatch_draw('D', -1, mat, mp);
 }
 
 /* ============================ dynamic geometry ============================ */

@@ -375,3 +375,48 @@
 - Finding: `docs/gbi-free/findings/p1-map-uv-scale-staging-is-correct-and-the-batch-span-probe-was-per-triangle.md`.
 - No box ticked; no seam behaviour changed (probes + an instrument reset site). Build green; 2 bounded EGL
   run-pairs rc=0.
+
+### iter 88 — P1 `map`: the covering triangle is IDENTICAL on both arms; the residual was the TEXGEN uv (×65536 low, then half a texel). `particles` + `w6000` now PASS
+
+- **The probe iter 87 named, built on both arms.** Reference `[gbiwatch]` (`gfx_opengl.cpp:1006-1036`) and
+  native `pixwatch_cover` (`tgfx_gl.c:1715-1815`) now print the same five numbers for every covering
+  triangle: `z`, `z24`, the three barycentric weights, the **perspective-correct interpolated normalised uv**,
+  and the three NDC positions. The native probe reads the fan that was ACTUALLY submitted
+  (`s_wclipv`/`s_wnclip`, stashed at `tgfx_gl.c:2325` before the per-draw reset) — with pre-projection the
+  submitted geometry is the CPU fan, so recomputing mesh×MVP would test geometry GL never saw. A `NONE` line
+  prints the population's NDC box so a miss is localisable.
+- **The answer is neither of iter 87's two branches — it is the same three vertices.** At px (320,300),
+  frame 200: `z=671.009244541`, `z24=2667731770`, `l=0.1905/0.2820/0.5275`, and all six NDC coordinates
+  agree digit-for-digit. Partition/over-draw refuted; staged `Vtx.tc` refuted. What differs is the uv
+  interpolated there: reference `0.854419,0.577403`, native `0.000013,0.000009`.
+- **★ ROOT CAUSE — the TEXGEN uv is 65536× too small.** The material is `fl=0000000f` (…|`TGFX_MF_TEXGEN`) and
+  the reference's `geo=00072205` has `G_TEXTURE_GEN`, so BOTH arms texgen and they disagree only in scale.
+  `tex_scale_s = (multU/65536)/32/texW` (`geometry.c:829-831`) carries a `/65536` that the ordinary texcoord
+  path gets for free from `(tc*sc)>>16` (`gfx_pc.cpp:1524`); the texgen path is literally
+  `U = (int32)(dotx * texture_scaling_factor.s)` with `sc == multU` and **no `>>16`**
+  (`gfx_pc.cpp:1710-1717`). So the reflect-map uv must be `tex_scale * 65536`. It was `tex_scale`, so every
+  fragment sampled texel (0,0) — which is exactly iter 86's "uniform ~0.54 same-hue scale" (a radial
+  falloff's dark corner). Fixed in both places the uv can be built (VS texgen branch `tgfx_gl.c:282-290`,
+  `clipv_uv` `:2086-2100`).
+- **Second half: the linear-filter half-texel.** After `*65536` the arms differed by exactly `0.015625 =
+  0.5/32`; the reference adds `u += 0.5` in U units before `/width` whenever the tile is not point-filtered
+  (`gfx_pc.cpp:2187-2191`) = a `0.5/texW` bias on the normalised coordinate, i.e. `u_uvBias`/`biasS,biasT`,
+  which the texgen branch skipped. Added → uv agrees to `5e-4` (1.6% of a texel) and the pixel to one unit
+  in green.
+- **MEASURED** (`tools/golden_ab.sh --only map,particles,w6000 --mask all`): `particles` 1.48/**0.5804 %** →
+  1.37/**0.2923 % PASS**; `w6000` 0.66/**0.5413 %** → 0.62/**0.4043 % PASS**; `map` 0.90/**0.9756 %** →
+  0.77/**0.6784 %** (improved, still over the 0.5 % gate). Two of the three scenes in the
+  self-illuminated-world-surface family cross the gate on one change — the corroboration that the texgen uv
+  was their common cause.
+- **Retired:** "the two arms' uv regions are disjoint" is now explained (one arm only ever sampled texel
+  (0,0)) and `U=`/`uvfetch` are formally **not the fetch input on a reflect-mapped material** — those print
+  the staged `Vtx.tc`/`tc*sc>>16`, which texgen never uses; comparing them against a texgen draw is a
+  category error.
+- **Next (P1):** the `map` worst pixel is now ONE unit in green where material, texture, depth, zw and uv all
+  agree — texel-decode territory; probe the decoded texel, not another uv field. Then sweep other
+  `MATERIAL_REFLECT_MAP` consumers for a staging path that bypasses `geometry.c:822-831`.
+- Finding: `docs/gbi-free/findings/p1-texgen-uv-floor-is-a-missing-65536-and-its-half-texel-bias.md`.
+- **No regression on the non-reflect-map scenes** (`--only w0,w8000`): w0 1.21 / 0.1895 % (was 1.21-1.23),
+  w8000 1.14 / 0.0010 % (unchanged) — both PASS, so the change is confined to texgen materials as intended.
+- No box ticked (P1 acceptance is `map`+`particles`+`sun`+`w6000` together); seam behaviour CHANGED (S2 texgen
+  uv scale + bias). Build green; 3 bounded EGL run-pairs + 4 watch runs rc=0; `make -f Makefile.3ds` links.

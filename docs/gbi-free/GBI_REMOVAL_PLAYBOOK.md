@@ -1927,7 +1927,8 @@ two-arm A/B probe.
   the same granularity, the number is wrong. Before believing a "the two arms are disjoint" result, print
   the *population size* next to the value (the give-away here was `n=3` beside `tris=9`).
 * **Convert the two arms' encodings to one unit before forming a hypothesis.** `gSPTexture`'s scale is a
-  uint16 whose integer part lands in `w1` (`gbi.h:2718-2726`), while `geometry.c:826-831` stores the same
+  uint16 whose integer part lands in `w1` (`lib/ultralib/include/PR/gbi.h:2758-2766`, F3DEX 1.x), while
+  `geometry.c:826-831` stores the same
   quantity divided by 65536. Printed side by side (`sc=2048,2048` vs `q=0.03125,0.03125`) the match is
   immediate and the whole "the staged tex_scale is missing a factor" family closes in one line; computed
   on paper it invited a hunt for a factor of 65536. Rule: every numeric A/B field gets printed in the SAME

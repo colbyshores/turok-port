@@ -90,8 +90,10 @@ Read field by field:
 
 ## 3. Why the scale had to be checked first, and why it is now closed
 
-`gSPTexture`'s `s,t` are 16.16 with the *integer part* surviving into `w1` (`gbi.h:2718-2726`
-`_SHIFTL((s),16,16)`), so `rsp.texture_scaling_factor.s` is the uint16 scale and the interpreter's
+`gSPTexture`'s `s,t` are 16.16 with the *integer part* surviving into `w1`
+(`lib/ultralib/include/PR/gbi.h:2758-2766`, the `#else`/F3DEX-1.x `gSPTexture` Turok actually uses —
+`_SHIFTL((s),16,16)`; the `F3DEX_GBI_2` twin at `:2718-2726` is not the microcode in play), so
+`rsp.texture_scaling_factor.s` is the uint16 scale and the interpreter's
 normalisation is `(tc*sc >> 16) / 32 / texW` (`gfx_pc.cpp:2163-2248`). The native material stores
 `tex_scale_s = (m_MultU/65536)/32/texW` (`geometry.c:826`) with `m_MultU` the *same* uint16 that
 `textureLoader__LoadTexture` passes to `gSPTexture` (`geometry.c:1096-1102`, `textload.c:558-570`).

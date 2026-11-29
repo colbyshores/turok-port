@@ -987,7 +987,7 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
     glGetIntegerv(GL_VIEWPORT, vp);
     /* the pixel in GL window space (bottom-up, half-pixel centre) */
     const double sx = gbw_x + 0.5, sy = (gbw_h - 1 - gbw_y) + 0.5;
-    char hits[256]; hits[0] = 0;
+    char hits[768]; hits[0] = 0;
     int nhit = 0, hit_any = 0;
     for (size_t t = 0; t < ntris && nhit < 4; t++) {
         const float *a = &v[(3 * t + 0) * stride];
@@ -1013,11 +1013,24 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
         /* a 1e-3 tolerance: the batch holds the SAME projected floats the rasteriser uses, so a
          * pixel the hardware covered is covered here; the slack only keeps edges visible. */
         if (l0 < -1e-3 || l1 < -1e-3 || l2 < -1e-3) continue;
-        const double zi = (l0 * zow[0] + l1 * zow[1] + l2 * zow[2]) / (l0 * iow[0] + l1 * iow[1] + l2 * iow[2]);
+        const double iws = l0 * iow[0] + l1 * iow[1] + l2 * iow[2];
+        const double zi = (l0 * zow[0] + l1 * zow[1] + l2 * zow[2]) / iws;
+        /* ★ iter 88 — the datum the native probe (tgfx_gl.c pixwatch_cover) also prints: the
+         * PERSPECTIVE-CORRECT interpolated NORMALISED uv the sampler consumes (VBO floats 4,5 =
+         * `tc*sc>>16 / texW,H`), plus each vertex's NDC position. Compared value-for-value, so
+         * "the two arms sample different texels" becomes a measurement instead of a span guess. */
+        const double uvp = (l0 * (a[4] * iow[0]) + l1 * (b[4] * iow[1]) + l2 * (c[4] * iow[2])) / iws;
+        const double vvp = (l0 * (a[5] * iow[0]) + l1 * (b[5] * iow[1]) + l2 * (c[5] * iow[2])) / iws;
         hit_any = 1;
         nhit += snprintf(hits + strlen(hits), sizeof hits - strlen(hits),
-                         " t%zu[z=%.9f z24=%u l=%.4f/%.4f/%.4f]", t, zi, (unsigned)(zi * 16777215.0f),
-                         l0, l1, l2);
+                         " t%zu[z=%.9f z24=%u l=%.4f/%.4f/%.4f uv=%.6f,%.6f ndc=(%.4f,%.4f)(%.4f,%.4f)(%.4f,%.4f)]",
+                         t, zi, (unsigned)(zi * 16777215.0f), l0, l1, l2, uvp, vvp,
+                         a[0] / (a[3] != 0.f ? a[3] : 1.0),
+                         a[1] / (a[3] != 0.f ? a[3] : 1.0),
+                         b[0] / (b[3] != 0.f ? b[3] : 1.0),
+                         b[1] / (b[3] != 0.f ? b[3] : 1.0),
+                         c[0] / (c[3] != 0.f ? c[3] : 1.0),
+                         c[1] / (c[3] != 0.f ? c[3] : 1.0));
     }
     fprintf(stderr, "[gbiwatch] #%d flush tris=%zu vp=%d,%d %dx%d cover=%d%s depth=%.9f -> (%u,%u,%u,%u)\n",
             gbw_n++, ntris, vp[0], vp[1], vp[2], vp[3], hit_any, hits, dz, px[0], px[1], px[2], px[3]);
