@@ -306,6 +306,25 @@
   - side observation: `docs/gbi-free/golden/` has no `fx6000.png` although `SCENES` lists that scene although `SCENES` lists that scene — a
     pre-existing gap in the P0.3 set (every other scene has its golden). `particles.png` was captured this turn.
   - → detail: [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)
+  - **iter 79: the owning draw is named, the quantisation probe is refuted, and the iter-77 `ONLYMESH=101`
+    "positive control" is RETRACTED (handle renumbering).** At `(320,116)` in `particles` both arms draw the world
+    identically (`z=0.992718`, `(47,47,36)` — S2's world depth is *correct* here), and then the second draw diverges:
+    the reference's flush #2 (`prim=e3f517ff env=ffffff64` 32x32 CI4, `z=0.991939425`) paints `(93,77,45)`, while the
+    native arm's stage mesh `M101` (`prim=e3f517ff env=ffffffff`, `z=0.991939`) paints `(61,49,28)` and then
+    depth-ties the correct dynamic `D-1` draws out. `TUROK_NATIVE_MESHLOG=101` shows `M101` is a **reused world prop**
+    — 12 verts / 20 tris, an 18 x 70 x 66 box, content-hash `5ec50fe3c1797a0e` stable over 12+ placements,
+    `prim=e3f517ff` flame-yellow — i.e. the torch, which the reference also draws at the same depth with the same
+    prim. The colour delta is exactly additive: `(61,49,28)+(32,28,17)=(93,77,45)`, uniform across channels (not fog,
+    not a gain) ⇒ the reference emits a **second, additive self-illumination pass** at this pixel that the native arm
+    omits (`M101` carries `fl=0000000f` TEXGEN = the pass-1 draw). `TUROK_NATIVE_QUANT=0` reproduces the identical
+    `z24=4260347389` and pixel, so iter 77's probe #1 is closed. **Retraction:** the iter-77 `ONLYMESH=101` arm paints
+    `(93,77,45)` because arming the watch shows the painter there is `D-1` (dynamic), not `M101` — `mesh_skipped()`
+    runs at STAGE time so ablating meshes renumbers the survivors (the documented handle-order trap,
+    `s7-shadow-seam-breaks-under-native-world.md` §45). The observation (the S8 dynamic draws hit the reference pixel
+    when unoccluded) stands; the inference that it proves the S8 seam correct by way of `M101` is withdrawn.
+    Next: count the reference's torch-material draws against the native arm's (pass-emission gap) or decode `cc=6`
+    against `geometry.c:623` for a dropped second cycle. P3 remains partial.
+  - → detail: [p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md](findings/p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.

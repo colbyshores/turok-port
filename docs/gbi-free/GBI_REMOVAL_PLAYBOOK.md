@@ -1676,3 +1676,29 @@ tool regenerates an index for a *subset* selection it runs, snapshot the previou
 (`tools/golden_capture.sh:78-81` + `:146-152`); (2) the absence of a scene's file is not self-announcing — a
 per-scene signature is only meaningful next to a manifest that lists every scene, so a "complete" capture set should
 be checked as `rows == len(SCENES)`.
+
+### Rule: a handle-ablation probe is only valid within ONE handle-allocation order
+
+Iteration 79 ran the `particles` scene's pixel watch in three configurations and found that iter 77's
+"positive control" — `TUROK_NATIVE_ONLYMESH=101` makes the billboards paint the reference's exact pixel
+`(93,77,45)` — proves nothing about mesh `101`. `mesh_skipped()` (`port/src/tgfx_common.c:704-720`) is
+consulted at **stage** time, so skipping meshes renumbers every surviving handle; the full frame's `M101`
+is simply not the mesh that survives as `101` under the ablation, and arming the watch in that arm shows
+the painter is a *dynamic* `D-1` draw, not `M101` at all. The number was real, the attribution was not.
+This is the same handle-creation-order hazard written down in `s7-shadow-seam-breaks-under-native-world.md`
+§45 — but iter 77 used an ablation *across* two handle-allocation orders to draw a positive conclusion,
+which is the one thing that hazard forbids. Two transferable points: (1) `SKIPMESH`/`ONLYMESH` report a
+*set* of draws, and a handle number is only meaningful in the run that produced it — to attribute a pixel,
+use the watch, which prints the draw that actually changed it, not the ablation, which prints nothing;
+(2) a "positive control" that reproduces the reference value must also name the draw that produced it, or
+it is indistinguishable from a control that merely removed an occluder and let correct code show through.
+
+### Rule: when the delta is uniform across channels, compute the sum before naming a cause
+
+`(61,49,28) + (32,28,17) = (93,77,45)` exactly. Iter 77 computed this and stopped at "additive over a
+world surface"; this turn took the next step — a *uniform additive* term is neither fog (`fogCol=(72,88,120)`
+would move the channels unevenly, toward blue) nor a shade gain (which scales, not adds), so it can only be
+a **separate additive pass**. That turned a one-pixel mystery into a named defect class (a two-pass
+material's second pass is not emitted), which is a thing that can be found by counting draws instead of by
+staring at a pixel. The arithmetic test on a per-channel delta is cheap and it eliminates whole families of
+hypotheses; do it before writing the mechanism down.
