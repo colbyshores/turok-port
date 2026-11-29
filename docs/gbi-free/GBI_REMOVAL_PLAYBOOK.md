@@ -1592,3 +1592,17 @@ that moves `map` further from passing (2.13 % vs the 0.5 % threshold) and it is 
 acceptance box. The durable rule is the vault's: a metric whose documented definition and actual computation differ
 will be reasoned about using the *documentation* — always recompute the number you are gating on, once, from the
 raw images, and record which threshold the reported value really used.
+
+**Iter 73 addendum — erode the difference mask BEFORE instrumenting anything.** One line of post-processing
+(`bad & shifted-up & shifted-down & …` on the two captured PNGs) split the `map` residual into **80 % one-pixel-wide
+structure** (1-px boundaries: shared-edge winner flips + alpha-test cutout coverage) and **20 % interior** (583 px =
+0.19 % of the frame) — for free, on already-archived captures, before writing a single probe. Three iterations had
+been hunting a *shading* model for a population that shading can only ever own 20 % of. Rule: when an A/B residual
+resists three hypotheses, spend one minute measuring its **shape** (erode / label / component-size histogram) before
+building the fourth instrument; a population that evaporates under a 3x3 min-filter is asking for rasterisation
+parity, not a combiner fix, and the acceptance metric has to be told which of the two it is gating on. Second rule
+from the same turn: **a per-draw probe's printed range is only as fine as its own accumulation window** — the
+reference's `fogByte=min..max` is reset per *triangle* at `port/fast3d/gfx_pc.cpp:2064` and accumulated over
+`v_arr[0..2]` (`:2180-2182`), so reading it as "the batch's fog range" fabricates a contradiction with the covering
+triangle's depth (it did, for one turn). Print the *window* a diagnostic range covers, or it will be read as the
+wider one.

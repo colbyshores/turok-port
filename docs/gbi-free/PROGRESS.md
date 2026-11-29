@@ -110,6 +110,21 @@
     only same-draw paint on that pixel is the first (world: ref `(55,65,53)` vs native `(56,66,54)`, Δ≤1). The gate is
     unchanged (`mae 0.9255`, `bad_pct 0.9775%`); the next probe is a whole-frame **draw-identity census diff**, not another
     pixel. → detail: [p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md](findings/p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md)
+  - NOTE (iter 73): the residual now has a **shape census and a both-arms, same-pixel, same-surface material diff** —
+    no rendering change, **no re-run of the gate this turn** (the measurements are post-processing of iter 72's
+    archived `mask=all` pair, so the standing numbers remain `mae 0.90` / `bad_pct 0.9753 %` = still FAIL). (1) **80 % of the gate population is
+    one-pixel-wide structure**: on the archived `map` pair, a single 3x3 min-filter leaves 583 of 2883 px (20.2 %) at
+    `>26/255`, and 1042 of 6526 (16.0 %) at `>10/255` — so the interior share a shading fix could move is 0.19 % of the
+    frame. (2) Both watches armed on ONE binary (`TUROK_NATIVE_WATCH` vs `TUROK_GBI_WATCH` at `320,385`, `map` frame
+    200) show `M97` ↔ reference flush#0 agreeing to Δ≤1, then `M152` (native, `cc=12 rm=9 fl=5 prim=000000ff
+    env=ffffffff`, `z=0.995617`) leaving `(62,51,34)` where the reference's flush#1 (36 tris, `z=0.995616555`, same
+    `prim=000000ff`, `env=ffffff64`) leaves `(106,90,62)` — the first reference reading that is an **observation**, not
+    an inference. Depths agree to six digits; every published field agrees except **`env` alpha (255 vs 100)** and the
+    **undecoded combiner word**, and the colour ratio (~1.76×) is not the affine iter 71 refuted. Also documented: the
+    reference's `fogByte` range is per-**triangle** (`port/fast3d/gfx_pc.cpp:2064`, `:2180-2182`), not per batch — its
+    apparent contradiction with the covering depth is a probe-granularity artefact, not a fog defect. Next probe:
+    publish the **shade** (`loaded_vertices[i].color`) on both arms beside the fog probe. → detail:
+    [p1-map-residual-is-80pct-thin-edges-and-one-interior-draw-pair.md](findings/p1-map-residual-is-80pct-thin-edges-and-one-interior-draw-pair.md)
   - NOTE (iter 72): the **SHADE channel is refuted twice**, and the UV quantizer is now the default. (1) Re-running
     the iter-71 class join over the WHOLE `bad` population (6526 px) with the texture handle added to the key shows the
     `(cc=13 rm=6)` class spread over six textures (58/69/66/62/68/63) and 29 texture owners overall — not one asset.
