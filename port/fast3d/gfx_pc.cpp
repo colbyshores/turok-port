@@ -1197,6 +1197,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
  * interpreter passes its live MP matrix so the draw lands in correct DL order. */
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
+extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
@@ -3091,6 +3092,14 @@ static void gfx_run_dl(Gfx* cmd) {
                     if (rsp.lights_changed) {
                         for (int i = 0; i < (int)rsp.current_num_lights - 1; i++)
                             calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
+                        /* TEXGEN: the lookat axes are computed by the same lazy trigger in
+                         * gfx_sp_vertex (:1530-1533) and a native draw REPLACES the section's
+                         * vertex load, so force them here too or a reflection-mapped section would
+                         * use a stale axis (or none at all on the first frame). */
+                        if (rsp.lookat_enabled) {
+                            calculate_normal_dir(&rsp.lookat[0], rsp.current_lookat_coeffs[0]);
+                            calculate_normal_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
+                        }
                         rsp.lights_changed = false;
                     }
                     {
@@ -3109,6 +3118,11 @@ static void gfx_run_dl(Gfx* cmd) {
                             s_nl_col[i][2] = rsp.current_lights[i].col[2];
                         }
                         tgfx_native_set_lights(nl, &s_nl_coeff[0][0], &s_nl_col[0][0]);
+                        /* TEXGEN (MATERIAL_REFLECT_MAP): hand the native vertex stage the same two
+                         * lookat axes the interpreter would have dotted the normal against
+                         * (gfx_pc.cpp:1560-1578). */
+                        tgfx_native_set_lookat(rsp.lookat_enabled ? 1 : 0,
+                                               rsp.current_lookat_coeffs);
                         unsigned char fog[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, 255 };
                         tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
                     }

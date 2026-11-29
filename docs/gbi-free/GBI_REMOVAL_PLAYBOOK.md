@@ -722,3 +722,19 @@ that does not behave the way the API name suggests — A/B it in the straddling-
 one you are debugging.
 
 Finding: [findings/residual-localized-to-one-staged-record.md](findings/residual-localized-to-one-staged-record.md)
+
+### ★ TEXGEN (reflection map): publish the interpreter's transformed lookat axes, don't re-derive them
+
+`MATERIAL_REFLECT_MAP` sections set `TGFX_MF_TEXGEN` but had no native texcoord generator, so they sampled their
+stored texcoords while the GBI path recomputes s,t from the vertex normal and the camera-derived lookat axes
+(`gfx_pc.cpp:1558-1602`). The fix is 4 lines of shader plus one publish: `tgfx_native_set_lookat` hands the native
+vertex stage `rsp.current_lookat_coeffs` at the same NOOP marker that already publishes the light coefficients, and
+the shader reproduces `uv = (clamp(dot(n,L)/127,-1,1)+1)*0.25*tex_scale` (the material's `tex_scale` already bakes
+the reflect-map `1<<(6+widthShift)` override from `geometry.c:646-651`). Two traps are worth carrying to any port:
+(1) because a native marker *replaces* the section's vertex load, lazily-computed coefficients must be forced at
+the marker (`lights_changed`) or the first frame uses never-computed axes; (2) **a faithful seam can be measured
+inert** — this one is `mae`-neutral at w0/w2000/w6000 (4.81 / 3.63 / 4.01, unchanged) even though the family exists
+(150–372 draws/frame, flags `0x0000000f`), because those surfaces own no visible pixels in those scenes. Record
+which scene *would* falsify it (here: the Acclaim-logo stage, whose lookat the game rotates specifically to animate
+the reflection map, `camera.c:983-988`) instead of calling it proven. Details:
+[findings/texgen-reflection-map-seam.md](findings/texgen-reflection-map-seam.md).

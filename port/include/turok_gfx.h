@@ -382,6 +382,17 @@ void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by t
  * Fast3D's object/eye space), `cols` is n*3 bytes, ambient = cols[(n-1)*3..]. */
 void     tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 
+/* GBI-free S2 — TEXGEN (MATERIAL_REFLECT_MAP, geometry.c:688): the interpreter's live LOOKAT
+ * coefficients, published at the same marker as the lights. Fast3D turns a section's normal into
+ * (s,t) by dotting the RAW int8 normal against `current_lookat_coeffs[axis]` (already transformed
+ * by the live modelview and normalized - gfx_pc.cpp calculate_normal_dir + :1560-1578), then
+ * `(dot/127 + 1) / 4`, then scales by `texture_scaling_factor` - which is exactly the material's
+ * `tex_scale` (the reflect-map override in geometry.c:646-651 bakes `1<<(6+shift)`). So the native
+ * vertex stage needs nothing but these two vectors: `uv = (dot(n,L)/127 + 1) * 0.25 * tex_scale`.
+ * `enabled` is the interpreter's own `rsp.lookat_enabled`; when 0 the backend must fall back to the
+ * mesh's stored texcoords (the only case today is before the first G_MOVEMEM lookat). */
+void     tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
+
 /* ---------- PD-revision 3: native near-clip ----------
  * PICA200 has no `GL_DEPTH_CLAMP`, and it clips x/y BEFORE the eye plane, so a triangle with
  * a vertex behind the camera dies whole (a hole) instead of being cut — the interpreter avoids

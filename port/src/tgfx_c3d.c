@@ -331,6 +331,10 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) { 
 void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols) {
     (void)n; (void)dir_coeffs; (void)cols;
 }
+/* Same: no native draw yet, so the texgen coefficients have no consumer. Stored nowhere. */
+void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
+    (void)enabled; (void)coeffs;
+}
 
 /* ============================ dynamic geometry ============================ */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }

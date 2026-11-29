@@ -9,5 +9,6 @@
 |---|---|---|---|---|
 | w0 | 86.9287% | 87.00 | 4.81 | FAIL |
 | w2000 | 94.3044% | 55.00 | 3.63 | FAIL |
+| w6000 | 67.4427% | 202.00 | 4.01 | FAIL |
 
-generated: 2026-11-29T01:59:29Z  mask=s1,s2  threshold(diff_pct<=0.5%, max_delta<=16)
+generated: 2026-11-29T02:13:57Z  mask=s1,s2  threshold(diff_pct<=0.5%, max_delta<=16)

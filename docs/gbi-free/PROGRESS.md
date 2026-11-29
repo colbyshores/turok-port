@@ -138,6 +138,21 @@
     pixels** (TRILERP/`MM16RGBA` detail + the fog fold) — measurable now without the visibility confound.
     Next: S6 sky, then the TRILERP detail residual. See
     [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md).
+  - **iter 28 — TEXGEN (the reflection map) is now native, and it is measured INERT (a scene fact, not a seam
+    proof).** One enumerated gap in this box closed: `MATERIAL_REFLECT_MAP` sections set `TGFX_MF_TEXGEN` but the
+    native vertex stage sampled the section's STORED texcoords, while the GBI path recomputes s,t from the normal
+    and the camera-derived lookat axes (`gfx_pc.cpp:1558-1602`). Landed `tgfx_native_set_lookat` — published at the
+    same S2 NOOP marker as the light coefficients (`gfx_pc.cpp:3119-3125`), so the native path dots the interpreter's
+    OWN transformed+normalized lookat axes (`port/src/tgfx_gl.c` vertex stage) and cannot drift from it. Also forced
+    the lazily-computed coeffs at the marker (a native draw replaces the section's vertex load, so the first frame
+    would otherwise use never-computed axes). **Measured NEUTRAL: w0 `mae 4.81`, w2000 `3.63`, w6000 `4.01` —
+    identical to the pre-change baseline** (`--mask s1,s2`, EGL 640x480, frame 120), even though the family is
+    populated (per-draw census: flags `0x0000000f`, 150 / 126 / 372 of 4001 staged draws at w0 / w2000 / w6000,
+    `cc=13 rm=8/10/11`): those surfaces own no visible pixels in these scenes. **So the seam is faithful but
+    UNVERIFIED** — it needs a capture with the reflection map on screen (the Acclaim-logo attract stage rotates the
+    lookat specifically to animate it, `camera.c:983-988`; or water/metal up close) and must show `mae` DROPPING
+    there. Still open in this box: sky (S6), morph-section staleness (S1's VBO is static), TRILERP/`MM16RGBA` detail.
+    See [findings/texgen-reflection-map-seam.md](findings/texgen-reflection-map-seam.md).
   - **iter 27 — THE RESIDUAL IS ONE STAGED DRAW, AND THE NEAR-CLIP IS NOT ITS CAUSE (one of my own
     hypotheses refuted, measured).** `TUROK_NATIVE_RANGE` bisect + `IDBUF` attribution localise the w0
     band (y≈316-356, x≈160-320, band `mae` 21.0 vs whole-frame 5.2) to **staged record #8 = mesh 7**

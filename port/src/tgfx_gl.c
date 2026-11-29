@@ -51,7 +51,12 @@ static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
-              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis;
+              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat;
+/* GBI-free S2 texgen: the interpreter's live lookat axes (see tgfx_native_set_lookat).
+ * `s_tg_valid` is 0 until the first native marker publishes them, and the texgen branch is
+ * then skipped (the mesh's own texcoords sample, i.e. the pre-texgen behaviour). */
+static int    s_tg_valid;
+static float  s_lookat[2][3];
 static int    s_inited;
 /* GBI-free S2 — the two ALPHA-COVERAGE rules, both decoded from other_mode_l by Fast3D but
  * NOT expressible as a render-mode id, so they are tracked separately from the key:
@@ -154,6 +159,10 @@ static GLuint build_program(void) {
         "in vec4 a_color;\n"
         "uniform mat4 u_mvp;\n"
         "uniform vec2 u_texScale;\n"
+        /* TEXGEN (reflection map): the interpreter's lookat axes, already transformed by the live
+         * modelview + normalized (gfx_pc.cpp calculate_normal_dir). */
+        "uniform int u_texgen;\n"
+        "uniform vec3 u_lookat[2];\n"
         "uniform float u_fogMul, u_fogOff;\n"
         "uniform int u_useFog;\n"
         "uniform int u_lit;\n"
@@ -165,22 +174,34 @@ static GLuint build_program(void) {
         "out vec4 v_color;\n"
         "out float v_fog;\n"
         "void main(){\n"
-        "  v_uv = a_uv * u_texScale;\n"
-        "  if (u_lit == 1) {\n"
         /* a_color is an UNSIGNED normalized byte, but a LIT vertex stores a SIGNED int8 normal in
          * cn; reinterpret each component as int8 (>=128 -> -256). A naive *255-128 would map byte
-         * 0x7F (normal +127) to -1, i.e. every normal rotated 180 degrees. */
-        "    vec3 n = a_color.rgb * 255.0;\n"
-        "    n -= 256.0 * step(128.0, n);\n"
+         * 0x7F (normal +127) to -1, i.e. every normal rotated 180 degrees.
+         * Decoded unconditionally: texgen needs the normal even for a non-LIT material. */
+        "  vec3 nrm = a_color.rgb * 255.0;\n"
+        "  nrm -= 256.0 * step(128.0, nrm);\n"
+        "  if (u_lit == 1) {\n"
         "    vec3 s = u_ambient;\n"
         "    for (int i = 0; i < 8; i++) {\n"
         "      if (i >= u_nlights) break;\n"
-        "      float d = dot(n, u_lcoeff[i]) / 127.0;\n"
+        "      float d = dot(nrm, u_lcoeff[i]) / 127.0;\n"
         "      if (d > 0.0) s += d * u_lcol[i];\n"
         "    }\n"
         "    v_color = vec4(clamp(s, 0.0, 1.0), a_color.a);\n"
         "  } else {\n"
         "    v_color = a_color;\n"
+        "  }\n"
+        /* TEXGEN (MATERIAL_REFLECT_MAP): mirror the interpreter verbatim (gfx_pc.cpp:1560-1602) -
+         * dot the RAW int8 normal against the transformed lookat axis, /127, clamp, then
+         * (d+1)/4 (G_TEXTURE_GEN; Turok never sets G_TEXTURE_GEN_LINEAR, geometry.c:1256) and
+         * scale by the material tex_scale, which already carries the reflect-map
+         * `1<<(6+widthShift)` override from geometry.c:646-651. */
+        "  if (u_texgen == 1) {\n"
+        "    float dx = clamp(dot(nrm, u_lookat[0]) / 127.0, -1.0, 1.0);\n"
+        "    float dy = clamp(dot(nrm, u_lookat[1]) / 127.0, -1.0, 1.0);\n"
+        "    v_uv = vec2(dx + 1.0, dy + 1.0) * 0.25 * u_texScale;\n"
+        "  } else {\n"
+        "    v_uv = a_uv * u_texScale;\n"
         "  }\n"
         "  vec4 p = u_mvp * a_pos;\n"
         "  v_fog = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0) / 255.0;\n"
@@ -329,6 +350,8 @@ void tgfx_init(void) {
         s_u_amask    = glGetUniformLocation(s_prog, "u_amask");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
+        s_u_texgen   = glGetUniformLocation(s_prog, "u_texgen");
+        s_u_lookat   = glGetUniformLocation(s_prog, "u_lookat[0]");
         s_u_idc      = glGetUniformLocation(s_prog, "u_idc");
         s_u_fogvis   = glGetUniformLocation(s_prog, "u_fogvis");
     }
@@ -525,6 +548,17 @@ void tgfx_set_geom_fog(int on)
      * ONLY in G_FOG would be de-duped away and inherit the previous section's u_useFog. Drop the
      * shadow; the next draw re-uploads the effective state. */
     s_bound_valid = 0;
+}
+
+/* TEXGEN state (see turok_gfx.h): Fast3D publishes `current_lookat_coeffs` here at each native
+ * marker, i.e. the SAME two vectors its own vertex path dots the normal against, so the native
+ * reflection map cannot drift from the interpreter's. */
+void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
+    if (!enabled || !coeffs) { s_tg_valid = 0; return; }
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 3; j++)
+            s_lookat[i][j] = coeffs[i][j];
+    s_tg_valid = 1;
 }
 
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
@@ -854,6 +888,12 @@ static void attribs_dyn(void) {
 static void upload_material_uniforms(const TGfxMaterial *m) {
     if (!m) return;
     if (s_u_lit >= 0) glUniform1i(s_u_lit, (m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
+    /* Texgen is per-material; the coefficients are per-frame (published by the interpreter at the
+     * marker) and re-uploaded here so a de-duped material cannot inherit the previous flag. */
+    if (s_u_texgen >= 0)
+        glUniform1i(s_u_texgen, ((m->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0);
+    if (s_u_lookat >= 0 && s_tg_valid)
+        glUniform3fv(s_u_lookat, 2, &s_lookat[0][0]);
     {
         int ndir = (s_lit_n > 0) ? s_lit_n - 1 : 0;
         if (ndir > 8) ndir = 8;
