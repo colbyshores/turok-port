@@ -3001,3 +3001,46 @@ uniforms, same texture bind — and one boot returned the answer the three end-o
 **Corollary that keeps paying:** make every diagnostic say it fired. Each of these modes writes one boot-log
 line, so "0.00 % of the probe colour" can never be confused with "the probe was never replayed" — the same
 class of error as reading an absent instrument as a zero measurement.
+
+## 3DS-6 — the eraser was the write MASK and an inverted compare, not the TEV chain (iter 128)
+
+The section above ends "everything but the TEV chain is healthy in stream order". **That is withdrawn.** With
+the fixed-function state repaired, the *same* TEV chain paints the level: the world's own plan, unfogged,
+unflattened, on the panel (unique colours 483 → 4390, `mae 0.0006` between the failing arm and a probe that
+only changed the state). Mode 9 relaxed **two** variables (cull *and* depth) and everything else was
+inference; the eraser was in the state it left alone.
+
+Two one-token defects in `c3d_mat_apply`, each independently fatal:
+
+1. **`GPU_WRITEMASK` is a bitfield over the buffers a fragment may write** —
+   `GPU_WRITE_COLOR = 0x0F`, `GPU_WRITE_DEPTH = 0x10`, `GPU_WRITE_ALL = 0x1F`
+   (`/opt/devkitpro/libctru/include/3ds/gpu/enums.h:227-231`). The plan passed `depth_write ?
+   GPU_WRITE_DEPTH : GPU_WRITE_COLOR`, reading the name as a boolean. So every depth-writing material masked
+   the **colour** off: the world was transformed, clipped, depth-tested and TEV-evaluated on silicon and then
+   dropped at the framebuffer merge — invisible, yet still occluding. Fast3D has the right rule twelve lines
+   away (`depthMask ? GPU_WRITE_ALL : GPU_WRITE_COLOR`, `gfx_citro3d.cpp:2614`).
+2. **The compare was inverted for this port's depth space.** `GEQUAL` against a target cleared to
+   `0xFFFFFFFF` = far (`gfx_citro3d.cpp:3667`) with `window = z_ndc + 1` (`gfx_citro3d.cpp:2626`) keeps a
+   fragment only when it is *behind* what is already there, i.e. never for a first cover. The port's own rule
+   is the Fast3D backend's `!compare ? ALWAYS : (decal||inter||src_prim) ? LEQUAL : LESS`
+   (`gfx_citro3d.cpp:2606-2616`). Proven in isolation: with the mask fixed and the compare put back to
+   `GEQUAL`, the arm is flat again (485 colours, std 5).
+
+**Rule: a wrong terse enum name at a state-mapping seam can hide an entire subsystem, and the comment that
+justifies it is not evidence.** The `GEQUAL` line carried the comment "default GEQUAL, as the Fast3D path
+seeds" — `GEQUAL` appears nowhere in the Fast3D 3DS backend. When a one-line change explains an entire
+"nothing renders" class, open the API's own header and the sibling path's line, not the call site's prose.
+
+**Rule: a probe earns its keep by the alternative it rules out, and it must be able to fail visibly.** Mode 11
+was written to test the compare (flat red TEV, cull off, depth test ON / compare `ALWAYS`) and instead
+reproduced defect 1 — the frame it produced matched the failing shipped arm to `mae 0.0006` while the probe
+had made rejection impossible. Two independently built paths, one deliberate and one accidental, agreeing on
+a frame is stronger evidence than any single green probe. Every mode also logs one line, so "the probe colour
+is absent" can never be read as "the probe never ran".
+
+**Rule: the native arm must not program state it has not measured against the fallback.** Cull was the one
+variable set from a PC-measured material bit with no 3DS evidence; it is now `GPU_CULL_NONE`, matching every
+other draw path in this port (Fast3D culls on the CPU in clip space, `gfx_pc.cpp:1911-1944`, and leaves
+`C3D_CullFace(GPU_CULL_NONE)`, `gfx_citro3d.cpp:3321`). Its independent necessity is **unmeasured** and that
+is written down as the next probe, because a deviation that works by accident is a deviation that will be
+re-broken.

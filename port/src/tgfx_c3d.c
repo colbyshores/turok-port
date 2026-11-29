@@ -987,6 +987,25 @@ typedef struct {
     C3dTevStage  st[6];
     /* render-mode state, mirrored from tgfx_gl.c apply_render_state */
     int blend, blend_src, blend_dst, depth_test, depth_write, cull, at_en, at_ref;
+    /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE DEPTH COMPARE FUNCTION, carried in the plan.
+     * `c3d_mat_apply` used to emit `s_dp_cmp ? GPU_GEQUAL : GPU_LEQUAL`, on the comment's claim of
+     * "default GEQUAL, as the Fast3D path seeds" (tgfx_c3d.c, the s_dp_* block). MEASURED: that claim is
+     * false — GEQUAL appears NOWHERE in the Fast3D 3DS path. It derives `!compare ? GPU_ALWAYS :
+     * (decal||inter||src_prim) ? GPU_LEQUAL : GPU_LESS` (gfx_citro3d.cpp:2606-2616), i.e. LESS for opaque
+     * geometry, in a window-depth space where the frame clear writes FAR = 1.0
+     * (gfx_citro3d.cpp:3667, `C3D_RenderTargetClear(..., 0xFFFFFFFF)`) and the map is `z_ndc + 1`
+     * (gfx_citro3d.cpp:2626). Under GEQUAL a fragment is kept only when its depth is >= the buffer's, so
+     * against a far-cleared buffer every FIRST-cover fragment is rejected and nothing ever paints. That is
+     * the eraser: probe mode 10 (the world's own draws, the shipped plan state, TEV = REPLACE(TEXTURE0))
+     * produced a frame pixel-identical to the failing arm (485 colours, one flat fill), while relaxing the
+     * depth test alone (mode 9) painted the world's whole 79 % silhouette.
+     * `depth_func`/`depth_zoff` are resolved at PLAN time for the same reason every other plan field is:
+     * replay must be pure playback. `depth_zoff` is the Fast3D map offset (1.0, and 1.0-0.0015 for a
+     * ZMODE_DEC decal's near-bias, gfx_citro3d.cpp:2625) — carried here so the native arm programs the
+     * depth MAP it depends on instead of inheriting whatever the last Fast3D draw or the mid-frame clear
+     * quad left behind (the clear quad leaves `(0, 1)`, gfx_citro3d.cpp:3088). */
+    int depth_func;
+    float depth_zoff;
     /* ★ 3DS-5(c) — PICA ZERO-COVERAGE DISCARD: a rule about SILICON, not about the frame.
      * On real PICA200 the SRC_ALPHA / 1-SRC_ALPHA blend intermittently renders alpha==0 fragments as
      * OPAQUE (angle/scene/frame dependent), so an alpha-blended draw with fully transparent texels can
@@ -1195,12 +1214,30 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * those draws and teach the selftest assertion the case. */
     p->zero_cov = (p->blend && !p->at_en) ? 1 : 0;
     p->at_ref = (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : (p->at_en || p->zero_cov);
-    (void) dp_cmp;
-    /* The native mesh is submitted with the game's own winding, so the GPU culls. Fast3D instead
-     * sets GPU_CULL_NONE and culls on the CPU (gfx_citro3d.cpp:2967) — the native path has no CPU
-     * cull stage, hence a real CULL_BACK here. TGFX_MF_CULL_BACK is measured on the PC arm
-     * (tgfx_gl.c:2388), so trusting it on PICA is the same decision, not a new one. */
-    p->cull = (m->key.flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE;
+    /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
+     * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
+     * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
+     * the map makes near = 0. The LEQUAL branch Fast3D takes for ZMODE_DEC/ZMODE_INTER/src-prim geometry is
+     * NOT reproduced yet — the native seam carries test/update/compare only, no z-mode — so it is recorded
+     * here as the next refinement rather than guessed: a decal drawn by the native arm would z-fight where
+     * Fast3D would keep the first fragment. */
+    p->depth_func = dp_cmp ? (int) GPU_LESS : (int) GPU_ALWAYS;
+    p->depth_zoff = 1.0f;
+    /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE GPU MUST NOT CULL THE NATIVE WORLD.
+     * This used to be `(flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE`, reasoning that
+     * "the native mesh is submitted with the game's own winding, so the GPU culls" and that trusting the
+     * PC-measured CULL_BACK bit on PICA is "the same decision, not a new one". MEASURED: it is not. Every
+     * other draw in this port leaves `C3D_CullFace(GPU_CULL_NONE)` — Fast3D culls in CLIP SPACE on the CPU
+     * (`gfx_pc.cpp:1911-1944`, the screen-space cross product) precisely because the 3DS transform does not
+     * preserve PICA's winding convention (`gfx_citro3d.cpp:3321`, "Fast3D handles winding"). A GPU cull face
+     * on the native arm therefore rejects the world's FRONT faces: probe mode 10 (the world's own draws, the
+     * SHIPPED plan state, TEV forced to REPLACE(TEXTURE0)) renders a frame pixel-identical to the failing arm
+     * — 485 colours, one flat fill — while the same draws with cull+depth relaxed paint the world's whole
+     * 79 % silhouette (mode 9). Culling is the eraser, not the TEV chain.
+     * The material's CULL_BACK bit stays recorded (it is the PC arm's ground truth) but is a CPU-side decision
+     * for a future native CPU cull stage; until that exists the GPU is told NONE, exactly like every other
+     * draw path in this port. */
+    p->cull = GPU_CULL_NONE;   /* (m->key.flags & TGFX_MF_CULL_BACK) is the CPU/GL decision — see above */
 }
 
 /* ★ 3DS-6 probe mode 6 — replace ONLY the TEV chain of the plan that was just applied.
@@ -1237,6 +1274,27 @@ void tgfx_c3d_flat_tev(uint32_t abgr)
     tgfx_mat_invalidate();
 }
 
+/* ★ 3DS-6 probe mode 10 — REPLACE(TEXTURE0) only (see turok_gfx.h). The one term the eye can read:
+ * if the world's texels arrive at the right texcoords this paints the level; if it paints nothing, the
+ * sampler/UV path is the surface and no combiner arithmetic above it can matter. The alpha test is
+ * dropped because the probe asks whether the texel arrives, not whether the plan's cutout keeps it. */
+void tgfx_c3d_tex0_tev(void)
+{
+    int i;
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc (env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    for (i = 1; i < 6; i++) {
+        env = C3D_GetTexEnv(i);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc (env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    }
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    tgfx_mat_invalidate();
+}
+
 /* ★ 3DS-6 probe mode 7 — the ONE-VARIABLE companion to `tgfx_c3d_flat_tev`: drop the plan's cull face
  * and nothing else. `c3d_mat_apply` sets CULL_BACK/CCW from the material's own TGFX_MF_CULL_BACK bit, which
  * is a decision the PC/GL arm validated — but GL's clip->window transform and PICA's framebuffer both flip
@@ -1261,13 +1319,38 @@ void tgfx_c3d_relax_depth(void)
     tgfx_mat_invalidate();
 }
 
+/* ★ 3DS-6 probe mode 11 — the cell the 2x2 was missing. Mode 9 (flat TEV, depth test OFF) paints the
+ * world; mode 7 and mode 10 and the shipped arm (depth test ON, compare whatever the plan chose) paint
+ * nothing, which leaves TWO readings that a capture alone cannot separate: (a) the COMPARE rejects every
+ * fragment, or (b) merely ENABLING the test has an effect that is not rejection (a stale depth MAP, an
+ * early-z path against a buffer nothing cleared, a write-mask interaction). This override turns the test
+ * ON and the compare into ALWAYS: a fragment can no longer be rejected, and only the enabling changes.
+ * Painted ⇒ the compare is the eraser and the depth SPACE is wrong. Still nothing ⇒ the eraser is the
+ * enabling itself and the next instrument is the buffer/map, not the compare. */
+void tgfx_c3d_depth_always(void)
+{
+    C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_ALL);   /* ALL, not DEPTH: the mask is what mode 11 caught */
+    tgfx_mat_invalidate();
+}
+
+/* ★ 3DS-6 probe mode 12 — the counterfactual for the compare fix: the shipped plan, with the compare put
+ * back to the value the code used before this iteration (GEQUAL) and the write mask left CORRECT (ALL).
+ * With mode 11 having proved the mask alone was enough to hide the world, this is the only way to say
+ * whether the inverted compare was ALSO fatal or merely wrong-looking: if this frame is the flat backdrop,
+ * GEQUAL against a FAR-cleared buffer rejects every fragment and both defects were independent erasers. */
+void tgfx_c3d_depth_gequal(void)
+{
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    tgfx_mat_invalidate();
+}
+
 /* Apply a plan. ★ Per-draw state DEDUP, deliberately: re-issuing the SAME TEV/blend/depth register
  * writes on every draw is the documented PICA200 quirk that intermittently renders alpha==0 fragments
  * OPAQUE (CLAUDE.md "BILLBOARD/PARTICLE OPACITY BUG — redundant per-draw register-write quirk"), and
  * Turok submits long runs of same-material draws. So the last applied value is shadowed and an
  * unchanged one is not re-sent — identical state, fewer writes. `c3d_mat_invalidate()` drops the
  * shadow when anything else touches C3D state (the Fast3D path, a frame boundary). */
-static struct { int valid, blend, bsrc, bdst, dtest, dwrite, cull, aten, atref; } s_st;
+static struct { int valid, blend, bsrc, bdst, dtest, dwrite, cull, aten, atref, dfunc; float dzoff; } s_st;
 /* Register-write counters. They exist for ONE reason: "the dedup covers the whole apply path" is a
  * claim about a hardware-only hazard (re-issuing identical state provokes the PICA opaque-alpha
  * quirk), so `tgfx_c3d_hw_selftest` measures it — apply the same plan twice, expect zero writes —
@@ -1404,11 +1487,33 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
         s_st.blend = p->blend; s_st.bsrc = p->blend_src; s_st.bdst = p->blend_dst;
         s_wr_state++;
     }
-    if (!s_st.valid || s_st.dtest != p->depth_test || s_st.dwrite != p->depth_write) {
+    if (!s_st.valid || s_st.dtest != p->depth_test || s_st.dwrite != p->depth_write || s_st.dfunc != p->depth_func) {
+        /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE WRITE MASK. `GPU_WRITEMASK` is a BITFIELD over the
+         * buffers a fragment may write, not a "depth yes/no" flag: GPU_WRITE_COLOR = 0x0F (RGBA),
+         * GPU_WRITE_DEPTH = 0x10 (depth only), GPU_WRITE_ALL = 0x1F (both),
+         * `/opt/devkitpro/libctru/include/3ds/gpu/enums.h:227-231`. This used to pass GPU_WRITE_DEPTH when
+         * the material wrote depth — which MASKS THE COLOUR OFF, so every depth-writing native draw wrote
+         * its depth and not one pixel: the world was fully rasterized, depth-tested and TEV-evaluated, and
+         * then discarded at the framebuffer merge. Fast3D passes `depthMask ? GPU_WRITE_ALL :
+         * GPU_WRITE_COLOR` (gfx_citro3d.cpp:2614) and that is the rule here too.
+         * MEASURED (probe mode 11, which reproduced the bug by accident): flat red TEV, cull off, depth
+         * test ON / compare ALWAYS, mask GPU_WRITE_DEPTH produced a frame BIT-IDENTICAL to the failing arm
+         * (483 colours, modal 72.48 %) — the compare cannot reject anything there, so the only remaining
+         * term was the mask. Mode 9 / `tgfx_c3d_relax_depth` pass GPU_WRITE_ALL and paint 79 %. */
         C3D_DepthTest(p->depth_test ? true : false,
-                      (GPU_TESTFUNC) (s_dp_cmp ? GPU_GEQUAL : GPU_LEQUAL),
-                      p->depth_write ? GPU_WRITE_DEPTH : GPU_WRITE_COLOR);
-        s_st.dtest = p->depth_test; s_st.dwrite = p->depth_write;
+                      (GPU_TESTFUNC) p->depth_func,
+                      p->depth_write ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
+        s_st.dtest = p->depth_test; s_st.dwrite = p->depth_write; s_st.dfunc = p->depth_func;
+        s_wr_state++;
+    }
+    /* ★ 3DS-6 — program the depth MAP the compare reads. Until this existed the native arm inherited
+     * whatever the last Fast3D draw left (normally `(1, 1)` = `z_ndc + 1`, but the mid-frame viewmodel
+     * clear quad leaves `(0, 1)` = window depth 1.0 for every fragment, gfx_citro3d.cpp:3088), so the same
+     * plan could compare against two different spaces depending on what preceded it. Same dedup discipline
+     * as the rest: re-issuing an identical register write is the documented PICA hazard. */
+    if (!s_st.valid || s_st.dzoff != p->depth_zoff) {
+        C3D_DepthMap(true, 1.0f, p->depth_zoff);
+        s_st.dzoff = p->depth_zoff;
         s_wr_state++;
     }
     if (!s_st.valid || s_st.cull != p->cull) {
@@ -1933,7 +2038,40 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                    nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
                    nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,
                    nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0);
-          plat3dsBootLog(lb); s_plog++;
+          plat3dsBootLog(lb);
+          /* ★ 3DS-6 — THE RESOLVED PER-STAGE STATE, not just the decision summary. iter 127 proved
+           * the TEV chain (and nothing else) is what erases the world, and the three candidate
+           * mechanisms are ALL statements about what these stages contain — so the next unit prints
+           * them instead of inferring them: each stage's func + 3 sources + 3 ops + folded constant
+           * class for both pipes, the `C3D_TexEnvColor` WORD `c3d_stage_const` folds (the exact value
+           * that goes into the hardware constant register), and the material's PRIM/ENV + the frozen
+           * fog colour / per-draw factor. A stage that ends up mixing toward a constant, or a CLIT/
+           * CZERO fold landing in the wrong lane, is then a named number in the boot log. */
+          {   int i;
+              snprintf(lb, sizeof lb,
+                       "[tgfx3ds]  mat prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fog=%02x%02x%02x "
+                       "fa=%d cyc2=%d lit=%d texgen=%d",
+                       nm->mat.prim[0], nm->mat.prim[1], nm->mat.prim[2], nm->mat.prim[3],
+                       nm->mat.env[0], nm->mat.env[1], nm->mat.env[2], nm->mat.env[3],
+                       nm->plan.fog_rgba[0], nm->plan.fog_rgba[1], nm->plan.fog_rgba[2],
+                       nm->plan.fog_alpha, s_cycle_2cyc,
+                       (nm->mat.key.flags & TGFX_MF_LIGHTING) ? 1 : 0,
+                       (nm->mat.key.flags & TGFX_MF_TEXGEN) ? 1 : 0);
+              plat3dsBootLog(lb);
+              for (i = 0; i < nm->plan.nstages && i < 6; i++) {
+                  const C3dTevStage *s = &nm->plan.st[i];
+                  snprintf(lb, sizeof lb,
+                           "[tgfx3ds]   st%d rgb f=%d s=%d,%d,%d o=%d,%d,%d c=%d a f=%d s=%d,%d,%d "
+                           "o=%d,%d,%d c=%d cv=%08x",
+                           i, s->rgb_func, s->rgb_src[0], s->rgb_src[1], s->rgb_src[2],
+                           s->rgb_op[0], s->rgb_op[1], s->rgb_op[2], s->rgb_const,
+                           s->a_func, s->a_src[0], s->a_src[1], s->a_src[2],
+                           s->a_op[0], s->a_op[1], s->a_op[2], s->a_const,
+                           (unsigned) c3d_stage_const(&nm->plan, i, &nm->mat));
+                  plat3dsBootLog(lb);
+              }
+          }
+          s_plog++;
       } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----

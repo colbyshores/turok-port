@@ -504,6 +504,24 @@ void     tgfx_c3d_flat_tev(uint32_t abgr);
 void     tgfx_c3d_relax_cull(void);
 /* 3DS-6 mode 8's: drop the plan's depth test, keep everything else. */
 void     tgfx_c3d_relax_depth(void);
+/* ★ 3DS-6 mode 11 — depth test ENABLED with compare ALWAYS: separates "the compare rejects" from
+ * "enabling the test is itself the eraser". See the comment above the implementation. */
+void     tgfx_c3d_depth_always(void);
+/* ★ 3DS-6 mode 12 — the compare-fix counterfactual: shipped plan, write mask correct, compare back to
+ * GEQUAL. Separates "the inverted compare was fatal too" from "the mask was the whole story". */
+void     tgfx_c3d_depth_gequal(void);
+/* ★ 3DS-6 mode 10 — the TEXEL-VISIBILITY split. Mode 9 (in stream order, real plan, flat red TEV,
+ * cull+depth relaxed) painted the world's own silhouette, which says the plan's STATE and its UNIFORM
+ * path are intact and leaves the plan's TEV arithmetic as the eraser — but "erased" and "painted a
+ * colour the backdrop already holds" are still indistinguishable from the frame alone. This override
+ * replaces the resolved chain with ONE term the eye can read: stage 0 = REPLACE(TEXTURE0), stages 1-5
+ * pass-through. Everything the plan programmed stays (blend, depth, cull, the texture bind, the UV
+ * uniforms), so the capture answers the next question directly: a textured world means the texel and
+ * the texcoord path reach the fragment and the defect is in the combiner arithmetic above them; a FLAT
+ * world means unit 0 / the UV path is the surface (unbound sampler, zero scale, one texel). The plan's
+ * alpha TEST is dropped for the probe only: the question is whether the texel arrives, not whether the
+ * plan's cutout would keep it. */
+void     tgfx_c3d_tex0_tev(void);
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */

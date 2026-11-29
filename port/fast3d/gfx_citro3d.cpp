@@ -67,7 +67,13 @@ extern "C" void tgfx_c3d_relax_cull(void);          // port/src/tgfx_c3d.c — 3
 extern "C" void tgfx_c3d_relax_depth(void);         // port/src/tgfx_c3d.c — 3DS-6 mode 8: drop the plan's depth test only.
 
 extern "C" void tgfx_c3d_flat_tev(uint32_t abgr);   // port/src/tgfx_c3d.c — 3DS-6 mode 6: replace ONLY the six TEV stages of
-                                                   // the plan just applied (REPLACE(CONSTANT)/pass-through), leaving
+extern "C" void tgfx_c3d_tex0_tev(void);            // port/src/tgfx_c3d.c — 3DS-6 mode 10: replace the chain with
+                                                   //   REPLACE(TEXTURE0) only (the texel-visibility split; plan
+                                                   //   state kept).
+extern "C" void tgfx_c3d_depth_always(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 11: depth test ON, compare
+                                                   //   ALWAYS (separates "the compare rejects" from "enabling
+                                                   //   the test is itself the eraser").
+extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 12: the GEQUAL counterfactual.
                                                    // its blend/depth/cull/alpha-test and vertex uniforms intact.
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
@@ -3145,7 +3151,31 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                  * 80.3 % silhouette. Here the question is asked where the world actually draws: if the frame
                  * shows a red silhouette, the plan's state + uniform path is intact in stream order and the
                  * TEV chain is what erases the world; if it stays backdrop, the uniform path is. */
-                if (g_cfg_nativedrawprobe >= 9) {
+                if (g_cfg_nativedrawprobe == 12) {
+                    /* ★ 3DS-6 mode 12 — shipped plan + correct write mask + GEQUAL compare (the pre-fix
+                     * value). Flat backdrop ⇒ the inverted compare was a second, independent eraser. */
+                    tgfx_c3d_depth_gequal();
+                    { static int s_p12; if (s_p12++ == 0)
+                        plat3dsBootLog("[c3d] gequal counterfactual armed (mode 12) \u2014 shipped plan, mask ALL, compare GEQUAL"); }
+                } else if (g_cfg_nativedrawprobe == 11) {
+                    /* ★ 3DS-6 mode 11 — flat TEV + cull relaxed + depth test ENABLED with compare ALWAYS.
+                     * One variable against mode 9 (which also DISABLED the test): if this paints, the
+                     * COMPARE is what rejects the world; if it does not, enabling the test does something
+                     * other than reject and the depth MAP/BUFFER is the next instrument. */
+                    tgfx_c3d_flat_tev(0xFF0000FFu);   /* ABGR8 red */
+                    tgfx_c3d_relax_cull();
+                    tgfx_c3d_depth_always();
+                    { static int s_p11; if (s_p11++ == 0)
+                        plat3dsBootLog("[c3d] depth-always probe armed (mode 11) \u2014 flat red, cull off, depth test ON / compare ALWAYS"); }
+                } else if (g_cfg_nativedrawprobe == 10) {
+                    /* ★ 3DS-6 mode 10 — the TEXEL-VISIBILITY split (see tgfx_c3d_tex0_tev). Everything the
+                     * plan programmed stays EXCEPT the chain (and the alpha test, which the probe drops so a
+                     * cutout cannot hide the answer); depth and cull stay the SHIPPED ones, so this arm also
+                     * re-measures depth/cull in stream order — mode 9 had both relaxed. */
+                    tgfx_c3d_tex0_tev();
+                    { static int s_p10; if (s_p10++ == 0)
+                        plat3dsBootLog("[c3d] tex0 probe armed (mode 10) \u2014 world's own draws, shipped plan state, TEV = REPLACE(TEXTURE0)"); }
+                } else if (g_cfg_nativedrawprobe >= 9) {
                     tgfx_c3d_flat_tev(0xFF0000FFu);   /* ABGR8 red */
                     tgfx_c3d_relax_cull();
                     tgfx_c3d_relax_depth();
