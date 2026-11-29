@@ -140,6 +140,11 @@ typedef enum {
     TGFX_CC_MODULATERGB,
     /* romstruc */
     TGFX_CC_BLACK_PRIMALPHA_PASS2,
+    /* S10 (HUD 16-bit blocks): the staged quad's precombine puts the block's 4bpp I opacity in the
+     * RGBA32 texel ALPHA, so the combiner's alpha row must be `TEXEL0.a` — G_CC_MODULATERGB's alpha
+     * row is `0,0,0,SHADE` (it IS G_CC_MODULATEI, lib/ultralib/include/PR/gbi.h:480-485), i.e. A =
+     * shade alpha = 1.0 for the white-shaded 2-D verts, which drew every HUD block fully OPAQUE. */
+    TGFX_CC_MODULATERGBA,
     TGFX_CC_COUNT
 } TGfxCombine;
 
@@ -201,6 +206,15 @@ enum {
      * `alpha_threshold` and applies as `if (texel.a < 8.0/256.0) discard;` on the COMBINER OUTPUT
      * (port/fast3d/gfx_opengl.cpp:541). It is not expressible as a render mode, so it rides the key. */
     TGFX_MF_ALPHA_MASK = 1u << 10,
+    /* POINT SAMPLING (G_TF_POINT): the reference selects the sampler filter PER DRAW from
+     * `rdp.other_mode_h & (3<<G_MDSFT_TEXTFILT)` — `linear_filter = (...) != G_TF_POINT`
+     * (port/fast3d/gfx_pc.cpp:2033-2039) — so a Turok 2-D draw (COnScreen__Init16BitDraw emits
+     * G_TF_POINT) is NEAREST on the GBI path while the native path sampled every texture bilinear
+     * with a mip chain. ★ MEASURED INERT at the HUD's 2x magnification (iter 82): with the UV bias
+     * already zeroed for TGFX_PRIM_QUADS_NDC, nearest and bilinear produce BYTE-IDENTICAL frames,
+     * because every sample lands exactly on a texel centre. The lever stays for the paths that are
+     * not a 1:1/2:1 magnified rect. */
+    TGFX_MF_TEX_POINT  = 1u << 11,
 };
 
 typedef struct {

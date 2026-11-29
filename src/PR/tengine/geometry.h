@@ -192,6 +192,11 @@ extern float			fx_color[5];
 #define	G_CC_MODULATERGB__G_CC_MODULATERGB											33
 // ROMSTRUC
 #define	G_CC_ROB_BLACK_PRIMALPHA__G_CC_PASS2										34
+// PORT-ONLY (G_CC-free S10): TEXEL0*SHADE with A = TEXEL0.a*SHADE.a -- the single-texture
+// equivalent of G_CC_16RGBA_4A once the 2-D precombine has folded the I4 opacity into the
+// texel alpha. G_CC_MODULATERGB (33) is NOT usable for that: its alpha row is `0,0,0,SHADE`,
+// so a white-shaded quad came out fully OPAQUE (G_CC_MODULATEI, PR/gbi.h:480-485).
+#define	G_CC_MODULATERGBA__G_CC_MODULATERGBA										35
 
 
 

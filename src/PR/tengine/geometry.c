@@ -22,6 +22,8 @@ extern void  free(void *);
  * current_combine_mode/current_render_mode straight in. Fail the build if they drift. */
 _Static_assert((int) TGFX_CC_BLACK_PRIMALPHA_PASS2 == G_CC_ROB_BLACK_PRIMALPHA__G_CC_PASS2,
                "TGFX_CC enum drift vs geometry.h combine modes");
+_Static_assert((int) TGFX_CC_MODULATERGBA == G_CC_MODULATERGBA__G_CC_MODULATERGBA,
+               "TGFX_CC S10 ids vs geometry.h combine modes");
 _Static_assert((int) TGFX_RM_PASS_CLD_SURF_2D == G_RM_PASS__G_RM_CLD_SURF2,
                "TGFX_RM enum drift vs geometry.h render modes");
 #endif
@@ -658,6 +660,9 @@ const unsigned char g_turok_cc_selectors[TGFX_CC_COUNT][16] =
 	[G_CC_ROB_PSEUDOCOLOR_SHADEALPHA__G_CC_ROB_PSEUDOCOLOR_SHADEALPHA] = TUROK_CC(G_CC_ROB_PSEUDOCOLOR_SHADEALPHA, G_CC_ROB_PSEUDOCOLOR_SHADEALPHA),
 	[G_CC_MODULATERGB__G_CC_MODULATERGB]								= TUROK_CC(G_CC_MODULATERGB, G_CC_MODULATERGB),
 	[G_CC_ROB_BLACK_PRIMALPHA__G_CC_PASS2]							= TUROK_CC(G_CC_ROB_BLACK_PRIMALPHA, G_CC_PASS2),
+	/* S10: TEXEL0*SHADE for BOTH rows (G_CC_MODULATEIA, PR/gbi.h:483) — the single-texture
+	 * form of G_CC_16RGBA_4A after the HUD precombine folded the 4bpp I opacity into alpha. */
+	[G_CC_MODULATERGBA__G_CC_MODULATERGBA]							= TUROK_CC(G_CC_MODULATERGBA, G_CC_MODULATERGBA),
 };
 #undef TUROK_CC
 #undef TUROK_CC_ROW

@@ -1371,13 +1371,29 @@ void tgfx_bind_material(const TGfxMaterial *m) {
     apply_render_state((TGfxRender)m->key.render);
     GLuint tex = 0;
     int use_tex = 0;
-    if (m->tex != TGFX_NULL) {
-        int ti = (int)m->tex - 1;
-        if (ti >= 0 && ti < s_ntex && s_textures[ti].used) { tex = s_textures[ti].tex; use_tex = 1; }
-    }
+    int ti = (m->tex != TGFX_NULL) ? (int) m->tex - 1 : -1;
+    if (ti >= 0 && ti < s_ntex && s_textures[ti].used) { tex = s_textures[ti].tex; use_tex = 1; }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
-    if (tex) apply_wrap(m);
+    if (tex) {
+        apply_wrap(m);
+        /* Per-draw sampler filter, the native twin of the interpreter's per-draw
+         * set_sampler_parameters (port/fast3d/gfx_opengl.cpp:774-789): G_TF_POINT is NEAREST on
+         * BOTH filters (the N64 texrect is NOLOD, so there is no mip to pick), the default is the
+         * bilinear + mip chain every other native draw mirrors. The flag is part of the material
+         * KEY, so a switching frame cannot inherit the previous draw's choice. */
+        if (m->key.flags & TGFX_MF_TEX_POINT) {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        } else {
+            int pot = (s_textures[ti].w > 0) && (s_textures[ti].h > 0)
+                   && !(s_textures[ti].w & (s_textures[ti].w - 1))
+                   && !(s_textures[ti].h & (s_textures[ti].h - 1));
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                            pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        }
+    }
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
     set_frame_uniforms(m, m->tex_scale_s, m->tex_scale_t, use_tex);
     upload_material_uniforms(m);

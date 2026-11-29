@@ -1730,3 +1730,66 @@ attributable, and the next instrument is `--mask s2,s6,s8,s9` vs `--mask all` so
 quads. The named suspect after that is sampler filter (`G_TF_POINT` in the game's 2-D path vs
 `GL_LINEAR_MIPMAP_LINEAR` in `tgfx_tex_create`, `port/src/tgfx_gl.c:885`), which is largest on exactly the
 high-contrast font strokes that dominate the `pause` scene.
+
+### Phase 4 / S10 — an aliased combiner macro made the HUD opaque, and the queued filter theory died on
+### the scale (iter 81)
+
+The iter-80 slice staged real quads and still looked wrong, and the reason was **one enum value, not one
+geometry bug**: `on16_stage` published `TGFX_CC_MODULATERGB`, whose name promises "modulate RGB" but whose
+definition is `G_CC_MODULATERGB` → **`G_CC_MODULATEI`** (`lib/ultralib/include/PR/gbi.h:480-485`), so the
+alpha row was `0,0,0,SHADE` and every 2-D block came out **fully opaque** (A = SHADE.a = 1.0 on the
+white-shaded 2-D verts). The game's combiner for that path is `G_CC_16RGBA_4A`:
+`TEXEL1.a * ENV.a`. Generalizable: **never infer a combiner's ALPHA row from its name.** `G_CC_MODULATERGB` /
+`MODULATEIA` / `MODULATEI` / `MODULATERGBA` are four names over two rows, and the RGB half is identical in
+all of them — the whole distinguishing information lives in the alpha operand. Grep the macro body
+(`lib/ultralib/include/PR/gbi.h`) whenever a native draw comes out opaque-but-otherwise-correct; "correct
+colours, wrong coverage" is the signature. The fix landed as **an appended port-only id** (`35
+TGFX_CC_MODULATERGBA`) with a matching `_Static_assert` and table row, not a reorder — the 1:1
+`geometry.h` ↔ `turok_gfx.h` pairing is load-bearing for every already-landed row.
+
+Two verifications worth repeating, because they are cheap and each closes a theory class:
+
+* **Count replays against staged entries.** A one-line `[quad] replay …` probe showed `13 staged → 13
+  replays, all cc=35, rm=25`. That single measurement retires "drawing twice", "the new id never reaches
+  the backend", and "the marker replays on both passes" at once, for one rebuild.
+* **A per-block census beats a frame MAE.** The frame number mixes geometry coverage with value error; the
+  per-rect table (`px>10` and mean Δ for each staged rect) immediately said *uniform per-block value error,
+  shapes 1:1* — i.e. sampling/compositing, not placement. (Placement had already been retired by a ±3 px
+  shift search that bottomed out at `dx=dy=0`.)
+
+**The refuted theory, and why the refutation had to be a measurement.** Iter 80 queued "sampler filter:
+`G_TF_POINT` on the 2-D path vs `GL_LINEAR_MIPMAP_LINEAR` in the backend" as the leading suspect — a
+plausible, well-sourced story (`gfx_pc.cpp:2033` really does pick the filter per draw, and the HUD really
+does emit `G_TF_POINT`). Building the lever and *measuring* it showed the opposite: nearest sampling made
+the staged blocks **worse** (`43.5 → 57.5` mean Δ, `pause` gate `4.92 % → 5.54 %`). Two bits of discipline
+follow. First, **land the lever even when the theory dies**: the per-material `TGFX_MF_TEX_POINT` flag +
+the DL latch (`Init16BitDraw` = POINT, `InitFontDraw` = BILERP) + a `TUROK_NATIVE_HUDPOINT` A/B is exactly
+what the un-migrated glyph path will need, and it cost one build. Second, **a plausible mechanism is not a
+measurement** — and the earlier in this same iteration, the analysis was briefly done against a *stale*
+`--keep` PNG set, which produced a beautiful "0 px differ inside the rects" that was pure artifact. **Keep
+the pair you analyse, and check its timestamp against the binary you just built.**
+
+* **A lever that changes nothing is worth more than a lever that helps a little — believe it.** Iter 82
+  added a `TGFX_MF_UV_NOBIAS` material flag and a `TUROK_NATIVE_HUDNOBIAS` A/B for the texrect
+  corner→centre bias (the reference really does skip `u += 0.5f` for `is_rect`, `gfx_pc.cpp:2131-2145`).
+  Both arms produced **byte-identical PNGs**. The reason was one function away: the
+  `TGFX_PRIM_QUADS_NDC` branch of `tgfx_draw_dyn_mvp` already forces `u_uvBias = 0`
+  (`tgfx_gl.c:2417`). **Before adding a state lever for a 2-D path, read the prim-kind branch that owns
+  it** — the NDC/rect/line branches each re-assert the uniforms they own precisely *because* the shared
+  bind path cannot know the prim kind, so a "missing" state is usually already pinned there. Reverting the
+  flag cost nothing and kept the tree honest.
+* **At 1:1 or exact 2:1 magnification, nearest and bilinear are the SAME filter — do not A/B a sampler on
+  a pixel-aligned quad.** `s_on16_tex_point = 1` vs `0` gave `mae=2.50 bad_pct=5.1338` both. Sampling
+  theory explains why: corner-exact UVs put every fragment centre on a texel centre, so bilinear's weights
+  are `1,0`. Two consequences: (a) a "sampler" residual on such a draw is arithmetically impossible, so
+  stop looking there; (b) a *previously reported* filter difference (`43.5 → 57.5` mean Δ, iter 81) must
+  therefore have been an artifact — and it was (stale capture set). **A metric that moves when the
+  mechanism cannot is an instrument defect, not a finding.** Treat any delta smaller than what the
+  mechanism can physically produce as noise, and re-derive the number before publishing it.
+* **A 2×-magnified block that is flat in pairs in the reference and flat in NO pairs in the native localizes
+  the bug without another A/B run.** Reference row: `(57,57,65)(57,57,65)(57,57,41)(57,57,41)`; native:
+  `(57,57,113)(59,59,136)(58,58,144)(67,66,121)`. A correct sampler *cannot* vary per output pixel while
+  magnifying a flat 2-texel run — so the defect is upstream of the sampler (the precombined texel data or
+  the UV span), and a 6-pixel dump said so more cheaply than any census. **When a texture path is
+  suspected, look for the structural signature of magnification (pairs/flats) before computing statistics:
+  the presence or absence of the pattern is a binary test, an MAE is not.**

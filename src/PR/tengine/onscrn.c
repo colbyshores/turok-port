@@ -182,6 +182,39 @@ static t_WeaponInfo pWeaponIcons[] =
 
 
 // Pointers to digit data
+#ifdef PLATFORM_PORT
+/* The 2-D path's TEXTURE FILTER is DL state exactly like COnScreen__Init16BitDraw's opacity:
+ * that function emits gDPSetTextureFilter(G_TF_POINT) (the HUD overlays/readouts) and
+ * COnScreen__InitFontDraw emits G_TF_BILERP (the glyphs), so a 16-bit block's filter is whatever
+ * the last Init*Draw left behind. The reference then samples PER DRAW --
+ * `linear_filter = (rdp.other_mode_h & (3<<G_MDSFT_TEXTFILT)) != G_TF_POINT`
+ * (port/fast3d/gfx_pc.cpp:2033-2039, applied in gfx_opengl.cpp:774-789) -- which on the HUD's 2x
+ * magnification is a per-pixel difference against a bilinear+mip sample. Latched here and
+ * published as TGFX_MF_TEX_POINT on the staged quad.
+ *
+ * ★ DEFAULT 0 (bilinear) — MEASURED, not assumed (iter 81). Forcing the G_TF_POINT arm (nearest on
+ * both filters) made the staged blocks WORSE, not better: `pause` staged-block mean error went
+ * 43.5 -> 57.5 /255 and the frame gate 4.92 % -> 5.54 %, i.e. this reference samples closer to a
+ * bilinear filter than to nearest. So point-vs-bilinear is NOT the S10 residual; the lever stays
+ * (the flag, the latch, the per-draw sampler) for the glyph path, which is the one that emits
+ * G_TF_BILERP and has not been migrated yet. */
+static int			s_on16_tex_point = 0;
+
+/* Reproducible A/B for the refutation above: TUROK_NATIVE_HUDPOINT=1 forces the G_TF_POINT sample
+ * on the staged HUD blocks, which is the arm that measured WORSE. Kept so the claim stays
+ * re-testable without editing code again. */
+static int on16_force_point(void)
+{
+	extern char *getenv(const char *);
+	static int	s_v = -1;
+	if (s_v < 0) {
+		const char *e = getenv("TUROK_NATIVE_HUDPOINT");
+		s_v = (e && e[0] == '1') ? 1 : 0;
+	}
+	return s_v;
+}
+#endif
+
 static void *pNumbers[10]=
 {
 	Font0,
@@ -2534,6 +2567,9 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 
 	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
 	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+#ifdef PLATFORM_PORT
+	s_on16_tex_point = 0;          /* the font path samples bilinear (the line above) */
+#endif
 
 #ifdef KANJI
 	FontType = KANJI_FONT ;
@@ -3099,11 +3135,19 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	{   /* TEMP PROBE (TUROK_NATIVE_HUDLOG=1): the rect + texture identity of each staged 2-D
 	     * block, so the A/B residual can be attributed to a wrong RECT vs a wrong PIXEL. */
 		extern char *getenv(const char *);
+		extern int atoi(const char *);
 		extern int fprintf(void *, const char *, ...);
 		extern void *stderr;
-		static int s_on = -1, s_n = 0;
-		if (s_on < 0) s_on = getenv("TUROK_NATIVE_HUDLOG") ? 1 : 0;
-		if (s_on && s_n++ < 40)
+		static int s_on = -1, s_n = 0, s_cap = 0;
+		if (s_on < 0) {
+			const char *v = getenv("TUROK_NATIVE_HUDLOG");
+			s_on = v ? 1 : 0;
+			/* the value may carry the line cap (e.g. TUROK_NATIVE_HUDLOG=20000) so a single
+			 * captured FRAME's staged list can be dumped; a bare `1` keeps the old cap of 40. */
+			s_cap = (v && v[0] >= '1' && v[0] <= '9') ? atoi(v) : 0;
+			if (s_cap < 40) s_cap = 40;
+		}
+		if (s_on && s_n++ < s_cap)
 			fprintf(stderr, "[hud] tex=%u px=(%.0f,%.0f %.0fx%.0f) ndc=(%.3f..%.3f, %.3f..%.3f)\n",
 				(unsigned) tex, (double) x, (double) y, (double) w, (double) h,
 				(double) x0, (double) x1, (double) y0, (double) y1);
@@ -3119,9 +3163,22 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	for (i = 0; i < 4; i++)
 		v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
 
-	mat.key.combine = (uint16_t) TGFX_CC_MODULATERGB;   /* TEXEL0 * SHADE; shade 255 => pass-through */
+	/* ★ A = TEXEL0.a * SHADE.a, NOT MODULATERGB. The precombine folded the block's 4bpp I opacity
+	 * into the RGBA32 texel alpha, so the combiner's alpha row is the ONLY thing that can deliver
+	 * it — and G_CC_MODULATERGB's alpha row is `0,0,0,SHADE` (G_CC_MODULATEI), i.e. A = shade alpha
+	 * = 1.0 for these white-shaded verts. That rendered every staged block fully OPAQUE (measured:
+	 * the pause frame's staged quads read (106,107,104) over a (28,34,46) background where the
+	 * reference blended the same texel at ~zero alpha). MODULATERGBA keeps the alpha row.
+	 * Reference combiner: G_CC_16RGBA_4A = TEXEL0*ENV rgb + TEXEL1.a*ENV.a alpha (geometry.h:97-99). */
+	mat.key.combine = (uint16_t) TGFX_CC_MODULATERGBA;   /* TEXEL0 * SHADE, rgb AND alpha */
 	mat.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;
-	mat.key.flags   = 0;
+	/* ★ NO UV CENTRE BIAS — already handled downstream, not here: the TGFX_PRIM_QUADS_NDC branch
+	 * of tgfx_draw_dyn_mvp forces `u_uvBias = 0` (port/src/tgfx_gl.c:2417), which is the right
+	 * answer for a gSPTextureRectangle twin (the interpreter's `u += 0.5f` sits inside `if
+	 * (!is_rect)`, gfx_pc.cpp:2131-2145). Measured in iter 82: forcing it here as well changes
+	 * nothing (byte-identical PNGs), so there is no bias to remove.
+	 * The sampler lever stays (it is measurably inert, see below) so the claim is re-testable. */
+	mat.key.flags   = (s_on16_tex_point || on16_force_point()) ? (uint32_t) TGFX_MF_TEX_POINT : 0u;
 	mat.tex         = tex;
 	mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
 	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
@@ -3141,6 +3198,9 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 {
 #ifdef PLATFORM_PORT
 	s_on16_opacity = opacity;
+	/* NOT s_on16_tex_point = 1: see the measurement note at the declaration — the G_TF_POINT
+	 * arm is measurably further from the reference on these blocks, so the block path keeps the
+	 * bilinear sampler until something forces the question. */
 #endif
 	gDPPipeSync((*ppDLP)++);
 	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
@@ -3383,8 +3443,13 @@ void COnScreen__Draw16BitGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, INT16 X, I
 			{
 				/* the native twin of the COnScreen__Draw16BitTexture texrect: same block, same
 				 * pixel rect, staged instead of emitted (see the S10 note above). */
+				/* ★ `curx` is UINT32 while X is INT16 (`curx = X;` above), so a block positioned
+				 * at a NEGATIVE x — the pause box slides in from off-screen — stages as 2^32
+				 * and lands at ndc 2.6e7 instead of -0.1 (observed: one capture, x=4294967296).
+				 * The GBI arm passes the same accumulator as an `int`, so cast back through
+				 * INT32 to reproduce it. */
 				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_opacity),
-							(float) curx, (float) Y, (float) width, (float) height);
+							(float) (INT32) curx, (float) Y, (float) width, (float) height);
 			}
 			else
 #endif

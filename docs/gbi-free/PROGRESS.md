@@ -180,7 +180,38 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - → detail: [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md)
+  - iter 81 — **staged blocks drew OPAQUE (wrong combiner); fixed.** `on16_stage` published
+    `TGFX_CC_MODULATERGB`, which is `G_CC_MODULATEI` (`gbi.h:480-485`) → alpha row `0,0,0,SHADE` → A =
+    SHADE.a = **1.0** on the white-shaded 2-D verts. Reference is `G_CC_16RGBA_4A` (`TEXEL1.a*ENV.a`).
+    Appended port-only combine id **35** `TGFX_CC_MODULATERGBA` (append-only, the 1:1 table + its
+    `_Static_assert`s preserved). Native-vs-native arm diff: `pause` 3.826→**2.590** mae / 8.016→**4.131 %**
+    bad; `w0` 0.626→0.428 / 1.495→0.855 %. Verified `13 staged blocks → 13 replays, all `cc=35`` (not a
+    double draw). **Refuted the queued `G_TF_POINT` theory by measurement** (forcing nearest: block mean
+    Δ 43.5 → 57.5, gate 4.92 % → 5.54 %) — the latch/flag/`TUROK_NATIVE_HUDPOINT` A/B stay for the glyph
+    path, default stays bilinear. Residual is now uniform per-block value error (~40–60/255) with shapes
+    matching 1:1; next: dump the precombined texels and solve `R = a·T + (1−a)·B` against a
+    background-only arm, then the `rm=25` blend pairing.
+  - iter 82 — **two hypotheses closed by measurement; NO behaviour change (net zero source delta).**
+    (a) *UV centre bias*: the reference skips Fast3D's `+0.5`-texel correction for a texrect
+    (`if (!is_rect)`, `gfx_pc.cpp:2131-2145`), so the staged quad was suspected of sampling half a texel
+    away — **already zeroed downstream** by the `TGFX_PRIM_QUADS_NDC` branch of `tgfx_draw_dyn_mvp`
+    (`port/src/tgfx_gl.c:2417`). Forcing/removing it gives **byte-identical PNGs** (md5 equal), so the
+    flag + A/B lever I added were reverted.
+    (b) *Sampler filter*: nearest and bilinear give the **same gate to 4 decimals**
+    (`mae=2.50 bad_pct=5.1338`) — at the HUD's 2× magnification with corner-exact UVs every sample lands
+    on a texel centre, so the two filters are identical here.
+    ★ **Retraction:** iter 81's `pause 2.590 / 4.131 %` and its `43.5→57.5` block census do **not**
+    reproduce (current: `2.50 / 5.13 %`, i.e. `bad_pct` moved the *wrong* way); iter-81's own §2 already
+    warned those numbers came from a stale `/tmp` PNG set. The **mechanism** it fixed
+    (`MODULATERGB`=`MODULATEI` ⇒ alpha from SHADE ⇒ opaque blocks) is a real defect and stays fixed.
+    ★ **New evidence:** the reference's block row is flat **in pairs** (2× magnification) while the native
+    is flat in **no** pairs and runs 50–100 too high in blue (`ref (57,57,65)` vs `native (57,57,113)`).
+    A correct sampler cannot vary per output pixel while magnifying a flat texel run 2:1 ⇒ the next probe
+    is the **precombined texel content / UV span** (`on16_tex`'s RGBA16+I4 decode, `onscrn.c:3079-3117`),
+    not the sampler. Also: `TUROK_NATIVE_HUDLOG=1` on the real scene row
+    (`TUROK_WARP=0 TUROK_FAKEINPUT=9`, frame 90 — the table lives in `tools/golden_capture.sh`) shows
+    **9 staged blocks/frame**, so the staged path is live and the residual is real.
+  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
