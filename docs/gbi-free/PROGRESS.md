@@ -1526,6 +1526,44 @@ record path fills, so both arms share one `applyViewport` implementation.
 - → detail: [findings/3ds6-the-viewport-was-already-the-full-panel.md](findings/3ds6-the-viewport-was-already-the-full-panel.md)
 - Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), device arm `BOOT_OK`
   (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`).
-- **NEXT:** name which draw owns the bright edge band — the arm excludes `s6` (sky) and `s13` (tint), so add
+- **NEXT (superseded by Iter 133 below):** name which draw owns the bright edge band.
   those one at a time to the same capture and see which moves that band; then multi-stage TEV precision for
   `cc=12/13`.
+
+### Iter 133 — 3DS-6: the back-face cull is real in the triangle count and null in the image
+
+The last *named, unmeasured* divergence in the native world arm — "Fast3D back-face culls on the CPU and this arm
+tells PICA `CULL_NONE`" — is measured, and it is not the residual. It had never been tested: the only evidence was
+iter 127's `mode 7 paints nothing` / `mode 8 paints the world`, and iter 128 afterwards found the depth compare was
+inverted under which *nothing* paints regardless of cull. That attribution was confounded from the start.
+
+* `turok.cfg natcull <0|1|2>` (`port/src/config.c`, default 0 = the shipped arm, so no earlier number moves):
+  0 = `GPU_CULL_NONE`, 1 = `GPU_CULL_BACK_CCW` (keeps CCW), 2 = `GPU_CULL_FRONT_CCW` (keeps CW — citro3d has no
+  `BACK_CW`). Both orientations are arms because PICA's window space need not share GL's post-y-flip winding
+  convention, which is exactly why the Fast3D arm leaves PICA at NONE. The plan resolves the mode; the existing
+  `c3d_mat_apply` dedup programs `C3D_CullFace` from it, so replay stays pure playback.
+* **Instrumented so a null arm cannot be read as an arm that never ran**: `[tgfx3ds] natcull cc=… mode=… cull=…`
+  and `[tgfx3ds] cullc f=… mode=… culled=11 of 60 native draws` — **11 of 60 world draws carry
+  `TGFX_MF_CULL_BACK`**, a sixth of the frame.
+* **Measured** (`warp 2000`, frame 300, `BOOT_OK`, `tools/ppm_ab.py metric=max thresh=10`): `natcull 1` vs
+  `natcull 0` is **bit-identical** (`cmp`), `natcull 2` vs `natcull 0` is `mae 12.0190 / 47.21 %`. So the cull
+  state *does* reach the GPU (arm 2 damages half the frame) and the faces it removes were already invisible under
+  the depth test (arm 1 changes no byte) — Turok's one-sided world sections are closed, opaque and front-first.
+  ⇒ real in rasterization cost, **null in fidelity**. `natcull 1` is the parity orientation (arm 2 proves the
+  other one is wrong) but is **left default-off**: Mandarine is not a hardware oracle, and a wrong winding on real
+  silicon removes the *front* faces — the flip waits for an on-device A/B, one line plus one cfg edit.
+* **New durable tool `tools/ppm_ab.py`** — iterations 129/130/132 each quoted a `bad_pct` that could not be
+  reproduced from their own artifacts because the definition never reached the tree. The tool prints the
+  definition beside every number (`bad_pct … (metric=max thresh=10)`), labels `diff_pct` "diagnostic only", keeps
+  `mae` as the verdict metric (reproduced iter 132's `6.0475` exactly), and offers `--cells N` for the signed
+  `(B−A)` cell grid. At 6×6 the residual reproduces as **one narrow full-height edge strip** (`+3.7…+8.5`) with
+  every other column ≈0 — unchanged by every arm so far.
+* Retired with an arm to date: texture wrap (130), per-cmd viewport/scissor (132), back-face culling (133).
+  Live: per-vertex-vs-per-draw fog on the strip's draws (cheapest next test — `natdraw` already prints `fog`),
+  multi-stage TEV precision for `cc=12/13`, and the `S7` shadow-decal draw (the one native quad).
+
+- → detail: [findings/3ds6-the-cull-divergence-is-real-and-not-the-residual.md](findings/3ds6-the-cull-divergence-is-real-and-not-the-residual.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), three device arms `BOOT_OK`
+  (`natcull` 0/1/2 on `native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`).
+- **NEXT:** one `debug 1` boot that reads the `natdraw … fog=` lane for the draws covering the strip's rows — mode
+  2 (per-draw factor) there names the residual; mode 1 sends the search to `cc=12/13`'s folded constants.

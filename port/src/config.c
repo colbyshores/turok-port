@@ -120,6 +120,13 @@ int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get 
  * unreachable on hardware — that was the actual 3DS-0 blocker (the seam itself compiles on 3DS because
  * PLATFORM_PORT is defined for both targets; the gate is `tgfx_native_draw_supported()`). */
 char  g_cfg_native[64]   = "0";      /* turok.cfg `native <mask>`; "0" = Fast3D everywhere */
+int   g_cfg_natcull      = 0;        /* turok.cfg `natcull <0|1|2>` — 3DS-6 A/B for the ONE divergence the
+                                        native world arm still admits: Fast3D back-face culls in CLIP SPACE on the
+                                        CPU (`gfx_pc.cpp:1911-1945`) and the native arm tells PICA CULL_NONE, so
+                                        every back face the GBI drops is a real pixel here. The GPU equivalent is a
+                                        winding question this port measured wrong ONCE already (while the depth
+                                        compare was inverted, iter 127), so both windings are arms rather than a
+                                        guess: 0 = NONE (shipped default, unchanged), 1 = BACK/CCW, 2 = BACK/CW. */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -406,6 +413,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
+        else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -479,6 +487,7 @@ void turokConfigSave(void)
     fprintf(f, "bake %d\n",                g_cfg_bake);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
+    fprintf(f, "natcull %d\n",             g_cfg_natcull);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

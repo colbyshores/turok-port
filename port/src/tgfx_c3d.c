@@ -1327,7 +1327,26 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * The material's CULL_BACK bit stays recorded (it is the PC arm's ground truth) but is a CPU-side decision
      * for a future native CPU cull stage; until that exists the GPU is told NONE, exactly like every other
      * draw path in this port. */
-    p->cull = GPU_CULL_NONE;   /* (m->key.flags & TGFX_MF_CULL_BACK) is the CPU/GL decision — see above */
+    /* ★★★ 3DS-6 (iter 133) — THE ATTRIBUTION ABOVE IS UNMEASURED, AND THE ONE MEASUREMENT IT RESTS ON IS
+     * CONFOUNDED. Iter 127 read "mode 7 (cull relaxed, depth on) paints nothing / mode 8 (cull AND depth
+     * relaxed) paints the world" as "depth is the eraser, cull is innocent" — but iter 128 then found the
+     * plan's depth compare was inverted (GEQUAL against a FAR-cleared buffer), under which NOTHING paints
+     * whatever cull says. So mode 7's blank frame is fully explained by the compare alone, and the cull has
+     * never actually been tested on the shipped (L E S S, colour-writing) plan. The PC arm already decided
+     * this question the other way: `tgfx_gl.c:2540-2560` ENABLES GL_CULL_FACE/GL_BACK/GL_CCW from the same
+     * `TGFX_MF_CULL_BACK` bit (finding `p1-cull-back-is-published-and-never-consumed.md`), i.e. the reference
+     * draws strictly fewer triangles than this arm does. Both windings are therefore ARMS, not guesses:
+     * PICA's window space may or may not share GL's post-y-flip convention, so both orientations are ARMS
+     * (`GPU_CULL_BACK_CCW` keeps CCW-appearing triangles, `GPU_CULL_FRONT_CCW` keeps CW ones — citro3d has
+     * no BACK_CW, it is the same rule spelled the other way) measured against `natcull 0` on the same frame.
+     * Whichever keeps the world AND lowers mae is the parity rule; the other is recorded as refuted.
+     * Default 0 = byte-identical to the arm every earlier 3DS-6 number was taken on. */
+    {   extern int g_cfg_natcull;
+        const int want = (m->key.flags & TGFX_MF_CULL_BACK) ? 1 : 0;
+        if (!want || g_cfg_natcull == 0)                     p->cull = GPU_CULL_NONE;
+        else if (g_cfg_natcull == 1)                          p->cull = (int) GPU_CULL_BACK_CCW;
+        else                                                  p->cull = (int) GPU_CULL_FRONT_CCW;
+    }
 }
 
 /* ★ 3DS-6 probe mode 6 — replace ONLY the TEV chain of the plan that was just applied.
@@ -2085,9 +2104,13 @@ static int       s_nat_mat_count;
 /* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
  * per-frame census; it is the number that says whether the wrap rule can move any pixel at all. */
 static int       s_wrap_nr;
+/* ★ 3DS-6 (iter 133) — how many staged plans asked PICA to cull this frame, and which mode asked.
+ * An arm that changes a GPU state without a number attached cannot be told apart from an arm that did
+ * not run at all (the 3DS-6 instrument rule). */
+static int       s_cull_nr;
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
-void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; }
+void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
  * is what the queued cmd carries — the array is the backend's, so the cmd only has to name an entry. */
@@ -2111,6 +2134,20 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
      * move no pixel, and that has to be an observation in the boot log rather than an inference from
      * "the flags exist". `s_wrap_nr` counts every non-repeat plan staged (the tally is printed with the
      * per-frame census below), so "how much of the world is wrapped non-repeat" is a number. */
+    /* ★ 3DS-6 (iter 133): the cull arm's own tally + a one-shot announce, so "natcull 1/2 changed no
+     * pixel" can be distinguished from "no plan ever asked for a cull". */
+    if (p.cull != (int) GPU_CULL_NONE) {
+        extern int g_cfg_natcull, g_cfg_debug;
+        static int s_cl;
+        s_cull_nr++;
+        if (g_cfg_debug && s_cl < 3) {
+            char lb[160];
+            snprintf(lb, sizeof lb, "[tgfx3ds] natcull cc=%u mode=%d cull=%d (BACK face culled)",
+                     (unsigned) m->key.combine, g_cfg_natcull, p.cull);
+            plat3dsBootLog(lb);
+            s_cl++;
+        }
+    }
     if (p.wrap_s != (int) GPU_REPEAT || p.wrap_t != (int) GPU_REPEAT) {
         extern int g_cfg_debug;
         static int s_wl;
@@ -2365,6 +2402,12 @@ static void c3d_census_report(void)
     plat3dsBootLog(line);
     snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
     plat3dsBootLog(line);
+    { extern int g_cfg_natcull; static int s_cf = -1;
+      if (g_cfg_natcull && s_cf != f) {
+          snprintf(line, sizeof line, "[tgfx3ds] cullc f=%d mode=%d culled=%d of %d native draws",
+                   f, g_cfg_natcull, s_cull_nr, s_cen.draws);
+          plat3dsBootLog(line); s_cf = f;
+      } }
     memset(&s_cen, 0, sizeof s_cen);
 }
 
