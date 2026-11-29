@@ -389,7 +389,11 @@
 - [x] **3DS-1 — PICA vertex shader programs, one per material.** The native path needs a real PICA shader per material (vertex position/texcoord/colour, fog, lighting) instead of the PC GL shader. Reference: PD's shader construction in `../perfect_dark/port/src/pdgfx_c3d.cpp`; gdx-3ds' `port/3ds/gfx/` shaders. Vault: `30-architecture/patterns/author-gl-shaders-against-the-tev-budget-so-they-port.md` (write the shader against the TEXENV budget you actually have).
   - **DONE (iter 110) — with one documented deviation: ONE program with `ifu` variants, not one per material.** `port/fast3d/shaders/tgfx_native.v.pica` (848 B `.shbin`) computes every term the PC GL vertex stage …
   - → detail: [3ds1-native-pica-vertex-shader.md](findings/3ds1-native-pica-vertex-shader.md)
-- [ ] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
+- [x] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** (DONE iter 112.) Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
+  - **DONE — planned, not applied-only, because that is what can be measured before the draw exists.** `tgfx_bind_material` (`port/src/tgfx_c3d.c`) now builds a `C3dMatPlan` from the key: one TEV stage per N64 cycle (the same structure Fast3D's 3DS route uses, `port/fast3d/gfx_citro3d.cpp:683`), chained through `GPU_PREVIOUS`; blend/depth/cull/alpha-test mirrored 1:1 from the GL ground truth `apply_render_state` (`port/src/tgfx_gl.c:1228`). Depth comes from `tgfx_set_depth_state()` (the reserved `TGFX_MF_DEPTH_*` bits have no setter — building on them would be dead code); `tgfx_set_depth_state`/`tgfx_set_cycle_2cyc` were stubs and now record. Per-draw **state dedup** is written at birth per the PICA redundant-write quirk (CLAUDE.md billboard/opacity), not bolted on later.
+  - **Device-measured budget** (`tgfx_c3d_mat_selftest()`, wired into `tgfx_init`, `debug 1`): `[tgfx3ds] tev plan: combines=36 (x2 cycle types) maxstages=2 over_budget=0 const_collide=14 need_literal=51`. So the worst Turok combiner needs **2 of 6** stages (4 free, which is the fog path's headroom — no `fogclamp`-style fallback will be needed here), **14 of 72** planner runs name two per-draw constants in one cycle (inexpressible on PICA's one-constant-per-stage; recorded + first-wins, matching `recConst` at `gfx_citro3d.cpp:621`), and **51** need a literal `0`/`1` — the constraint that will decide 3DS-4's white-texture-unit-2 choice.
+  - **No pixels changed and none could:** `tgfx_native_draw_supported()` is still 0, the file is `#if PLATFORM_3DS`, and the PC GL path is untouched. The plan is correct by mirroring, and measured by the planner; it becomes correct by pixels at 3DS-6, with those 14 collisions as the *predicted* residual.
+  - → detail: [3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md](findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md)
 - [ ] **3DS-3 — `C3D_BufInfo` + the draw.** Submit the native mesh with a `C3D_BufInfo` (attributes + index buffer) and `C3D_DrawArrays`. Vault hazards: `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent.md` (a BufInfo edited after its first draw is never re-sent), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic.md` (command-buffer overflow panics silently — size the buffer), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite.md` (the GPU reads the VBO lazily — do not overwrite a buffer mid-frame).
 - [ ] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** Decode the N64 texture, apply the PICA swizzle (Turok's own `port/fast3d/gfx_citro3d.cpp` already has the swizzle path for the Fast3D route) and upload with `C3D_TexInit`/`C3D_TexInitMipmap` + `C3D_TexBind`. Vault: `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md` (every linearAlloc caller must take the same lock), `fast3d-cache-node-default-sampler-is-a-no-op-before-upload.md` (the default sampler is a no-op until the texture is uploaded).
 - [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
@@ -809,3 +813,52 @@
   human too — filter by scope at commit time, loudly."
 - **NEXT:** 3DS-2 (`C3D_TexEnv` + blend/depth from the material key) — the box is still unchecked
   and is the next non-BLOCKED item; the scope gate is clean again so it can be worked on.
+
+### Iter 112 — 3DS-2: the TEV plan, and the first numbers the 3DS combiner actually has
+
+- **Box ticked: 3DS-2.** `tgfx_bind_material` (`port/src/tgfx_c3d.c`) is no longer a stub: a material
+  key becomes a `C3dMatPlan` — one TEV stage per N64 cycle from the game's own 16 raw selectors
+  (`g_turok_cc_selectors[combine]`), chained through `GPU_PREVIOUS`, plus blend / depth / cull /
+  alpha-test. Structure deliberately mirrors the Fast3D route's `buildTevChain`
+  (`port/fast3d/gfx_citro3d.cpp:683`) so a divergence between the two 3DS arms is a bug in one of
+  them; blend/depth mirror the GL ground truth `apply_render_state` (`port/src/tgfx_gl.c:1228`).
+- **★ The seam was written as PLAN-then-APPLY, and that is what made it verifiable this turn.**
+  The draw is 3DS-3, so a `C3D_*`-calls-only implementation would have been unobservable. Planning
+  into a plain struct let `tgfx_c3d_mat_selftest()` run **every** `TGfxCombine` × both cycle types at
+  `tgfx_init` with no GPU touched. Device line (Mandarine, `debug 1`):
+  `combines=36 (x2 cycle types) maxstages=2 over_budget=0 const_collide=14 need_literal=51`.
+  - **`maxstages=2`, `over_budget=0`** — worst combiner needs 2 of PICA's 6 stages, so 4 remain. That
+    is exactly the headroom the 3DS **fog** path consumes (it appends a TEV INTERPOLATE stage; the
+    Fast3D route needs `fogclamp` for its busier combiners). Conclusion: the native path will not need
+    a fogclamp-style fallback for any combiner the game has.
+  - **`const_collide=14` of 72** — 14 planner runs name TWO per-draw constants in one cycle
+    (`(PRIM−ENV)·TEXEL0+ENV` is `G_CC_ROB_SELFILLUM_PSEUDO`, a big share of the world), which PICA's
+    one-constant-per-stage cannot express. Recorded in the plan and resolved first-wins — the Fast3D
+    route's own rule (`recConst`, `gfx_citro3d.cpp:621`). BK never hit it; Turok does 14 times. This
+    is now a *predicted* residual for 3DS-6 instead of an unexplained one.
+  - **`need_literal=51`** — literal `0`/`1` may ride the stage constant or a white texture on PICA
+    unit 2. 3DS-4 owns the choice; this number argues for the white texture, since it keeps the
+    constant register free for the folded PRIM/ENV that the 14 collisions are competing for.
+- **Two stubs became inputs.** `tgfx_set_depth_state` and `tgfx_set_cycle_2cyc` were no-ops; both now
+  record, because depth test/write/compare have **no** material-key source (`TGFX_MF_DEPTH_*` has no
+  setter anywhere — the reserved-bit note in `turok_gfx.h:196-205`) and a 1-cycle combiner must not
+  emit its dead cycle-1 row as a stage.
+- **Dedup written at birth.** `c3d_mat_apply` shadows the last TEV chain / blend / depth / cull /
+  alpha-test and skips unchanged writes — CLAUDE.md's PICA redundant-register-write quirk (the
+  billboard opacity bug), which the native path is *more* exposed to than Fast3D since it draws a
+  whole section per call. `tgfx_mat_invalidate()` / `tgfx_note_pipeline_lost()` drop the shadow.
+- **One thing tried and rejected:** including `port/fast3d/gfx_cc.h` so both arms share the `SHADER_*`
+  input enum. It does not compile from C (its `ColorCombinerKey` uses an unguarded C++20
+  `operator<=>`), and nothing needed it — the planner classifies raw `G_CCMUX_`/`G_ACMUX_` selectors
+  straight to PICA sources, one mapping fewer than selector→`SHADER_*`→TEV. Recorded in the file.
+- **Builds:** PC `tools/build_port.sh` green (`/tmp/turok_ralph/turok`); 3DS `Makefile.3ds` green;
+  `tools/ralph_emu_check.sh --shot /tmp/seam.png` → `VERDICT: BOOT_OK` (reached the game loop,
+  `MEM frame=60 … texOOM=0`), world still on Fast3D (fail-safe intact, the selftest line is the only
+  native output). **No A/B was run and none applies:** the whole file is `#if PLATFORM_3DS` and
+  `tgfx_native_draw_supported()` is still 0, so no pixel on either arm can move.
+- **Not closed:** 3DS-6 has no native pixels to compare yet; 3DS-3 is next.
+- Finding: `docs/gbi-free/findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md`
+  (vault: `10-projects/turok/findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md`).
+- **NEXT:** 3DS-3 (`C3D_BufInfo` + the draw) — with the vault hazards already in hand: a BufInfo edited
+  after its first draw is never re-sent, a command-buffer overflow panics silently, and the GPU reads
+  the VBO lazily (no mid-frame overwrite). The material side is now ready to be consumed.

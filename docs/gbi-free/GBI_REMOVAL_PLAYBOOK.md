@@ -2613,3 +2613,25 @@ bases (`mvp=0 uvx=4 tgv=8 lights=10 fogv=19`) and the raw boolean ids (`0x68..0x
 load-bearing facts for the next two seams: the bases are the declaration-order allocation 3DS-2/3DS-3 will
 write to, and a bool id outside `0x68..0x77` means `C3D_BoolUnifSet` (which subtracts `0x68` itself) silently
 writes nothing — the check that must fail is the one on the *raw* id, not a `< 16` guess.
+
+**A shader-less target turns "port the combiner" into "measure the budget first" (iter 112).** Moving
+Turok's combiner fidelity from a GL fragment shader to the PICA's six fixed-function TEV stages (3DS-2)
+looked like it had to wait for a draw to be verifiable — the material path cannot be seen until the
+vertex path exists. It did not: split the seam into PLAN (a plain struct built from the material key)
+and APPLY (the `C3D_*` register writes). The planner is pure, so a boot-time self-test can walk every
+combine the game can produce, on device, with no GPU touched, and print the budget as numbers. Ours
+came back `maxstages=2 over_budget=0 const_collide=14 need_literal=51` over 36 combines × 2 cycle
+types, which answered three design questions before a single pixel: the worst combiner needs 2 of 6
+stages (so the 4 remaining are free for the appended fog stage — no `fogclamp`-style fallback will be
+needed); 14 of 72 combinations name two per-draw constants in one cycle, which PICA's one-constant-
+per-stage cannot express and which is therefore a *predicted* parity residual instead of a mystery;
+and 51 need a literal `0`/`1`, which argues for the white-texture-on-unit-2 trick over spending the
+scarce constant register. Two rules generalize. First: when a target has no programmable shader, the
+scarcity is the whole design, so count it (stages, constant registers, texture units) up front and let
+the counts pick the implementation. Second: mirror the reference implementation's *structure* rather
+than re-deriving it — Fast3D's own 3DS route already had `buildTevChain`, so writing the native builder
+to the same one-stage-per-cycle shape means a divergence between the two arms on the same console is a
+bug in one of them, not two designs to reconcile. And take the inputs you actually have: the depth
+test/write/compare in this engine have no material-key source at all (`TGFX_MF_DEPTH_*` has no setter
+anywhere), so building the depth path on those reserved bits would have produced a seam that silently
+never turns on — read the interpreter's published state instead.
