@@ -1745,10 +1745,12 @@ void CGameSimpleInstance__Draw(CGameSimpleInstance *pThis, Gfx **ppDLP,
 */
 							CGeometry__MorphInc(&pThis->m_Geometry, 0, pThis->m_MorphInc);
 
+							{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 2; }   /* S3/S5 census: simple instance */
 							CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, even_odd, FALSE, FALSE, pThis->ah.ih.m_pEA->m_nTexture);
 						}
 						else
 						{
+							{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 2; }   /* S3/S5 census: simple instance */
 							CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, TRUE, pThis->ah.ih.m_pEA->m_nTexture);
 						}
 
@@ -2533,6 +2535,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 				tgfx_load_n64mtx(&pThis->m_mOrientation);
 #endif
 
+			{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 0; }   /* S3/S5 census: world/static */
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0,
 									  pThis->ih.m_pEA->m_nModel,
 									  !((GetApp()->m_Mode == MODE_INTRO) || (GetApp()->m_Mode == MODE_TITLE)/* || (GetApp()->m_Mode == MODE_LEGALSCREEN)*/),
@@ -10460,6 +10463,7 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 	}
 
 
+	{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 1; }   /* S3/S5 census: actor (DoDraw node) */
 	CGeometry__DrawPart(&pThis->m_Geometry, pAnimDraw->ppDLP, GetCache(),
 							  nNode,
 							  CGameObjectInstance__GetModelIndex(pThis, CGameObjectInstance__TypeFlag(pThis), nNode),

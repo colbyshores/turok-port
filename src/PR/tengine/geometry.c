@@ -609,6 +609,48 @@ static int turokMatCensusEnabled(void)
 	return s_on;
 }
 
+/////////////////////////////////////////////////////////////////////////////
+//
+// GBI-free S3/S5 EVIDENCE CENSUS (TUROK_NATIVE_STAGELOG=1).
+//
+// The spec lists S3 (node transforms) and S5 (scene orchestration) as independent seams, but the
+// S2 marker protocol already carries both: the NOOP marker is emitted IN PLACE of each section's
+// gSPDisplayList, so it sits inside the caller's modelview PUSH/POP scope and inside the caller's
+// draw ORDER, and the interpreter replays it with the MP matrix it recomputes eagerly at every
+// G_MTX (port/fast3d/gfx_pc.cpp:1417 push / :1450 pop — NOT a lazily-pushed value like viewport).
+// This census is the falsifiable half of that argument: it tallies, per frame, which KIND of owner
+// staged each native draw. World terrain is CGameStaticInstance (grid) → CGeometry__DrawPart;
+// actors are CGameObjectInstance__DoDraw (per node, gSPMatrix MUL|PUSH); pickups / props are
+// CGameSimpleInstance__Draw. If actor/simple counts are non-zero the node-transform+ordering path
+// IS being exercised natively; if they were zero, S3/S5 would be unproven.
+// The owner is set by those three callers in romstruc.c immediately before CGeometry__DrawPart.
+int g_tgfx_stage_owner = 0;   /* 0=world/static, 1=actor (object instance), 2=simple instance, 3=other */
+
+static void turokStageTally(void)
+{
+	extern char *getenv(const char *);
+	extern int fprintf(void *, const char *, ...);
+	extern void *stderr;
+	static int s_on = -1;
+	static unsigned long s_cnt[4];
+	static unsigned s_frame = 0xffffffffu;
+	int nFrame = (int) game_frame_number;
+
+	if (s_on < 0)
+		s_on = getenv("TUROK_NATIVE_STAGELOG") ? 1 : 0;
+	if (!s_on)
+		return;
+	if (nFrame != s_frame)
+	{
+		if (s_frame >= 0 && (s_frame % 60) == 0 && (s_cnt[0] | s_cnt[1] | s_cnt[2] | s_cnt[3]))
+			fprintf(stderr, "[stage] frame=%d world=%lu actor=%lu simple=%lu other=%lu\n",
+				s_frame, s_cnt[0], s_cnt[1], s_cnt[2], s_cnt[3]);
+		s_cnt[0] = s_cnt[1] = s_cnt[2] = s_cnt[3] = 0;
+		s_frame = nFrame;
+	}
+	s_cnt[g_tgfx_stage_owner & 3]++;
+}
+
 void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, BOOL hasTexture,
                               BOOL Inter, BOOL Better, TGfxMaterial *pOut)
 {
@@ -1302,6 +1344,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				{
 					gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
 					tgfxNativeDraw = TRUE;
+					turokStageTally();
 				}
 			}
 		}

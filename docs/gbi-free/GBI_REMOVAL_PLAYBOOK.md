@@ -369,6 +369,41 @@ releases logged), so absence of a log line is not evidence of zero leaks.
 
 _(ralph appends here)_
 
+### S3/S5 — the marker protocol already carries node transforms AND draw order (iter 38)
+
+`GBI_FREE_SPEC.md` lists S3 (node transforms) and S5 (scene orchestration) as separate seams. They are
+**already satisfied by S2**, and the HAL matrix mirror the spec asks for would be dead code. Three facts,
+all checkable:
+
+1. **One draw entry for every geometry class.** `CGeometry__DrawSection` (the S2 staging site) is called
+   only from `CGeometry__DrawPart` (`src/PR/tengine/geometry.c:845`), and `DrawPart` is what world statics
+   (`romstruc.c:2539`), actors **per skeleton node** (`romstruc.c:10467`) and simple instances
+   (`romstruc.c:1749`/`:1754`) all call. So S2 is not world-only.
+2. **The node matrix is already in the MVP the replay receives.** The NOOP marker replaces the section's
+   `gSPDisplayList` *in place* (`geometry.c:1353` vs the tag at `:1345`), i.e. inside the caller's
+   `G_MTX_MODELVIEW|G_MTX_MUL|G_MTX_PUSH` … `gSPPopMatrix` scope (`romstruc.c:10435-10497`) and inside the
+   caller's sort order; the `G_NOOP` handler replays with the interpreter's **live** `rsp.MP_matrix`
+   (`port/fast3d/gfx_pc.cpp:3188`), and `MP_matrix` is recomputed **eagerly at every G_MTX** (push/mul
+   `gfx_pc.cpp:1417`, pop `:1450`). This is the opposite of viewport/scissor, which the interpreter
+   materialises LAZILY at its first triangle — that asymmetry is exactly why S4 *did* need a mirror seam
+   (iter 9) and S3 does not.
+3. **Order is preserved by construction, but only because of one flush.** The `gfx_flush()` before each
+   replay (iter 20) is load-bearing: Fast3D batches up to 256 triangles, so without it the native draw is
+   submitted *before* triangles the DL puts behind it (measured `mae` 5x worse). Keep that flush with the
+   marker protocol wherever it is ported.
+
+**Measured (`TUROK_NATIVE_STAGELOG=1`, `geometry.c:629`, mask `s1,s2`, frame 60+):** warp 0 = 231 world +
+**96 actor** + 15 simple staged/frame; warp 2000 = 171 + **174** + 18; warp 6000 = 54 + **51** + 21. Actor
+geometry is 16–48 % of every level's native draws, and the 363/126 totals independently reproduce iter 15's
+"364 staged draws/frame" and iter 13's near-clip "35 of 126 behind". **Reusable rules:** (1) when a seam's
+transport is "replay the draw at its exact stream position", every per-draw *state* the interpreter derives
+from stream position (transforms, ordering, and anything else recomputed eagerly at its command) comes along
+for free — enumerate what the interpreter computes eagerly vs lazily before designing a mirror; (2) the
+tripwire is any seam that DEFERS draws (batching, sorting, stereo second eye) — that is the moment the
+matrix mirror becomes real work; (3) an inert mirror is a trap: `tgfx_load_n64mtx(&m_mOrientation)` at
+`romstruc.c:2535` feeds a stack no backend reads, so it looks like S3 is "done" in a way no test can confirm.
+Full write-up: [findings/s3-s5-subsumed-by-marker-protocol.md](findings/s3-s5-subsumed-by-marker-protocol.md).
+
 ## Phase 3 — dynamic geometry (S8/S9)
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a

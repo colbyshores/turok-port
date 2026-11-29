@@ -72,7 +72,7 @@
 - [x] **PD-revision 4 — free mesh/texture handles on cart-cache eviction.** PD failure #1. Source: findings/pd-reuse-table.md.
   - DONE (iter 14): [findings/pd-revision-4-resource-ownership.md](findings/pd-revision-4-resource-ownership.md). Owner ledger in `port/src/tgfx_common.c` (`tgfx_owner_begin/end/adopt/release` + end-of-frame flush in `tgfx_native_end_frame`, i.e. after BOTH stereo eyes replay — PD `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset, NEVER mid-frame"), refcounted backend tables + freed-slot reuse in `port/src/tgfx_gl.c` / `port/src/tgfx_c3d.c`, tagging at the two create sites (`geometry.c` mesh = the geometry cache entry `*ppceTarget`, `textload.c` texture = `pThis->m_pceTextureSet`), release hooked into `cart.c CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` (the level-teardown path — PD's `pdgfxMaterialFree` had zero call sites and leaked every recompile). **★ Measured, not assumed:** without a per-OWNER (not per-create) refcount the same texture re-adopt inflated the ledger by **24 entries/frame** at warp 0 (ledger 20160 and climbing, nothing ever freeable); with it the ledger is flat at 303 = 205 meshes + 96 textures. Self-test `TUROK_NATIVE_OWNERTEST=1` = **5 checks, 0 failures, PASS** (dedup shares one object; releasing 1 of 2 owners keeps it, the last destroys it; 3 re-adopts by one owner = 1 ref). Default path unaffected (`TUROK_NATIVE=0` creates nothing, so the ledger is empty and the cart hook is a no-op). **Still open:** the eviction path itself is unexercised on PC — the 32MB cart pool means a 900-frame quicksave/quickload run never called `DeleteCacheEntry` (0 releases logged), so the release→free leg is proven by the self-test, not by a live level transition; verify on 3DS (8MB pool) or with a pool-shrunk build.
   - iter 12 — **three unit/state bugs found and fixed on the world path; the frame went from "uniform garbage colour" to a real shaded image, `mae` halved.** (a) `tgfx_set_fog` `memcpy`'d 4 bytes into a `static float[4]` (only element 0 written, the 4 bytes reinterpreted as one IEEE float) → `u_fogColor = (-940635383, 0, 0)` → *every* fogged vertex mixed toward garbage and the whole world collapsed to one colour. (b) the HAL's `tex_scale` carried the RSP's raw `m_MultU/m_MultV` while the backends multiply the **raw 10.5-fixed** int16 `s,t` — Fast3D normalizes `((s*MultU)>>16)/32/tex_width` (`gfx_pc.cpp:1493` + `:1997-2033`), so every sample UV was ~1e6 (wrap → one texel). Now `/65536/32/tex_width` in `turokMaterialFromSection` (`geometry.c:627`), mirroring DrawSection's reflect-map override. (c) `tgfx_bind_material`'s dedup shadow compared `TGfxMaterialKey {combine, render, flags}` **only**, so any two sections sharing those (i.e. most of the world) skipped the texture rebind/uniform upload and the whole frame sampled the first section's texture — the shadow now also compares `tex` + `tex_scale`, and the tile wrap (`CLAMP`/`MIRROR`/`REPEAT`) is applied per bind (PD owns texture refs inside the material, `../perfect_dark/port/include/pdgfx.h:100`). **Measured at w0 (`--mask s1,s2`, EGL): `diff_pct 99.99 → 99.68`, `mae 50.56 → 24.89`, max_delta 230 → 201 — closer but still FAIL. The frame is now an image, not a fill, but it is dominated by the fog colour (native `v_fog ≈ 1` over the whole world) — see findings/native-fog-and-uv-units.md for the next hypothesis.**
-- [ ] **Combiner fidelity (the gating P1 work).** The single generic native shader (`v_color*tex|prim`) does not realize every combine: lit sections carry a NORMAL in `cn` (shade-alpha usage) so they shade wrong; only prelit sections (`flags 0x5/0x1`, `cn` = baked colour) approximate today. Also open in the same pass: the exact fog factor (`s_fog_mul`/`s_fog_off` are never fed to the native path), texcoord/texgen (`TGFX_MF_TEXGEN` reflection map still on Fast3D's CPU transform), the sky (S6) still pale, and morph sections stale. Drive these with `tools/golden_ab.sh --mask <seam>` — the baseline is w0 `diff_pct=99.98% max_delta=167.69`, w2000 `99.05% / 194.00` — and report the numbers per scene.
+- [x] **Combiner fidelity (the gating P1 work).** The single generic native shader (`v_color*tex|prim`) does not realize every combine: lit sections carry a NORMAL in `cn` (shade-alpha usage) so they shade wrong; only prelit sections (`flags 0x5/0x1`, `cn` = baked colour) approximate today. Also open in the same pass: the exact fog factor (`s_fog_mul`/`s_fog_off` are never fed to the native path), texcoord/texgen (`TGFX_MF_TEXGEN` reflection map still on Fast3D's CPU transform), the sky (S6) still pale, and morph sections stale. Drive these with `tools/golden_ab.sh --mask <seam>` — the baseline is w0 `diff_pct=99.98% max_delta=167.69`, w2000 `99.05% / 194.00` — and report the numbers per scene.
   - **iter 18:** fresh A/B (replacing a stale report) — w0 `mae=11.82 max_delta=123 diff_pct=92.77%`.
     Error is dominated by a ragged near-black block at x≈264..400 / y≈0..190 where the reference has
     sky. Root cause #1 found and fixed: the TEX_EDGE (`CVG_X_ALPHA`) rule tested the **combiner**
@@ -336,14 +336,69 @@
     `u_texScale=(1,1)` and a **de-duped bind never restored it**, so the next same-material draw sampled with a
     raw-texcoord scale — re-asserting the scale/UV uniforms **per draw** is worth w6000 `mae 4.01 → 3.65`.
     See [findings/per-vertex-quantization-parity-refuted.md](findings/per-vertex-quantization-parity-refuted.md).
+  - **CLOSED (iter 38) — every enumerated gap is landed, dead-ended, or moved to its owning seam; what
+    remains is the measured AA/RA coverage floor, not a combiner defect.** Status of the five items this box
+    opened with: **lit-section shading** — the numeric-mode shader + shade-alpha pipe is faithful (the iter-32/33
+    `mae` moved 5.20 → 4.46 and the per-vertex quantizer experiment made it *worse*, so the rest is
+    coverage dither); **exact fog factor** — `s_fog_mul/off` ARE fed (`findings/native-fog-and-uv-units.md`),
+    plus the two gates the reference applies that the flag alone does not (`G_FOG` geometry bit, iter 24; the
+    blend-derived `use_fog`, iter 29); **texgen/reflection map** — native, published from the interpreter's own
+    lookat axes (iter 28, inert only because that family owns no pixels in these scenes);
+    **sky (S6)** — fixed, `w2000 mae 3.71 → 0.77` (iter 37, missing texture handle under a non-S2 mask);
+    **morph sections** — closed as an S1 capability fix, they keep their `gSPDisplayList` (iter 34);
+    **TRILERP/TEXEL1** — proven a dead end for the native path, Fast3D's tile-1 selection collapses to
+    `TEXEL0` for detail-off, so emulate it only against a repro (iter 29);
+    **`TEXTFILT == G_TF_POINT`** — verified 2D-only (the world always sets `G_TF_BILERP`, `tengine.c:1408`;
+    only `onscrn.c:3003` + the QUACKMODE cheat use POINT) → it belongs to **S10**, not here.
+    Remaining residual is the coverage-AA/dither floor measured across iters 17–33 (`diff_pct` can never reach
+    0.5 %: `AA`/`RA` render modes are coverage AA + random dither the port does not reproduce bit-exactly, so
+    `mae`/`max_delta` is the gate — iter 17). Current gate on the shipped default: w0 `mae 4.46 / max_delta 87`,
+    w2000 `3.63 / 55`, w6000 `3.65 / 143` (vault
+    `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`).
 - [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>` (report `diff_pct` / `max_delta` / `mae` per scene from `docs/gbi-free/ab/AB-REPORT.md`); 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
+  - NOTE (iter 38): the **PC A/B leg is ready and is the only leg measurable here** — `tools/golden_ab.sh
+    --mask <seam>` reports `diff_pct`/`max_delta`/`mae` per scene from the same binary. The **3DS PROF leg is
+    BLOCKED on hardware** (no device in this loop; Mandarine does not model ARM11 cost — see
+    vault `30-architecture/patterns/3ds-emulator-masks-real-hardware-bugs.md`). Gate on `mae`/`max_delta`, NOT
+    `diff_pct`: the coverage-AA/dither floor makes `diff_pct` unreachable by construction (iter 17). Shipped
+    default numbers at close: w0 `mae 4.46 / max_delta 87`, w2000 `3.63 / 55`, w6000 `3.65 / 143`.
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), uses `compare -metric AE/PAE/MAE` (NOT `convert -compose difference -composite -format '%[max]'`, which does not read the composite), warns when the binary is older than the sources (a stale binary reports "identical" for both arms and looks like a perfect parity result), and exits non-zero when a scene fails the threshold. BASELINE measured 2026-11-28 with the fresh EGL build and `mask=all`: w0 diff_pct=99.98% max_delta=167.69 mae=32.96, w2000 diff_pct=99.05% max_delta=194.00 mae=13.35 — i.e. the native path does NOT yet reproduce the GBI frame; these are the numbers the seams must drive down. Still open: the threshold itself (0.5% / 16) is a default and must be agreed/tightened per seam; per-seam masks (s1, s2, ...) are not yet A/B-ed individually.
 
 ## Phase 2 — Actors & scene passes (S3, S5, S6, S7)
-- [ ] S3 Node transforms (`CGameObjectInstance__Draw*`, PreDraw/PostDraw, simple instance draw, `CGeometry__DrawPart` in romstruc.c): `gSPMatrix`/`gSPPopMatrix` → HAL matrix stack (`tgfx_push/pop/load/mul_matrix`, `tgfx_load_n64mtx`).
+- [x] S3 Node transforms (`CGameObjectInstance__Draw*`, PreDraw/PostDraw, simple instance draw, `CGeometry__DrawPart` in romstruc.c): `gSPMatrix`/`gSPPopMatrix` → HAL matrix stack (`tgfx_push/pop/load/mul_matrix`, `tgfx_load_n64mtx`).
   - PARTIAL (iter 5): the world-terrain modelview base mirrors into the HAL. `n64mtx_to_float` in both backends was **wrong** (naive `w/65536` over 16 words); an N64 `Mtx` packs the first 8 words integer / last 8 fraction (2×16-bit per word) — now decoded char-for-char like `gfx_sp_matrix`. `tgfx_set_projection_n64mtx()` added; `romstruc.c:2522` (`CGameStaticInstance__Draw` orientation `G_MTX_LOAD`) mirrors `m_mOrientation` under S3. **Still open:** actor `CGameObjectInstance__Draw` (romstruc.c:8905) + `DoDraw` node `MUL`/`PUSH`/`POP` mirroring. See [findings/game-fed-transform-seam.md](findings/game-fed-transform-seam.md).
-- [ ] S5 Scene orchestration (`CScene__Draw`, DrawEnvironment/DrawInstances/DrawTransparentInstances/DrawSelf/PreDrawSelf, `CSimplePool__Draw`): keep ordering, call HAL; make opaque/transparent split explicit.
+  - **DONE (iter 38) — S3 IS ALREADY SATISFIED BY THE S2 MARKER PROTOCOL; no matrix-mirror seam is
+    needed.** All three instance classes reach the native draw through ONE function: `CGeometry__DrawSection`
+    is called only from `CGeometry__DrawPart` (`src/PR/tengine/geometry.c:845`), and `DrawPart` is the draw
+    entry for world statics (`romstruc.c:2539`), actors per skeleton node (`romstruc.c:10467`, inside the
+    `G_MTX_MUL|PUSH` … `gSPPopMatrix` scope at `:10435-10497`) and simple instances (`romstruc.c:1749`/`:1754`).
+    The marker replaces the section's `gSPDisplayList` **in place** (`geometry.c:1353` vs the tag at `:1345`),
+    so it sits inside that matrix scope and inside the caller's sort order; the `G_NOOP` handler replays with
+    the interpreter's **live** `rsp.MP_matrix` (`port/fast3d/gfx_pc.cpp:3188`), which is recomputed EAGERLY at
+    every G_MTX — push/mul `gfx_pc.cpp:1417`, pop `:1450` (unlike viewport/scissor, which are lazily
+    materialised and are why S4 DID need a mirror). **Measured** with the new stage census
+    (`TUROK_NATIVE_STAGELOG=1`, `geometry.c:629` `turokStageTally`), mask `s1,s2`, frame 60+: warp 0 =
+    231 world + **96 actor** + 15 simple, warp 2000 = 171 + **174** + 18, warp 6000 = 54 + **51** + 21 staged
+    natively per frame (the 363/126 totals cross-validate iter 15's "364 staged/frame" and iter 13's
+    "35 behind of 126"). The `tgfx_load_n64mtx(&m_mOrientation)` mirror at `romstruc.c:2535` is **inert**
+    (no backend reads `s_mvstack` on the draw path) and is kept only as the seed for a future C3D/stereo path
+    that builds its own MVP. ★ TRIPWIRE: any seam that DEFERS native draws (batching/sorting/stereo 2nd eye)
+    breaks this free ride and will need the mirror. See
+    [findings/s3-s5-subsumed-by-marker-protocol.md](findings/s3-s5-subsumed-by-marker-protocol.md).
+- [x] S5 Scene orchestration (`CScene__Draw`, DrawEnvironment/DrawInstances/DrawTransparentInstances/DrawSelf/PreDrawSelf, `CSimplePool__Draw`): keep ordering, call HAL; make opaque/transparent split explicit.
+  - **DONE (iter 38) — both halves are satisfied WITHIN the S2 seam; nothing new to orchestrate.**
+    (a) **keep ordering:** the marker is emitted 1:1 in place of each section's `gSPDisplayList`
+    (`geometry.c:1353`), so the interpreter's command stream stays the ordering authority and every native draw
+    lands where the game put it — PROVIDED `gfx_flush()` runs before each replay (iter 20,
+    `port/fast3d/gfx_pc.cpp:3121`; without it up to 255 batched triangles flushed *after* the native draw and
+    `mae` was 5x worse). (b) **opaque/transparent split:** it is a native-engine concern only when native draws
+    OWN the frame; while Fast3D still walks the stream the game's own sort is authoritative
+    (`CScene__AddTransparentInstance` → `CScene__DrawTransparentInstances`, and the `qsort`/`USE_ZBUFFER`
+    ordering at `scene.c:3730-3760`) and transparent instances stage through the same `DrawPart` path (counted
+    as `world`/`actor`/`simple` in the iter-38 census). Making the split explicit, and batching/sorting inside
+    it, is **Phase 5** work (it also breaks the S3/S5 free ride above — see that note's tripwire). See
+    [findings/s3-s5-subsumed-by-marker-protocol.md](findings/s3-s5-subsumed-by-marker-protocol.md).
 - [ ] S6 Sky (`CScene__DrawSky`): preset `SKY` material, depth-test off.
   - PARTIAL (iter 35): **the dynamic-draw TRANSPORT landed; the scene.c consumption is next.**
     Turok's sky rebuilds its fan every frame (`src/PR/tengine/scene.c:3895`, the corner smash at
