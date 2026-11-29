@@ -2672,6 +2672,37 @@ static struct {
 #define C3D_VMRECT_Y0 280.0f
 #define C3D_VMRECT_Y1 344.0f
 
+/* ★ 3DS-6 (iter 145) — THE PATCH'S DEPTH WINNER, made readable instead of inferred.
+ *
+ * iter 144 §4 localised the residual's worst corner to capture rect `0,280,44,320` (11 % of the band's
+ * pixels carrying 21.66 of its 8.17 mae, `sd` 33.6 vs 28.5 with the two arms' means agreeing to
+ * 0.1-0.5/channel) and then had to leave the OWNER open: the `vmrect`/`vmd` censuses only say a draw's
+ * projected BBOX reaches the rect, and five materials' boxes all do, so "which surface won the depth test
+ * at those pixels" was inferred from `lit`/`cc`, not measured. This census measures it.
+ *
+ * The vertices the census already walks are the EXPANDED per-index array (`s_exp`, stride 10) — i.e. every
+ * triangle's three corners are consecutive — so barycentrics of the patch's CENTRE against each triangle
+ * are available with no new state, and `z_ndc` (which the hardware interpolates linearly in window space,
+ * GL spec) decides the depth winner exactly as the PICA will. The four nearest covering materials are kept
+ * (a co-planar tie is a real answer here, not a noise floor), each with the per-draw shade the SAME draw's
+ * `c3d_census_shade` call just computed, so the follow-up branch named in iter 144 §5 is decidable from one
+ * boot: `lit=1` ⇒ the lit path's amplitude; `lit=0` ⇒ the sampled texel.
+ *
+ * Cost: `debug 1` only, ~ni/3 point-in-triangle tests per draw — the same order as the vertex loop the
+ * census already runs. A play build computes nothing (no call site). */
+#define C3D_PATCH_X0 0.0f       /* capture px, the rect iter 144 §4 isolated */
+#define C3D_PATCH_X1 44.0f
+#define C3D_PATCH_Y0 280.0f
+#define C3D_PATCH_Y1 320.0f
+#define C3D_PATCH_MAX 4
+
+typedef struct { int mat, lit; unsigned cc; float z, shade; } C3dPatchEnt;
+static struct {
+    int cov;                    /* draws with at least one triangle covering the patch centre */
+    int n;                      /* entries filled in `e`, nearest z first */
+    C3dPatchEnt e[C3D_PATCH_MAX];
+} s_pat;
+
 /* ★ 3DS-6 (iter 141) — THE SHADE CENSUS, and the arithmetic that put it here.
  *
  * The residual's bright end is a *mix toward a constant*, not a darkening: in the viewmodel cells the two
@@ -2804,6 +2835,83 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
     }
 }
 
+/* Insert `(mat,z)` into s_pat.e keeping the four nearest, one entry per material (a material with many
+ * covering triangles contributes its NEAREST one — the one that can win). */
+static void c3d_patch_note(int mat, unsigned cc, float z)
+{
+    int i, slot = -1;
+    s_pat.cov++;
+    for (i = 0; i < s_pat.n; i++) {
+        if (s_pat.e[i].mat == mat) {
+            if (z < s_pat.e[i].z) s_pat.e[i].z = z;   /* keep the NEAREST of this material's triangles */
+            slot = i;
+            goto sort;
+        }
+    }
+    if (s_pat.n < C3D_PATCH_MAX) {
+        slot = s_pat.n++;
+    } else if (z < s_pat.e[C3D_PATCH_MAX - 1].z) {
+        slot = C3D_PATCH_MAX - 1;                    /* displaces the farthest of the four */
+    } else {
+        return;                                      /* this material cannot win here */
+    }
+    s_pat.e[slot].mat = mat; s_pat.e[slot].cc = cc; s_pat.e[slot].z = z;
+    s_pat.e[slot].lit = s_shd_dr_lit; s_pat.e[slot].shade = s_shd_dr_shade;
+sort:
+    for (i = 1; i < s_pat.n; i++) {          /* insertion sort ascending by z: e[0] is the depth winner */
+        int j = i;
+        while (j > 0 && s_pat.e[j].z < s_pat.e[j - 1].z) {
+            C3dPatchEnt tmp = s_pat.e[j];
+            s_pat.e[j] = s_pat.e[j - 1]; s_pat.e[j - 1] = tmp; j--;
+        }
+    }
+}
+
+/* Project this draw's triangles and note every material whose triangle covers the patch centre.
+ * Returns the covering-triangle count (0 = this draw cannot own the patch). */
+static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
+{
+    C3D_Mtx mvp, mono;
+    float cnx, cny;
+    int t, k, hits = 0;
+    if (!v || ni < 3 || !mp || mi <= 0 || mi > s_nat_mat_count) return 0;
+    c3d_native_tf_mono(&mono);
+    c3d_native_mvp(&mvp, mp, &mono);
+    /* the rect's centre, in the NDC the compose above produces (see C3D_VMRECT_X0's map: capture_x <- ny,
+     * capture_y <- nx, both 0.5+0.5*t). */
+    cnx = 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H - 1.0f;
+    cny = 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W - 1.0f;
+    for (t = 0; t + 2 < ni; t += 3) {
+        float pr[3][3];
+        int ok = 1;
+        for (k = 0; k < 3; k++) {
+            const float *p = &v[(t + k) * 10];
+            float x = p[0], y = p[1], z = p[2];
+            float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
+            if (cw <= 0.0f) { ok = 0; break; }
+            pr[k][0] = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
+            pr[k][1] = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
+            pr[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
+        }
+        if (!ok) continue;
+        {
+            /* screen-space barycentrics + the linear-in-window-space z the hardware compares */
+            float d = (pr[1][0] - pr[0][0]) * (pr[2][1] - pr[0][1]) -
+                      (pr[2][0] - pr[0][0]) * (pr[1][1] - pr[0][1]);
+            float l1, l2, l3;
+            if (d > -1e-9f && d < 1e-9f) continue;
+            l1 = ((pr[1][0] - cnx) * (pr[2][1] - cny) - (pr[2][0] - cnx) * (pr[1][1] - cny)) / d;
+            l2 = ((pr[2][0] - cnx) * (pr[0][1] - cny) - (pr[0][0] - cnx) * (pr[2][1] - cny)) / d;
+            l3 = 1.0f - l1 - l2;
+            if (l1 < 0.0f || l2 < 0.0f || l3 < 0.0f) continue;
+            c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           l1 * pr[0][2] + l2 * pr[1][2] + l3 * pr[2][2]);
+            hits++;
+        }
+    }
+    return hits;
+}
+
 static void c3d_census_report(void)
 {
     static int s_calls;
@@ -2875,6 +2983,31 @@ static void c3d_census_report(void)
              f, s_cen.vm, s_cen.draws, (double) C3D_VMRECT_X0, (double) C3D_VMRECT_X1,
              (double) C3D_VMRECT_Y0, (double) C3D_VMRECT_Y1, (double) C3D_CAP_W, (double) C3D_CAP_H);
     plat3dsBootLog(line);
+    /* ★ 3DS-6 (iter 145): the patch's depth winner. `cov` is the covering-draw count (a 0 here is an
+     * ABSENCE — the rect is off-panel under this compose — not a null result), and `e[]` is nearest-z
+     * first, so entry 0 is the draw the PICA's LESS test keeps at that pixel. `lit`/`shade` are that
+     * draw's OWN per-draw shade census, which is what separates iter 144 §5's two branches without a
+     * second boot. */
+    if (s_pat.n > 0) {
+        char pl[512];
+        int i;
+        int off = snprintf(pl, sizeof pl,
+                           "[tgfx3ds] patchc f=%d cov=%d rect=%.0f,%.0f,%.0f,%.0f",
+                           f, s_pat.cov, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
+                           (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
+        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 64; i++)
+            off += snprintf(pl + off, sizeof pl - (size_t) off,
+                            " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f",
+                            i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
+                            (double) s_pat.e[i].shade, (double) s_pat.e[i].z);
+        plat3dsBootLog(pl);
+    } else {
+        snprintf(line, sizeof line, "[tgfx3ds] patchc f=%d cov=0 rect=%.0f,%.0f,%.0f,%.0f",
+                 f, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
+                 (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
+        plat3dsBootLog(line);
+    }
+    memset(&s_pat, 0, sizeof s_pat);
     { extern int g_cfg_natcull; static int s_cf = -1;
       if (g_cfg_natcull && s_cf != f) {
           snprintf(line, sizeof line, "[tgfx3ds] cullc f=%d mode=%d culled=%d of %d native draws",
@@ -2977,6 +3110,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
       if (g_cfg_debug) {
           float bb[4] = { 0, 0, 0, 0 }, pbb[4] = { 0, 0, 0, 0 };
           int flags = c3d_census_draw(s_exp, ni, mp, bb, pbb);
+          /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the
+           * rect; this proves WHICH draw's triangle covers its centre and at what z (see C3D_PATCH_X0). */
+          c3d_census_patch(s_exp, ni, mp, mi);
           if (flags & 1) {
               static int s_blog;
               if (s_blog < 8) {

@@ -3356,3 +3356,35 @@ band's *dark* half, and the bright cells the previous iteration named are not fo
   region table is what separates them. And when a region's means agree while its `sd` does not, the residual is a
   redistribution (amplitude), not a darker object — a first reading of the luma histogram alone said "an object
   35 luma darker" and the region statistic refuted it in one line.
+
+## 3DS-6 — a BBOX is not a coverage test; name a depth winner with barycentrics, not a rectangle (iter 145)
+
+**Rule.** When a residual is localised to a rect and the question is "which draw owns those pixels", a bounding
+box cannot answer it: five materials' boxes covering a rect is the *normal* state of a scene, so a box-set is a
+list of candidates, never a winner. The decisive test costs nothing extra if the census already walks the
+vertex stream: project each triangle's corners with the same compose the shader runs, take barycentrics of the
+rect's centre, and keep the covering triangle with the minimum `z_ndc` (which the hardware interpolates linearly
+in window space). 3DS-6 iter 145 did this and the answer inverted the working hypothesis: the lit materials
+whose boxes covered the patch (`mat 34/35`, `shade≈0.48`) had **no triangle** over its centre, and the owners
+were a pair of **unlit** draws that only share a bbox with them.
+
+**Rule.** Report the *covering set with its z*, not just the winner. 3DS-6's two owners (`mat 10`/`mat 11`)
+turned out to be the same geometry staged twice — identical px/NDC bbox, vertex count, texture handle and flags —
+with an **exact** z tie (`-0.00324` to five decimals). That single fact changes the reading of a "value"
+residual: a tie makes the winner draw ORDER, so the residual could be a tie-break divergence. It was not (both
+arms are `GPU_LESS` for opaque: `tgfx_c3d.c:1519`, `gfx_citro3d.cpp:2610-2618`), but only because the compare was
+checked rather than assumed. Print `e[0..n]`, and print the compare, before believing a per-draw story.
+
+**Rule.** Match the residual's FORM to the mechanism's algebra, and prefer the mechanism whose form needs no free
+parameter. `mix(texel, C, f)` predicts `sd × (1−f)` with the mean moved by `f·(C − mean)`; 3DS-6's band measured
+`sd` ratios `0.900` and `0.848` with the means agreeing to 0.1-0.5 per channel — so `f ≈ 0.10-0.15` and the mix
+colour must be within a few luma of the surface's own mean. Six mean-fitted hypotheses had already been retired
+by the same statistic; this one is the first whose *predicted shape* is the measured shape. And the amplification
+factor was already written down in the tree (`tgfx_gl.c:1606-1613`: Turok's fog is `25600·(z/w − 0.99)`, so a
+1e-3 disagreement in `z/w` is a 10 % fog difference) — **grep the tree for the number your residual implies before
+designing an experiment for it.**
+
+**Rule.** A census that gates on `lit` cannot see an unlit draw. `natshade` scores lit draws only, so the band's
+unlit owners had their shade (a *colour*, not a normal) and their fog factor completely unmeasured across six
+iterations of census work. When a probe family keeps coming back flat, check whether its population excludes the
+thing you are hunting.

@@ -1900,3 +1900,41 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   covers it, then follow the branch that names: `mat 34` (`lit=1 shade=0.477`) ⇒ publish the interpreter's
   decoded shade beside the native `shade=` on the existing `natshade` line; `mat 10/11` (`lit=0`, rgb=TEXEL0)
   ⇒ the iter-85 texel byte-sum check on that draw's texture.
+
+### iter 145 (Phase 3DS-6) — the patch's depth winner is a COPLANAR UNLIT PAIR; the residual's form is a fog mix
+
+- **Box still open** (device parity `mae 5.9146`; no image arm taken this iteration). No behaviour change
+  shipped: the only source edit is a `debug 1`-only census (`c3d_census_patch`/`c3d_patch_note`/`patchc` line,
+  `port/src/tgfx_c3d.c:2757-2845,2988-3010`) that computes nothing in a play build.
+- **iter 144 §5's named question answered.** A bbox test cannot name a depth winner (five materials' boxes cover
+  the rect); the TRIANGLES can, and the census already walks the expanded per-index vertex array, so barycentrics
+  of the rect's centre against each triangle + the linear-in-window-space `z_ndc` decide it exactly as the PICA
+  will. One boot (`warp 2000`, `capture_frame 300`, `BOOT_OK`), identical on all 15 censuses of the run:
+
+  ```
+  [tgfx3ds] patchc f=9840 cov=4 rect=0,280,44,320
+     0:mat=10/cc=12/lit=0/sh=0.000/z=-0.00324  1:mat=11/cc=12/lit=0/sh=0.000/z=-0.00324
+  [tgfx3ds] natfogc f=60 pervertex=60 perdraw=0 off=0 pre=60 of 60 native draws
+  ```
+
+- **Three results.** (1) **The lit family is off the patch**: `mat 34/35` (`cc=13`, `lit=1`, `shade≈0.48`) cover
+  the rect *by bbox* but no triangle of theirs passes the point test — so iter 141's ambient-shade story and
+  iter 144's "if the owner is `mat 34`" branch are both retired. (2) The owners are **the same geometry staged
+  twice** (`mat 10`/`mat 11`: identical px/NDC bbox, `verts=144`, `t1=18600048`, `flags=0x5` =
+  `FOG|CULL_BACK`) with an **exact z tie** (`-0.00324` to five decimals) ⇒ the winner is draw ORDER, and both
+  arms are `GPU_LESS` for opaque (`tgfx_c3d.c:1519`; `gfx_citro3d.cpp:2610-2618`), so the tie is not flipped and
+  the residual is a *value* difference on the same surface. (3) The band's fog is the **per-vertex** path on
+  100 % of draws (`perdraw=0`), so it is not the shade-alpha fallback.
+- **A form-matched hypothesis.** `out = mix(texel, fog, f)` predicts `sd × (1−f)` with the mean moved by
+  `f·(fogColour − mean)`: the measured `sd` ratios are `15.4/17.1 = 0.900` (band) and `28.5/33.6 = 0.848`
+  (worst corner) ⇒ `f ≈ 0.10-0.15`, and the means stay because the fog colour is within a few luma of that
+  surface (ambient `ambc=4d4428`). `tgfx_gl.c:1606-1613` already recorded why the factor is that fragile:
+  `(fog_mul, fog_off) ≈ (25600, −25344)`, so **Δ(z/w) = 1e-3 = 25.5 fog units = 10 %** — the measured loss.
+  `natshade` cannot see this: it counts `lit` draws only, and the patch's owners are unlit.
+- → detail: [findings/3ds6-the-patch-is-a-coplanar-unlit-pair-and-the-residual-is-fog-shaped.md](findings/3ds6-the-patch-is-a-coplanar-unlit-pair-and-the-residual-is-fog-shaped.md)
+- Build: 3DS green (`build_3ds/turok.3dsx`), PC green (`/tmp/turok_ralph`).
+- **NEXT (named, one boot):** two columns on the `patchc` line — the fog factor the shader will apply for the
+  owner (`2·fm·((z/w−1)/2) + (fm+fo)`, the shader's own pre-scaled form) beside the CPU factor the reference's
+  path computes from the same `mp` (the `fog=(min..max)` walk in `tgfx_gl.c:1620-1633`). ~25 units apart ⇒ the
+  fog input is the mechanism and the fix is local (CPU factor into the per-draw `plan.fog_off` channel that
+  already exists); agreeing to a unit ⇒ the unlit shade multiply (`tgfx_native.v.pica:193-195`), same treatment.
