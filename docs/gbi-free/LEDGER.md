@@ -82,3 +82,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T08:51:01Z | 72 | deepseek-v4.1-flash-th | done | green | f72784f | 3 | P1 `map` residual — shade/lit-flag hypotheses refuted + UV-quantizer default corrected — done — build green [emu:LAUNCH_FAIL] |
 | 2026-11-29T08:56:44Z | 73 | deepseek-v4.1-flash-th | done | n/a | f703271 | 2 | P1 acceptance / `map` residual localisation (shape census + both-arms same-surface material diff) — done — build green |
 | 2026-11-29T09:09:38Z | 74 | deepseek-v4.1-flash-th | done | green | 4408809 | 5 | P1 `map` residual attribution (material-snapshot instrument fix) — done — build green [emu:LAUNCH_FAIL] |
+| 2026-11-29T09:15:14Z | 75 | deepseek-v4.1-flash-th | done | n/a | 630355e | 6 | P3 oracle scene (particles) — done: gate no longer vacuous, residual localised to the 5-ghost lens-flare chain (S10/S12), `bad_pct 0.5804 %` still over gate — build green [review:FAIL] |
