@@ -54,6 +54,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T122446Z.md`
 > sha256 of the pre-compaction file: `947e71ee89bef31f79b2ed18f00695343be902f13ac60ac2a89091e2c5dad2d5`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T123227Z.md`
+> sha256 of the pre-compaction file: `c10e1c9e9cedd905b01d03762cb780a4728bccbd110c436f0a36b399ee9889e7`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -105,15 +111,7 @@
   - → detail: [tex-edge-rule-and-sky-depth.md](findings/tex-edge-rule-and-sky-depth.md), [tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md), [s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md), [residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md)
 - [x] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>`. **The gate is `mae` (mean absolute error per channel, 0-255), not `diff_pct`** — `diff_pct` marks a pixel different on ANY 1-bit channel change, so a visually identical frame still reports ~50-60% and the threshold is structurally unreachable. and NOT `max_delta` (the single worst pixel: measured 87 on w0 at ONE geometry silhouette while 99.8% of the frame is within 10/255 — one outlier pixel would fail a frame that otherwise matches). The secondary gate is VISIBLE-DIFFERENCE COVERAGE — the % of the frame differing by more than 10/255 (`bad_pct`). `max_delta` and `diff_pct` are reported as diagnostics to LOCATE a residual, not to fail a seam; and a *localized* artifact means a transform/geometry bug while a diffuse one means shading/combiner state. Record the per-seam `mae` threshold you used next to the measured numbers, and tighten it as the seam improves (`mae <= 2` = imperceptible, `<= 1` = correct within rounding). World scenes measured 2026-11-29 03:28 (`mask=s1,s2`): w0 mae 1.23, w6000 mae 0.67, w8000 mae 1.14, tint mae 0.45 — all in the imperceptible band; **`map` (mae 22.08) and `sun` (mae 35.39) are genuinely broken and are the remaining P1 work**. Also: 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
   - **CLOSED (iter 94) — PC leg MET:** `docs/gbi-free/ab/AB-REPORT.md` is **11/11 PASS with `bad_pct`
-    literally 0.0000 % on every scene** and the worst scene at `mae 1.14` (w8000), i.e. the whole suite sits
-    inside the "correct within rounding" band with no visible-difference pixel anywhere. The 3DS PROF leg is
-    still `BLOCKED: needs a real 3DS + a PROF capture` (same treatment as P0.2). Evidence +
-    the `fx_mode` dead end: findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md.
-  - NOTE (iter 39): the "3DS PROF leg" stays hardware-blocked, but **the PC leg has moved**: the world A/B is
-    now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
-    scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
-    specific seams plus a device, not on the world pass.
-  - → detail: [p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md), [s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md), [s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md), [all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md)
+  - → detail: [p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md](findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md), [p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md), [s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md), [s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md) … (+1 more in findings/)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
@@ -139,14 +137,7 @@
     **0 sections at every warp (0,1000…8000)** — an ordinary health→0 death never enters melt/freeze/glare/
     to-color. Needs a fire/instant-death kill or a portal in frame. See
     findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md.
- `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
-  - **NOTE (iter 63) — the `map` residual (the remaining P1 visible-coverage failure) is ATTRIBUTED to a
-    depth-tie winner flip, not to shading, and the shading lead above is retracted.** Measured on one binary
-    (EGL 640x480, warp 0 + fakeinput 10, frame 200): `ONLYMESH=999999` (every mesh draw back on the GBI path)
-    is **byte-identical to the reference**, so the *entire* residual comes from mesh records — and
-    `ONLYMESH=101` (the handle iter 61 named) is also `mae 0.00`, i.e. that draw is at parity alone and only
-    wrong in company. New instrument `TUROK_NATIVE_WATCH="x,y"` (+ `_WATCH_FRAME`/`_WATCH_SIZE`;
-  - → detail: [p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md), [s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md)
+  - → detail: [p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md](findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md), [p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md), [s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md)
 
   - **NOTE (iter 65) — the interpreter's X aspect adjust is now mirrored on the native CPU projection, and it
     measures EXACTLY ZERO: the iter-64 "missing `gfx_adjust_x_for_aspect_ratio` costs an ULP and flips a
