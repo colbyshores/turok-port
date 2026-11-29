@@ -1787,6 +1787,7 @@ static int watch_proj;              /* this draw took a clip/pre-projection path
 static float watch_lastz = -2.0f;   /* last published depth at the watch pixel */
 static unsigned watch_lastz24;      /* the same value as the raw 24-bit depth-buffer code (ULP view) */
 static int watch_zdirty;           /* an intervening draw moved the depth value */
+static int watch_cov_all;          /* TUROK_NATIVE_WATCH_ALL: cover-probe EVERY mesh, not just the painter */
 static void pixwatch_init(void)
 {
     const char *v;
@@ -1797,6 +1798,7 @@ static void pixwatch_init(void)
     if (sscanf(v, "%d,%d", &watch_x, &watch_y) != 2) return;
     if ((v = getenv("TUROK_NATIVE_WATCH_FRAME")) && *v) watch_frame = atoi(v);
     if ((v = getenv("TUROK_NATIVE_WATCH_SIZE")) && *v) sscanf(v, "%dx%d", &watch_w, &watch_h);
+    if ((v = getenv("TUROK_NATIVE_WATCH_ALL")) && *v) watch_cov_all = (*v != '0');
     watch_on = 1;
     fprintf(stderr, "[watch] armed px=(%d,%d) frame=%d size=%dx%d\n",
             watch_x, watch_y, watch_frame, watch_w, watch_h);
@@ -1919,6 +1921,20 @@ static void pixwatch_cover(const GlMesh *g, int i, const TGfxMaterial *mat, cons
                 i + 1, ntri, nvt, use_clip ? "clip" : "mesh", s_vp[0], s_vp[1], s_vp[2], s_vp[3],
                 watch_x, watch_y, watch_proj, bx0, bx1, by0, by1);
     }
+}
+
+/* iter 99: is the COVER-ALL probe armed for this frame? The per-draw colour/depth trace in
+ * pixwatch_draw answers "which draw PAINTED the pixel"; this answers "which draws COVERED it at
+ * all", which is a different question whenever the reference arm is blocked by a fragment that
+ * leaves the colour alone (an alpha-0 layer under Z_UPD still writes depth and still rejects the
+ * layers behind it). Armed separately (TUROK_NATIVE_WATCH_ALL=1) because it prints one block per
+ * covering mesh instead of one per change. */
+static int pixwatch_covall(void)
+{
+    extern unsigned tgfx_native_frame_no(void);
+    if (watch_on < 0) pixwatch_init();
+    if (!watch_on || !watch_cov_all) return 0;
+    return (int) tgfx_native_frame_no() == watch_frame;
 }
 
 static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat, const float *mp)
@@ -2518,6 +2534,20 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         }
         s_wclipv = s_clipv; s_wnclip = s_nclip;   /* iter 88: pixwatch_cover reads what was SUBMITTED */
         s_clipv = NULL; s_nclip = 0;
+        /* iter 99: list the covering triangle(s) of EVERY mesh drawn on the watch frame (see
+         * pixwatch_covall). The union over the frame is the candidate set the pixel's depth stack
+         * is built from, in draw order — the missing half of the reference-vs-native comparison.
+         * `fl`/`amask`/`edge` are printed with it because the interesting case is a mesh whose
+         * covering fragment leaves NO trace (no colour, no depth): that is a discard, and the only
+         * two discard rules are the alpha threshold and the edge rule. */
+        if (pixwatch_covall()) {
+            fprintf(stderr, "[coverall] M%d cc=%u rm=%u fl=%08x amask=%d edge=%d ref=%.3f dst=%d,%d,%d,%d,%d\n",
+                    i + 1, mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                    mat ? mat->key.flags : 0u,
+                    (mat && (mat->key.flags & TGFX_MF_ALPHA_MASK)) ? 1 : 0, s_tex_edge, s_alphaRef,
+                    s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode);
+            pixwatch_cover(&s_meshes[i], i, mat, mp);
+        }
         /* hand the context back (VAO restore also restores the element-buffer binding) */
         glScissor(box[0], box[1], box[2], box[3]);
         if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);

@@ -159,7 +159,9 @@
 - [x] **S7 Shadows** (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL`
   (depth bias). Landed as a **constant-draw** seam — the quad (`shadow_vtxs`), the texture (`shadow_texture`
   - → detail: [s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md)
-- [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D;  - **NOTE (iter 94) — the parity half is now measured by the full-mask suite (11/11 PASS incl. the HUD
+- [x] P2 acceptance: full 3D scene parity with HUD still on Fast3D;  - **CLOSED (iter 99):** the `fx_mode` half is measured on all three named modes and the last one now
+    passes — `fxtotrans` 1.31 mae / 1.0667 % bad → **0.92 / 0.0000 %**, full suite **14/14 PASS**
+    (`docs/gbi-free/ab/AB-REPORT.md`).  - **NOTE (iter 94) — the parity half is now measured by the full-mask suite (11/11 PASS incl. the HUD
     scenes); the `fx_mode` half CANNOT be probed with a `TUROK_KILLALL` death and that is now measured, not
     guessed: the death draws (28 swooshes / 984 verts per frame by frame 375, and all of them native under
     `TUROK_NATIVE=all`) but lands on ZERO pixels (kill vs no-kill, camera static, = `MAE 0`) because the
@@ -230,6 +232,27 @@
     modes verified); the remaining work is re-scoped from "needs a scripted enemy death" to "S2 under
     depth-writing translucency". See
     findings/p2-fx-mode-is-measurable-and-to-transparent-is-the-one-that-differs.md.
+
+  - **NOTE (iter 99) — `fxtotrans` is FIXED, and the iter-97 attribution is RETRACTED: the residual was
+    the ALPHA COMPARE, not the blend or "which covering triangle owns the pixel".** A new cover-all arm of
+    the pixel probe (`TUROK_NATIVE_WATCH_ALL=1`, `port/src/tgfx_gl.c`) runs `pixwatch_cover` for EVERY mesh
+    drawn on the watch frame — the question the painter-only probe structurally cannot answer, because the
+    interesting draw is the one that changes **nothing**. It shows the reference's owning triangle exists in
+    the native arm unchanged (`M17` `t5`, view-z `816.649757334`, `uv 0.955827,0.260493`, same NDC to every
+    digit) and leaves **no colour and no depth**, while the reference's copy of the same triangle writes
+    `depth=0.996400595` with the colour unchanged (an alpha-≈0 `Z_UPD` layer that still occludes what is
+    behind it). A submitted, covering, traceless fragment was **discarded** — `[coverall] M17 … amask=1
+    edge=0`. Root cause: `TGFX_MF_ALPHA_MASK` was set from the `MATERIAL_MASK` **section flag**, but the
+    `< 8/256` discard comes from `gDPSetAlphaCompare(G_AC_THRESHOLD)`, an OTHERMODE word emitted at exactly
+    one site (`geometry.c:1389`) inside the `fx_mode == FXMODE_NONE` branch and reset at `geometry.c:1527` —
+    under any `fx_mode` that branch never runs, so the reference keeps those fragments and the native arm
+    dropped them. Fix: a port-gated `s_dl_ac_thresh` tracker written at the two emission sites (sticky, like
+    the real word — the THRESHOLD emit sits inside a `SetRenderMode` cache-hit `if`) and read in
+    `turokMaterialFromSection`. Coincides on every section when `fx_mode == NONE`, which is why nothing else
+    moved (`w0` 0.91 → 0.91, `map` 0.32, `particles` 1.13, `fx6000` 0.04). NOT a forced-scene artifact: a
+    single-object dissolve takes the same `fx_mode != NONE` path, so a dissolving enemy's masked sections hit
+    it too. See
+    [findings/p2-to-transparent-fails-on-the-alpha-compare-not-the-blend.md](findings/p2-to-transparent-fails-on-the-alpha-compare-not-the-blend.md).
 
   - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
     left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,

@@ -2237,3 +2237,22 @@ by raising the cap — this is the iter-87 family (population ≠ measurement), 
 and `pflame` — the scene that actually exercises S8 — reports `mae 0.05 / bad_pct 0.0010 %`. A seam that owns
 0.0010 % of the frame will never be *gated* by `bad_pct ≤ 0.5 %`; the gate tells you the frame matches, the
 ablation tells you whether the seam was in it. Use both, and keep the second number with the first.
+
+**Rule 5 — instrument "who COVERED the pixel", not only "who PAINTED it".** The pixel watch (`pixwatch_draw`)
+fires when the watched colour/depth *changes*, so it structurally cannot see a draw whose correct behaviour is
+to change nothing. That is not a corner case on this renderer: an `XLU_SURF_ZUPD` fragment with alpha ≈ 0
+leaves the colour of an already-fog-coloured pixel alone and still writes depth, i.e. it *is* the layer that
+decides what everything behind it can draw. `fxtotrans` needed both arms of that question — the painter trace
+showed the native arm painting from mesh `M18` at view-z `819.14`, and the cover-all arm
+(`TUROK_NATIVE_WATCH_ALL=1`, one `pixwatch_cover` per mesh drawn on the watch frame) showed the reference's own
+owner, `M17 t5` at view-z `816.65`, submitted and covering and leaving **no trace at all**. "Submitted,
+covering, traceless" is a *discard*, and there are only two discard rules; naming that gap turned a two-iteration
+"blend stack under saturated translucency" story into a single boolean.
+
+**Rule 6 — an OTHERMODE word is state; a section flag is not.** A material-key flag must mirror the
+`gDPSet*` the display list actually emits, not the game-side condition that usually emits it. `MATERIAL_MASK`
+(SECTION flag) and `gDPSetAlphaCompare(G_AC_THRESHOLD)` (OTHERMODE word) coincide on every section while
+`fx_mode == FXMODE_NONE`, and diverge exactly when the object-effect path skips the masked branch — so the flag
+version passed every scene in the suite and failed only the one that forces an `fx_mode`. Track the emission
+(two assignments at the two `gDPSetAlphaCompare` sites, sticky like the real word, because the threshold emit
+sits inside a `SetRenderMode` cache-hit `if`), and the divergence disappears without touching normal play.

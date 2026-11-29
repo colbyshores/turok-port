@@ -41,6 +41,22 @@ BOOL			draw_transparent_geometry = TRUE ;
 BOOL			draw_intersect_geometry = TRUE ;
 
 DWORD			fx_mode = FXMODE_NONE;
+
+#ifdef PLATFORM_PORT
+/* GBI-free S2 — the ALPHA-COMPARE half of the coverage state, tracked as the DL state it IS.
+ * `MATERIAL_MASK` is a SECTION FLAG; the discard Fast3D performs comes from
+ * `gDPSetAlphaCompare(G_AC_THRESHOLD)`, an OTHERMODE word the DL emits at exactly ONE site
+ * (DrawSection, the `fx_mode == FXMODE_NONE` masked branch) and RESETS to G_AC_NONE at the end
+ * of such a section. Under an `fx_mode` (a dissolve / glare / to-color object effect) that branch
+ * is never taken, so no threshold is emitted and the reference does NOT discard — a fragment
+ * whose combined alpha is under 8/256 still rasterises (and, under Z_UPD, still writes depth and
+ * still occludes the layers behind it). Deriving `TGFX_MF_ALPHA_MASK` from the section flag
+ * instead of from the emitted word made the native arm discard those fragments, which is the
+ * `fxtotrans` residual (findings/p2-to-transparent-fails-on-the-alpha-compare-not-the-blend.md).
+ * This mirrors the two emission sites below; it is write-once-per-emit and read by
+ * turokMaterialFromSection, so the N64 path is untouched (the whole tracker is port-gated). */
+static int		s_dl_ac_thresh = 0;
+#endif
 float			fx_color[5] = { 255, 255, 255, 255, 255 };
 
 #ifdef PLATFORM_PORT
@@ -857,11 +873,13 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 	if (matFlags & MATERIAL_MIRROR_TEXTURE)
 		flags |= TGFX_MF_MIRROR_S | TGFX_MF_MIRROR_T;
 
-	/* alpha coverage: MATERIAL_MASK routes to the TEX_EDGE render mode AND to the independent
-	 * `gDPSetAlphaCompare(G_AC_THRESHOLD)` other_mode_l bit (DrawSection ~1163-1167), which Fast3D
-	 * applies as a < 8/256 discard on the combiner output. The render mode carries the CVG_X_ALPHA
-	 * (texture edge) half; this flag carries the threshold half. */
-	if (matFlags & MATERIAL_MASK)
+	/* alpha coverage: `TGFX_MF_ALPHA_MASK` is the `< 8/256 discard` Fast3D performs for
+	 * `gDPSetAlphaCompare(G_AC_THRESHOLD)` — the OTHERMODE word, NOT the section flag that
+	 * happens to emit it. `s_dl_ac_thresh` holds the word the DL has actually emitted (set at
+	 * the two emission sites in DrawSection), which is the same state the interpreter is in when
+	 * it replays this section. Under an `fx_mode` the masked branch never emits the threshold, so
+	 * the flag must not be set — see the note at its definition. */
+	if (s_dl_ac_thresh)
 		flags |= TGFX_MF_ALPHA_MASK;
 
 	/* reflection map -> texture coordinate generation + lighting */
@@ -1387,6 +1405,9 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			{
 				gDPSetBlendColor((*ppDLP)++, 255, 255, 255, 1);
 				gDPSetAlphaCompare((*ppDLP)++, G_AC_THRESHOLD);
+#ifdef PLATFORM_PORT
+				s_dl_ac_thresh = 1;   /* published to the native material (see its definition) */
+#endif
 			}
 		}
 		else
@@ -1524,7 +1545,12 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 #endif
 
 	if (pGameSect->m_dwMatFlags & MATERIAL_MASK)
+	{
 		gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
+#ifdef PLATFORM_PORT
+		s_dl_ac_thresh = 0;   /* the section's own DL resets the word; so does the native state */
+#endif
+	}
 
 	if (pGameSect->m_TextureLoader.m_rpTextureSet)
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
