@@ -1858,6 +1858,25 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     ti = (int) nm->mat.tex - 1;
     if (nm->mat.tex > TGFX_NULL) tgfx_c3d_tex_gpu(nm->mat.tex, &gtex, &us, &vs);
     if (gtex) C3D_TexBind(0, (C3D_Tex *) gtex);
+    /* ★ 3DS-6: NAME the resolved plan for the first few world draws. The remaining 3DS-6 surface is
+     * "state" (depth map / alpha pipe / blend), and a claim about state that cannot be read back out of
+     * a boot log is not a measurement \u2014 the next finding refused to guess. One line per draw for the
+     * first three: what the plan resolved to (combiner id, stage count, unsupported/over-budget,
+     * blend src/dst, depth test/write, cull, alpha-test ref, zero-coverage, fog mode) and whether its
+     * texture resolved to a GPU image (`tex`). A plan that is unsupported, over-budget, or alpha-tested
+     * to nothing is then a named cause instead of an inference. */
+    { extern int g_cfg_debug; static int s_plog;
+      if (g_cfg_debug && s_plog < 3) {
+          char lb[232];
+          snprintf(lb, sizeof lb,
+                   "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
+                   "at=%d/%d zc=%d fog=%d tex=%d",
+                   matIdx, (unsigned) nm->mat.key.combine, nm->plan.nstages, nm->plan.unsupported,
+                   nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
+                   nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,
+                   nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0);
+          plat3dsBootLog(lb); s_plog++;
+      } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----
      * scale  = the material's u_texScale (multU/multV folded with the tile SHIFT) x the padded-dimension
@@ -2114,6 +2133,12 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
  * out.y = -x_obj, so a triangle written at x=-0.7..-0.3, y=+0.2..+0.6 lands at NDC x=+0.2..+0.6,
  * y=+0.3..+0.7 — the upper right quadrant, well clear of the HUD corner the game draws. */
 extern int g_cfg_nativedrawprobe;   /* turok.cfg `nativedrawprobe`: 0 off, 1 flat 3DS-3 probe, 2 textured 3DS-4 probe */
+/* ★ 3DS-6 probe mode 5 (defined in gfx_citro3d.cpp): re-submit EVERY world native draw of this frame with a
+ * flat REPLACE fill, reusing each draw's own vertices + mp + viewport. Splits "the material plan erases the
+ * world" from "the geometry/queue never reached the GPU" in one capture: if the world's own silhouettes fill
+ * the panel in flat green, the transform + vertex stream are good and the plan is the surface; if the panel
+ * stays backdrop, the vertices are the surface. Returns the number of draws requeued. */
+extern int gfx_citro3d_native_requeue_world(uint32_t abgr);
 
 /* ★ THE QUEUED ENTRY POINT (gfx_citro3d.cpp). Appends `nverts` vertices to the backend's streaming VBO
  * in its own 10-float layout (pos4 + uv2 + rgba4) and records a DrawCmd that `replayRange` executes in
@@ -2497,6 +2522,21 @@ static void c3d_probe_fog_queue(void)
 void tgfx_c3d_probe_queue(void)
 {
     static int s_runs, s_ok, s_bad;
+    /* 3DS-6: mode 5 = the WORLD's own geometry under a flat fill (see gfx_citro3d_native_requeue_world). */
+    if (g_cfg_nativedrawprobe >= 5) {
+        int n = gfx_citro3d_native_requeue_world(0xFF00FF00u);   /* ABGR8 green */
+        static int s_logged;
+        if (s_logged++ == 0) {
+            char lb[176];
+            if (n > 0)
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode5: requeued %d world draws with flat green "
+                         "(world verts+mp, plan REPLACE, depth off) \u2014 geometry vs plan", n);
+            else
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode5: NO world native draw queued this frame");
+            plat3dsBootLog(lb);
+        }
+        return;
+    }
     /* 3DS-3d: mode 4 = the fog/lighting uniform probe (see above). */
     if (g_cfg_nativedrawprobe >= 4) { c3d_probe_fog_queue(); return; }
     /* 3DS-3c: mode 3 = the material/world path (see below); 3DS-4: mode 2 = the textured probe;

@@ -2948,3 +2948,31 @@ pixel-exactly, but with a quad and an identity `mp`, so it proves the plan and t
 about the vertices a section actually submits. Before the next theory, count staged native draws against the
 Fast3D arm's draw count for one frame: a staged section suppresses its Fast3D emit, so a section that never
 gets a mesh vanishes silently.
+
+## 3DS-6 — swap ONE thing and reuse the real data, or you are attributing nothing (iter 128)
+
+The previous unit could not tell "the material plan erases the world" from "the vertices never reached
+the GPU", because every existing probe replaced *both* sides: `nativedrawprobe 3` renders the plan path
+pixel-exactly, but with a synthetic quad and an identity `mp`. A probe that replaces the data it is
+supposed to exonerate answers no question about it.
+
+**Rule: to attribute a draw-executes-but-emits-nothing result, re-submit the REAL data with exactly one
+thing swapped.** `nativedrawprobe 5` (`gfx_citro3d_native_requeue_world`) appends one extra `DrawCmd`
+per world native draw, copy-pointing at that draw's own `sVbo` span and reusing its own `mp`, `vboOffset`
+and viewport, changing only the material to a flat `REPLACE` + depth-off. Everything except the plan is
+the world's own, so the coverage number *is* the attribution: **80.3 % flat green vs Fast3D's 80.9 % world
+coverage** ⇒ geometry, composed `mvp`, viewport, buffer and stream order are all healthy, and the plan is
+the surface.
+
+**And measure the population, not a sample of one.** The first cut of the same probe requeued only the
+frame's FIRST world draw and covered **0.06 %** (a 59-px sliver). One section of a level can legitimately
+be that small, so that number reads exactly like "the geometry is broken" while the geometry was fine.
+When a diagnostic's answer is a coverage fraction, requeue every instance and report the fraction — a
+sample of one is a coin flip wearing a measurement's clothes.
+
+**Also:** a diagnostic must be able to say what the thing it blames *resolved to*. The new per-draw plan
+read-out (`[tgfx3ds] natdraw mat=… cc=… nst=… unsup=… oob=… blend=… dep=… cull=… at=… zc=… fog=… tex=…`)
+turned "the plan might be unsupported" into a fact (`cc=12 nst=3 unsup=0 oob=0 … tex=1`) in a boot log,
+and moved the search from "is it the plan?" to "which part of the plan programs it?". And when an
+experiment leaves a TEMP in the shipped planner (`depth_test = 0`, `cull = GPU_CULL_NONE`), restore it
+before quoting a parity number — a residual measured through a disabled test is not the shipping residual.

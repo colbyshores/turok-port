@@ -2912,6 +2912,48 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
     return 1;
 }
 
+// ★ 3DS-6 probe mode 5 — re-submit the FIRST queued WORLD native draw with a flat REPLACE fill.
+// Why this probe exists: the census (docs/gbi-free/findings/3ds6-depth-remap-and-the-clip-census.md)
+// proved the world's own vertices are in-panel and in depth range after the remap fix, yet the arm still
+// emits no fragments. Two things remain: (a) the material PLAN (TEV/blend/alpha-test) resolving to
+// something that erases the fragment, and (b) everything else (vertex fetch, mp, viewport, queue order).
+// This probe reuses (b) EXACTLY as the world produced it — the same sVbo span, the same `mp`, the same
+// DrawCmd viewport — and changes only the material to a flat REPLACE(CONSTANT) with the depth test off
+// (nativeProbeState). So the split is observable in ONE capture: a visible flat silhouette means the
+// geometry/transform/queue reached the GPU and the PLAN is what erases the world; no silhouette means
+// the surface is the vertex stream / viewport / queue rather than the plan.
+//
+// It appends one DrawCmd per world draw, each COPY-POINTING at the world draw's vertex span (no vertex
+// data is duplicated or rewritten), so it cannot perturb the frame it measures beyond the fills. Requeuing
+// ALL of them — not just the first — is what makes the result decisive: the union of the world's silhouettes
+// is exactly the coverage the plan would have had, so "the panel stays backdrop" and "the panel fills"
+// cannot be confused with "section #1 happened to be off-screen". Returns the number requeued (0 when no
+// world draw was queued this frame, which is itself the answer to a different question).
+extern "C" int gfx_citro3d_native_requeue_world(uint32_t abgr) {
+    int n = 0;
+    for (int i = 0; i < sCmdCount && n < 64; i++) {
+        const DrawCmd *wc = &sCmds[i];
+        const NatDraw *wn;
+        NatDraw *nn;
+        DrawCmd *nc;
+        if (!wc->natIdx) continue;
+        wn = &sNatDraws[wc->natIdx - 1];
+        if (!(wn->flags & NATF_WORLD)) continue;
+        if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) break;
+        nn = &sNatDraws[sNatDrawCount];
+        memcpy(nn->mp, wn->mp, sizeof(nn->mp));   // the world's own composed transform
+        nn->color = abgr;
+        nn->flags = NATF_PROBE_REPLACE;           // flat fill; nativeProbeState also disables depth/cull
+        nn->tex = NULL; nn->us = nn->vs = 1.0f; nn->matIdx = 0;
+        nc = &sCmds[sCmdCount++];
+        *nc = *wc;                                // same vboOffset/vertCount/viewport as the world draw
+        nc->natIdx = (uint16_t)(sNatDrawCount + 1);
+        sNatDrawCount++;
+        n++;
+    }
+    return n;
+}
+
 // Flat-fill + no fixed-function state, for the 3DS-3 probe: stage 0 = REPLACE(CONSTANT), every later
 // stage PASS-THROUGH. ★ The pass-through stages are not optional: citro3d's default stage is
 // MODULATE(TEXTURE0, PREVIOUS) and on the TOP target unit 0 still holds scene content, so the tag colour
