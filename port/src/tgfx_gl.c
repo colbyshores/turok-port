@@ -2375,7 +2375,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
      * Save/restore covers any interpreter VAO, not just this port's. */
     {
         GLint prev_vao = 0, prev_abuf = 0, box[4];
-        GLboolean prev_sc;
+        GLboolean prev_sc, prev_cull;
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abuf);
         glGetIntegerv(GL_SCISSOR_BOX, box);
@@ -2385,6 +2385,29 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
         if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
         else glDisable(GL_SCISSOR_TEST);
+        /* BACK-FACE CULLING (reference parity). The mesh builder publishes TGFX_MF_CULL_BACK
+         * from the section's MATERIAL_TWO_SIDED bit (geometry.c:850-852 -> turok_gfx.h:199), and
+         * until this change NOTHING consumed it: the native path drew every triangle double sided
+         * while the reference culls per `rsp.geometry_mode & G_CULL_BOTH` (gfx_pc.cpp:1911-1945).
+         * A back face the GBI drops therefore lands as real pixels here -- dark, unlit, and IN
+         * FRONT of whatever the GBI shows through (measured on `map` at px (183,18): the reference
+         * resolves a texture-gen surface at z24=3200782870 while the native arm resolved a foliage
+         * cutout at z24=1619378018).
+         *
+         * WINDING: the reference tests in NDC -- `cross = (v1-v2)x(v3-v2)` on the /w coordinates,
+         * dropping `cross >= 0` for G_CULL_BACK. The clip->window transform flips y, which negates
+         * that cross, so the faces the GBI keeps are CCW-positive in window space == GL's DEFAULT
+         * front face. So ENABLE + GL_BACK + GL_CCW reproduces the reference's test without touching
+         * the vertex order. Measured, not assumed: GL_CW and GL_FRONT were built and A/B'd too
+         * (docs/gbi-free/findings/p1-cull-back-is-published-and-never-consumed.md \u00a74). */
+        prev_cull = glIsEnabled(GL_CULL_FACE);
+        if (mat && (mat->key.flags & TGFX_MF_CULL_BACK)) {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
         glBindVertexArray(s_vao);
         if (s_nclip >= 3) {
             /* PD-revision 3 consumer: the CPU-clipped fan, straight from the dynamic VBO. */
@@ -2405,6 +2428,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         /* hand the context back (VAO restore also restores the element-buffer binding) */
         glScissor(box[0], box[1], box[2], box[3]);
         if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+        /* hand the cull state back too: Fast3D never enables GL_CULL_FACE (it culls by not
+         * submitting), so leaving ours on would silently drop ITS back faces. */
+        if (prev_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }

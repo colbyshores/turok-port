@@ -363,3 +363,44 @@
   w8000 1.14 / 0.0010 % (unchanged) — both PASS, so the change is confined to texgen materials as intended.
 - No box ticked (P1 acceptance is `map`+`particles`+`sun`+`w6000` together); seam behaviour CHANGED (S2 texgen
   uv scale + bias). Build green; 3 bounded EGL run-pairs + 4 watch runs rc=0; `make -f Makefile.3ds` links.
+
+### Iter 90 — S1/S2 world path: `TGFX_MF_CULL_BACK` had no consumer
+- **Measured the composition first.** `map`'s 2085 failing px (`>25/255`) split into a 1035-px sky band
+  (y 0..120), a 326-px right-side terrain cluster, a 260-px thin vertical strip, and ~250 px on the left
+  edge. Half the residual was NOT the map. (Instrument note: `AB-REPORT.md` prints "`bad_pct (>10/255)`"
+  but `golden_ab.sh:64` uses `-fuzz 10%` = 10 % of the quantum range = `25.5/255`; the verdict's gate and
+  its own number agree, only the printed label is wrong. `>10/255` would be 1.79 %.)
+- **Attributed by ablation** (7 arms, 4 s each, same binary): all − s3/s5/s7/s8/s9/s10/s11/s12/s13 →
+  identical to `all`; **all − s6 → pixel-identical** (so S6 is provably not in this frame's residual);
+  **all − s1 and all − s2 → mae 0.006 = bit-identical to the reference**. The whole residual is the
+  native world path.
+- **Pixel (183,18)**: both arms agree on the sky under-draw; the reference resolves a TEXTURE-GEN surface
+  at `z24=3200782870` while the native arm wins with a foliage cutout (`fl=00000431`, alpha-mask) at
+  `z24=1619378018` that the reference has no covering triangle for. No image shift helps (dx,dy ±2 all
+  worse) ⇒ iter 88's texel/uv class is **closed**; this is a which-surface-wins disagreement.
+- **Defect found + fixed:** `grep -rn TGFX_MF_CULL_BACK` over the tree returns only the enum
+  (`port/include/turok_gfx.h:199`) and the writer (`src/PR/tengine/geometry.c:850-852`). No reader — on
+  either backend (`tgfx_c3d.c` has cull mentioned only in a comment). The reference culls per triangle
+  (`port/fast3d/gfx_pc.cpp:1911-1945`) and the native arm drew everything double-sided. Fixed in
+  `port/src/tgfx_gl.c:2388-2410` (+ the enable restored at `:2433`): `GL_CULL_FACE`/`GL_BACK`/`GL_CCW`
+  for `TGFX_MF_CULL_BACK` draws, inside the existing VAO/scissor save-restore. Winding MEASURED: GL_CCW →
+  map mae 0.768; **GL_CW → mae 28.268 / 67.85 %** (falsified).
+- **MEASURED** (`--mask all`): `w6000` 0.62/**0.4043 %** → 0.54/**0.2887 %**; `fx6000` 0.45/**0.2845 %** →
+  0.40/**0.1891 %**; `map` 0.77/0.6784 % → 0.77/**0.6784 %** (unchanged — and NOT 0.50 %: run-to-run spread is ±0.002 %); the other
+  seven unchanged and passing. So the cull gap was real and worth ~0.1 % of coverage on two scenes, and it
+  does not close `map`.
+- **Next (P1, one run):** the `map` survivor is a `MATERIAL_MASK` (alpha-tested) surface, not a cullable
+  back face. Discriminate candidate 1 (the native `rm=6` render-mode id does not map to a
+  `TGFX_RM_*_TEX_EDGE` variant while the GBI's `other_mode_l` carries `CVG_X_ALPHA`, so the 0.19 edge
+  discard is missing) from candidate 2 (an S1 mesh/fan difference) by forcing `s_tex_edge = 1` on every
+  `TGFX_MF_ALPHA_MASK` draw and re-running `map`: `bad_pct` rises ⇒ candidate 1.
+- **Instrument caveat (measured):** the A/B is reproducible run-to-run (same binary → identical numbers,
+  three runs) but NOT build-to-build at the ~0.02 % level — the same cull-patched source rebuilt reports
+  `tint` 0.0202 % / `pause` 0.0124 % where the immediately-measured build reported 0.0033 % / 0.0075 %.
+  So a claimed improvement must be same-binary (`--bin`) or ≫0.02 %; the `w6000`/`fx6000` deltas are.
+  Full-suite state on the final tree: **10/11 PASS**, only `map` 0.77/0.6784 % FAIL.
+- Finding: `docs/gbi-free/findings/p1-cull-back-is-published-and-never-consumed.md`.
+- No box ticked (P1 acceptance still wants `map`). Seam behaviour CHANGED (S2: back-face culling is now
+  real). Build green (PC); the edit is inside `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`
+  (`tgfx_gl.c:16,2799`) so the 3DS build compiles an empty TU — no 3DS rebuild risk. Seam-level unit test
+  (`tgfx_owner_selftest`) unchanged.

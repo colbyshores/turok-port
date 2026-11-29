@@ -1978,3 +1978,41 @@ safer to roll across every consumer than one tuned per-draw.
 **Consequence for the plan:** `COnScreen__DrawSun` and `COnScreen__DrawLensFlare` are now at parity as S10
 consumers. S12 (Phase 5) shrinks to the one thing the spec asks of it — replacing the `CSun__ReadZDepth`
 framebuffer read. Do not re-implement the flare in S12.
+
+## Iter 90 — a `TGFX_MF_*` flag with a writer and no reader; and grid the diff before hunting a pixel
+
+`map` had been failing at `bad_pct 0.6784 %` for two iterations after iter 88 closed its texgen-uv
+class, with one named next probe ("probe the decoded texel at the worst pixel"). That probe was worth
+1/2085 of the failure. The two things that actually paid, in the order they were done:
+
+1. **Census the failing population first.** A 40x40 grid of the diff put 1035 of the 2085 pixels in one
+   band (the top of the frame) and three minor clusters elsewhere. That immediately re-aimed the work
+   from a pixel at the texel-decode layer to a *region*.
+2. **Attribute by mask ablation before looking at anything.** Seven ablations, one 4 s capture each,
+   same binary: removing S6, S3, S5, S7…S13 changed the frame by **zero pixels**; removing S1 *or* S2
+   made it **bit-identical to the reference**. So the scene's entire residual is the native world path
+   and the sky band had nothing to do with the sky (`sun`, iter 89, was the same lesson in the other
+   direction). This is now the third scene where "the seam the scene is named after" was the wrong
+   answer.
+
+The defect the hunt then turned up was mechanical, not subtle: `TGFX_MF_CULL_BACK` is written by the
+mesh builder (`geometry.c:850-852`, from `MATERIAL_TWO_SIDED`) and **read nowhere** — the native GL and
+Citro3D backends both drew every single-sided surface double-sided, while the reference culls per
+triangle (`gfx_pc.cpp:1911-1945`). Measured effect of wiring it up: `w6000` 0.4043 %→**0.2887 %**,
+`fx6000` 0.2845 %→**0.1891 %** (both already passing, now further inside the gate); `map` unchanged.
+
+**Rules.**
+
+* **Audit a flag set by its READERS, not its writers.** `TGFX_MF_*` is the whole contract between the
+  game and the native path; `for f in TGFX_MF_*; do grep -rn $f port/src; done` and check every hit
+  appears on a consumer side is a five-minute audit. One member had been dead since S2 landed — a
+  double-sided world is not obviously wrong in a screenshot, which is why it survived.
+* **Any GL state a native draw borrows goes in the same save/restore block as the VAO and scissor.**
+  Fast3D culls by *not submitting* and never enables `GL_CULL_FACE`; leaving ours enabled after a native
+  draw would silently drop the interpreter's back faces. The winding was then *measured* (GL_CCW:
+  mae 0.77; GL_CW: mae 28.3, 68 % of the frame wrong), because the y-flip in clip→window makes the sign
+  a coin toss you must not guess.
+* **The gate's printed threshold is not necessarily the applied one.** `AB-REPORT.md` says
+  "`bad_pct (>10/255)`" while `golden_ab.sh` passes `-fuzz 10%`, i.e. 10 % of the quantum range =
+  `25.5/255`. Same threshold the verdict uses, so no result is invalidated — but a report that prints a
+  number it is not checking is the exact defect the tool's own header warns about. Fix when next there.
