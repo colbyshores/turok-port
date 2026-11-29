@@ -2756,3 +2756,39 @@ the harness's own thread — take the baseline after creation and the final samp
 impossible numbers, doubt the instrument before the code it measures. (Also: read a worker's counter *inside* its
 loop, or the progress line prints `side=0` all run and the final total looks like "no contention" — a silent
 NO-CONTENTION verdict, which is the exact failure mode "absence must not read as zero" warns about.)
+
+## Iter 119 — a citation is only a citation if the reader can open it
+
+Iteration 118's note was rejected by the review gate on three mechanical grounds, all of the same kind: it pointed
+at places a reader cannot reach. It named `sys/lock.h` through the env var `$DEVKITARM` (a variable that only
+exists inside a build shell) instead of the path this machine actually has
+(`/opt/devkitpro/devkitARM/arm-none-eabi/include/sys/lock.h`) — and the two facts being asserted live at lines 7
+and 20 of that file, not in the 13-23 range the note gave; it cited libctru's red-black-tree helper
+(`libctru/source/util/rbtree/rbtree_internal.h`, line 51) although that source tree is **not** extracted anywhere
+here, so nothing can be opened at that line; and it referenced the vault pattern and Perfect Dark's §44.88 by slug
+with no path at all.
+
+**The rule.** A `path:line` citation is a promise that the reader can run `sed -n` on it. Three cases, three forms:
+
+1. **A file on this machine** → cite its real absolute (or repo-relative) path. Don't cite it through `$VAR`,
+   `~`, or a toolchain-relative name the reader has to reconstruct; a path that needs a build shell to resolve is
+   a path the reviewer correctly calls unresolvable.
+2. **A path that only exists inside a binary's DWARF** (a prebuilt library whose source is not on the box) → the
+   *evidence is the symbol*, not the file. Cite the resolvable artifact (`arm-none-eabi-addr2line -e
+   build_3ds/turok.elf <pc>` → `get_parent`) and say plainly that the upstream source path came from the
+   symbolizer and cannot be opened here. Do not dress it up as a `file:line` citation; that is the one form that
+   silently lies.
+3. **A note/pattern/finding in the shared vault or a sibling repo** → give the vault-relative path with the
+   extension (`30-architecture/patterns/<slug>.md`, `../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md`),
+   not the slug alone. A slug is a name; the path is what makes the comparison checkable.
+
+**And re-derive the numbers when you relocate a citation.** The bad citation also had the wrong lines in it: the
+all-zero `_LOCK_RECURSIVE_T` facts are at 7 and 20, not in the 13-23 range the probe first guessed. Moving a
+citation is cheap; carrying a wrong line number into a resolvable path is worse than the unresolvable original,
+because now it looks checked. Read the file, then write the range.
+
+**Bookkeeping debt found while fixing it:** 3DS-5(b) had been reported as done in the ledger while `PROGRESS.md`
+still carried only the 3DS-5a child and the 5b link dangling off 5a's detail line. A completed sub-step with no
+box of its own is exactly the state where the next iteration re-derives work already paid for — the finding was
+correct, the ledger was correct, the progress tree was not. Write the child bullet in the same turn as the
+finding.

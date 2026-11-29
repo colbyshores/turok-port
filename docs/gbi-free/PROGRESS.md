@@ -447,7 +447,30 @@
     disagree about rotation / shear / warp zoom. The raw object-space vertices + deferred MVP are what make the
     queued cmd replay-safe for the second eye. A boot-time CPU selftest (`tgfx_c3d_stereo_selftest`) pins the three
     properties and **failed on its first run**, catching (i) the old copy re-applying the `(z-w)/2` PICA depth remap
-  - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
+  - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md)
+  - [x] **3DS-5b — linear-memory discipline under the second thread. DONE (iter 118, evidence repaired iter 119).** The
+    lock is taken by the ALLOCATOR, not by its call sites: `Makefile.3ds:111` `--wrap`s `linearAlloc` /
+    `linearMemAlign` / `linearFree` onto `port/src/linheap_3ds.c:100-127`, so the allocations made *inside*
+    `libcitro3d.a` by `C3D_TexInit` are covered too — proved by disassembly of the linked ELF (its calls resolve to
+    `__wrap_linearAlloc` ×2 + `__wrap_linearFree`), which is a claim about the binary, not about the Makefile. No
+    init step by design: `_LOCK_RECURSIVE_T`'s initializer is all-zero
+    (`/opt/devkitpro/devkitARM/arm-none-eabi/include/sys/lock.h:7-20`), so a static lock is live before `main`, which
+    is exactly what the sibling port's *second* instance of this bug got wrong. The falsification arm ships with it:
+    `turok.cfg linstress <s>` churns two live blocks on the main thread + one side thread, `linlock 0` makes the
+    wrappers pass-through — **lock → CLEAN** (37 k ops/core, free space restored to the byte), **no lock → CRASH
+    in <1 s** (`unmapped Read32 @ 0`, PC resolving to libctru's rbtree `get_parent`, free space already 6 MB low).
+    Not covered, stated: `vramAlloc`/`vramFree` (same unlocked allocator, no concurrent caller yet), lifetime/peak
+    accounting (3DS-5c's budget), and real-silicon confirmation (Mandarine CLEAN cannot certify HW).
+  - → detail: [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
+  - [ ] **3DS-5c — how much is HELD, not just whether it is locked.** 5b closed the *locking* half of the linear-heap
+    rule; the budget half is still open. The instrument exists and is cumulative, not peak:
+    `[tgfx3ds] seam live: … linear=…KB total=…KB` (`port/src/tgfx_c3d.c`), plus `linearSpaceFree()` at the points
+    `port/src/linheap_3ds.c` already samples. What 3DS-5's rule needs is a **peak** (and a per-consumer split:
+    native mesh table vs texture handles vs the audio ring at `port/src/audio_3ds.c:81`), measured on a scene that
+    loads the big levels — because `port/src/tgfx_c3d.c`'s mesh table is allocated at RECORD time with no consumer
+    yet, so the current numbers understate what the seam will cost once 3DS-6 draws through it. Also in scope:
+    wrap `vramAlloc`/`vramFree` the way 5b wrapped the linear heap the day a worker touches them (same unlocked
+    allocator; today every caller is main-thread at init, so there is no race to fix — only a trap to leave armed).
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
