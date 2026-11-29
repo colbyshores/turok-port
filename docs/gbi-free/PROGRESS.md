@@ -300,6 +300,18 @@
     `mae 3.63 / 55`. Next: one "per-vertex quantity parity" change for those three, then close this box on
     the coverage floor if `mae` does not move. See
     [findings/texture-set-parity-and-residual-quantization.md](findings/texture-set-parity-and-residual-quantization.md).
+  - **iter 33 — the iter-32 "number format" hypothesis is IMPLEMENTED AND REFUTED (and two real bugs fell out).**
+    All three interpreter quantizations now exist behind one A/B lever (`TUROK_NATIVE_QUANT`, `port/src/tgfx_gl.c`
+    `quant_mask()`/`upload_uv_uniforms()`; quantizer carried on `TGfxMaterial.tex_q_s/t` filled in
+    `src/PR/tengine/geometry.c:653-666`): integer shade accumulation (`gfx_pc.cpp:1541-1554`), `uint8_t` fog
+    truncation (`:1645-1653`), 1/32-texel UV truncation (`:1524-1525`). **Measured 0.05-0.07 `mae` WORSE than
+    floats** (w0 4.46→4.53, w2000 3.63→3.69, w6000 3.65→3.70), so the residual is the AA/RA coverage floor,
+    not precision; the quantizer ships **default OFF** with `=7` as the faithful-variant lever. **Two keepers:**
+    (a) Fast3D's negative-w fog guard (`winv=INT16_MAX`) must NOT be copied into a vertex shader — it cost
+    w2000 `mae 3.63 → 8.61`; a CPU pass sees vertices the GPU clipper removes; (b) the CPU near-clip path set
+    `u_texScale=(1,1)` and a **de-duped bind never restored it**, so the next same-material draw sampled with a
+    raw-texcoord scale — re-asserting the scale/UV uniforms **per draw** is worth w6000 `mae 4.01 → 3.65`.
+    See [findings/per-vertex-quantization-parity-refuted.md](findings/per-vertex-quantization-parity-refuted.md).
 - [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>` (report `diff_pct` / `max_delta` / `mae` per scene from `docs/gbi-free/ab/AB-REPORT.md`); 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), uses `compare -metric AE/PAE/MAE` (NOT `convert -compose difference -composite -format '%[max]'`, which does not read the composite), warns when the binary is older than the sources (a stale binary reports "identical" for both arms and looks like a perfect parity result), and exits non-zero when a scene fails the threshold. BASELINE measured 2026-11-28 with the fresh EGL build and `mask=all`: w0 diff_pct=99.98% max_delta=167.69 mae=32.96, w2000 diff_pct=99.05% max_delta=194.00 mae=13.35 — i.e. the native path does NOT yet reproduce the GBI frame; these are the numbers the seams must drive down. Still open: the threshold itself (0.5% / 16) is a default and must be agreed/tightened per seam; per-seam masks (s1, s2, ...) are not yet A/B-ed individually.

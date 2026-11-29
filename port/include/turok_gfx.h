@@ -202,6 +202,13 @@ typedef struct {
     uint8_t  prim[4], env[4];     /* gDPSetPrimColor / gDPSetEnvColor equivalents */
     uint8_t  prim_lod;            /* m_Effect, for TRILERP */
     float    tex_scale_s, tex_scale_t;   /* from multU/multV and texture dims */
+    /* PER-VERTEX UV QUANTIZATION (finding texture-set-parity-and-residual-quantization.md).
+     * Fast3D does not sample the RSP texcoord directly: it truncates it to INTEGER texel-ish
+     * units first — `U = (v->tc[0] * texture_scaling_factor.s) >> 16` (gfx_pc.cpp:1524) — and
+     * OUR raw s,t ARE that texcoord, with tex_scale = (factor/65536)/32/width. So the exact
+     * reference sample is `floor(s * q) / (32*width)` with `q = factor/65536`; the float path
+     * `s * tex_scale` differs by up to 1/32 texel. `tex_q* == 0` means "no quantizer". */
+    float    tex_q_s, tex_q_t;           /* multU/multV / 65536 = Fast3D's integer UV quantizer */
 } TGfxMaterial;
 
 /* ---------- frame ---------- */

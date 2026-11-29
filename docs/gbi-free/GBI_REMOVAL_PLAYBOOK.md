@@ -788,3 +788,22 @@ matches that exactly: zero-mean, content-correlated speckle with the native fram
 Next honest step if it is worth chasing: one "per-vertex quantity parity" change (quantize all three), A/B
 it; if `mae` does not move, the rest is the AA/RA coverage floor. Full note:
 [findings/texture-set-parity-and-residual-quantization.md](findings/texture-set-parity-and-residual-quantization.md).
+
+### ★ Quantization is not the residual, and a CPU-side interpreter guard does not transfer to a shader (iter 33)
+
+The interpreter quantizes every per-vertex quantity — shade accumulated in an `int` with a truncation
+*past each light* (`gfx_pc.cpp:1541-1554`), the fog factor stored in a `uint8_t` (`:1645-1653`), the UV
+truncated to integer texel units before the `/32/width` normalisation (`:1524-1525`). All three are now
+implementable behind one lever (`TUROK_NATIVE_QUANT`, `port/src/tgfx_gl.c`) and all three are **measurably
+slightly worse than the float path** (w0 4.46→4.53, w2000 3.63→3.69, w6000 3.65→3.70 `mae`), which closes
+the "number format" line: what is left on w0/w2000 is the AA/RA coverage floor. Two transferable lessons
+came out of building the experiment. (1) **Never copy a CPU-side interpreter guard into a GPU shader**:
+`winv = 1/w; if (winv < 0) winv = INT16_MAX;` is correct for a CPU pass that shades *every* vertex it is
+handed, but a shader only shades fragments that survive the GPU clipper — copying it took w2000 from
+`mae 3.63` to **8.61** (reverting the form restored 3.63 exactly, same tree, same frame). Copy the formula,
+not the guard. (2) **A per-draw state de-dup is only safe if every uniform the bind sets is also re-asserted
+per draw**: the CPU near-clip path overrides `u_texScale` to `(1,1)` (its uv are pre-normalised), and a
+following draw whose material key matched de-duped inside `tgfx_bind_material` and never re-ran
+`set_frame_uniforms`, inheriting that override — a raw-texcoord scale on a whole mesh. Fixing it (re-assert
+per draw) is `mae 4.01 → 3.65` at warp 6000. Finding:
+[findings/per-vertex-quantization-parity-refuted.md](findings/per-vertex-quantization-parity-refuted.md).

@@ -52,7 +52,19 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
               s_u_2cyc,
-              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat;
+              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat,
+              s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog;
+
+/* TUROK_NATIVE_QUANT bitmask (A/B lever): 1 int shade truncation, 2 uint8 fog truncation,
+ * 4 1/32-texel UV truncation. ★ DEFAULT 0 (off): the faithful per-vertex quantization was
+ * MEASURED slightly WORSE than the float path against the GBI oracle (w0 4.46->4.53,
+ * w2000 3.63->3.69, w6000 3.65->3.70 mae; finding texture-set-parity-and-residual-quantization.md),
+ * so the residual is not quantization. Set =7 to render the faithful variant. */
+static int quant_mask(void) {
+    static int s_m = -1;
+    if (s_m < 0) { const char *v = getenv("TUROK_NATIVE_QUANT"); s_m = v ? atoi(v) : 0; }
+    return s_m;
+}
 /* GBI-free S2 texgen: the interpreter's live lookat axes (see tgfx_native_set_lookat).
  * `s_tg_valid` is 0 until the first native marker publishes them, and the texgen branch is
  * then skipped (the mesh's own texcoords sample, i.e. the pre-texgen behaviour). */
@@ -160,6 +172,11 @@ static GLuint build_program(void) {
         "in vec4 a_color;\n"
         "uniform mat4 u_mvp;\n"
         "uniform vec2 u_texScale;\n"
+        /* PER-VERTEX UV QUANTIZATION (Fast3D gfx_pc.cpp:1524: U = (tc*factor)>>16, then /32/width).
+         * u_texQ = factor/65536 (integer texel units per raw s,t), u_uvStep = 1/(32*width). With
+         * u_texQ == 0 the quantizer is off and the plain float scale applies. */
+        "uniform vec2 u_texQ;\n"
+        "uniform vec2 u_uvStep;\n"
         /* TEXGEN (reflection map): the interpreter's lookat axes, already transformed by the live
          * modelview + normalized (gfx_pc.cpp calculate_normal_dir). */
         "uniform int u_texgen;\n"
@@ -171,6 +188,11 @@ static GLuint build_program(void) {
         "uniform vec3 u_ambient;\n"
         "uniform vec3 u_lcoeff[8];\n"
         "uniform vec3 u_lcol[8];\n"
+        /* TUROK_NATIVE_QUANT bitmask: 1 = int shade truncation, 2 = uint8 fog truncation,
+         * 4 = 1/32-texel UV truncation (CPU sets u_texQ=0). Default 7 = the faithful path;
+         * 0 recovers the pre-quantization float behaviour. A/B lever only. */
+        "uniform int u_qlit;\n"
+        "uniform int u_qfog;\n"
         "out vec2 v_uv;\n"
         "out vec4 v_color;\n"
         "out float v_fog;\n"
@@ -182,13 +204,18 @@ static GLuint build_program(void) {
         "  vec3 nrm = a_color.rgb * 255.0;\n"
         "  nrm -= 256.0 * step(128.0, nrm);\n"
         "  if (u_lit == 1) {\n"
-        "    vec3 s = u_ambient;\n"
+        /* Fast3D accumulates the SHADE in an INT and truncates per light (gfx_pc.cpp:1541-1554):
+         * `int r = ambient_col; r += intensity*col;` -> (int) truncation to whole 1/255 steps after
+         * every light, then clamped. Reproduce it in 0..255 units or the native shade runs up to
+         * ~nl+1 levels BRIGHTER than the reference (float accumulation, round-to-nearest). */
+        "    vec3 s = (u_qlit == 1) ? floor(u_ambient * 255.0 + 0.5) : (u_ambient * 255.0);\n"
         "    for (int i = 0; i < 8; i++) {\n"
         "      if (i >= u_nlights) break;\n"
         "      float d = dot(nrm, u_lcoeff[i]) / 127.0;\n"
-        "      if (d > 0.0) s += d * u_lcol[i];\n"
+        "      if (d > 0.0) s = (u_qlit == 1) ? floor(s + d * (u_lcol[i] * 255.0))\n"
+        "                                   : s + d * (u_lcol[i] * 255.0);\n"
         "    }\n"
-        "    v_color = vec4(clamp(s, 0.0, 1.0), a_color.a);\n"
+        "    v_color = vec4(clamp(s, 0.0, 255.0) / 255.0, a_color.a);\n"
         "  } else {\n"
         "    v_color = a_color;\n"
         "  }\n"
@@ -201,11 +228,18 @@ static GLuint build_program(void) {
         "    float dx = clamp(dot(nrm, u_lookat[0]) / 127.0, -1.0, 1.0);\n"
         "    float dy = clamp(dot(nrm, u_lookat[1]) / 127.0, -1.0, 1.0);\n"
         "    v_uv = vec2(dx + 1.0, dy + 1.0) * 0.25 * u_texScale;\n"
+        "  } else if (u_texQ.x != 0.0 && u_texQ.y != 0.0) {\n"
+        "    v_uv = floor(a_uv * u_texQ) * u_uvStep;\n"
         "  } else {\n"
         "    v_uv = a_uv * u_texScale;\n"
         "  }\n"
         "  vec4 p = u_mvp * a_pos;\n"
-        "  v_fog = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0) / 255.0;\n"
+        /* Fast3D stores the fog factor in a uint8_t: d->fog = (uint8)clamp(z*winv*mul+off,0,255)
+         * (gfx_pc.cpp:1645-1653), so the reference TRUNCATES to 1/255 before interpolating. Also
+         * mirror its negative-w guard (winv = INT16_MAX), gfx_pc.cpp:1636-1641. */
+        "  float fg = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0);\n"
+        "  if (u_qfog == 1) fg = floor(fg);\n"
+        "  v_fog = fg / 255.0;\n"
         "  gl_Position = p;\n"
         "}\n";
     static const char *FS =
@@ -366,6 +400,10 @@ void tgfx_init(void) {
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
         s_u_texgen   = glGetUniformLocation(s_prog, "u_texgen");
         s_u_lookat   = glGetUniformLocation(s_prog, "u_lookat[0]");
+        s_u_texQ     = glGetUniformLocation(s_prog, "u_texQ");
+        s_u_uvStep   = glGetUniformLocation(s_prog, "u_uvStep");
+        s_u_qlit     = glGetUniformLocation(s_prog, "u_qlit");
+        s_u_qfog     = glGetUniformLocation(s_prog, "u_qfog");
         s_u_idc      = glGetUniformLocation(s_prog, "u_idc");
         s_u_fogvis   = glGetUniformLocation(s_prog, "u_fogvis");
     }
@@ -1016,6 +1054,21 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
     if (s_u_primlod >= 0) glUniform1f(s_u_primlod, m->prim_lod / 255.0f);
 }
 
+/* UV quantizer (Fast3D's (tc*factor)>>16). tex_q == 0 disables it (2D/worldless draws).
+ * Split out of set_frame_uniforms because the clipped path supplies ALREADY-normalised uv and
+ * must clear it per DRAW — a de-duped bind would otherwise leave the previous clipped draw's
+ * q=0 in place and collapse a following mesh's texcoords to texel (0,0). */
+static void upload_uv_uniforms(const TGfxMaterial *m, float ts, float tt) {
+    float qs = m ? m->tex_q_s : 0.0f;
+    float qt = m ? m->tex_q_t : 0.0f;
+    float ss = ts, st = tt;
+    if (!(quant_mask() & 4)) { qs = 0.0f; qt = 0.0f; }   /* A/B: UV quantization off */
+    if (qs != 0.0f) ss = ts / qs; else qs = 0.0f;        /* ss == 1/(32*width) */
+    if (qt != 0.0f) st = tt / qt; else qt = 0.0f;
+    if (s_u_texQ   >= 0) glUniform2f(s_u_texQ,   qs, qt);
+    if (s_u_uvStep >= 0) glUniform2f(s_u_uvStep, ss, st);
+}
+
 /* Upload current MVP + common uniforms. */
 static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float texscale_t, int use_tex) {
     float mvp[16];
@@ -1023,6 +1076,9 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     glUseProgram(s_prog);
     s_native_prog_bound = 1;
     if (s_u_texScale >= 0) glUniform2f(s_u_texScale, texscale_s, texscale_t);
+    upload_uv_uniforms(m, texscale_s, texscale_t);
+    if (s_u_qlit >= 0) glUniform1i(s_u_qlit, (quant_mask() & 1) ? 1 : 0);
+    if (s_u_qfog >= 0) glUniform1i(s_u_qfog, (quant_mask() & 2) ? 1 : 0);
     if (s_u_useTex >= 0) glUniform1i(s_u_useTex, use_tex);
     if (m) {
         if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
@@ -1344,6 +1400,10 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     GlMesh *gm = &s_meshes[i];
     int nv = gm->nverts, ni = gm->nindices, t, nout = 0;
     const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
+    /* Fast3D's per-vertex UV truncation (gfx_pc.cpp:1524) must also hold on the clipped path,
+     * which computes uv on the CPU: u = floor(s*q)/(32*width) instead of s*tex_scale. */
+    const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+    const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
 
     if (nv <= 0 || ni < 3 || !gm->verts || !gm->indices || !mp) return 0;
     if (nv > s_tvcap) {
@@ -1359,8 +1419,8 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
         o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
-        o->u = (float) v->s * ts;
-        o->v = (float) v->t * tt;
+        o->u = (qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts;
+        o->v = (qt != 0.0f) ? floorf((float) v->t * qt) * stept : (float) v->t * tt;
         memcpy(o->c, v->cn.rgba, 4);
     }
     {   /* worst case: every triangle fans to two, i.e. 6 output vertices per input triangle */
@@ -1460,8 +1520,16 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
                 glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id);
             }
             if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+            upload_uv_uniforms(NULL, 1.0f, 1.0f);   /* CPU-computed uv */
         }
         s_clipv = clipv; s_nclip = nclip;
+    }
+    if (s_nclip < 3) {
+        /* Per-DRAW UV uniforms for the unclipped path: a de-duped bind may have skipped
+         * set_frame_uniforms, so the previous draw's quantizer/scale could still be bound. */
+        float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
+        if (s_u_texScale >= 0) glUniform2f(s_u_texScale, ts, tt);
+        upload_uv_uniforms(mat, ts, tt);
     }
     /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
      * ONCE and uploads the vertex attribute pointers when each shader program is created

@@ -652,11 +652,18 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 		}
 		pOut->tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW;
 		pOut->tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH;
+		/* Fast3D truncates `s*factor` to an integer BEFORE the /32/width normalisation
+		 * (gfx_pc.cpp:1524); tex_scale alone is the float-only approximation. Keep the
+		 * quantizer so a backend can reproduce the reference exactly. */
+		pOut->tex_q_s = (float) multU / 65536.0f;
+		pOut->tex_q_t = (float) multV / 65536.0f;
 	}
 	else
 	{
 		pOut->tex_scale_s = 0.0f;
 		pOut->tex_scale_t = 0.0f;
+		pOut->tex_q_s = 0.0f;
+		pOut->tex_q_t = 0.0f;
 	}
 	pOut->tex = TGFX_NULL;
 
