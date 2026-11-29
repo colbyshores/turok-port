@@ -22,3 +22,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T00:02:32Z | 12 | deepseek-v4.1-flash-th | done | green | fbadf03 | 5 | S2 native-draw world fidelity (fog colour unit, texcoord unit chain, dedup shadow) — done — build green [emu:BOOT_OK] |
 | 2026-11-29T00:08:11Z | 13 | deepseek-v4.1-flash-th | done | green | 489d8fa | 6 | PD-revision 3 (native near-clip) — done — build green [emu:BOOT_OK] |
 | 2026-11-29T00:20:38Z | 14 | deepseek-v4.1-flash-th | done | green | 7c2ee19 | 11 | `ITER 14: PD-revision 4 (mesh/texture handle release on cart-cache eviction) — done — build green` [emu:BOOT_OK] |
+| 2026-11-29T00:27:41Z | 15 | deepseek-v4.1-flash-th | ran | green | 84111dd | 5 | P1 combiner fidelity — root-caused the w0 native overlay to the alpha-card mesh family (draw bisect, prologue diagnostics landed) — build green [emu:BOOT_OK] |
