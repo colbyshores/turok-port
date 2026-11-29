@@ -783,10 +783,58 @@ void tgfx_note_pipeline_lost(void) { s_native_prog_bound = 0; s_bound_valid = 0;
  * — bit-for-bit the same clip-space vertex Fast3D computes (see findings/game-fed-transform-seam). */
 int tgfx_native_draw_supported(void) { return 1; }
 
+/* TEMP diagnostic (TUROK_NATIVE_BOXLOG=1): print every native draw whose object AABB projects to a
+ * LARGE screen area, with the material key, so a giant wedge/shard can be traced to the mesh that
+ * produced it. Reports NDC bbox (x/y in [-1,1] = on screen) + the min w over the corners. */
+static void boxlog_draw(int i, const TGfxMaterial *mat, const float *mp)
+{
+    static int s_on = -1; static int s_n = 0;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, wmin = 1e30f;
+    if (s_on < 0) s_on = getenv("TUROK_NATIVE_BOXLOG") ? 1 : 0;
+    if (!s_on || !mp || s_n > 6000) return;
+    for (int c = 0; c < 8; c++) {
+        const float p[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
+                             (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
+                             (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
+        const float x = p[0]*mp[0] + p[1]*mp[4] + p[2]*mp[8]  + mp[12];
+        const float y = p[0]*mp[1] + p[1]*mp[5] + p[2]*mp[9]  + mp[13];
+        const float w = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+        if (w < wmin) wmin = w;
+        if (w > 1e-6f) { float nx = x / w, ny = y / w;
+            if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+            if (ny < y0) y0 = ny; if (ny > y1) y1 = ny; }
+    }
+    if (s_on) {
+        s_n++;
+        fprintf(stderr, "[box] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f\n",
+                i, (int)s_meshes[i].index_count / 3,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
+                (double)x0, (double)x1, (double)y0, (double)y1, (double)wmin);
+    }
+}
+
+/* TEMP diagnostic: TUROK_NATIVE_SKIPMESH="68,1,2" skips draws of those mesh handles so a single
+ * culprit section can be isolated out of a full frame with plain captures. */
+static int mesh_skipped(int i)
+{
+    static char s_list[512]; static int s_on = -1;
+    char buf[512], *p;
+    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_SKIPMESH");
+                    s_on = 0; if (v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; } }
+    if (!s_on) return 0;
+    snprintf(buf, sizeof buf, "%s", s_list);
+    for (p = strtok(buf, ","); p; p = strtok(NULL, ","))
+        if (atoi(p) == i) return 1;
+    return 0;
+}
+
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
     if (!s_inited) tgfx_init();
     if (!s_prog) return;
+    if (mesh_skipped(i)) return;
+    if (i >= 0 && i < s_nmesh && s_meshes[i].used) boxlog_draw(i, mat, mp);
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */

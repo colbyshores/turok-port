@@ -421,6 +421,11 @@ void tgfx_native_end_frame(void)
                 s_frames, s_nearcount.total, s_nearcount.in, s_nearcount.straddle, s_nearcount.behind);
         s_nearcount.in = s_nearcount.straddle = s_nearcount.behind = s_nearcount.total = 0;
     }
+    {   static int s_bl = -1;
+        if (s_bl < 0) s_bl = getenv("TUROK_NATIVE_BOXLOG") ? 1 : 0;
+        if (s_bl) { static int s_f = 0; if ((s_f++ % 20) == 0)
+            fprintf(stderr, "[natcount] frame %d staged=%u\n", s_f, s_native_count); }
+    }
     s_native_count = 0;
     /* PD-revision 4: the staged draws are gone, so handles whose owning cart block was evicted
      * during this frame's build phase can now be destroyed for real. */
@@ -448,9 +453,23 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     return ++s_native_count;   /* 1-based so 0 can mean "no draw" */
 }
 
+/* TEMP diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
+ * bisected out of a frame with plain captures (no rebuild per probe). */
+static int s_rng0 = -1, s_rng1 = 1 << 30;
+static void rng_parse(void)
+{
+    static int done = 0;
+    const char *v;
+    if (done) return; done = 1;
+    v = getenv("TUROK_NATIVE_RANGE");
+    if (v && *v) { int a = 0, b = 0; if (sscanf(v, "%d,%d", &a, &b) == 2) { s_rng0 = a; s_rng1 = b; } }
+}
+
 void tgfx_native_replay(uint32_t idx, const float *mp)
 {
     if (idx == 0 || idx > s_native_count) return;
+    rng_parse();
+    if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
     {
         static int s_dbg = -1; static int s_n = 0;
         if (s_dbg < 0) s_dbg = getenv("TUROK_NATIVE_DBG") ? 1 : 0;

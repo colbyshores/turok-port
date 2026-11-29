@@ -9,4 +9,4 @@
 |---|---|---|---|---|
 | w0 | 99.6797% | 201.09 | 24.89 | FAIL |
 
-generated: 2026-11-29T00:00:32Z  mask=s1,s2  threshold(diff_pct<=0.5%, max_delta<=16)
+generated: 2026-11-29T00:21:28Z  mask=s1,s2  threshold(diff_pct<=0.5%, max_delta<=16)
