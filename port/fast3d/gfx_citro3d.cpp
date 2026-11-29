@@ -60,7 +60,7 @@ extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nat
                                                    // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
 extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
                                                    // probe as a native cmd (drawn by replayRange, in stream order)
-extern "C" void tgfx_c3d_apply_native(const float *mp); // port/src/tgfx_c3d.c — bind the native program + its
+extern "C" void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs); // port/src/tgfx_c3d.c — bind the native program + its
                                                    // vertex uniforms for the native cmd being replayed
                                                    // rendering (draw recording, draw replay, texture upload)
                                                    // while the game logic keeps running. PROF instrument for
@@ -339,8 +339,11 @@ static int sCmdCount = 0;
 // tgfx_gl.c hands its GL program); the object->PICA-clip compose (panel rotation + depth remap) happens
 // at REPLAY time in tgfx_c3d.c c3d_native_mvp, so the transform contract has exactly one definition.
 // `flags` bit0 = the 3DS-3 probe (flat-fill TEV), `color` = its ABGR8 fill.
-enum { NATF_PROBE_REPLACE = 0x1 };   // keep in sync with TGFX3DS_NATF_PROBE_REPLACE (port/include/turok_gfx.h)
-typedef struct { float mp[16]; uint32_t color; uint32_t flags; } NatDraw;
+enum { NATF_PROBE_REPLACE = 0x1,    // keep in sync with TGFX3DS_NATF_PROBE_REPLACE (port/include/turok_gfx.h)
+       NATF_PROBE_TEXTURE = 0x2 };  // TGFX3DS_NATF_PROBE_TEXTURE: sample a texture instead of a fill (3DS-4)
+// `tex` is the C3D_Tex behind the HAL handle (opaque here: only tgfx_c3d.c dereferences it), `us`/`vs`
+// are the padded-dimension uv scale the vertex stage applies. Non-textured cmds leave tex NULL.
+typedef struct { float mp[16]; uint32_t color; uint32_t flags; const void *tex; float us, vs; } NatDraw;
 #define MAX_NAT_DRAWS 256
 static NatDraw sNatDraws[MAX_NAT_DRAWS];
 static int sNatDrawCount = 0;
@@ -2862,7 +2865,7 @@ static C3D_Mtx sMonoTf;
 // be rebased onto this frame's VBO offset (u16, and sVbo holds far more than 64K verts), so the queued
 // path is DrawArrays like every other draw in this backend — the caller expands.
 extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
-                                      uint32_t color, uint32_t flags,
+                                      uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                       int vpX, int vpY, int vpW, int vpH) {
     DrawCmd *c; NatDraw *nd;
     if (!v || !mp || nverts <= 0) return 0;
@@ -2872,7 +2875,7 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
            (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
     nd = &sNatDraws[sNatDrawCount];
     memcpy(nd->mp, mp, 16 * sizeof(float));
-    nd->color = color; nd->flags = flags;
+    nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
     c = &sCmds[sCmdCount++];
     memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
     c->vboOffset = sVboIdx;
@@ -2903,6 +2906,33 @@ static void nativeProbeState(uint32_t abgr) {
         C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
         C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
     }
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
+    C3D_CullFace(GPU_CULL_NONE);
+}
+
+// 3DS-4: the same probe state, but stage 0 REPLACEs from TEXTURE0 — the rasterized sample of a known
+// image is what answers whether the decode + PICA tile order + ABGR channel order landed right. Stages
+// 1..5 stay pass-through for the reason nativeProbeState gives (citro3d's default stage is
+// MODULATE(TEXTURE0, PREVIOUS) and unit 0 still holds scene content, so a stale stage multiplies the
+// probe away). ★ C3D_TexBind is called HERE, at REPLAY time, for the same ordering reason the draw is:
+// a bind issued at record time executes before the recorded stream replays and is undone by it.
+// The scissor is disabled explicitly: the probe covers the whole panel, and whatever scissor the last
+// replay pass left installed would clip it.
+static void nativeProbeTexState(const C3D_Tex *tex) {
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    for (int i = 1; i < 6; i++) {
+        env = C3D_GetTexEnv(i);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    }
+    if (tex) C3D_TexBind(0, (C3D_Tex *) tex);
+    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
@@ -2947,8 +2977,9 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
             const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
             applyViewport(cmd);
-            if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
-            tgfx_c3d_apply_native(nd->mp);
+            if (nd->flags & NATF_PROBE_TEXTURE) nativeProbeTexState((const C3D_Tex *) nd->tex);
+            else if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
+            tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
              * native cmd must put it back or every later Fast3D draw in the stream would run the

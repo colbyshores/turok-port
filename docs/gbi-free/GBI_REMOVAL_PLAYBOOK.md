@@ -2679,3 +2679,36 @@ them. Third, a small one that will bite soon: this backend installs its program 
 (`setupPipeline`), not per draw, so any draw that binds a different program must bind the old one back or the
 rest of the stream silently runs the wrong vertex stage — harmless while the foreign draw is last, load-bearing
 the moment it interleaves.
+
+**A texture upload has two halves and only one of them is answerable without a GPU (iter 116).** The Fast3D→PICA
+port needs a *new* uploader for the native path, and "does it land right" decomposes into (a) is the CPU-side
+rearrangement correct — tile bijection, channel order, pad band — and (b) does PICA interpret that arrangement the
+way the code assumes. (a) is a boot-time round-trip self-test: untile(tile(x)) == x proves the permutation is a
+bijection, a deliberately chosen texel (`R=1,G=2,B=3,A=4`) proves the channel order, and a non-power-of-two source
+proves the pad band is the *replicated edge* rather than zeros. (b) can only be answered by a rendered sample, and
+the test image matters: **a 2×2 quadrant image, not a checker** — a wrong tile order scrambles any image, but a
+checker scrambles into something that still reads as a checker, which is a visual near-miss that invites a false
+pass, while a quadrant image scrambles into 8×8 noise inside each quarter. Pick the four colours so that any
+rotation of the channels lands on a colour that is visibly not one of the four (and note that `white` is the one
+rotation-invariant choice, i.e. the quadrant that proves nothing). Neither instrument alone is evidence: a CPU
+round-trip passes for the identity permutation, which is wrong on hardware.
+
+**★ And a failure message that names a cause is a hypothesis, not an observation.** The first cut padded texture
+dimensions to a multiple of 8 and logged `C3D_TexInit FAILED (linear heap)` when a 16×24 upload failed — a message
+written by the same author as the bug, and wrong. **PICA's texture size register is log2, so dimensions must be
+powers of two**; 16×24 is not one. What settled it was not more instrumentation but a second data point in the same
+log: an 8×8 allocation succeeded immediately before it, on a heap with 39 MB free, 1.5 KB earlier. When an
+allocation "fails out of memory" in a context where a *smaller* allocation just succeeded, the message is the thing
+to doubt first. The corollary for a port: the Fast3D route had already solved this exact problem (its `nextPOT`
+before `C3D_TexInit`); when writing the native twin of an existing uploader, read the constants the working one
+applies, not just its call sequence.
+
+**Two ordering/ownership rules that a native texture path inherits from the draw path.** A `C3D_TexBind` issued at
+*record* time executes before the recorded command stream replays and is undone by it — so a record/replay backend
+must carry the texture handle in the queued command and bind at replay, exactly like the draw itself. And the
+`C3D_Tex*` allocation belongs to citro3d: release it with `C3D_TexDelete` and never with the allocator call the
+original code used (`linearFree` on `tex.data` after `C3D_TexDelete`, or instead of it, is a double free — the
+symmetrical-looking change is the wrong one). Also: gate the upload on a seam that actually *consumes* a texture
+handle, not on "the create function was called" — on a cartridge-streaming port the loader decodes every world
+texture regardless of backend, so an ungated native uploader spends the device's linear heap on handles nothing
+samples.

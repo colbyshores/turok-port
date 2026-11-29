@@ -71,7 +71,17 @@ typedef struct {
     int        bi_ok;
 } C3dMesh;
 typedef struct {
-    void *data; int w, h; int fmt; uint64_t hash; int used; int refs;
+    int w, h; int fmt; uint64_t hash; int used; int refs;
+    /* 3DS-4: the GPU's view of this texture. `ok` = C3D_TexInit succeeded and `tex.data` is a
+     * PICA-TILED ABGR8 image; citro3d OWNS that allocation, so it is released with C3D_TexDelete
+     * and must never be linearFree'd a second time here (C3D_TexDelete already does it).
+     * `pw`/`ph` are the dimensions actually uploaded — PICA tiles are fixed 8x8, so a size that is
+     * not a multiple of 8 is rounded UP and `us`/`vs` (= w/pw, h/ph) is the uv correction the
+     * sampler applies so the padding is never sampled. */
+    C3D_Tex tex;
+    int     ok;
+    int     pw, ph;
+    float   us, vs;
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -210,6 +220,8 @@ int tgfx_c3d_native_shader_ready(void) { return s_nat_ready; }
 
 /* Defined with the 3DS-2 material code below; declared here because tgfx_init calls it. */
 void tgfx_c3d_mat_selftest(void);
+/* Defined with the 3DS-4 texture code below; declared here for the same reason. */
+void tgfx_c3d_tex_selftest(void);
 
 /* ============================ lifecycle ============================ */
 const char *tgfx_backend_name(void) { return "Citro3D"; }
@@ -227,6 +239,10 @@ void tgfx_init(void) {
     c3d_native_shader_init();
     /* 3DS-2: measure the TEV budget for every combine the game can produce (no GPU touched). */
     tgfx_c3d_mat_selftest();
+    /* 3DS-4: prove the CPU half of the texture upload (tile bijection, pad replicate, channel order)
+     * on the device at boot. The GPU half is the textured probe (`nativedrawprobe 2`) — see the note
+     * on tgfx_c3d_tex_selftest for why neither measurement alone is the whole answer. */
+    tgfx_c3d_tex_selftest();
 }
 
 void tgfx_shutdown(void) {
@@ -236,7 +252,8 @@ void tgfx_shutdown(void) {
         s_meshes[i].used = 0;
     }
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
-        if (s_textures[i].data) linearFree(s_textures[i].data);
+        /* 3DS-4: the tiled image belongs to citro3d — one release path, C3D_TexDelete. */
+        if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
         s_textures[i].used = 0;
     }
     if (s_nat_dvlb) {
@@ -402,7 +419,245 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
     (void)src_prim; (void)zmode;
 }
 
-/* ============================ textures ============================ */
+/* ============================ textures ============================
+ *
+ * 3DS-4: N64 texture -> PICA tile upload. Three properties drive this whole block, and each one
+ * was measured elsewhere in this project before it was written down here:
+ *
+ *  ★ PICA stores textures TILED, not linear: 8x8 texel tiles, and inside a tile the 64 texels sit
+ *    in MORTON order (the 16 4x4 sub-blocks in a 2x2 arrangement, each 2x2 within). The uploader
+ *    must rearrange the texels; the sampler will not. The tile order is identical for every 32-bit
+ *    format, which is what makes the OG-3DS 16-bit lomem tier a pure in-place repack later
+ *    (CLAUDE.md §"CIA MEMORY MODE": "no re-swizzle needed").
+ *  ★ A GPU_RGBA8 texel is ABGR IN MEMORY (byte order A,B,G,R), not RGBA. The source contract here
+ *    (textload.c:333) is R,G,B,A, so every texel is reordered on the way in. Same conversion the
+ *    Fast3D route's swizzleTexture does (port/fast3d/gfx_citro3d.cpp:920-962). The two helpers
+ *    below are a deliberate COPY of that pair, not a link to it: that copy is C++ and static to a
+ *    TU this path must not depend on once Fast3D is stripped for the 3DS release (P5).
+ *  ★ C3D_TexInit needs POWER-OF-TWO dimensions, not merely multiples of 8: PICA's texture size
+ *    register is log2, so a 16x24 upload is REJECTED (measured, iter 116 — the 8x8 self-test image
+ *    uploaded and a 12x20 one silently did not, which is the whole reason the self-test exists).
+ *    Turok's world textures are already POT (textload.c asserts `1 << shift`) but the HUD/2D set is
+ *    not (32x42-style overlays, and the 1x1 white/shadow texels), so a size is rounded UP to the next
+ *    power of two — with the edge row/column REPLICATED, not zero-filled, so a bilinear tap that
+ *    reaches a pad texel filters the edge rather than bleeding to black — and the excess is absorbed
+ *    by a uv scale (us/vs), never by resampling the image. Same `nextPOT` policy the Fast3D route
+ *    applies before its own C3D_TexInit (port/fast3d/gfx_citro3d.cpp:964 + :1330).
+ */
+static uint32_t c3d_next_pot(uint32_t v)
+{
+    if (v < 8) return 8;
+    if (!(v & (v - 1))) return v;
+    return 1u << (32 - __builtin_clz(v - 1));
+}
+
+static const int c3d_tile_order[16] = { 0,1,4,5, 2,3,6,7, 8,9,12,13, 10,11,14,15 };
+
+static inline uint32_t c3d_rgba_to_abgr(uint32_t c) {
+    return ((c & 0xFFu) << 24) | (((c >> 8) & 0xFFu) << 16) |
+           (((c >> 16) & 0xFFu) << 8) | (c >> 24);
+}
+
+/* Linear RGBA8 (one u32 per texel, R in the low byte) -> PICA-tiled ABGR8 of size pw x ph.
+ * Source reads are CLAMPED to [0,w) x [0,h), which IS the padding: the pad band repeats the last
+ * real row/column, and no scratch buffer is needed (the destination is the GPU allocation itself). */
+static void c3d_tile_rgba8(const uint32_t *src, uint32_t *dst,
+                           uint32_t w, uint32_t h, uint32_t pw, uint32_t ph)
+{
+    uint32_t offs = 0, x, y;
+    for (y = 0; y < ph; y += 8)
+        for (x = 0; x < pw; x += 8) {
+            int i;
+            for (i = 0; i < 64; i++) {
+                int x2 = i & 7, y2 = i >> 3;
+                uint32_t sx = x + (uint32_t) x2, sy = y + (uint32_t) y2;
+                int pos = c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)]
+                        + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
+                if (sx >= w) sx = w - 1;
+                if (sy >= h) sy = h - 1;
+                dst[offs + pos] = c3d_rgba_to_abgr(src[sy * w + sx]);
+            }
+            offs += 64;
+        }
+}
+
+/* The inverse, used by the self-test below. A tile order that cannot be undone is unverifiable,
+ * and a permutation that is not a bijection silently drops/repeats texels (a checkerboard tint
+ * that reads as "the art is wrong", days later). */
+static void c3d_untile_rgba8(const uint32_t *src, uint32_t *dst, uint32_t pw, uint32_t ph)
+{
+    uint32_t offs = 0, x, y;
+    for (y = 0; y < ph; y += 8)
+        for (x = 0; x < pw; x += 8) {
+            int i;
+            for (i = 0; i < 64; i++) {
+                int x2 = i & 7, y2 = i >> 3;
+                int pos = c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)]
+                        + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
+                dst[(y + (uint32_t) y2) * pw + x + (uint32_t) x2] = src[offs + pos];
+            }
+            offs += 64;
+        }
+}
+
+/* Set for the duration of the 3DS-4 probe's texture create: the probe must be able to upload a
+ * texture with NO seam armed, or the probe could never report on a build where nothing consumes a
+ * native texture handle yet. */
+static int s_tex_upload_force;
+
+/* ★ The GPU upload is gated on a seam that actually CONSUMES a texture handle
+ * (TGFX_SEAM_TEXTURE_USERS), NOT on "tgfx_tex_create was called": the cart loader decodes every
+ * world texture on every target, and on 3DS that many C3D_TexInit allocations is real FCRAM spent
+ * for a handle no draw names yet. Same reasoning as the find-vs-create split in tgfx_gl.c; the
+ * mask is boot-constant, so a texture created while unarmed simply has no GPU image (ok = 0) and
+ * the draw path skips it instead of sampling garbage. */
+static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
+{
+    static int s_bad_fmt_logged;
+    int pw, ph;
+    if ((int) t->fmt != (int) TGFX_TF_RGBA32) {
+        /* No caller produces these yet (textload.c decodes EVERY N64 format to RGBA8 before it
+         * reaches the HAL, and onscrn.c's 16-bit path pre-combines to RGBA8 too), so the decode
+         * for them is deliberately not written on speculation — an unexercised decoder is a bug
+         * farm. Log ONCE with the format so a future caller is not silently texture-less. */
+        if (s_bad_fmt_logged++ == 0) {
+            char line[128];
+            snprintf(line, sizeof line, "[tgfx3ds] tex: fmt %d has no PICA decode - no GPU image",
+                     (int) t->fmt);
+            plat3dsBootLog(line);
+        }
+        return;
+    }
+    pw = (int) c3d_next_pot((uint32_t) t->w); ph = (int) c3d_next_pot((uint32_t) t->h);
+    /* PICA's maximum texture dimension is 1024 (log2 size field is 1..1024). A larger source would
+     * need a real downscale, which no caller feeds today (textload caps at the cart's texture sets),
+     * so refuse loudly instead of uploading a truncated image that samples garbage past 1024. */
+    if (pw > 1024 || ph > 1024) {
+        static int s_big_logged;
+        if (s_big_logged++ == 0) {
+            char line[128];
+            snprintf(line, sizeof line, "[tgfx3ds] tex: %dx%d exceeds PICA's 1024 max - no GPU image", t->w, t->h);
+            plat3dsBootLog(line);
+        }
+        return;
+    }
+    if (!C3D_TexInit(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) {
+        /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
+         * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
+         * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
+        static int s_oom_logged;
+        if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
+        return;
+    }
+    c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
+                   (uint32_t) pw, (uint32_t) ph);
+    /* Sampler policy mirrors the GL arm's default (tgfx_gl.c): bilinear magnification and a
+     * repeat wrap. ★ OPEN, unchanged from the GL arm: the per-draw G_TF_POINT bit (TGFX_MF_TEX_POINT)
+     * is a MATERIAL flag and the sampler is a TEXTURE property, so a point-sampled draw still gets
+     * bilinear here. Measured inert at the HUD's 2x magnification (iter 82), and the vault's
+     * `fast3d-cache-node-default-sampler-is-a-no-op-before-upload` is the hazard being avoided by
+     * setting this AFTER C3D_TexInit (before the upload the param block does not exist). */
+    C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetWrap(&t->tex, GPU_REPEAT, GPU_REPEAT);
+    t->pw = pw; t->ph = ph;
+    t->us = (float) t->w / (float) pw;
+    t->vs = (float) t->h / (float) ph;
+    t->ok = 1;
+    /* FCRAM census: the LINEAR heap is where every one of these lives, and the whole reason the
+     * upload is gated on a consuming seam is that a level decodes hundreds of them. One line every
+     * 128 uploads is enough to answer "what does arming a native texture seam cost" without
+     * turning the boot log into a per-texture diary (which is itself the SD-per-line trap). */
+    {
+        static int s_nup, s_nlog;
+        if ((++s_nup % 128) == 0 || s_nlog++ == 0) {
+            char line[160];
+            snprintf(line, sizeof line, "[tgfx3ds] tex: %d uploaded, last %dx%d -> %dx%d, linFreeKB=%u",
+                     s_nup, t->w, t->h, pw, ph, (unsigned) (linearSpaceFree() / 1024));
+            plat3dsBootLog(line);
+        }
+    }
+}
+
+/* 3DS-4 self-test: prove the CPU half of the upload on the device, at boot, in one boot.log line.
+ * What it can and cannot say is the point:
+ *   - it CAN say the tile permutation is a bijection (round-trip back to linear == source),
+ *   - it CAN say the pad band is the replicated edge (not zeros, not uninitialised FCRAM),
+ *   - it CAN say the channel order is the documented ABGR one (a known R,G,B,A texel must appear as
+ *     the u32 0xRRGGBBAA-free form 0xAABBGGRR-mapped value checked below),
+ *   - it CANNOT say whether PICA agrees. Only a rasterized sample can, which is the textured probe
+ *     (`turok.cfg nativedrawprobe 2`). The two together are the measurement; either alone is not. */
+void tgfx_c3d_tex_selftest(void)
+{
+    uint32_t img8[64], imgodd[12 * 20], back[64];
+    C3dTex   *t;
+    int i, mism = 0, padok = 1;
+    TGfxTex  h8, hodd;
+    for (i = 0; i < 64; i++) img8[i] = (uint32_t) (i * 2654435761u);
+    /* A known texel for the channel assertion: R=1 G=2 B=3 A=4 -> ABGR in memory -> 0x04030201 on
+     * a little-endian host. If the upload dropped/rotated a channel this is the line that says so. */
+    img8[0] = 0x04030201u;
+    for (i = 0; i < 12 * 20; i++) imgodd[i] = (uint32_t) (0x80000000u + (unsigned) i);
+    s_tex_upload_force = 1;
+    h8   = tgfx_tex_create(8, 8, TGFX_TF_RGBA32, img8, 0x7433530000000001ULL);
+    hodd = tgfx_tex_create(12, 20, TGFX_TF_RGBA32, imgodd, 0x7433530000000002ULL);
+    s_tex_upload_force = 0;
+    t = (h8 > 0 && (int) h8 <= s_ntex) ? &s_textures[(int) h8 - 1] : NULL;
+    if (!t || !t->ok) {
+        plat3dsBootLog("[tgfx3ds] texselftest: FAILED - no 8x8 GPU image (C3D_TexInit/seam gate)");
+    } else {
+        c3d_untile_rgba8((const uint32_t *) t->tex.data, back, 8, 8);
+        for (i = 0; i < 64; i++) {
+            /* `back` is ABGR as stored, so undo that one conversion before comparing to the source. */
+            if (c3d_rgba_to_abgr(back[i]) != img8[i]) mism++;
+        }
+        if (c3d_rgba_to_abgr(back[0]) != 0x04030201u) mism += 1000;  /* channel order, reported apart */
+        {
+            char line[176];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] texselftest: 8x8 tile roundtrip mism=%d ch0=%08x (expect 04030201)",
+                     mism, (unsigned) c3d_rgba_to_abgr(back[0]));
+            plat3dsBootLog(line);
+        }
+    }
+    t = (hodd > 0 && (int) hodd <= s_ntex) ? &s_textures[(int) hodd - 1] : NULL;
+    if (!t || !t->ok) {
+        plat3dsBootLog("[tgfx3ds] texselftest: FAILED - no 12x20 GPU image");
+    } else {
+        /* Padded 12x20 -> 16x32 (POT). The pad band must be a COPY of the last real column/row. */
+        {
+            int pw = t->pw, ph = t->ph, lw = t->w, lh = t->h;
+            uint32_t *lin = (uint32_t *) malloc((size_t) pw * (size_t) ph * sizeof(uint32_t));
+            if (lin) {
+                c3d_untile_rgba8((const uint32_t *) t->tex.data, lin, (uint32_t) pw, (uint32_t) ph);
+                /* Pad columns lw..pw-1 must equal column lw-1 of the SAME clamped source row, and
+                 * pad rows lh..ph-1 must equal row lh-1 of the same clamped column — i.e. exactly the
+                 * edge replication c3d_tile_rgba8 performs. Compared in SOURCE orientation (undo the
+                 * ABGR conversion first) so a channel-order bug cannot hide inside a pad check. */
+                for (i = 0; i < ph && padok == 1; i++) {
+                    int ry = i < lh ? i : lh - 1;
+                    uint32_t ref = c3d_rgba_to_abgr(lin[(uint32_t) ry * pw + (lw - 1)]);
+                    for (int k = lw; k < pw; k++)
+                        if (c3d_rgba_to_abgr(lin[(uint32_t) i * pw + k]) != ref) { padok = 0; break; }
+                }
+                for (i = 0; i < pw && padok == 1; i++)
+                    for (int k = lh; k < ph; k++)
+                        if (c3d_rgba_to_abgr(lin[(uint32_t) k * pw + i])
+                            != c3d_rgba_to_abgr(lin[(uint32_t) (lh - 1) * pw + i])) { padok = 0; break; }
+                free(lin);
+            } else padok = -1;
+        }
+        {
+            char line[176];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] texselftest: 12x20 -> %dx%d pad-replicate %s", t->pw, t->ph,
+                     padok == 1 ? "ok" : (padok == 0 ? "BROKEN" : "skipped(malloc)"));
+            plat3dsBootLog(line);
+        }
+    }
+    if (h8)   tgfx_tex_release(h8);
+    if (hodd) tgfx_tex_release(hodd);
+}
+
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
@@ -423,14 +678,34 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             }
             id = s_ntex++;
         }
-        /* TODO(S3DS): decode + PICA-swizzle + C3D_TexInit here (the texture-loader seam, S2). */
-        s_textures[id].data = NULL;
-        s_textures[id].w = w; s_textures[id].h = h; s_textures[id].fmt = (int)fmt;
-        s_textures[id].hash = content_hash; s_textures[id].used = 1; s_textures[id].refs = 1;
-        (void)texels;
+        {
+            C3dTex *t = &s_textures[id];
+            memset(t, 0, sizeof *t);
+            t->w = w; t->h = h; t->fmt = (int)fmt;
+            t->hash = content_hash; t->used = 1; t->refs = 1;
+            /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
+            if (texels && w > 0 && h > 0
+                && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS)))
+                c3d_tex_upload(t, (const uint32_t *) texels);
+        }
         tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
         return (TGfxTex)(id + 1);
     }
+}
+/* 3DS-4: the GPU texture behind a HAL handle, for the RECORD/REPLAY queue. Returned as `void *`
+ * because this file is C and gfx_citro3d.cpp is C++ (the extern is `const void *` there); the
+ * object is a C3D_Tex and only that TU dereferences it. Returns 0 when the handle has no GPU image
+ * yet, so the caller can queue an UNTEXTURED cmd instead of binding a texture that does not exist.
+ * `us`/`vs` are the padded-dimension uv scale the vertex stage must apply. */
+int tgfx_c3d_tex_gpu(TGfxTex h, const void **tex, float *us, float *vs)
+{
+    int i = (int) h - 1;
+    if (tex) *tex = NULL;
+    if (i < 0 || i >= s_ntex || !s_textures[i].used || !s_textures[i].ok) return 0;
+    if (tex) *tex = &s_textures[i].tex;
+    if (us) *us = s_textures[i].us;
+    if (vs) *vs = s_textures[i].vs;
+    return 1;
 }
 TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
     if (content_hash == 0) return TGFX_NULL;
@@ -443,8 +718,8 @@ void tgfx_tex_release(TGfxTex t) {
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
     /* PD-revision 4: refcounted (content-hash dedup shares one object between blocks). */
     if (--s_textures[i].refs > 0) return;
-    if (s_textures[i].data) linearFree(s_textures[i].data);
-    s_textures[i].data = NULL;
+    /* 3DS-4: citro3d owns the tiled allocation — C3D_TexDelete is the ONLY release path. */
+    if (s_textures[i].ok) { C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0; }
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
@@ -1169,7 +1444,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
  * Screen placement is derived, not tuned: with mp = identity the compose leaves out.x = y_obj and
  * out.y = -x_obj, so a triangle written at x=-0.7..-0.3, y=+0.2..+0.6 lands at NDC x=+0.2..+0.6,
  * y=+0.3..+0.7 — the upper right quadrant, well clear of the HUD corner the game draws. */
-extern int g_cfg_nativedrawprobe;
+extern int g_cfg_nativedrawprobe;   /* turok.cfg `nativedrawprobe`: 0 off, 1 flat 3DS-3 probe, 2 textured 3DS-4 probe */
 
 /* ★ THE QUEUED ENTRY POINT (gfx_citro3d.cpp). Appends `nverts` vertices to the backend's streaming VBO
  * in its own 10-float layout (pos4 + uv2 + rgba4) and records a DrawCmd that `replayRange` executes in
@@ -1178,7 +1453,7 @@ extern int g_cfg_nativedrawprobe;
  * inv255 / uvx itself. `mp` is the interpreter's MP_matrix; the object->PICA-clip compose is applied at
  * replay time (c3d_native_mvp), so the transform contract keeps one definition. */
 extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
-                                   uint32_t color, uint32_t flags,
+                                   uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH);
 
 /* Bind the native program + upload this draw's vertex uniforms. Called by `replayRange` at REPLAY time,
@@ -1190,15 +1465,16 @@ extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
  * that 3DS-3a suspected (vault citro3d-bufinfo-edits-after-the-first-draw-are-never-sent) is gone from
  * the path entirely. TEV/blend/depth stay whatever the replay pass set — 3DS-3c will record the material
  * plan per cmd; the probe path sets its own flat fill before calling this. */
-void tgfx_c3d_apply_native(const float *mp)
+void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs)
 {
     C3D_Mtx mvp;
     float uvx[3][4], tgv[2][4], lights[9][4];
     if (!s_nat_ready || !mp) return;
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
-    /* Identity uv scale/bias: until 3DS-4 owns the sampler the texcoord lanes are unused by every
-     * REPLACE/MODULATE combiner that does not name TEXEL0 — and any that does is 3DS-4's problem. */
-    uvx[0][0] = uvx[0][1] = 1.0f;
+    /* 3DS-4: the uv scale is per DRAW (it carries the texture's padded-dimension correction, us/vs =
+     * w/pw, h/ph), so it can no longer be the identity constant. A draw whose material names no
+     * TEXEL0 still passes 1,1 and never reads these lanes. */
+    uvx[0][0] = us; uvx[0][1] = vs;
     c3d_native_mvp(&mvp, mp);
     C3D_BindProgram(&s_nat_prog);
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
@@ -1234,9 +1510,81 @@ void tgfx_c3d_apply_native(const float *mp)
  * The depth test is off as well: the top target carries the scene's depth buffer.
  *
  * Armed only by `turok.cfg nativedrawprobe 1`, so a normal frame is byte-identical. */
+/* ==================== 3DS-4 TEXTURED PROBE ====================
+ *
+ * `turok.cfg nativedrawprobe 2`. The flat probe below proves the draw reaches the top screen; this one
+ * proves what a TEXTURE SAMPLE looks like after decode -> PICA tile -> C3D_TexInit -> C3D_TexBind -> uv.
+ * A separate MODE rather than an extra quad, so each artifact answers exactly one question and neither
+ * can mask the other.
+ *
+ * ★ WHY A 2x2 QUADRANT IMAGE AND NOT A CHECKER: a wrong tile order scrambles any image, but a checker
+ * scrambles into something that still reads as a checker — a visual near-miss that invites a false pass.
+ * A quadrant image scrambles into 8x8 noise inside each quarter, which cannot be mistaken for correct.
+ * It also separates the two failure classes: a bad TILE order makes each display quarter noisy, while a
+ * bad CHANNEL order (RGBA vs the ABGR memory layout) keeps the 2x2 structure and changes which colour
+ * appears in each quarter — magenta/cyan/yellow/white are chosen so that any rotation of the channels
+ * lands on a colour that is visibly not one of the four.
+ *
+ * MEASUREMENT (tools/ralph_emu_check.sh --shot + a quadrant count): four colours, each ~25% of the
+ * quadrant, none mixed. Anything else is a defect with a named cause.
+ */
+static void c3d_probe_texture_queue(void)
+{
+    static TGfxTex s_probe_tex;
+    const void *gtex = NULL;
+    uint32_t img[64];
+    float us = 1.0f, vs = 1.0f;
+    float v[6 * 10];
+    float id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    int i, ok;
+    if (!s_probe_tex) {
+        /* Source is R,G,B,A in the low->high byte order textload.c hands the HAL. */
+        for (i = 0; i < 64; i++) {
+            int x = i & 7, y = i >> 3;
+            uint32_t left = (x < 4), top = (y < 4);
+            img[i] = left ? (top ? 0xFFFF00FFu : 0xFF00FFFFu)      /* magenta / yellow */
+                          : (top ? 0xFFFFFF00u : 0xFFFFFFFFu);     /* cyan    / white  */
+        }
+        s_tex_upload_force = 1;   /* the probe must upload with NO seam armed (see the flag's note) */
+        s_probe_tex = tgfx_tex_create(8, 8, TGFX_TF_RGBA32, img, 0x7433530000000010ULL);
+        s_tex_upload_force = 0;
+        if (!s_probe_tex) { plat3dsBootLog("[tgfx3ds] native texprobe: tex create FAILED"); return; }
+    }
+    if (!tgfx_c3d_tex_gpu(s_probe_tex, &gtex, &us, &vs) || !gtex) {
+        plat3dsBootLog("[tgfx3ds] native texprobe: no GPU image (C3D_TexInit OOM or wrong fmt)");
+        return;
+    }
+    /* A full-screen quad in OBJECT space. With mp = identity the compose leaves display_x = 0.5+0.5*x
+     * and display_y = 0.5-0.5*y (derived and measured in 3DS-3b), so +-0.95 covers all but a hairline
+     * of the top panel and u runs along display x — a left/right colour split stays left/right. */
+    for (i = 0; i < 6; i++) {
+        static const int corner[6][2] = { {0,0},{1,0},{1,1}, {0,0},{1,1},{0,1} };
+        float *d = &v[i * 10];
+        float sx = corner[i][0] ? 0.95f : -0.95f;
+        float sy = corner[i][1] ? 0.95f : -0.95f;
+        d[0] = sx; d[1] = sy; d[2] = 0.0f; d[3] = 1.0f;
+        d[4] = corner[i][0] ? 256.0f : 0.0f;      /* u in 10.5 fixed units, 0..(32*8) = one full texture */
+        d[5] = corner[i][1] ? 256.0f : 0.0f;      /* v likewise */
+        d[6] = d[7] = d[8] = d[9] = 255.0f;       /* cn unused by REPLACE(TEXTURE0) */
+    }
+    /* us/vs come from the texture (w/pw, h/ph) and are 1.0 for an 8x8; the 1/256 maps the raw 10.5
+     * uv above into 0..1. Passing the product keeps ONE definition of the padding correction. */
+    ok = gfx_citro3d_native_queue(v, 6, id, 0xFFFFFFFFu, TGFX3DS_NATF_PROBE_TEXTURE, gtex,
+                                  us * (1.0f / 256.0f), vs * (1.0f / 256.0f), 0, 0, 400, 240);
+    if (!ok) { plat3dsBootLog("[tgfx3ds] native texprobe: QUEUE REJECTED (cmd/vbo budget)"); return; }
+    {
+        static int s_logged;
+        if (s_logged++ == 0)
+            plat3dsBootLog("[tgfx3ds] native texprobe: queued a full-screen textured quad "
+                           "(REPLACE(TEXTURE0); 8x8 quadrant image)");
+    }
+}
+
 void tgfx_c3d_probe_queue(void)
 {
     static int s_runs, s_ok, s_bad;
+    /* 3DS-4: mode 2 = the textured probe (see above); mode 1 = the flat 3DS-3 artifact, unchanged. */
+    if (g_cfg_nativedrawprobe >= 2) { c3d_probe_texture_queue(); return; }
     /* Nine vertices, NO index buffer: the queued path is DrawArrays over the shared VBO (this backend's
      * contract for every draw), so the probe's 2 triangles arrive expanded. */
     /* ★ OBJECT-SPACE UNITS, and this is the trap that cost 3DS-3b a run: with an identity mp the
@@ -1271,7 +1619,8 @@ void tgfx_c3d_probe_queue(void)
     /* Tag colour: ABGR8, so 0xFFFF00FF is magenta. A probe that cannot be found must be able to say why
      * — the first cut passed 0xFF00FFFF (yellow) and a "no magenta" check would have been a false
      * negative on a draw that was working. */
-    ok = gfx_citro3d_native_queue(v, 9, id, 0xFFFF00FFu, TGFX3DS_NATF_PROBE_REPLACE, 0, 0, 400, 240);
+    ok = gfx_citro3d_native_queue(v, 9, id, 0xFFFF00FFu, TGFX3DS_NATF_PROBE_REPLACE, NULL, 1.0f, 1.0f,
+                                  0, 0, 400, 240);
     s_runs++;
     if (!ok) { if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: QUEUE REJECTED (cmd/vbo budget)"); return; }
     if (s_ok++ == 0)

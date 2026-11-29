@@ -419,7 +419,13 @@
 - [x] **3DS-3 — `C3D_BufInfo` + the draw.** (DONE iter 115, with one documented deviation.) The draw executes IN
   STREAM ORDER and lands on the top screen at a derived, pixel-exact place. Deviation: it does **not** install a
   - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
-- [ ] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** Decode the N64 texture, apply the PICA swizzle (Turok's own `port/fast3d/gfx_citro3d.cpp` already has the swizzle path for the Fast3D route) and upload with `C3D_TexInit`/`C3D_TexInitMipmap` + `C3D_TexBind`. Vault: `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md` (every linearAlloc caller must take the same lock), `fast3d-cache-node-default-sampler-is-a-no-op-before-upload.md` (the default sampler is a no-op until the texture is uploaded).
+- [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
+  full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
+  REPLAY time. Two instruments, deliberately non-overlapping: a CPU round-trip self-test (tile bijection, ABGR
+  channel order, pad-replicate) which caught the **POT** requirement (`C3D_TexInit` rejects 16×24 — PICA's size
+  register is log2), and a rasterized 2×2 quadrant probe (`nativedrawprobe 2`) which is the only thing PICA
+  answers: four colours, four quadrants, no flips, equal areas, reproducible.
+  - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
 - [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
@@ -988,3 +994,63 @@ interleaves.
   the material instead of the probe's flat fill; then `tgfx_draw_mesh_mvp` records instead of drawing. Open
   question to MEASURE, not guess: queued mesh vertices need the float layout — expand at `tgfx_mesh_create` vs
   de-index at record time, decided by an ARM11 cost measurement.
+
+### Iter 116 — 3DS-4 CLOSED: the upload lands, and the self-test caught a POT requirement the OOM message had already mis-named
+
+- **Box ticked: 3DS-4.** The upload had to be verified in **two halves**, because only one of them is answerable
+  without a GPU:
+  *CPU* — `tgfx_c3d_tex_selftest` runs every boot and proves the tile permutation is a **bijection** (untile(tile(x))
+  == x, `mism=0`), the channel order is the documented one (`ch0=04030201`), and the pad band is the **replicated
+  edge** (`12x20 -> 16x32 pad-replicate ok`). *GPU* — `nativedrawprobe 2` draws a full-panel quad whose texcoord spans
+  a known 8×8 2×2 quadrant image with `REPLACE(TEXTURE0)`, and the capture reads back **TL magenta / TR cyan / BL
+  yellow / BR white, 13,832 px each, no flips, no 8×8 noise** — reproduced on a second run with identical counts.
+  Neither half is evidence alone: a CPU round-trip happily passes for the identity permutation (wrong on hardware),
+  and a rasterized *checker* passes for a scrambled tile order (which is why the test image is a quadrant, not a
+  checker).
+
+- **★ The defect the split found, and the lesson it carries.** The first cut padded to a multiple of 8 (12×20 →
+  16×24). The 8×8 uploaded and the 16×24 did not — and my own log line said
+  `tex: C3D_TexInit FAILED (linear heap) - draw will skip`, i.e. **it named a cause that was wrong**. The two facts
+  together (a smaller allocation succeeding immediately before, on a heap with 39 MB free) refute "heap" with no
+  further instrumentation: **PICA's texture size register is log2, so dimensions must be powers of two**, which is
+  exactly the `nextPOT` policy the Fast3D route already applies before its own `C3D_TexInit`
+  (`gfx_citro3d.cpp:964`+`:1330`). Fixed → `12x20 -> 16x32 pad-replicate ok`. Generalised in the playbook: *a
+  failure message that names a cause is a hypothesis, not an observation* — this one was written by the same author
+  as the bug and would have sent the next session to chase FCRAM.
+
+- **What was built.** `tgfx_tex_create` no longer stores a NULL and a TODO: `c3d_tile_rgba8` (linear RGBA8 → tiled
+  ABGR8, with the source read **clamped**, which *is* the pad — the band repeats the edge, so a bilinear tap that
+  reaches it filters the edge instead of bleeding to black, and no scratch buffer is needed), `c3d_next_pot`,
+  `C3D_TexInit(GPU_RGBA8)`, sampler params set *after* the init (vault
+  `fast3d-cache-node-default-sampler-is-a-no-op-before-upload`), `us/vs` = w/pw, h/ph. Release is `C3D_TexDelete`
+  only — citro3d owns `tex.data`, so the old `linearFree` would have been a double free. `tgfx_c3d_tex_gpu(handle,
+  &tex, &us, &vs)` is the handle→GPU seam; `tgfx_c3d_apply_native_uv(mp, us, vs)` replaces the hardcoded identity
+  uv scale. `NatDraw` gains `tex/us/vs` and `nativeProbeTexState` binds at **replay** time — same ordering reason the
+  draw is queued (a bind issued at record time executes before the stream replays and is undone by it).
+
+- **Two decisions that are load-bearing and could look like omissions.**
+  (1) The GPU upload is gated on `g_turok_native & TGFX_SEAM_TEXTURE_USERS`, **not** on "`tgfx_tex_create` was
+  called": the cart loader decodes every world texture on every target, and on 3DS that many `C3D_TexInit`
+  allocations is real FCRAM for handles no draw names yet. A texture created while unarmed simply has no GPU image
+  (`ok=0`) and the draw skips it — the same "missing texture is a no-show, not garbage" rule the Fast3D route uses.
+  (2) RGBA16/IA8/IA16/I8 are **not** decoded on speculation: no caller produces them (`textload.c` decodes every N64
+  format to RGBA8 first, `onscrn.c` pre-combines to RGBA8), so they log once with the format instead of shipping an
+  unexercised decoder.
+
+- **Named open, not closed silently.** (a) **No mip chain** (`C3D_TexInit`, not `…Mipmap`) while the GL arm calls
+  `glGenerateMipmap` ⇒ a *predicted* 3DS-6 residual on minified surfaces, deferred because the mip decision lives on
+  the MATERIAL (`TGFX_MF_NO_MIP`) while the sampler lives on the TEXTURE, so per-draw selection mutates shared GPU
+  state — a design decision, not a one-liner. (b) **No FCRAM number for a real level**: a 120 s run with `native s2`
+  armed never reached a drawn world section (llvmpipe + six co-tenant emulator instances), so the census line
+  (`tex: N uploaded … linFreeKB=`) only reported the self-test's 8×8. The instrument is committed; the next run that
+  draws a level answers it in one grep. **Do not claim a texture budget until that number exists.** (c) Stereo,
+  linear-memory discipline under a second thread, and hardware-vs-emulator are 3DS-5.
+
+- Build: 3DS green; emu verdict BOOT_OK on every arm (probe 2 textured, `native s2` armed, probe 0). PC unaffected by
+  construction — `tgfx_c3d.c` and `gfx_citro3d.cpp` are `PLATFORM_3DS`-only, and the two shared edits are an additive
+  `#define` plus a parse tweak for a 3DS-only cfg key (last full PC build after all shared edits: green).
+- **Not closed:** 3DS-3c (material plan + texture ids recorded per cmd before `tgfx_native_draw_supported()` can
+  return 1), 3DS-5, 3DS-6. P0.2 still BLOCKED on real hardware.
+- **NEXT:** 3DS-3c — `NatDraw` carries the `C3dMatPlan` + the (now real) texture ids, so `replayRange` applies
+  TEV/blend/depth from the material and `tgfx_draw_mesh_mvp` records instead of drawing; the mip decision above is
+  part of that step because that is where a per-cmd sampler becomes expressible.

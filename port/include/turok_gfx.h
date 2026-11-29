@@ -461,6 +461,11 @@ int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a st
  * pass-through) + no depth/blend/alpha. Once 3DS-3c records the material's C3dMatPlan per cmd the flag
  * goes away — a real draw carries its material, not a probe tag. */
 #define TGFX3DS_NATF_PROBE_REPLACE 0x1u
+/* ★ GBI-free 3DS-4 — the same probe, TEXTURED: stage0 REPLACE(TEXTURE0) instead of REPLACE(CONSTANT),
+ * so a rasterized sample of a known 8x8 quadrant image is what answers "did the decode + PICA tile
+ * order + channel order land right". Only the GPU can answer that; the CPU-side round-trip self-test
+ * (tgfx_c3d_tex_selftest) proves the permutation is a bijection but not that PICA agrees with it. */
+#define TGFX3DS_NATF_PROBE_TEXTURE 0x2u
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */
