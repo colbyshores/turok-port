@@ -204,6 +204,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T172216Z.md`
 > sha256 of the pre-compaction file: `07181520d077990fa231f57284174f3ce0717a42fbc132e9e21d23df0af5d80f`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T173154Z.md`
+> sha256 of the pre-compaction file: `43b1d5bdb435d1d80795ee9eaa932fab28053b69856a9fdeac83e31b023cbba5`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -441,26 +447,7 @@
     disagree about rotation / shear / warp zoom. The raw object-space vertices + deferred MVP are what make the
     queued cmd replay-safe for the second eye. A boot-time CPU selftest (`tgfx_c3d_stereo_selftest`) pins the three
     properties and **failed on its first run**, catching (i) the old copy re-applying the `(z-w)/2` PICA depth remap
-  - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md)
-  - [x] **3DS-5b — linear memory discipline (the heap lock). DONE (iter 118).** libctru's linear (GPU/FCRAM) heap
-    takes **no lock**, and this port allocates on more than one thread: the vendored Fast3D **facade-bake worker**
-    (`port/fast3d/gfx_citro3d.cpp:1216-1220` → `C3D_TexDelete`/`C3D_TexInit`/`C3D_TexInitMipmap` + `linearFree`),
-    the main thread (native meshes at `port/src/tgfx_c3d.c:762`/`:767`, textures at `:551`, Fast3D's own uploads),
-    and the audio ring (`port/src/audio_3ds.c:81`). A per-call-site lock is the fix that decays, so the lock is
-    taken by the **allocator**: `Makefile.3ds:111` `-Wl,--wrap=linearAlloc,--wrap=linearMemAlign,--wrap=linearFree`
-    redirects the references from *every* input object — `objdump --disassemble=C3D_TexInitWithParams` on the
-    linked ELF shows its calls resolving to `__wrap_linearAlloc` (2) + `__wrap_linearFree`, i.e. **library code
-    the port never edits is covered**. Wrappers + a two-arm churn harness live in `port/src/linheap_3ds.c`;
-    `turok.cfg linstress <s>` at `port/src/turok_main.c:300-301` (before `romdataInit`, before audio claims the
-    OG syscore). **Measured, both arms, only the lock differing:** `linlock 1` → **CLEAN**, main 37 025 / side
-    36 890 ops with real two-core contention, free space restored to the byte (`49225728/49225728`), `corrupt=0x0`,
-    boot continues to `BOOT_OK`; `linlock 0` → **CRASH** in <1 s, `unmapped Read32 @ 0` at PC `0x001AA470` =
-    `get_parent` in `libctru/source/util/rbtree/rbtree_internal.h:51` (the free-list tree), free space already 6 MB
-    low at t=1 s. Two harness accounting traps were found and fixed by the first (wrongly-CORRUPT) run: the first
-    `linearSpaceFree()` of the process returns 0, and `threadCreate` puts the new thread's stack **on the linear
-    heap** (so baseline/final samples must straddle the thread, not the join). Not covered, on purpose: `vramAlloc`
-    (main-thread-only today) and lifetime/budget (3DS-5's linear rule).
-  - → detail: [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
+  - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
