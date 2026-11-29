@@ -34,6 +34,26 @@ falls 14.6 -> 12.9, which is the same fact seen where there is contrast to lose.
   tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter130_B.ppm --by-luma
   tools/ppm_ab.py A.ppm B.ppm --by-luma --region 0,201,400,240
 
+`--by-grad` conditions the residual on the REFERENCE's own LOCAL GRADIENT (max |d luma| over the 4
+neighbours): per bucket it prints n, the mean gradient, each arm's luma sd within the bucket, their
+ratio `sdB/sdA` and the mean signed residual. This separates the two mechanisms `--by-luma` cannot:
+a FILTER/SAMPLING difference loses energy only where the reference has high-frequency content, so
+`sdB/sdA` falls with gradient; a uniform compression of the AC component (a blend toward a constant)
+shows the same absolute residual growth but a FLAT ratio. Iter 144 used it to retire the
+"mip chain / sampling filter" family for the 3DS-6 viewmodel band:
+findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-ac-deficit-is-flat.md.
+
+  tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter144_mip1.ppm --region 0,280,400,344 --by-grad
+
+`--shift R` scores A against B sampled at `(x+dx, y+dy)` for every `dx,dy` in `[-R,R]` and prints the
+identity's `mae`, the best offset and the gain. The identity being the global MINIMUM is the cheap
+proof that the residual is a per-pixel VALUE difference and not an image-space displacement (viewport,
+stitch, subpixel) -- run it before spending a boot on any geometric hypothesis. Iter 144 used it to
+retire that family for the 3DS-6 band and for the frame interior:
+findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md
+
+  tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter143_sp0.ppm --region 0,280,44,320 --shift 4
+
 `--region X0,Y0,X1,Y1` (repeatable, half-open `[x0,x1) x [y0,y1)` in CAPTURE pixel coords) reports,
 per region and per arm, mean RGB, luma standard deviation, exact-equal fraction and in-region `mae`.
 This exists because iter 137's decisive fact -- "the near band's sd is unchanged (14.5 -> 14.4) while
@@ -138,6 +158,11 @@ def region_stats(w, h, pa, pb, reg):
 
 LUMA_BUCKETS = [(0, 25), (25, 50), (50, 75), (75, 100), (100, 125), (125, 256)]
 
+# Gradient buckets are on the REFERENCE's own local gradient magnitude (max |Δluma| over the 4
+# neighbours, so a 1-luma rounding step lands in bucket 0 and a hard texture edge lands in the top
+# one). Upper bounds are inclusive-exclusive except the last.
+GRAD_BUCKETS = [(0, 1), (1, 2), (2, 4), (4, 8), (8, 16), (16, 256)]
+
 
 def by_luma_stats(w, h, pa, pb, reg):
     """Residual conditioned on the REFERENCE's (A's) luma: one row per 25-level bucket.
@@ -182,10 +207,111 @@ def by_luma_stats(w, h, pa, pb, reg):
     return rows
 
 
+def by_grad_stats(w, h, pa, pb, reg):
+    """Residual conditioned on the REFERENCE's own local gradient magnitude.
+
+    The discriminator this exists for (3DS-6): a residual whose mean is already right while the
+    region's luma sd is low can be either (i) a FILTER/SAMPLING difference -- the arm that smooths
+    loses energy only where the reference HAS high-frequency content, so the residual grows with
+    |grad A| -- or (ii) a uniform compression of the AC component (e.g. a blend toward a constant),
+    which also grows with |grad A| but leaves `sd B / sd A` the same in every bucket. The two rows
+    that separate them are `resid` (absolute) and `sdB/sdA` (relative): a filter shows a FALLING
+    ratio with gradient, a uniform AC compression a FLAT one. `--by-luma` answers the additive-vs-
+    blend question; this answers filter-vs-compression.
+    """
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(1, y0)
+    x1, y1 = min(w, x1), min(h, y1 - 1)
+    acc = [{'n': 0, 'sg': 0.0, 'sd': 0.0, 'sdd': 0.0, 'sa': 0.0, 'saa': 0.0, 'sb': 0.0, 'sbb': 0.0}
+           for _ in GRAD_BUCKETS]
+    for y in range(y0, y1):
+        base = y * w
+        for x in range(x0, x1):
+            o = (base + x) * 3
+            la = (pa[o] + pa[o + 1] + pa[o + 2]) / 3.0
+            lb = (pb[o] + pb[o + 1] + pb[o + 2]) / 3.0
+            gl = 0.0
+            for dy, dx in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+                q = ((y + dy) * w + (x + dx)) * 3
+                lq = (pa[q] + pa[q + 1] + pa[q + 2]) / 3.0
+                d = la - lq
+                if d < 0:
+                    d = -d
+                if d > gl:
+                    gl = d
+            for i, (lo, hi) in enumerate(GRAD_BUCKETS):
+                if lo <= gl < hi:
+                    a = acc[i]
+                    dd = lb - la
+                    a['n'] += 1
+                    a['sg'] += gl
+                    a['sd'] += dd
+                    a['sdd'] += dd * dd
+                    a['sa'] += la; a['saa'] += la * la
+                    a['sb'] += lb; a['sbb'] += lb * lb
+                    break
+
+    def sd(s, sq, n):
+        m = s / n
+        v = sq / n - m * m
+        return (v ** 0.5) if v > 0 else 0.0
+    rows = []
+    for (lo, hi), a in zip(GRAD_BUCKETS, acc):
+        if a['n'] == 0:
+            continue
+        n = a['n']
+        sda = sd(a['sa'], a['saa'], n)
+        sdb = sd(a['sb'], a['sbb'], n)
+        rows.append({'grad': f'{lo}-{hi - 1 if hi < 256 else "+"}', 'n': n,
+                     'g_mean': a['sg'] / n,
+                     'a_sd': sda, 'b_sd': sdb,
+                     'ratio': (sdb / sda) if sda > 0 else 0.0,
+                     'resid': a['sd'] / n,
+                     'resid_sd': sd(a['sd'], a['sdd'], n)})
+    return rows
+
+
+def shift_stats(w, h, pa, pb, reg, rng):
+    """Exhaustive integer-offset test: `mae` of A against B sampled at (x+dx, y+dy).
+
+    This is the cheap way to KILL the geometric family before spending a boot on it (port playbook:
+    "exhaustive shift beats any argument about geometry"). If a nonzero offset beats the identity the
+    residual is an image-space DISPLACEMENT (viewport, stitch, subpixel); if the identity is the global
+    minimum over the whole +/-rng window, no integer displacement explains it and the residual is a
+    per-pixel VALUE difference. The identity is always included.
+    """
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    rows = []
+    for dy in range(-rng, rng + 1):
+        for dx in range(-rng, rng + 1):
+            s = n = 0
+            for y in range(y0, y1):
+                yy = y + dy
+                if yy < 0 or yy >= h:
+                    continue
+                for x in range(x0, x1):
+                    xx = x + dx
+                    if xx < 0 or xx >= w:
+                        continue
+                    oa = (y * w + x) * 3
+                    ob = (yy * w + xx) * 3
+                    s += abs(pa[oa] - pb[ob]) + abs(pa[oa + 1] - pb[ob + 1]) + abs(pa[oa + 2] - pb[ob + 2])
+                    n += 3
+            if n:
+                rows.append({'dx': dx, 'dy': dy, 'mae': s / n, 'n': n // 3})
+    rows.sort(key=lambda r: r['mae'])
+    ident = next(r for r in rows if r['dx'] == 0 and r['dy'] == 0)
+    return rows, ident
+
+
 def main(argv):
     args = [a for a in argv[1:]]
     metric, thresh, cells, as_json = 'max', 10, 0, False
     by_luma = False
+    by_grad = False
+    shift_rng = -1
     regions = []
     files = []
     k = 0
@@ -201,6 +327,10 @@ def main(argv):
             k += 1; regions.append(parse_region(args[k]))
         elif a == '--by-luma':
             by_luma = True
+        elif a == '--by-grad':
+            by_grad = True
+        elif a == '--shift':
+            k += 1; shift_rng = int(args[k])
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -311,6 +441,44 @@ def main(argv):
             luma_out.append({'rect': list(reg), 'rows': [
                 {k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()} for r in rows]})
 
+    grad_out = []
+    if by_grad:
+        # Residual conditioned on A's own LOCAL GRADIENT: the filter-vs-compression discriminator
+        # (see by_grad_stats). Rows: bucket, n, mean |grad A|, sd A/B, `sdB/sdA`, mean residual.
+        rects = regions if regions else [(0, 0, w, h)]
+        for reg in rects:
+            rows = by_grad_stats(w, h, pa, pb, reg)
+            if not rows:
+                continue
+            if not as_json:
+                print(f"  by-grad over {str(reg)} (bucket = max |d luma| over the 4 neighbours of A):")
+                print(f"    {'|grad A|':>10} {'n':>7} {'g mean':>7} {'A sd':>6} {'B sd':>6} "
+                      f"{'sdB/sdA':>8} {'resid B-A':>10} {'resid sd':>9}")
+                for r in rows:
+                    print(f"    {r['grad']:>10} {r['n']:>7} {r['g_mean']:6.2f} {r['a_sd']:6.2f} "
+                          f"{r['b_sd']:6.2f} {r['ratio']:8.3f} {r['resid']:+10.2f} {r['resid_sd']:9.2f}")
+            grad_out.append({'rect': list(reg), 'rows': [
+                {k: (round(v, 3) if isinstance(v, float) else v) for k, v in r.items()} for r in rows]})
+
+    shift_out = []
+    if shift_rng >= 0:
+        # Exhaustive integer-offset test: the identity must be the minimum or the residual is a
+        # DISPLACEMENT, not a value difference (see shift_stats).
+        rects = regions if regions else [(0, 0, w, h)]
+        for reg in rects:
+            rows, ident = shift_stats(w, h, pa, pb, reg, shift_rng)
+            best = rows[0]
+            if not as_json:
+                print(f"  shift over {str(reg)} (mae of A vs B sampled at x+dx,y+dy, |d| <= {shift_rng}):")
+                print(f"    identity mae {ident['mae']:8.3f}   best ({best['dx']:+d},{best['dy']:+d}) "
+                      f"mae {best['mae']:8.3f}   gain {ident['mae'] - best['mae']:6.3f}"
+                      + ("  [identity is the minimum -> no integer displacement explains it]" if (best['dx'], best['dy']) == (0, 0) else ""))
+                print("    top3: " + ", ".join(f"({r['dx']:+d},{r['dy']:+d}) {r['mae']:.3f}" for r in rows[:3]))
+            shift_out.append({'rect': list(reg), 'rng': shift_rng,
+                              'identity_mae': round(ident['mae'], 4),
+                              'best': [best['dx'], best['dy']],
+                              'best_mae': round(best['mae'], 4)})
+
     if cells:
         # signed cell grid, mean (B - A) of per-pixel mean luminance
         cw = max(1, w // cells)
@@ -337,6 +505,10 @@ def main(argv):
             out['regions'] = reg_out
         if luma_out:
             out['by_luma'] = luma_out
+        if grad_out:
+            out['by_grad'] = grad_out
+        if shift_out:
+            out['shift'] = shift_out
         print(json.dumps(out))
     return 0
 

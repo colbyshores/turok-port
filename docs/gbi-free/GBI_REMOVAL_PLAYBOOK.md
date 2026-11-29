@@ -3331,3 +3331,28 @@ band's *dark* half, and the bright cells the previous iteration named are not fo
   constant) described the *cells* and moved no *band*, exactly as a mean-blind metric would predict. Any residual
   whose mean is already right and whose sd is low is a **filter/sampling** question, not a shading one — and that
   is the column to add to every future 3DS parity table.
+
+* **A lever's POPULATION can be the answer, and it is cheaper than the lever's pixels.** `nativemip 1` built 36
+  real mip chains (`chains=0 → 36`, 3 KB of linear) and moved `mae` by 0.13 because the *sampling* population at
+  the measured frame was **one draw of sixty** (`mip=1 of 60`, versus 24 at another frame). So "the chain is not
+  the band's owner" was decided by a census line that already existed, not by the picture. When a lever comes back
+  flat, read its population counter before concluding "the mechanism is wrong" — and when you build a lever, print
+  the population it reached *at the frame you measure*, because a per-frame population is not a per-level one.
+* **A contrast deficit is not a filter difference until it is GRADIENT-shaped.** `--by-grad` conditions the
+  residual on the reference's own local gradient: a filter/sampling difference can only lose energy where
+  high-frequency content exists, so `sdB/sdA` must FALL as the gradient rises; a uniform compression of the AC
+  component leaves it flat. 3DS-6's band measured 0.80/0.90/0.89/0.88/0.93/0.86 across a 40× gradient span — no
+  trend — which retired the whole sampling family (mip, filters, texel-centre quantisation) without a boot. Check
+  the *shape* of a contrast deficit against the gradient before designing a fix for it.
+* **Score the exhaustive shift before any geometric argument, and take the minimum as the answer.** `--shift R`
+  puts `mae` for every integer offset in `[-R,R]` on one line; the identity being the global minimum (3DS-6:
+  8.168 / 21.660 / 3.178 at three regions, all with gain 0.000) proves the residual is a per-pixel VALUE
+  difference. It is ten lines of Python over two PPMs and it ends the viewport/stitch/subpixel family outright —
+  the same test the playbook already prescribes, now resident in `tools/ppm_ab.py` so it survives the iteration.
+* **Localise before theorising: a frame mean is an average of regions that disagree with each other.** The same
+  capture gave `sd` equal in the interior (10.7 vs 10.7, 37 % bit-identical) and 15 % short in a 1760-px corner
+  (33.6 vs 28.5) while the corner's *means* agreed to 0.1-0.5 per channel. Any statement of the form "the TEV
+  chain compresses contrast" is therefore false as a frame-wide claim and true as a near-field-draw claim; the
+  region table is what separates them. And when a region's means agree while its `sd` does not, the residual is a
+  redistribution (amplitude), not a darker object — a first reading of the luma histogram alone said "an object
+  35 luma darker" and the region statistic refuted it in one line.

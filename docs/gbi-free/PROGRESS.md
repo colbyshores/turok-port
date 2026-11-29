@@ -597,6 +597,11 @@
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
+  - **iter 144 — the mip chain is not the band's owner** (`nativemip 1` one boot: `mae` 6.0475 → 5.9146, band
+    `sd` 15.4 → 15.4, chain population at this frame is 1 draw of 60); the residual is a per-pixel VALUE
+    difference (`--shift`: identity is the minimum everywhere) and not a filter (`--by-grad`: `sdB/sdA` flat
+    across a 40× gradient span), concentrated in one warm surface whose means agree while its `sd` is 28.5 vs 33.6.
+  - → detail: [3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md](findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -1860,3 +1865,37 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
 - Build: 3DS green (`build_3ds/turok.3dsx`), PC green (`/tmp/turok_ralph`).
 - **NEXT (named, one boot):** the band's sd deficit with the mean already right is a *filter* signature — run
   `nativemip 1` on this same frame and score the band's **sd** as well as `mae` (iter 136 measured `mae` only).
+
+### iter 144 (Phase 3DS-6) — the named mip probe came back flat; residual localised to one warm surface, filter/shift families retired
+
+- **Box still open** (device parity `mae 5.9146` with the chain; acceptance not met). No code-behaviour change
+  shipped: the only source edit is two read-only switches in `tools/ppm_ab.py` (`--by-grad`, `--shift`).
+- **The named probe.** One device boot, `nativemip 1`, same frame lock (`warp 2000`, `capture_frame 300`,
+  `BOOT_OK`), judged with `tools/ppm_ab.py` against `/tmp/iter130_A.ppm`:
+
+  | arm | `mae` | `bad_pct` | band `0,280,240,344` mae | band mean RGB | band **sd** |
+  |---|---|---|---|---|---|
+  | reference (Fast3D) | — | — | — | 75.4/73.0/52.4 | **17.1** |
+  | `nativemip 0` shipped | 6.0475 | 27.39 % | 8.17 | 75.5/72.9/52.6 | **15.4** |
+  | `nativemip 1` | **5.9146** | 26.52 % | 8.02 | 75.4/72.8/52.5 | **15.4** |
+
+  The chains are real (`chains=0 → 36`, `linFreeKB` 39 719 → 39 208) but the *sampling* population at this frame
+  is **one draw of sixty** (`[tgfx3ds] natmipc … mip=1 of 60`, vs `mip=24` at `f=60`) ⇒ the chain cannot own the
+  band, and the band's `sd` does not move. Kept as a shipped-off lever (default 0 = byte-neutral).
+- **Two families retired from the artifacts, no boot spent.** New `--by-grad` (residual conditioned on the
+  reference's local gradient) shows `sdB/sdA` flat at 0.80/0.90/0.89/0.88/0.93/0.86 across a 40× gradient span
+  ⇒ **not a filter/sampling difference** (that must be gradient-shaped). New `--shift R` shows the identity
+  offset is the global minimum in the band (8.168), its worst corner (21.660) and the interior (3.178), all
+  `gain 0.000` ⇒ **not an image-space displacement**; the residual is a per-pixel *value* difference.
+- **Where it lives.** The contrast deficit is not frame-wide: interior `sd` is equal (10.7 vs 10.7, 37 %
+  bit-identical, `mae` 3.18) and the band's worst corner `0,280,44,320` holds it (`sd` 33.6 vs 28.5, `mae`
+  21.66 on 11 % of the band's pixels). That corner's **means agree to 0.1-0.5 per channel** ⇒ it is a
+  redistribution/amplitude loss on a warm magnified surface, not a darker object (a first reading of the luma
+  histogram alone said "35 luma darker"; the region statistic refuted it).
+- → detail: [findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md](findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md)
+- Build: 3DS green (`build_3ds/turok.3dsx`), PC green (`/tmp/turok_ralph`).
+- **NEXT (named, one boot):** make the depth-test *winner* at the patch readable — a second rect (`0,280,44,320`)
+  on the `vmrect` census (`port/src/tgfx_c3d.c:2874`) printing the owning material of every draw whose box
+  covers it, then follow the branch that names: `mat 34` (`lit=1 shade=0.477`) ⇒ publish the interpreter's
+  decoded shade beside the native `shade=` on the existing `natshade` line; `mat 10/11` (`lit=0`, rgb=TEXEL0)
+  ⇒ the iter-85 texel byte-sum check on that draw's texture.
