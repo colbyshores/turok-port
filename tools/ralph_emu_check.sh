@@ -126,6 +126,7 @@ if [ -e "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then
   die "display :$DISPLAY_NUM already in use" "LAUNCH_FAIL" 2
 fi
 nohup Xvfb ":$DISPLAY_NUM" -screen 0 1280x960x24 -nolisten tcp >/tmp/ralph_emu_xvfb.log 2>&1 9>&- &
+XVFB_PID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
 DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 || { echo "emu: Xvfb :$DISPLAY_NUM did not come up" >&2; tail -3 /tmp/ralph_emu_xvfb.log >&2; die "Xvfb :$DISPLAY_NUM did not come up" "LAUNCH_FAIL" 2; }
 
@@ -134,6 +135,13 @@ own_pids() { pgrep -f "DISPLAY=:$DISPLAY_NUM " 2>/dev/null; [ -n "${EMUPID:-}" ]
 cleanup() {
   local p m
   for p in $(own_pids); do kill -9 "$p" 2>/dev/null || true; done
+  # kill the Xvfb WE started on our own display. Without this, every emu run leaked one Xvfb:
+  # after ~20 runs the whole :320-:339 range was exhausted and the emu gate began failing with
+  # LAUNCH_FAIL / "QPixmap: null pixmap" — a self-inflicted display starvation.
+  if [ -n "${XVFB_PID:-}" ]; then
+    kill -9 "$XVFB_PID" 2>/dev/null || true
+    wait "$XVFB_PID" 2>/dev/null || true
+  fi
   sleep 1
   for m in $(awk '$2 ~ /mount_mandar/ {print $2}' /proc/mounts 2>/dev/null); do
     local used=0 q
@@ -181,6 +189,7 @@ while : ; do
     DISPLAY_NUM="$(free_display)" || die "no free Xvfb display for the retry" "LAUNCH_FAIL" 2
     if [ -e "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then die "retry display :$DISPLAY_NUM is owned" "LAUNCH_FAIL" 2; fi
     nohup Xvfb ":$DISPLAY_NUM" -screen 0 1280x960x24 -nolisten tcp >/tmp/ralph_emu_xvfb.log 2>&1 9>&- &
+    XVFB_PID=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
     DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 || die "retry Xvfb :$DISPLAY_NUM did not come up" "LAUNCH_FAIL" 2
     rm -f "$SD/boot.log"
