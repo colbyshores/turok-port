@@ -377,6 +377,20 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
+  - NOTE (iter 49): **two S7 hypotheses measured dead, and the attribution now contradicts itself.** w8000/frame120,
+    `--mask s1,s2,s7`: baseline `mae 6.99`; `TUROK_NATIVE_NEARCLIP=0` → **7.99 (worse)** ⇒ the CPU near-clip fan is
+    not the cause; `TUROK_NATIVE_SKIPMESH=14` (the shadow's own slot) → **bit-identical 6.99, 0 px** ⇒ the
+    "preceding shadow leaks depth/blend state" hypothesis is dead; `SKIPMESH=224` → **1.14 PASS**; control
+    `--mask s1,s2` + `SKIPMESH=223` (the same section, shifted) → 1.14 unchanged. The wedge is exactly **32 718 px
+    of the flat fog colour (184,152,96)**, bbox `201x290+121+34`; `ONLYMESH=224|225` leaves the background there =
+    the frame **clear** colour (112,91,57) with **0** fog-colour px, i.e. **the GBI path draws nothing under the
+    wedge** — the native path draws fogged geometry where the reference has background. `IDBUF` attributes it to
+    slot 224 and `SKIPMESH=224` agrees, **but** `MESHLOG` shows slot 224's AABB as a 2-px sliver
+    (`ndc=(-0.98..-0.98,-0.08..-0.07)`, `wmin≈2918`), field-for-field identical in both arms. So a draw that logs a
+    2-px box is the draw that owns 32k px — the AABB (a **cached** `mn/mx`) is the cheap suspect (a stale box also
+    makes `near_state` wrongly say `IN`, i.e. skip the clip). Next instrument (5 lines in `meshlog_draw`): recompute
+    the AABB from `s_meshes[i].verts` at log time and print it beside the stored one. See
+    [findings/s7-wedge-attribution-contradiction.md](findings/s7-wedge-attribution-contradiction.md).
   - NOTE (iter 45): the S7 leg of the "two remaining items" below is **narrowed to one draw** — the marker
     protocol itself is now measured in lock-step (`TUROK_NATIVE_INDEXLOG`), and the whole w8000 regression is
     slot 224 (handle 225), one fully-fogged 9-tri section whose depth visibility flips. `s1,s2` remains the

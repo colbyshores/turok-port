@@ -1120,3 +1120,15 @@ on the shadow record that precedes it. Lesson: when two arms disagree on a *draw
 stop instrumenting that draw and instrument its **neighbour** — and never compare handles/slots across
 arms. Notes: `findings/s7-under-native-world-is-one-staged-record.md`,
 `findings/s7-shadow-seam-breaks-under-native-world.md`.
+
+### S7, iter 49 — two hypotheses measured dead; the AABB is now the suspect
+`TUROK_NATIVE_NEARCLIP=0` makes the w8000/S7 frame **worse** (mae 6.99 → 7.99), so the CPU near-clip fan is
+not the cause of the band; and `TUROK_NATIVE_SKIPMESH=14` (the shadow's own slot) changes **not one pixel**, so
+"the shadow drawn just before the offending section leaks depth/blend state" (iter 45's leading hypothesis) is
+dead. What survives: the wedge is 32 718 px of the flat fog colour `(184,152,96)` over a region where the
+reference has the frame **clear** colour — the native path draws *fogged geometry the GBI path does not draw*.
+Yet the draw that owns those pixels (slot 224 per both `IDBUF` and `SKIPMESH`) logs a **2-px sliver** AABB. The
+AABB is a cached `mn/mx`, and a stale box also makes `near_state` say `IN` (skipping the clip) — so the next
+instrument recomputes the box from the vertex buffer at log time. Note the two probe namespaces again:
+`ONLYMESH` compares the handle, `SKIPMESH`/`IDBUF`/`MESHLOG` the slot (off by one). Detail:
+[findings/s7-wedge-attribution-contradiction.md](findings/s7-wedge-attribution-contradiction.md).
