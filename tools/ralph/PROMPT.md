@@ -194,16 +194,31 @@ change one line of code.
    - **A/B against the GBI (the pattern perfect_dark follows)**: Fast3D/the GBI interpreter stays
      live as the fallback for every unmigrated seam, and it is only removed in Phase 5 — so each
      seam must be MEASURED against the path it replaces, not merely "it renders". Run
-     `tools/golden_ab.sh --mask <seam>` (e.g. `--mask s1`, `--mask all`); it captures the same
+     `tools/golden_ab.sh --mask <seam>` (e.g. `--mask s1,s2`, `--mask all`); it captures the same
      scene twice from the same binary — `TUROK_NATIVE=0` (the GBI path) vs `TUROK_NATIVE=<mask>`
-     (the native path) — and reports `diff_pct` / `max_delta` / `mae` per scene in
-     `docs/gbi-free/ab/AB-REPORT.md`. Report those numbers for the seam you touched. Do NOT
-     delete or bypass the Gfx/Fast3D path for a seam before Phase 5; keep both paths runnable
-     behind the `TUROK_NATIVE` mask so the comparison stays possible. This mirrors
-     `../perfect_dark`'s invariant "NEVER DELETE THE GBI INTERPRETER" until the gates are met
-     (see `../perfect_dark/docs/gbi_removal/SPEC.md` §1 HARD INVARIANTS and the
-     "CORRECTNESS / A-B" build configuration) and gdx-3ds' dual-render verify harness
-     (`port/3ds/gfx/gdx3ds_verify.h`).
+     (the native path) — and reports `mae` (mean absolute error per channel, 0-255), `max_delta`,
+     and `diff_pct` per scene in `docs/gbi-free/ab/AB-REPORT.md`.
+     - **`mae` is the gate, `diff_pct` is diagnostic only.** `diff_pct` counts a pixel as
+       "different" if *any* channel moved by 1, so a frame that is visually identical
+       (`mae ≈ 1.0`, i.e. ~1/255 per channel — imperceptible) still reports `diff_pct ≈ 50-60%`.
+       Chasing `diff_pct` is chasing a number that can never pass. Judge a seam on **`mae`** (and
+       on `max_delta`, which catches one wildly wrong pixel that the average hides).
+     - **Derive the per-seam threshold from the measurement** and tighten it as the seam improves
+       (e.g. `mae <= 2` is "imperceptible", `mae <= 1` is "correct within rounding"). Record the
+       threshold you used in `PROGRESS.md` next to the numbers. Never leave a threshold orders of
+       magnitude away from the measured value — that threshold is *unreachable*, not failing (vault:
+       `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-
+       not-passing.md`).
+     - Report those numbers for the seam you touched, and **look at the frames** (`--keep` saves
+       ref/native/diff PNGs; the A/B frames must use the same build config as the goldens,
+       `GFX=egl`, or the diff is meaningless). A large `mae` with a *localized* artifact means a
+       transform/geometry bug; a large `mae` spread everywhere means shading/combiner state.
+     - Do NOT delete or bypass the Gfx/Fast3D path for a seam before Phase 5; keep both paths
+       runnable behind the `TUROK_NATIVE` mask so the comparison stays possible. This mirrors
+       `../perfect_dark`'s invariant "NEVER DELETE THE GBI INTERPRETER" until the gates are met
+       (see `../perfect_dark/docs/gbi_removal/SPEC.md` §1 HARD INVARIANTS and the
+       "CORRECTNESS / A-B" build configuration) and gdx-3ds' dual-render verify harness
+       (`port/3ds/gfx/gdx3ds_verify.h`).
    - Where the spec calls for golden-capture parity, set up or
      run the PC capture harness. If you cannot fully verify on this machine, say exactly what is
      unverified.

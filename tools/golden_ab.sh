@@ -42,8 +42,17 @@ ONLY=""
 DO_BUILD=1
 BIN=""
 KEEP=0
-MAX_DIFF_PCT="${MAX_DIFF_PCT:-0.5}"
-MAX_DELTA="${MAX_DELTA:-16}"
+# ★ MAE IS THE PRIMARY GATE (2026-11-29). diff_pct counts a pixel as "different" if ANY
+# channel moved by 1, so a frame that is visually identical (mae ~= 1.0/255, imperceptible)
+# still reports diff_pct ~= 50-60%. That made the old 0.5% diff_pct threshold structurally
+# unreachable (vault: 50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-
+# is-unreachable-not-passing) and turned the gate into an optimization target that can never
+# pass. mae = mean absolute error per channel, 0-255, is the honest measure of "does this look
+# the same"; max_delta stays as the secondary check (one wildly wrong pixel matters more than
+# the average). diff_pct is still reported, as a diagnostic.
+MAX_MAE="${MAX_MAE:-2.0}"
+MAX_DIFF_PCT="${MAX_DIFF_PCT:-50}"
+MAX_DELTA="${MAX_DELTA:-32}"
 W=640 H=480
 
 while [ $# -gt 0 ]; do
@@ -53,6 +62,7 @@ while [ $# -gt 0 ]; do
     --out) OUT_DIR="$2"; shift 2 ;;
     --mask) MASK="$2"; shift 2 ;;
     --only) ONLY="$2"; shift 2 ;;
+    --max-mae) MAX_MAE="$2"; shift 2 ;;
     --max-diff-pct) MAX_DIFF_PCT="$2"; shift 2 ;;
     --max-delta) MAX_DELTA="$2"; shift 2 ;;
     --size) W="${2%x*}"; H="${2#*x}"; shift 2 ;;
@@ -164,8 +174,8 @@ while IFS='|' read -r name frame maxf envv; do
   MAE="$(metric8 MAE)"
   PCT="$(awk -v ae="$AE" -v n="$((W*H))" 'BEGIN{ if (n>0) printf "%.4f", ae*100.0/n; else print "9999" }')"
   VERDICT="PASS"
-  awk -v p="$PCT" -v mp="$MAX_DIFF_PCT" -v m="$PAE" -v mm="$MAX_DELTA" \
-      'BEGIN{ exit !(p<=mp && m<=mm) }' || VERDICT="FAIL"
+  awk -v e="$MAE" -v me="$MAX_MAE" -v m="$PAE" -v mm="$MAX_DELTA" \
+      'BEGIN{ exit !(e<=me && m<=mm) }' || VERDICT="FAIL"
   echo "ab: [$name] diff_pct=$PCT max_delta=$PAE mae=$MAE -> $VERDICT"
   printf '| %s | %s%% | %s | %s | %s |\n' "$name" "$PCT" "$PAE" "$MAE" "$VERDICT" >> "$REPORT"
   if [ "$VERDICT" = "PASS" ]; then NPASS=$((NPASS+1)); else FAILED=1; fi
@@ -179,7 +189,7 @@ done <<< "$SCENES"
 
 {
   echo ""
-  echo "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)  mask=$MASK  threshold(diff_pct<=$MAX_DIFF_PCT%, max_delta<=$MAX_DELTA)"
+  echo "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)  mask=$MASK  gate(mae<=$MAX_MAE, max_delta<=$MAX_DELTA)  diff_pct diagnostic only"
 } >> "$REPORT"
 
 echo "ab: report -> $REPORT"

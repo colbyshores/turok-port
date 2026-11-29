@@ -246,17 +246,22 @@ check_commit_hygiene() {
 check_ab_report() {
   local r="docs/gbi-free/ab/AB-REPORT.md"
   [ -f "$r" ] || { warn "no A/B report yet ($r)"; return; }
-  local pct thr pctv
-  while IFS='|' read -r _s pct _m _d _v; do
-    case "$pct" in *%*) ;; *) continue ;; esac
-    pctv="$(printf '%s' "$pct" | tr -d ' %')"
-    thr="$(grep -oE 'diff_pct <= [0-9.]+' "$r" | head -1 | grep -oE '[0-9.]+$')"
+  # The gate is on mae (mean absolute error per channel). Warn when the mae threshold is orders
+  # of magnitude away from the measured mae — that threshold is unreachable, not failing (vault:
+  # 50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-
+  # not-passing). diff_pct is diagnostic only: any 1-bit channel change marks a whole pixel
+  # different, so a visually identical frame still reports diff_pct ~50%.
+  local mae thr maev
+  thr="$(grep -oE 'mae <= [0-9.]+' "$r" | head -1 | grep -oE '[0-9.]+$')"
+  while IFS='|' read -r _s _p _d _e _v; do
+    case "$_e" in ''|*[!0-9.]*) continue ;; esac
+    maev="$_e"
     [ -n "$thr" ] || continue
-    if awk -v p="$pctv" -v t="$thr" 'BEGIN{exit !(t>0 && p>t*100)}'; then
-      warn "A/B threshold is unreachable: measured diff_pct=${pctv}% vs threshold ${thr}% (>100x). Per the vault's 'a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing', the threshold must be re-derived from the measured value, or the check is meaningless."
+    if awk -v m="$maev" -v t="$thr" 'BEGIN{exit !(t>0 && m>t*100)}'; then
+      warn "A/B mae threshold is unreachable: measured mae=${maev} vs threshold ${thr} (>100x). Re-derive the per-seam threshold from the measurement and tighten it as the seam improves."
     fi
   done < "$r"
-  echo "A/B report present"
+  echo "A/B report present (gate metric: mae)"
 }
 
 # ---------------------------------------------------------------- run

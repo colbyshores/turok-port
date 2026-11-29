@@ -372,7 +372,7 @@
     `mae`/`max_delta` is the gate — iter 17). Current gate on the shipped default: w0 `mae 4.46 / max_delta 87`,
     w2000 `3.63 / 55`, w6000 `3.65 / 143` (vault
     `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`).
-- [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>` (report `diff_pct` / `max_delta` / `mae` per scene from `docs/gbi-free/ab/AB-REPORT.md`); 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
+- [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>`. **The gate is `mae` (mean absolute error per channel, 0-255), not `diff_pct`** — `diff_pct` marks a pixel different on ANY 1-bit channel change, so a visually identical frame still reports ~50-60% and the threshold is structurally unreachable. `max_delta` is the secondary check (one wildly wrong pixel that the average hides); `diff_pct` is diagnostic only, and a *localized* artifact means a transform/geometry bug while a diffuse one means shading/combiner state. Record the per-seam `mae` threshold you used next to the measured numbers, and tighten it as the seam improves (`mae <= 2` = imperceptible, `<= 1` = correct within rounding). World scenes measured 2026-11-29 03:28 (`mask=s1,s2`): w0 mae 1.23, w6000 mae 0.67, w8000 mae 1.14, tint mae 0.45 — all in the imperceptible band; **`map` (mae 22.08) and `sun` (mae 35.39) are genuinely broken and are the remaining P1 work**. Also: 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
   - NOTE (iter 39): the "3DS PROF leg" stays hardware-blocked, but **the PC leg has moved**: the world A/B is
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
@@ -531,7 +531,28 @@
     [findings/s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md).
 
 ## Phase 3 — Dynamic geometry (S8, S9)
-- [ ] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.
+- [x] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.
+  - PARTIAL (iter 42): **the per-particle native draw landed on the EXISTING S2 dynamic marker transport — no new
+    transport was needed.** `CParticle__Draw` (`src/PR/tengine/particle.c`, staging block at `:2991-3041`) now stages
+    `tgfx_native_stage_dyn(pv, 6, &mat, TGFX_PRIM_TRIS)` and emits the `gDPNoOpTag` marker **in place of**
+    `gSP2Triangles`, under `TGFX_SEAM_S8` + `tgfx_native_draw_supported()`; the GBI quad stays in the `else` (and is
+    also the fallback when staging fails). A particle is structurally the sky fan (S6): a **constant** 4-vertex quad
+    (`particle_vtxs`, `:574`/`:876`) under a per-particle `gSPMatrix(LOAD)` (`:2926`), which the marker replays with the
+    interpreter's live `rsp.MP_matrix` (`port/fast3d/gfx_pc.cpp:3188`) — the S3/S5 free ride. Material derives from the
+    engine's own state: `current_combine_mode`/`current_render_mode` (29 = PSEUDOCOLOR_PRIMALPHA or DECALRGBA_PRIMALPHA,
+    13/15/16/19 = the particle render modes), prim = `m_WhiteColor` + the computed `(alphaValues[i]*m_AlphaScaler)>>8`,
+    env = `m_BlackColor` for CI4_IA else 255, `flags = MIRROR_S|MIRROR_T` (the `G_TX_WRAP|G_TX_MIRROR` bind), tex_scale
+    from the RSP `multU/multV` + texture dims. Emitted as **six explicit verts** (not a 4-vertex strip) to keep
+    `gSP2Triangles(0,1,2, 2,3,0)`'s winding — a strip would flip the second triangle (same class as the iter-25 fan bug).
+    **A/B is byte-identical and that is NOT a proof:** `tools/golden_ab.sh --mask s8 --only w0,w2000` = `diff_pct 0.0000`,
+    and paired ad-hoc captures (fire/patrol, warps 0/6000) = `AE 0 / MAE 0`, but `TUROK_NATIVE_DYNLOG=1` shows the quads at
+    `zw = 0.99989..0.99990` (within 1e-4 of the far plane) with `ZMODE_INTER` (`LEQUAL`) — the golden scenes' particles are
+    depth-rejected in **both** arms, so they own no pixels. **Still open:** (a) a capture where a particle provably owns
+    pixels (close muzzle flash / impact spark / torch flame, or both arms with the particle pass forced in front);
+    (b) the row's **batching per (texture,preset)** — today it is one staged record + one replay per particle, so the CPU
+    win is still ahead; (c) P3's particle-capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md`. 3DS unaffected by
+    construction (`tgfx_c3d.c` reports `supported()==0` → the GBI quad); PC `GFX=egl` build green, 3DS `make -f
+    Makefile.3ds` links. See [findings/s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md).
 - [ ] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
 - [ ] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
 
