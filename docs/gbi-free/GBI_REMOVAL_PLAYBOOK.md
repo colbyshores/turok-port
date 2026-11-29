@@ -2296,3 +2296,22 @@ than their values, a native 3DS backend that issues the same state per draw inhe
 must carry the state dedup **and** the zero-coverage `GREATER 0` alpha test on non-modulate alpha-blended
 draws, exactly as the interpreter backend now does. Record the workaround next to the `TODO(S3DS)` stub
 (`tgfx_c3d.c:332`) or it will be rediscovered on hardware as "the torch flame goes opaque again".
+
+## Rule: when the reference batches, the reference may be the arm that is wrong
+
+A mask-A/mask-B pixel difference is evidence that the *pair* renders differently — never that the native
+arm is the wrong one. Fast3D accumulates triangles in `buf_vbo` and reads `rdp.prim_color` / `rdp.env_color`
+**at flush time** (`port/fast3d/gfx_pc.cpp:420`, packer at `:2150-2266` carries no PRIM/ENV), and its flush
+triggers (`:1966-1988`, `:2025-2036`) do not include PRIM/ENV, so any run of same-combiner draws keeps only
+the **last** PRIM/ENV. The Turok particles are exactly that: 34 alpha-blended sprites per flush, and the
+`pflame` residual (`mae 0.05`, 73 px, `max_delta ~42`) is that collapse, measured both ways —
+`gbiwatch`'s `#2 flush tris=68 … prim=eff7e88c` (one material line for 34 sprites) versus the native
+`[dyn] f=64` lines carrying a distinct `env=` per sprite. The N64 RDP latches state per triangle, so the
+per-draw native arm is the faithful one.
+
+Operationally, before chasing such a residual: (1) run the seam ablation (`all` vs `all-minus-<seam>`) to
+prove the seam owns the pixels; (2) read the reference's own material line for the owning flush and compare
+it to the native staged key — if the reference reports ONE prim/env for many sprites, the residual is a
+reference artifact and the honest action is to record a divergence, not to reproduce it; (3) if it is worth
+removing at all, remove it as a **perf** change (batch the draws), and state the fidelity trade explicitly,
+because a batched draw in a HAL with per-draw PRIM/ENV will reintroduce the collapse by construction.

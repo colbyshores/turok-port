@@ -271,7 +271,20 @@
 - [x] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
   - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
-- [ ] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
+- [x] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
+  - **CLOSED (iter 101), PC leg.** Both S8 oracle scenes re-measured on one binary: `particles` **1.13 /
+    0.0000 %** and `pflame` **0.05 / 0.0010 %** (`--mask all`, both PASS). Ownership re-confirmed by seam
+    ablation: `pflame` `all` = `max_delta 41.88` / `0.0010 %` vs `all-minus-s8` = **2.00 / 0.0000 %** (S8
+    owns the residual); `particles` is byte-identical either way (still S8-vacuous, iter 98). The residual is
+    **the reference collapsing state, not the seam**: Fast3D packs no PRIM/ENV per vertex
+    (`gfx_pc.cpp:2150-2266`) and reads them at flush, so `gbiwatch` shows `#2 flush tris=68 … prim=eff7e88c`
+    (one PRIM + one ENV for 34 sprites) while the native arm's `[dyn] f=64` lines carry a distinct `env=` per
+    particle. Reproducing that would port an interpreter inaccuracy — recorded as a justified divergence; the
+    real lever is Phase-6 batching (34 draws → 1 for one torch). **3DS leg BLOCKED (hardware)**, for two
+    in-tree-verifiable reasons: the mask is env-only (`tgfx_common.c:63-97`, no 3DS source) and the whole dyn
+    transport is a C3D stub (`tgfx_c3d.c:371-377`, used by S8/S9/S10/S11) — so the shipped 3DS particle path
+    is still Fast3D, which already carries the PICA Bug-C workaround the `3DS_PARTICLE_OPACITY_TODO` cases need.
+  - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md)
   - PARTIAL (iter 75): **the oracle scene now exists and the seam is no longer vacuous.** Added
     `particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5` to the `SCENES` table (particles at `zw ≈ 0.95` in
     frustum, vs `0.99989` in every pre-existing scene) and measured `--mask all`: `mae 1.48` (inside the 2.0
@@ -605,3 +618,27 @@
 - Finding: `docs/gbi-free/findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md` (vault:
   `10-projects/turok/findings/gbi-free-p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md`).
   Playbook: "A probe scene must first be shown to REACH the state it names".
+
+### Iter 101 — P3 acceptance closed on the PC leg: the residual is the *reference*, not the seam
+
+- **Box ticked: P3 acceptance (PC leg).** Re-measured the two S8 oracle scenes on one binary rather than
+  quoting an older report: `particles` **mae 1.13 / bad 0.0000 % / max 18.29** and `pflame` **0.05 /
+  0.0010 % / max 41.88** (`--mask all`, both PASS), then re-ran the iter-98 ownership ablation:
+  `pflame` `all` = `41.88` / `0.0010 %` vs `all-minus-s8` = **`2.00` / `0.0000 %`**, and `particles`
+  byte-identical either way (still S8-vacuous). The residual belongs to S8 and is inside both gates.
+- **The residual is explained by code + measurement, and must not be "fixed".** The interpreter packs no
+  PRIM/ENV per vertex (`gfx_pc.cpp:2150-2266`) and reads them at flush (`:420`, `g_gbiflush_prim` one value
+  per flush; flush triggers at `:1966-1988`, `:2025-2036` exclude PRIM/ENV), so one flush of 34 sprites
+  paints with **one** PRIM + **one** ENV — `gbiwatch` at (368,241) frame 64: `#2 flush tris=68 … ccid=29
+  prim=eff7e88c`, a single material line. The native arm stages one dyn draw per sprite, each with its own
+  `env=` (`248,72,232,255` / `115,248,110,255` / `149,248,99,255` / …). The N64 RDP latches state per
+  triangle, so the native arm is the faithful one; matching the reference would mean porting its batching
+  inaccuracy. The perf lever (34 draws → 1 per torch) is a Phase-6 trade, not a parity fix.
+- **3DS leg recorded BLOCKED with a falsifiable reason, not a shrug.** The mask is `getenv`-only
+  (`tgfx_common.c:63-97` — no 3DS source, no cfg key), and every staged-draw seam (S8/S9/S10/S11) rides a
+  transport whose C3D backend is a stub (`tgfx_c3d.c:371-377`). So the shipped 3DS particle path remains
+  Fast3D, which already carries the PICA Bug-C workaround (`gfx_citro3d.cpp applyCmdState`: state dedup +
+  zero-coverage `GREATER 0` test) that the `docs/3DS_PARTICLE_OPACITY_TODO.md` cases require.
+- Finding: `docs/gbi-free/findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md`
+  (vault: `10-projects/turok/findings/gbi-free-p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md`).
+  Playbook: "When the reference batches, the reference may be the arm that is wrong".
