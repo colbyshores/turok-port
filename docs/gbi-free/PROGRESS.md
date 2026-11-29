@@ -138,7 +138,7 @@
 - [x] P0.1 Opcode census tool `tools/section_census.py`: decode polystream+vertices per section, run original `Decompress` DL synthesis on PC, histogram opcodes. Acceptance: only `G_VTX`,`G_TRI1`,`G_TRI2`,`G_ENDDL` (+ any extras listed); flag any `G_MTX` inside a section.
   - DONE: ported the RNC 1/2 decoder (`unpack.c`/`huffman.c`) to Python (byte-exact vs the in-tree C decoder on 9 sampled blocks), walk the cart tree root→graphicObjects→geometry→nodes→parts→sections, decode polystream …
   - → detail: [progress-p0-1-opcode-census-tool-tools-section-census-py-decode-polys.md](findings/progress-p0-1-opcode-census-tool-tools-section-census-py-decode-polys.md)
-- [ ] P0.2 PROF on device twice (normal, and with `TUROK_NATIVE` render stubbed to no-op) → Old 3DS game-sim floor.
+- [ ] P0.2 PROF on device twice (normal, and with rendering stubbed out) → Old 3DS game-sim floor. **The instrument now exists**: put `renderstub 1` in the 3DS `turok.cfg` (see the 3DS render-stub item in Phase 3DS) — it suppresses all GPU rendering while the game logic runs, so PROF(normal) − PROF(stubbed) = the rendering cost, leaving the game-sim floor. What is still needed is a real 3DS + PROF + a level where the world walk is representative (the 3DS native path does not exist yet, so this measures the Fast3D baseline).
   - BLOCKED: needs a real 3DS + PROF capture (and `TUROK_NATIVE` stubbing, which does not exist yet — the mask lands in Phase 1). Not headless-doable on this machine; revisit once the HAL `TUROK_NATIVE` mask exists and a device run is available.
   - → detail: [progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md](findings/progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md)
   - → detail: [progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md](findings/progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md)
@@ -316,10 +316,64 @@
   - **DONE (iter 106) as predicted — no S14-specific transport was needed** (`DrawTITLE` is a legal-screen-style
   - → detail: [s14-the-front-end-never-reached-mode-title.md](findings/s14-the-front-end-never-reached-mode-title.md)
 - [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
+  - **NOT MET (iter 106), and the committed evidence is stale.** A from-scratch build of HEAD (`9f8e962`,
+    `rm -rf` out dir) A/Bs at **`map` 0.5596 %** visible coverage (gate 0.5 %) and **`pause` 0.3633 %**, where
+    `docs/gbi-free/ab/AB-REPORT.md` records `0.0000 %` for both — that report was generated from the 06:46
+    binary, three commits ago (that binary still measures `map` 0.32 / `0.0000 %`, so it is staleness, not
+    load noise: same-arm captures are byte-identical and two fresh builds agree to the digit).
+  - The residual is **entirely the S10 2-D seam**: `--mask s1,s2` = `0.0000 %` on both scenes, `--mask s10`
+    reproduces the whole `bad_pct`. Shape: `mae` tiny (0.19/0.25) with a few high-contrast px (max 189/179)
+    scattered frame-wide = one 2-D consumer, not a surface tint. World seams are at parity.
+  - **`pause` no longer A/Bs the font at all**: `TUROK_NATIVE_FONT=0` vs `=2` gives `AE 0` because the frame
+    emits 9 texrects, all RGBA16 blocks, **zero glyphs** (`TUROK_GBI_TEXRECT=90`) — the S14 retrace fix moved
+    the menu text off frame 90. So the iter-104 "staged glyph is pixel-exact" proof compared an arm with
+    itself; the small-font staging currently has no live A/B (only `title`'s large font moves, 13932 px).
+  - Refuted this turn (recorded in-source at the `mat.key.flags` line): `TGFX_MF_NO_MIP` on the staged 2-D
+    material makes `title` glyph parity **worse** (AE 13932/max 6 -> 17999/max 10); forcing the 2-D sampler
+    point/bilinear leaves the coverage at 1116/1353 px. Not the filter.
+  - → detail: [p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md](findings/p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md), [iter106-fresh-build-3scenes.md](ab/iter106-fresh-build-3scenes.md)
+  - NEXT: (1) re-establish a live small-font A/B (later `pause` frame or HUD digits on `w0`), (2) attribute
+    the 1116 px by consumer via `TUROK_NATIVE_HUDLOG` + single-consumer arms, (3) bisect the four rendering
+    commits (TEX1, glyph default, sched retrace) with `--mask s10` against the 06:46 binary.
+  - **ATTRIBUTED (iter 107) — one consumer owns the whole residual.** A new per-consumer arm,
+    `TUROK_NATIVE_BLOCK=0` ([onscrn.c](../../src/PR/tengine/onscrn.c) `:252`, consumed `:4026`), leaves only
+    the `C16BitGraphic` blocks on the GBI draw: `pause` **0.3633 -> 0.0000 %** (max 189 -> 18.00) and `map`
+    **0.5596 -> 0.0000 %** (max 179 -> 17.68). Those are `AB-REPORT.md`'s 06:46 numbers exactly, so the
+    staged **block** draw is the whole regression; glyphs, box fills, the world, the retrace and the front-end
+    camera work contribute nothing at these frames. Census (`TUROK_GBI_TEXRECT=90`): the 9 reference draws are
+    **1:1** point-sampled RGBA16 copies (source `wh=32x22`, `32x20`, `16x20`, `16x11` into equal rects),
+    **`cyc=1`** — so not magnification, not mip, not filter; and a ±1 px roll *raises* the difference
+    (1116 -> 6724/7285 px), so not placement. Also corrects iter 106's read: `TUROK_NATIVE_FONT` is inert in
+    `pause` because the menu text there is drawn as these blocks, not as glyphs.
+  - NEXT (iter 108): the block stager's material is hand-derived (`TGFX_CC_MODULATERGBA` /
+    `TGFX_RM_PASS_XLU_SURF_2D`, onscrn.c:3604-3605) while the reference is `cyc=1`; copy the key from
+    `current_combine_mode`/`current_render_mode` like `onbox_stage` (onscrn.c:3760-3761) and re-run
+    `--only pause,map` with `TUROK_NATIVE_BLOCK=1`. Fallback: bisect `tgfx_gl.c`'s iters 102-105 second-unit
+    shader with the block staging kept on.
+  - → detail: [p4-residual-is-one-consumer-the-staged-hud-block.md](findings/p4-residual-is-one-consumer-the-staged-hud-block.md)
 
 ## Phase 5 — Effects long tail, then delete Fast3D from game path (S12, S13)
 - [ ] S12 Sun/lens flare (`CSun__ReadZDepth` in sun.c, `COnScreen__DrawSun`, `COnScreen__DrawLensFlare`): native Z-read replacement per spec §4.7 (CPU ray preferred).
 - [ ] S13 Screen effects (`CEngineApp__RenderTint`, blur/scope RT paths): `tgfx_fullscreen_tint`, `tgfx_rt_*`.
+## Phase 3DS — port the native path to the 3DS (Citro3D) ← THE ACTUAL DELIVERABLE
+
+> Everything above is the **PC (OpenGL/EGL) native path**. The 3DS build still runs the OLD Fast3D
+> renderer: `port/src/tgfx_c3d.c` is a **record-only stub** — `tgfx_native_draw_supported()` returns
+> **0**, and `tgfx_draw_mesh` / `tgfx_bind_material` / the texture upload / the PICA vertex shaders are
+> all `TODO(S3DS)`. The S-seams above are the *seam inventory*; this section is the port that turns
+> them into a real 3DS renderer. **Until this section is done, a real 3DS still renders via Fast3D
+> and the GBI is not removed.** PD has a finished C3D native renderer to crib from:
+> `../perfect_dark/port/src/pdgfx_c3d.cpp` (610 KB) + `port/include/pdgfx*.h`.
+
+- [ ] **★ 3DS-0 — open the gate: make the native path reachable on the 3DS.** The marker/replay seam is compiled only for PC (`#ifdef PLATFORM_PORT` around the `case G_NOOP` handler in `port/fast3d/gfx_pc.cpp`), so on 3DS the interpreter never emits a native marker. Bring the 3DS build to the same seam, and make `TUROK_NATIVE` work on 3DS so the native path is **A/B-able against Fast3D on the device** (the same `TUROK_NATIVE=0` vs `<mask>` comparison the PC leg uses, via `tools/golden_ab.sh`-style capture or the boot log).
+- [ ] **3DS-1 — PICA vertex shader programs, one per material.** The native path needs a real PICA shader per material (vertex position/texcoord/colour, fog, lighting) instead of the PC GL shader. Reference: PD's shader construction in `../perfect_dark/port/src/pdgfx_c3d.cpp`; gdx-3ds' `port/3ds/gfx/` shaders. Vault: `30-architecture/patterns/author-gl-shaders-against-the-tev-budget-so-they-port.md` (write the shader against the TEXENV budget you actually have).
+- [ ] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
+- [ ] **3DS-3 — `C3D_BufInfo` + the draw.** Submit the native mesh with a `C3D_BufInfo` (attributes + index buffer) and `C3D_DrawArrays`. Vault hazards: `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent.md` (a BufInfo edited after its first draw is never re-sent), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic.md` (command-buffer overflow panics silently — size the buffer), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite.md` (the GPU reads the VBO lazily — do not overwrite a buffer mid-frame).
+- [ ] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** Decode the N64 texture, apply the PICA swizzle (Turok's own `port/fast3d/gfx_citro3d.cpp` already has the swizzle path for the Fast3D route) and upload with `C3D_TexInit`/`C3D_TexInitMipmap` + `C3D_TexBind`. Vault: `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md` (every linearAlloc caller must take the same lock), `fast3d-cache-node-default-sampler-is-a-no-op-before-upload.md` (the default sampler is a no-op until the texture is uploaded).
+- [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
+- [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
+- [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
+
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 

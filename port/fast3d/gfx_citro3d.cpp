@@ -54,7 +54,12 @@
 
 extern "C" void plat3dsBootLog(const char *msg); // sys_3ds.c — boot/diagnostic log
 extern "C" volatile const char *g_turok_phase;   // os_shim.c — freeze-watchdog phase breadcrumb
-extern "C" int g_cfg_fog;                         // config.c — turok.cfg `fog`; 0 = skip the TEV fog stage (revert to PD's hardware FogLut) for the Lost-City-wedge A/B
+extern "C" int g_cfg_fog;                         // config.c — turok.cfg `fog`; 0
+extern "C" int g_cfg_renderstub;                  // config.c — turok.cfg `renderstub`; 1 = suppress ALL GPU
+                                                   // rendering (draw recording, draw replay, texture upload)
+                                                   // while the game logic keeps running. PROF instrument for
+                                                   // spec P0.2: capture with and without it and the difference
+                                                   // is the rendering cost, leaving the game-sim floor. = skip the TEV fog stage (revert to PD's hardware FogLut) for the Lost-City-wedge A/B
 extern "C" int g_cfg_fogclamp;                    // config.c — turok.cfg `fogclamp` (0..6): max combiner stages that still get the appended TEV fog stage; busier combiners fall back to the hardware FogLut (caps GPU stage cost in dense fogged levels)
 
 // ---------------------------------------------------------------------------
@@ -1467,6 +1472,9 @@ extern "C" void pdFacadeArmUpload(uintptr_t addr) {
 }
 
 static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, uint32_t height, bool gen_mipmaps) {
+    /* ★ 3DS RENDER STUB: skip the GPU texture upload (C3D_TexInit / C3D_TexInitMipmap) — the
+     * texture upload is RENDERING cost, and P0.2 wants the game-sim floor with rendering out. */
+    if (g_cfg_renderstub) return;
     int id = sCurTexId;
     if (id <= 0 || id >= TEX_POOL_SIZE) return;
 #ifdef BK_TRACE
@@ -1829,6 +1837,10 @@ static void emitTessTri(const float *a, const float *b, const float *c,
 
 static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     if (!sCurShader) return;
+    /* ★ 3DS RENDER STUB (spec P0.2 PROF instrument): suppress the GPU work entirely — no vertex
+     * copy into the VBO, no command recorded — while the game logic (AI, region queries, the DL
+     * walk itself) keeps running. PROF with this on measures the GAME-SIM floor. */
+    if (g_cfg_renderstub) return;
     struct ShaderProgram *prg = sCurShader;
     uint32_t nverts = (uint32_t)(3 * buf_vbo_num_tris);
     (void)buf_vbo_len;
@@ -2802,6 +2814,9 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
 static C3D_Mtx sMonoTf;
 
 static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
+    /* ★ 3DS RENDER STUB: nothing is recorded when it is on, but a command list can still be
+     * replayed (e.g. a list captured before the switch was flipped). Skip the GPU draw. */
+    if (g_cfg_renderstub) return;
     // gfx_pc does the full MVP on the CPU and emits clip-space pos; the vshader applies
     // only the per-eye `transform` (panel rotation × PICA depth remap × stereo). It is
     // constant for this range (incl. the clearDepth quads), so upload it once — then swap to

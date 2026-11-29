@@ -34,6 +34,14 @@ int   g_cfg_warp         = -1;       /* 3DS bring-up: warp-to-level id (0,1000..
 int   g_cfg_debug        = 0;        /* 1 = enable the 3DS boot.log / svcOutputDebugString trace logging (off = clean play) */
 int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked, beat-free), 0 = uncapped/vsync */
 int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every present), 30 = 30Hz logic + interp */
+int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU rendering (no vertex
+                                         upload, no C3D_DrawArrays, no texture upload) while the
+                                         GAME LOGIC keeps running. This is the PROF instrument for
+                                         spec P0.2: capture PROF once normally and once with the
+                                         renderer stubbed out, and the difference is the cost of the
+                                         GBI/Fast3D world walk — i.e. the game-sim floor that the
+                                         Old 3DS feasibility verdict is judged against. 0 = OFF
+                                         (default). turok.cfg key: `renderstub 1`. */
 int   g_cfg_bake         = 0;        /* 3DS facade texture baking: 0 = OFF (default — Turok's organic art rarely needs the PICA tiled-UV bake, cf. sm64-port; no worker, no hitch), 1 = on (async worker) */
 float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled default. On-device tuning, real-HW only. */
 float g_cfg_stereo_w     = -1.0f;    /* 3DS stereo shear convergence term (compiled default 0.006); -1 = use compiled default. Raise = screen plane nearer. */
@@ -355,6 +363,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
+        else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
         else if (!strcmp(key, "stereo_w"))          g_cfg_stereo_w     = (float)val;
         else if (!strcmp(key, "stereo_strength"))   g_cfg_stereo_strength = (float)val;
@@ -423,6 +432,7 @@ void turokConfigSave(void)
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
     fprintf(f, "bake %d\n",                g_cfg_bake);
+    fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);
     fprintf(f, "stereo_w %.4f\n",          g_cfg_stereo_w);
     fprintf(f, "stereo_strength %.4f\n",   g_cfg_stereo_strength);
