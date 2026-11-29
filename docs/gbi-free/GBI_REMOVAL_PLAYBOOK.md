@@ -3044,3 +3044,40 @@ other draw path in this port (Fast3D culls on the CPU in clip space, `gfx_pc.cpp
 `C3D_CullFace(GPU_CULL_NONE)`, `gfx_citro3d.cpp:3321`). Its independent necessity is **unmeasured** and that
 is written down as the next probe, because a deviation that works by accident is a deviation that will be
 re-broken.
+
+## 3DS-6 — the second tile you never bound is not "no second tile" (iter 129)
+
+A Fast3D→PICA plan maps combiner *selectors* to texture units. `TEXEL1 → GPU_TEXTURE1` looks like a faithful
+one-to-one mapping and is a trap: the interpreter's semantics for a one-tile material are **"tile 1 is tile
+0"**, not "unit 1 holds whatever it holds". Turok's dominant world combiner is `G_CC_TRILERP`,
+`(TEXEL1−TEXEL0)*LOD_FRACTION + TEXEL0`, which *must* collapse to `TEXEL0` when there is one tile — and the GL
+arm in the same repo already says so (`tgfx_gl.c:492`:
+`vec4 t1 = (u_useTex1 == 1) ? texture(u_tex1, v_uv) : t0;`). The TEV plan bound unit 0 only, so unit 1 sampled
+an unprogrammed unit: one constant per draw. The signature, and the reason this was invisible for three
+iterations, is that it produces **flat** surfaces — a column census of a 240×400 panel went from 283 distinct
+rows in the reference to 46, and a neighbouring column to 14. "One value per draw" is a signature of an
+unbound resource, not a shade.
+
+**Rule: when a backend maps a selector, port the *reference implementation's* predicate, not the selector's
+name.** `TGFX_MF_TEX1` is the predicate; anywhere a plan or shader collapses `t1 → t0`, that material flag is
+the thing to read. The same shape recurs for clamp/mirror (`TGFX_MF_CLAMP_S/T`, `MIRROR_S/T` — the native
+upload currently sets `REPEAT` for every texture and consumes none of them, which is the next named divergence).
+
+**Rule: for a per-vertex effect, ask *is it consumed*, not *does it read the pipe*.** Fog in the TEV has two
+realizations — ride `PRIMARY.a` per vertex, or carry one constant per draw. The safe-predicate is
+`rgbPipeReadsShadeAlpha || (alphaConsumed && alphaPipeReadsShade)` with `alphaConsumed = blend || at_ref`. The
+missing conjunct sent an opaque terrain draw (`blend=0 at=0/0`) to the per-draw constant, so a distance
+gradient became one flat tint over the whole level. A channel that is *free* and a channel that is *unused* are
+different questions; only the second one licenses overwriting it.
+
+**Rule: report the iteration where the metric got WORSE — it is usually the decisive one.** Fog alone took the
+device arm from `mae 19.89 / bad_pct 31.58 %` to `29.36 / 50.44 %`; adding the `TEXEL1` collapse took it to
+`6.05 / 3.66 %`. The intermediate regression was not noise: the old flat 0.25× tint had been *hiding* the draw
+corruption behind it, and a loop that reverts a fidelity fix because the number moved the wrong way deletes the
+evidence that locates the real defect. State both numbers, and say which one improved for the wrong reason.
+
+**Rule: describe a residual by its shape before naming a cause.** The post-fix residual is structured (interior
+0–3, three bands at 10–20), so two plausible causes were killed by measurement rather than argument: a global
+sub-pixel shift (mae minimises at displacement (0,0) for both scenes) and edge-only sampling (bad pixels are
+only ~1.8×/1.6× enriched on high-gradient reference pixels). A diffuse residual means shading state; a
+*localized* one means a transform or a single draw; a *border-shaped* one means viewport/scissor.

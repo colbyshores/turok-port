@@ -1374,3 +1374,78 @@ the six TEV stages — and ran it four ways. The first three answers were wrong 
   `g_turok_cc_selectors[12]`. First suspect: the appended fog stage (`fog=2`), whose factor rides
   `GPU_CONSTANT.alpha`; a wrong operand there writes the fog colour everywhere, which on a fog-coloured
   backdrop is exactly the flat frame this arm produces.
+
+### Iter 128 — 3DS-6: the eraser was the write MASK and an inverted compare, not the TEV chain
+
+The pixel state of `c3d_mat_apply` was wrong in two independent, one-token ways, and both had to be fixed:
+`p->depth_write ? GPU_WRITE_DEPTH : GPU_WRITE_COLOR` read the bitfield `GPU_WRITE_DEPTH` (`0x10`) as a boolean
+and told PICA to write **depth only** (colour masked off) for every depth-writing material — an invisible draw
+that still occludes; and the compare was inverted (`GEQUAL` where this port's own rule at
+`gfx_citro3d.cpp:2606-2616` derives `!compare ? ALWAYS : (decal||inter||src_prim) ? LEQUAL : LESS`), which on a
+far-cleared buffer rejects the first cover of every pixel. Proven by arm, not argument: fixing only the mask and
+putting the compare back to `GEQUAL` (probe mode 12) reproduces the flat frame (485 colours, std 5).
+
+* **Panel after the fix** (`warp 2000`, `capture_frame 300`, top 240×400): 483 → **4390** unique colours; mean
+  81.9 / 80.3 / 64.5, luma 75.55, against the Fast3D reference's 7396 / 68.8 / 70.2 / 50.5 / 63.16.
+* **Parity still fails**: `mae 19.89 / bad_pct 31.58 % / max_delta 156` (`diff_pct 78.50 %` is a diagnostic —
+  it counts a pixel on any 1-bit change and was retired in iters 58/60; the earlier note in this file quoting
+  `bad_pct 78.50 %` conflated the two).
+* Also resolved at plan time (replay must stay pure playback): `depth_func`, `depth_zoff` (`1.0`, and
+  `1.0 - 0.0015` for a `ZMODE_DEC` decal), so the native arm no longer inherits the map left behind by the
+  mid-frame viewmodel depth clear.
+* **Unmeasured and stated as such:** `cull` is now `GPU_CULL_NONE` (matching every other draw in the port, since
+  Fast3D culls on the CPU), but its independent necessity was not measured — mode 9 relaxed cull *and* depth.
+  The `ZMODE_DEC/INTER/src_prim → LEQUAL` branch is likewise not reproduced (the native seam carries no z-mode).
+
+- → detail: [findings/3ds6-the-write-mask-and-the-inverted-compare.md](findings/3ds6-the-write-mask-and-the-inverted-compare.md)
+- Build: PC green, 3DS green (`build_3ds/turok.3dsx`), device arms `BOOT_OK`.
+- **NEXT:** the fog stage's factor/colour (`fog=2`, `fa=191`, `cv=bf000000` = 0.25× on black) and the "what does
+  unit 1 sample" question on `cc=12`.
+
+### Iter 129 — 3DS-6: the world was behind a flat fog and an unbound second tile (mae 19.89 → 6.05)
+
+Two one-rule defects, both of them the TEV plan disagreeing with the reference implementation that is one file
+away in the same repo — and both invisible from the PC arm by construction:
+
+1. **Fog channel.** The per-draw/per-vertex choice was gated on "does the alpha pipe read SHADE" alone. The
+   biggest native world draw is `blend=0 at=0/0 zc=0` — nothing reads its alpha — yet it was sent to the
+   per-draw constant, so one flat tint covered the whole terrain span where the interpreter interpolates a
+   distance gradient. Gate is now `rgbPipeReadsShadeAlpha || (alphaConsumed && alphaPipeReadsShade)`, with
+   `alphaConsumed = blend || at_ref`. The selftest now sweeps **every** render mode and prints a falsifiable
+   split — device line: `fogged=1944 maxstages=3 over_budget=0 perdraw=320 pervertex=1624 reclaimed=112
+   risky=0 PASS` (`reclaimed` = plans the old rule had mis-sent; `risky=0` = no per-vertex plan overwrites a
+   shade alpha its RGB pipe still reads).
+2. **`TEXEL1`.** `c3d_plan_stage` mapped `TEXEL1 → GPU_TEXTURE1` unconditionally, but this backend binds unit 0
+   only, so the dominant world combiner (`cc=12`, `(TEXEL1−TEXEL0)*LOD+TEXEL0`) sampled an unprogrammed unit —
+   one constant per draw, which is why the pre-fix arm carried full-height **flat** bands at (223,209,158) and
+   (5,7,9) where the reference has a uniformly textured wall (column census: 46 and 14 distinct rows vs the
+   reference's 283). The GL arm had already written the correct rule (`t1 = u_useTex1 ? texture(u_tex1) : t0`);
+   the plan now mirrors it from `TGFX_MF_TEX1`, resolved once at plan time.
+
+| arm (`warp 2000`, frame 300) | mae | bad_pct | max_delta | colours | mean RGB |
+|---|---|---|---|---|---|
+| iter 128 baseline | 19.89 | 31.58 % | 156 | 4390 | 81.9 / 80.3 / 64.5 |
+| fog channel only | 29.36 | 50.44 % | 205 | 5393 | 80.5 / 78.5 / 62.9 |
+| fog + `TEXEL1` | **6.05** | **3.66 %** | **98** | **7118** | **70.0 / 71.2 / 51.9** |
+| A — Fast3D | — | — | — | 7396 | 68.8 / 70.2 / 50.5 |
+
+`warp 0` (second scene, same arm pair): `mae 8.80 / bad_pct 10.61 % / max_delta 172`, colours 19518 vs 20109.
+Arm A re-captured this iteration is bit-identical to iter 128's A (`mae 0.00`), so the arms are comparable.
+
+* **★ The middle row is the finding.** Fixing the fog alone made both metrics *worse* — the old flat 0.25× tint
+  happened to land near a dark reference wall and hid everything the native world was doing badly behind it.
+  Correcting the fog *revealed* defect 2. A fidelity fix that exposes a deeper defect is progress; the two
+  numbers must be reported together, because the earlier "better" one was an accident.
+* **Residual shape (§5 of the finding):** interior y110–270 / x100–240 is 0–3 (exact); a full-height left strip,
+  a top band and a bottom band each carry 10–20. Ruled out by measurement: a global sub-pixel shift (mae is
+  minimised at (0,0) for both scenes) and pure edge sampling (bad pixels only 44 %/52 % on high-gradient ref
+  pixels vs 24 %/32 % base rate). ⇒ a subset of draws is realized differently, not a global shading scale.
+* **Named next candidates:** the scissored/rotated per-cmd viewport (`tgfx_c3d.c:1931`, already open);
+  multi-stage TEV precision vs `gfx_citro3d`'s combiner decode for the same key; texture **wrap** policy — the
+  native upload is `LINEAR/REPEAT` for every texture and consumes none of `TGFX_MF_CLAMP_S/T`/`MIRROR_S/T`.
+
+- → detail: [findings/3ds6-the-world-was-behind-a-flat-fog-and-an-unbound-second-tile.md](findings/3ds6-the-world-was-behind-a-flat-fog-and-an-unbound-second-tile.md)
+- Build: PC green (`/tmp/turok_iter129_pc`), 3DS green (`build_3ds/turok.3dsx`), four device arms `BOOT_OK`
+  (reference, two B arms, plus the `warp 0` pair).
+- **NEXT:** the wrap flags (`TGFX_MF_CLAMP_S/T`, `MIRROR_S/T`) — the one texture-policy divergence the native
+  upload still admits, one per-draw `C3D_TexSetWrap` against the plan's material — then the viewport shape.

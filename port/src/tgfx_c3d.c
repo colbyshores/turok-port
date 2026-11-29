@@ -1021,7 +1021,19 @@ typedef struct {
  * Formula is the N64's own (a-b)*c+d, which PICA expresses as INTERPOLATE(a,b,c) when d==b
  * (do_mix), MODULATE(a,c) when b==d==0 (do_multiply), and REPLACE(d) when c==0 (do_single) — the
  * same three specialisations gfx_cc.cpp:50-56 derives and gfx_citro3d.cpp:636 applies. */
-static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha /*0=rgb,1=alpha*/)
+/* ★ 3DS-6 (iter 129) — TEXEL1 IS THE SECOND TILE, AND WHEN THERE IS NO SECOND TILE IT IS THE FIRST.
+ * The interpreter's combiner reads TEXEL1 from tile 1, and its GL twin collapses the sample explicitly:
+ * `t1 = (u_useTex1 == 1) ? texture(u_tex1, v_uv) : t0` (tgfx_gl.c:492) — because a one-tile material
+ * that still names TEXEL1 (Turok's `G_CC_TRILERP`, the dominant world combiner, is `TEXEL1, TEXEL0,
+ * LOD_FRACTION, TEXEL0`) must reduce to |t0 - t0|*f + t0 = TEXEL0, not to "whatever tile 1 holds".
+ * `u_useTex1` is `TGFX_MF_TEX1`, so the plan mirrors it exactly instead of assuming two tiles exist.
+ * MEASURED BEFORE THIS RULE (`warp 2000`, arm B): the native frame carried full-height FLAT surfaces at
+ * (223,209,158) and (5,7,9) where the reference is a uniform dark wall — a second texture unit that this
+ * backend never binds (`C3D_TexBind` is called for unit 0 only).
+ * When the material DOES carry TEX1 the selector stays on unit 1, which is the honest mapping until
+ * 3DS-4 grows a second tile upload; no native seam sets the flag today (only onscrn.c's HUD does, and
+ * S10 is not native on this backend), so this cannot silently substitute one texture for another. */
+static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, int have_tex1)
 {
     int cls[4], i;
     int do_single, do_multiply, do_mix;
@@ -1053,7 +1065,7 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha /
                 case C3D_S_TEX0: srcc = GPU_TEXTURE0;
                                  if (!alpha && (c[k] == G_CCMUX_TEXEL0_ALPHA)) op = GPU_TEVOP_RGB_SRC_ALPHA;
                                  break;
-                case C3D_S_TEX1: srcc = GPU_TEXTURE1;
+                case C3D_S_TEX1: srcc = have_tex1 ? GPU_TEXTURE1 : GPU_TEXTURE0;
                                  if (!alpha && (c[k] == G_CCMUX_TEXEL1_ALPHA)) op = GPU_TEVOP_RGB_SRC_ALPHA;
                                  break;
                 case C3D_S_PRIMARY: srcc = GPU_PRIMARY_COLOR; break;
@@ -1094,6 +1106,39 @@ static int c3d_sel_alpha_uses_shade(const unsigned char sel[16], int ncyc)
     return 0;
 }
 
+/* ★ 3DS-6 (iter 129) — THE CHANNEL DECISION NEEDS TWO MORE FACTS, and without them it sent the whole
+ * opaque world through the PER-DRAW constant.
+ *
+ * `c3d_sel_alpha_uses_shade` above answers "does the ALPHA PIPE read the shade". That is necessary, not
+ * sufficient. The fog factor riding PRIMARY.a is safe when the shade alpha's value cannot reach a
+ * pixel, which is two independent conditions:
+ *
+ *   (a) the material's OUTPUT alpha is CONSUMED — a blend reads it as a factor, an alpha test as a
+ *       cutoff. An opaque, unblended, untested draw (the world terrain: `blend=0 at=0/0 zc=0` in the
+ *       boot log) writes its alpha and never reads it, so a combiner that computes `alpha = SHADE`
+ *       (G_CC_MODULATERGB2's cycle 2, which is EVERY `cc=12` section) constrains nothing at all.
+ *   (b) the material's RGB pipe does not read the shade ALPHA (`G_CCMUX_SHADE_ALPHA`, 11) — that feeds
+ *       the COLOUR, so PRIMARY.a is spoken for whatever the alpha pipe does.
+ *
+ * MEASURED (`warp 2000`, the first three native draws): `mat 1 cc=12 blend=0 at=0/0 zc=0 fog=2` — the
+ * largest draw in the frame carried a per-DRAW average factor where the interpreter applies a per-VERTEX
+ * distance gradient (`c3d_nat_fog_alpha` reduces the span to one byte). That is not a rendering bug the
+ * mask can hide: it is the difference between "fog" and "a flat tint", and it is exactly the shape of
+ * the residual 3DS-6 was measuring. */
+static int c3d_plan_alpha_consumed(const C3dMatPlan *p) { return (p->blend || p->at_ref) ? 1 : 0; }
+
+/* The RGB-pipe half of (b): the same `G_ACMUX_SHADE` id space does not apply here — the RGB selectors are
+ * G_CCMUX_*, where the shade's alpha is `G_CCMUX_SHADE_ALPHA`. Scans all four slots of every live cycle
+ * (slot 3, `d`, is the one the a==b / c==0 normalisation KEEPS, so it must not be skipped). */
+static int c3d_sel_rgb_uses_shade_alpha(const unsigned char sel[16], int ncyc)
+{
+    int cyc, i;
+    for (cyc = 0; cyc < ncyc; cyc++)
+        for (i = 0; i < 4; i++)
+            if (sel[cyc * 8 + i] == G_CCMUX_SHADE_ALPHA) return 1;
+    return 0;
+}
+
 /* Append the fog stage (see the FOG block above). PICA INTERPOLATE(a,b,c) = (a-b)*c + b, so
  *   a = the fog COLOUR (the stage constant), b = PREVIOUS, c = the factor.
  * The factor's source is the whole decision: PRIMARY (op SRC_ALPHA) is per-vertex and free, while
@@ -1131,6 +1176,8 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
                           int dp_test, int dp_write, int dp_cmp, int fog_mode, C3dMatPlan *p)
 {
     int cyc, i, ncyc = two_cyc ? 2 : 1;
+    /* ★ The material's own second-tile flag, resolved ONCE (see c3d_plan_stage). */
+    const int have_tex1 = (m->key.flags & TGFX_MF_TEX1) ? 1 : 0;
 
     memset(p, 0, sizeof *p);
     p->fog_stage = -1;
@@ -1159,13 +1206,13 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
          * folded constant instead of assuming it. */
         if (rgb[0] == rgb[1] || rgb[2] == G_CCMUX_0) { rgb[0] = rgb[1] = rgb[2] = G_CCMUX_0; }
         if (al[0] == al[1] || al[2] == G_ACMUX_0)    { al[0] = al[1] = al[2] = G_ACMUX_0; }
-        c3d_plan_stage(s, rgb, 0);
-        c3d_plan_stage(s, al, 1);
+        c3d_plan_stage(s, rgb, 0, have_tex1);
+        c3d_plan_stage(s, al, 1, have_tex1);
         if (s->const_collide) p->unsupported++;
     }
-    if (fog_mode && p->nstages < 6 && c3d_sel_alpha_uses_shade(sel, ncyc)) fog_mode = 2;
-    c3d_plan_fog(p, fog_mode);
-    if (p->nstages > 6) p->over_budget = 1;
+    /* (the fog STAGE is appended after the render-mode block below: whether the factor may ride the
+     * shade alpha depends on `blend`/`at_ref`, i.e. on state this function resolves a few lines later —
+     * see c3d_plan_alpha_consumed.) */
 
     /* ---- render-mode state: a 1:1 mirror of the GL backend's ground truth (tgfx_gl.c:1228).
      * Two states are deliberately NOT taken from the render id:
@@ -1214,6 +1261,17 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * those draws and teach the selftest assertion the case. */
     p->zero_cov = (p->blend && !p->at_en) ? 1 : 0;
     p->at_ref = (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : (p->at_en || p->zero_cov);
+    /* ★ 3DS-6 (iter 129) — the fog factor's channel, decided with every fact in hand (see
+     * c3d_plan_alpha_consumed). Mode 1 (per-vertex, riding PRIMARY.a) is the faithful one: it is the same
+     * distance gradient the interpreter interpolates. Mode 2 (per-draw constant alpha) only exists for the
+     * draws that genuinely cannot spare the shade alpha. `c3d_plan_alpha_bad_channel` in the selftest
+     * counts the plans that would take mode 2 without needing it, so the sweep fails at boot if a future
+     * render mode or combiner re-opens this hole. */
+    if (fog_mode && (c3d_sel_rgb_uses_shade_alpha(sel, ncyc)
+                     || (c3d_plan_alpha_consumed(p) && c3d_sel_alpha_uses_shade(sel, ncyc))))
+        fog_mode = 2;
+    c3d_plan_fog(p, fog_mode);
+    if (p->nstages > 6) p->over_budget = 1;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
      * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
      * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
@@ -1595,20 +1653,35 @@ void tgfx_c3d_mat_selftest(void)
      * per-DRAW factor because their alpha depends on the shade, (c) does c3d_fog_factor() agree with
      * the reference formula the Fast3D per-vertex path bakes. 3DS-2 left the fog path to 3DS-3/4 on
      * the strength of "4 stages are free"; this is that number, stated. */
-    {   int fmax = 0, fover = 0, fdraw = 0, fperv = 0, nfog = 0;
+    {   int fmax = 0, fover = 0, fdraw = 0, fperv = 0, nfog = 0, reclaim = 0, risky = 0;
+        int rmx;
+        for (rmx = 0; rmx < (int) TGFX_RM_COUNT; rmx++)
         for (comb = 0; comb < TGFX_CC_COUNT; comb++) {
             for (two = 0; two <= 1; two++) {
                 TGfxMaterial m;
                 C3dMatPlan p;
                 memset(&m, 0, sizeof m);
                 m.key.combine = (uint16_t) comb;
-                m.key.render  = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
+                /* ★ iter 129: swept over EVERY render mode, not just the opaque one — whether the shade
+                 * alpha is SPOKEN FOR depends on whether the material consumes its alpha at all, so an
+                 * opaque-only sweep cannot reach the branch it is meant to protect. */
+                m.key.render  = (uint16_t) rmx;
                 c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, &p);
                 if (p.fog == 0) continue;
                 nfog++;
                 if (p.nstages > fmax) fmax = p.nstages;
                 if (p.over_budget) fover++;
                 if (p.fog == 2) fdraw++; else fperv++;
+                /* ★ 3DS-6 (iter 129) — WHAT THE CHANNEL RULE IS WORTH, as a number over the game's
+                 * whole (combine x render x cycle) matrix, not as an argument:
+                 *   `reclaimed` = plans the OLD rule (alpha pipe reads SHADE, full stop) sent to the
+                 *     per-DRAW constant and the new one keeps per-vertex — the fog gradient the
+                 *     interpreter interpolates. This is the quantity the fix moves.
+                 *   `risky` = a per-VERTEX plan whose RGB pipe reads the shade alpha (G_CCMUX_SHADE_ALPHA),
+                 *     i.e. a plan that would paint with a fog factor where the combiner wants a
+                 *     coverage alpha. MUST be 0 — that is the direction in which this rule can hurt. */
+                if (p.fog == 1 && c3d_sel_alpha_uses_shade(g_turok_cc_selectors[comb], two ? 2 : 1)) reclaim++;
+                if (p.fog == 1 && c3d_sel_rgb_uses_shade_alpha(g_turok_cc_selectors[comb], two ? 2 : 1)) risky++;
             }
         }
         {   char line[224];
@@ -1616,8 +1689,10 @@ void tgfx_c3d_mat_selftest(void)
             s_fog_valid = 1; s_fog_mul = 400; s_fog_off = -100;
             snprintf(line, sizeof line,
                      "[tgfx3ds] fog plan: fogged=%d maxstages=%d over_budget=%d perdraw=%d "
-                     "pervertex=%d factor(zw=0)=%.3f factor(zw=0.5)=%.3f factor(zw=1e9)=%.3f",
-                     nfog, fmax, fover, fdraw, fperv,
+                     "pervertex=%d reclaimed=%d risky=%d %s factor(zw=0)=%.3f factor(zw=0.5)=%.3f "
+                     "factor(zw=1e9)=%.3f",
+                     nfog, fmax, fover, fdraw, fperv, reclaim, risky,
+                     risky ? "FAIL" : "PASS",
                      (double) c3d_fog_factor(0.0f), (double) c3d_fog_factor(0.5f),
                      (double) c3d_fog_factor(1e9f));
             plat3dsBootLog(line);
