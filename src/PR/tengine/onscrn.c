@@ -274,10 +274,11 @@ static int on16_font_on(void)
 	static int s_v = -1;
 	if (s_v < 0) {
 		const char *e = getenv("TUROK_NATIVE_FONT");
-		/* ★ 0 = the GBI draw (default), 1 = the single-texture precombine, 2 = the EXACT two-unit
-		 * glyph (iter 103). Two is the one that can be pixel-exact (see onfont_tex2); one exists as
-		 * the A/A control that showed the precombine's residual is the precombine's own arithmetic. */
-		s_v = (e && e[0] == '2') ? 2 : (e && e[0] == '1') ? 1 : 0;
+		/* ★ 2 = the EXACT two-unit glyph — the DEFAULT since the wrap fix (iter 104), because it
+		 * measures pixel-identical to the GBI draw it replaces (see the clamp note in
+		 * on16_stage_uv). 1 = the single-texture precombine (the A/A control; it also passes now, at
+		 * mae 0.75/0.0000 %), 0 = the GBI draw (the escape hatch that keeps this A/B-able). */
+		s_v = (e && e[0] == '0') ? 0 : (e && e[0] == '1') ? 1 : 2;
 	}
 	return s_v;
 }
@@ -3592,7 +3593,17 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	{
 		int pt = on16_force_point();
 		if (pt < 0) pt = s_on16_tex_point;   /* the DL-state latch (Init16BitDraw = point, InitFontDraw = bilerp) */
-		mat.key.flags = pt ? (uint32_t) TGFX_MF_TEX_POINT : 0u;
+		/* ★ CLAMP, because the DL says so and the default is REPEAT. Every onscreen block is loaded
+		 * with `G_TX_CLAMP, G_TX_CLAMP` — the font glyph tile (onscrn.c:2936-2944, and the large-font
+		 * `font_texture_load_16x16_dl` at onscrn.c:2803) and the 16-bit graphic blocks alike — while
+		 * `apply_wrap` (port/src/tgfx_gl.c:1457-1465) maps "no flag" to GL_REPEAT. The staged quad's uv
+		 * spans exactly 0..1, so a REPEAT binding wraps in the two half-texel edge bands and blends the
+		 * OPPOSITE edge column into the quad's first/last pixel — the interpreter's own texrect copy of
+		 * the same draw is CLAMPed and does not. That asymmetry is identical for both staged glyph arms
+		 * (precombine and two-unit), which is exactly the "common to every staged 2-D quad" shape the
+		 * iter-103 residual had. */
+		mat.key.flags = (uint32_t) (TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T);
+		if (pt) mat.key.flags |= (uint32_t) TGFX_MF_TEX_POINT;
 	}
 	mat.tex         = tex;
 	/* ★ TWO-UNIT GLYPH (iter 103): when the two-unit font stager set the pending tile1, this quad

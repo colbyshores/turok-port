@@ -2339,3 +2339,37 @@ Operational rules:
 3. A residual whose pixels are only a handful of *bright* reference values rendered ~2/3 darker is not a
    filter difference (a filter difference spreads over the whole edge) — read the sign of the error before
    naming a mechanism.
+
+## Rule: a staged 2-D quad must carry the DL's wrap mode — the uv was never the problem
+
+The iter-103 residual was closed in iter 104 by one line, and it was not in the font: the staged 2-D
+material set **no wrap flags**, and `apply_wrap` maps "no flag" to `GL_REPEAT`
+(`port/src/tgfx_gl.c:1459-1462`), while every onscreen block the game draws is loaded
+`G_TX_CLAMP, G_TX_CLAMP` (`src/PR/tengine/onscrn.c:2944-2948` for the small-font glyph,
+`src/PR/tengine/onscrn.c:2808-2810` for the large-font one). A quad whose uv spans exactly `0..1`
+under a `REPEAT` binding wraps in its two half-texel edge bands, so its first and last pixel columns
+blend the *opposite* edge of the glyph into themselves; the interpreter's clamped texrect copy does
+not. Setting `TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T` on the staged key took `pause` from
+0.96 / 0.2777 % to **0.73 / 0.0000 %** — identical to the reference arm — and improved every other
+2-D scene with it (`w0` 1.23 → 0.91, `map` 0.82 → 0.32, `sun` → 0.32 / 0.0000 %).
+
+Operational rules:
+1. **A two-arm agreement localizes the fault to what the arms share.** Both staged glyph arms (precombine
+   and two-tile) were 0.07 LSB apart while both sat 0.2 `mae` behind the reference, because both stage
+   through the same function. When you see that pattern, enumerate everything the shared transport sets —
+   *including sampler state it never sets at all* — before re-examining the shader.
+2. **A binding default nobody assigned is a variable nobody counted.** The uv was the obvious suspect and
+   was already correct (the interpreter's `+0.5` texel correction is inside `if (!is_rect)`,
+   `port/fast3d/gfx_pc.cpp:2186`, so a texrect samples the texel corner exactly like the staged quad).
+   The wrap was invisible because it was *absent* from the material struct rather than wrong in it.
+   Audit `key.flags` bit by bit against the DL state for any newly staged draw class — a flag with no
+   setter is a default, and the default is `GL_REPEAT` for wrap while it is "off" for everything else.
+3. **A per-tile wrap asymmetry is real but sub-pixel at 1:1.** The ramp tile is loaded `G_TX_WRAP`
+   (`src/PR/tengine/onscrn.c:2711-2715`) and the staged two-unit path gives it unit 0's CLAMP, yet the
+   two-unit arm is now the closest of the three (0.73, equal to the reference). Do not "fix" a divergence
+   the measurement cannot see; keep it named for when a scaled glyph makes the band visible.
+4. **Coverage is measurable, so measure it rather than asserting it.** With the font defaulted on, the
+   reference-arm texrect census reports `total=0` at the captured frame of both `pause` (was 348, all
+   `cyc=1 lin=1 fmt=I siz=4b wh=16x8`) and `w0`. That single number is what says S10's consumer list is
+   fully native — one census covers onscrn.c, gfx16bit.c, `CPause__*` and options.c because they all draw
+   through the same `COnScreen__*` entry points.

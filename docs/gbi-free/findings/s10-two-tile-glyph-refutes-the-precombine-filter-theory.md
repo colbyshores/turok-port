@@ -3,7 +3,7 @@ title: "S10 — the true two-tile glyph reproduces the precombine, so the residu
 type: finding
 status: active
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 source: ralph
 iteration: 103
 confidence: high
@@ -84,7 +84,13 @@ actually uploads at the offending rows (`TUROK_NATIVE_HUDLOG` shows the rect, no
   `TGFX_CC_MULTIBIT_ALPHA_PASS2` in the same change.
 - Method note for the vault: the precombine-vs-two-unit A/A (same binary, one env lever) is what
   turned "the exact route will close it" into "the exact route proves the fold was not it" in one
-  run. Build the control arm before trusting a mechanism.
+  run. Build the control arm before trusting a mechanism — the applicable cross-project patterns are
+  `30-architecture/patterns/a-control-arm-is-an-arm-count-its-variables-too.md` (a control arm is an
+  arm: count its variables) and
+  `30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`
+  (an identical pair is only a falsifier if both arms actually execute the changed path), and the
+  same trap is recorded for this port at
+  `docs/gbi-free/findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md`.
 
 ## Measurement log
 

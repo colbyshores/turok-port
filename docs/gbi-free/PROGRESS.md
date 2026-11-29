@@ -285,10 +285,30 @@
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
 - [x] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
   - **CLOSED (iter 101), PC leg.** Both S8 oracle scenes re-measured on one binary: `particles` **1.13 /
+  - **FOLLOW-UP (iter 104):** the one scene that was still failing this box, `fxtotrans`, now reads
+    **0.92 / 0.0000 % PASS** (was 1.31 / 1.0667 %). The only change in the window is the S10 2-D clamp, so
+    the "world-only / depth-writing translucency" attribution recorded at iter 97 does not hold — the
+    visibly-differing pixels were staged 2-D. The full sweep is now **15/15 PASS**, worst `mae` 1.14 (`w8000`).
+    See [s10-the-font-residual-was-the-wrap-mode.md](findings/s10-the-font-residual-was-the-wrap-mode.md).
   - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md), [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
-- [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
+- [x] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
+  - **DONE (iter 104).** The last consumer — the glyph pass — is native by default and pixel-exact, and the
+    remaining residual was **not** in the font at all: the staged 2-D material set no wrap flags, so
+    `apply_wrap` bound `GL_REPEAT` (`port/src/tgfx_gl.c:1459-1462`) where every onscreen block's DL says
+    `G_TX_CLAMP` (`src/PR/tengine/onscrn.c:2944-2948`, `:2808-2810`). One line on the material key
+    (`TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T` in `on16_stage_uv`) took `TUROK_NATIVE_FONT=2` from
+    **0.93 / 0.2780 %** to **0.73 / 0.0000 % / max 18** — numerically identical to the GBI draw it replaces
+    (`=1` precombine: 0.96 → 0.75; the reference arm itself: 0.73) — and improved every other 2-D scene:
+    `w0` 1.23 → 0.91, `map` 0.82 → 0.32, `sun` → 0.32 / 0.0000 %. `TUROK_NATIVE_FONT` now **defaults to 2**
+    (the exact two-unit glyph); `=1` keeps the precombine as the A/A control, `=0` keeps the GBI draw, so
+    the seam stays A/B-able. **Coverage is measured, not asserted:** the reference-arm texrect census
+    (`TUROK_GBI_TEXRECT=1`) reports `total=0` at the captured frame of `pause` (was **348**, every one
+    `cyc=1 lin=1 fmt=4 siz=4b wh=16x8`) and of `w0`. One census covers onscrn.c/gfx16bit.c/`CPause__*`/
+    options.c because they all draw through the same `COnScreen__*` entry points. 3DS is untouched: the
+    whole staged path there is still the `tgfx_c3d.c` stub and `tgfx_gl.c` is `!PLATFORM_3DS`-gated.
+  - → detail: [s10-the-font-residual-was-the-wrap-mode.md](findings/s10-the-font-residual-was-the-wrap-mode.md), [s10-two-tile-glyph-refutes-the-precombine-filter-theory.md](findings/s10-two-tile-glyph-refutes-the-precombine-filter-theory.md)
   - PARTIAL (iter 59) — **design landed + the backend prim kind; the consumers are next.** The seam cannot
     call `tgfx_2d_quad()` directly from the DL build phase (that paints the HUD before the world — the S2
     draw-order inversion, `adversarial-draw-order-inversion.md`), so a 2D draw rides the existing
