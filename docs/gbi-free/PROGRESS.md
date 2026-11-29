@@ -1455,3 +1455,33 @@ Arm A re-captured this iteration is bit-identical to iter 128's A (`mae 0.00`), 
   (reference, two B arms, plus the `warp 0` pair).
 - **NEXT:** the wrap flags (`TGFX_MF_CLAMP_S/T`, `MIRROR_S/T`) — the one texture-policy divergence the native
   upload still admits, one per-draw `C3D_TexSetWrap` against the plan's material — then the viewport shape.
+
+### Iter 130 — 3DS-6: the wrap rule landed and moved nothing (1 clamped draw in 60, UVs in range)
+
+The last *named* texture-policy divergence is closed: `C3dMatPlan.wrap_s/.wrap_t` are resolved at plan time by
+`c3d_wrap_of` (`cmToPica` verbatim, `gfx_citro3d.cpp:1745-1756`; the GL arm derives the same three states at
+`tgfx_gl.c:1459-1462`) and re-asserted immediately before the bind in `tgfx_c3d_apply_native_draw` — because the
+wrap lives on the **content-hash shared** `C3D_Tex` object, which `tgfx_c3d_tex_create` stamps once as
+`REPEAT/REPEAT` (the repo's recurring "lever written at create time is overwritten per draw" class; the Fast3D
+arm snapshots it per cmd at `gfx_citro3d.cpp:2318-2324` and re-applies at `:2773-2778` for the same reason).
+
+* **Measured, not assumed — and the measurement is the finding.** New device lines give both halves:
+  `[tgfx3ds] natwrap cc=34 wr=0/0 flags=00000031` (`GPU_CLAMP_TO_EDGE` on both axes = the flags are honoured) and
+  `[tgfx3ds] wrapc f=60 nonrepeat=1 of 60 native draws` — **exactly one clamped draw in sixty**, `cc=34`,
+  `FOG|CLAMP_S|CLAMP_T`. The pixel result is **zero**: `iter130_B.ppm` is byte-identical to `iter129_B`
+  (`cmp`), `mae 6.05 / max_delta 98 / 7118 colours`. For that one draw the sampled UVs stay inside `[0,1]`, and
+  in range `REPEAT` and `CLAMP_TO_EDGE` are the same function — so the rule is right for the day a clamped
+  material does run out of range, and it cannot be the residual's cause here.
+* **Metric integrity (the second such correction in two iterations).** `A` re-captured is bit-identical to
+  iter 129's (`mae 0.00`) and `mae 6.05` reproduces exactly, but iter 129's `bad_pct 3.66 %` does **not**
+  reproduce from its own artifacts under any of four definitions (`max>10` 27.39 %, `mean-channel>10` 21.24 %,
+  `sum>10` 51.23 %, all-three>10 14.27 %); the 3DS arm's `bad_pct` was an ad-hoc script whose definition did not
+  survive into the tree, unlike the PC arm's `tools/golden_ab.sh`. Recorded rather than tuned until it matches.
+* **Named NEXT, unchanged in substance but re-ordered by the shape note:** the **scissored/rotated per-cmd
+  viewport** — `tgfx_draw_mesh_mvp` still queues `vp 0,0,0,0` (the full-panel default) while the Fast3D cmds in
+  the same replay pass carry their own, and a border-shaped residual is exactly what a wrong viewport rectangle
+  looks like — then multi-stage TEV precision vs `gfx_citro3d`'s decode for the same key.
+
+- → detail: [findings/3ds6-the-wrap-rule-landed-and-moved-nothing.md](findings/3ds6-the-wrap-rule-landed-and-moved-nothing.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), both device arms `BOOT_OK`
+  (`native 0` and `native s1,s2,s3,s5,s7`, `warp 2000`, `capture_frame 300`).

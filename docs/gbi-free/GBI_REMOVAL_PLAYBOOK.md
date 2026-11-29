@@ -3081,3 +3081,15 @@ evidence that locates the real defect. State both numbers, and say which one imp
 sub-pixel shift (mae minimises at displacement (0,0) for both scenes) and edge-only sampling (bad pixels are
 only ~1.8×/1.6× enriched on high-gradient reference pixels). A diffuse residual means shading state; a
 *localized* one means a transform or a single draw; a *border-shaped* one means viewport/scissor.
+
+**Rule: when a shared resource carries per-draw state, "fix it at create time" is not a fix — and proving a
+corrected rule is *inert* is a result, not a failure.** The 3DS native texture wrap lives on the `C3D_Tex`
+object, which this backend shares by content hash and stamps once as `REPEAT`; the crate-time lever is
+overwritten by whichever draw ran first (the fourth instance of that class in this port: HUD point sampler,
+`CULL_BACK`, world sampler, now wrap). The rule now resolves wrap at plan time and re-asserts it before every
+bind. What closed the question was not the A/B (`mae` identical — the arm was byte-identical to the previous
+iteration's) but the *tally*: `nonrepeat=1 of 60` draws per frame, i.e. the rule fires on exactly one clamped
+material, and in-range UVs make `REPEAT` and `CLAMP_TO_EDGE` the same function. Report the tally with the
+metric, or a green "I implemented it" hides that the lever was never exercised. Two corollaries: a per-draw
+lever on a shared object needs no dedup shadow (key it or just re-write it — it is a word), and when a
+correction moves no pixel, say which candidate it *removed* so the next iteration's search space shrinks.

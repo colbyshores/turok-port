@@ -17,9 +17,11 @@
  *
  * ★ MATERIAL-KEY AUDIT (2026-11-29) — the checklist for the S2/C3D pass, measured rather than
  * assumed. `tgfx_gl.c` consumes 11 of the 13 `TGFX_MF_*` bits (FOG, LIGHTING, CULL_BACK, TEXGEN,
- * CLAMP_S/T, MIRROR_S/T, ALPHA_MASK, TEX_POINT, NO_MIP); this file consumes NONE of them, so every
- * PICA path below must eventually read the same flags or the 3DS will silently render the GL look
- * minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
+ * CLAMP_S/T, MIRROR_S/T, ALPHA_MASK, TEX_POINT, NO_MIP). CONSUMED so far (iter 130): FOG, LIGHTING,
+ * TEXGEN, CLAMP_S/T, MIRROR_S/T and ALPHA_MASK; STILL UNCONSUMED: CULL_BACK (a CPU-side decision, the GPU
+ * is told NONE — see c3d_plan_build), TEX_POINT (a TEXTURE property the GL arm also stamps at create
+ * time) and NO_MIP. Every PICA path below must read the same flags or the 3DS will silently render the
+ * GL look minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
  * in `src/PR/tengine` — depth arrives via `tgfx_set_depth_state()` (see the note in turok_gfx.h),
  * so do NOT implement them here and assume they are live.
  */
@@ -987,6 +989,17 @@ typedef struct {
     C3dTevStage  st[6];
     /* render-mode state, mirrored from tgfx_gl.c apply_render_state */
     int blend, blend_src, blend_dst, depth_test, depth_write, cull, at_en, at_ref;
+    /* ★★★ 3DS-6 (iter 130) — THE TEXTURE WRAP, RESOLVED AT PLAN TIME AND RE-ASSERTED PER DRAW.
+     * The wrap is a property of the C3D_Tex OBJECT, which this backend shares by CONTENT HASH
+     * (`tgfx_tex_lookup`), and the upload stamps it once as GPU_REPEAT/GPU_REPEAT
+     * (tgfx_c3d.c, tgfx_c3d_tex_create). So a per-material `G_TX_CLAMP` / `G_TX_MIRROR` request has
+     * nowhere to live unless the DRAW re-asserts it — this is the same "a lever written at create time
+     * is overwritten per draw" defect class the HUD point sampler, `TGFX_MF_CULL_BACK` and the world
+     * sampler each already paid for (CLAUDE.md §10), and the Fast3D 3DS arm solved it the same way:
+     * snapshot the draw's wrap per cmd and re-apply it before the bind
+     * (gfx_citro3d.cpp:2318-2324 records, :2773-2778 re-asserts). `wrap_s`/`wrap_t` hold
+     * GPU_TEXTURE_WRAP_PARAM values so replay is pure playback, like every other plan field. */
+    int wrap_s, wrap_t;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE DEPTH COMPARE FUNCTION, carried in the plan.
      * `c3d_mat_apply` used to emit `s_dp_cmp ? GPU_GEQUAL : GPU_LEQUAL`, on the comment's claim of
      * "default GEQUAL, as the Fast3D path seeds" (tgfx_c3d.c, the s_dp_* block). MEASURED: that claim is
@@ -1126,6 +1139,19 @@ static int c3d_sel_alpha_uses_shade(const unsigned char sel[16], int ncyc)
  * mask can hide: it is the difference between "fog" and "a flat tint", and it is exactly the shape of
  * the residual 3DS-6 was measuring. */
 static int c3d_plan_alpha_consumed(const C3dMatPlan *p) { return (p->blend || p->at_ref) ? 1 : 0; }
+
+/* ★ 3DS-6 (iter 130) — the wrap mapping is the Fast3D 3DS arm's, verbatim (`cmToPica`,
+ * gfx_citro3d.cpp:1745-1756), because that is the mapping this game's textures are already rendered
+ * with on this hardware:
+ *   NOMIRROR|CLAMP -> CLAMP_TO_EDGE     MIRROR|WRAP -> MIRRORED_REPEAT
+ *   NOMIRROR|WRAP  -> REPEAT           MIRROR|CLAMP -> MIRRORED_REPEAT  (PICA has no clamp-mirror;
+ *                                                                        the reference collapses it too)
+ * The GL arm derives the same three states from the same two bits (tgfx_gl.c:1459-1462). */
+static int c3d_wrap_of(int mirror, int clamp)
+{
+    if (mirror) return (int) GPU_MIRRORED_REPEAT;
+    return clamp ? (int) GPU_CLAMP_TO_EDGE : (int) GPU_REPEAT;
+}
 
 /* The RGB-pipe half of (b): the same `G_ACMUX_SHADE` id space does not apply here — the RGB selectors are
  * G_CCMUX_*, where the shade's alpha is `G_CCMUX_SHADE_ALPHA`. Scans all four slots of every live cycle
@@ -1272,6 +1298,12 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
         fog_mode = 2;
     c3d_plan_fog(p, fog_mode);
     if (p->nstages > 6) p->over_budget = 1;
+    /* ★ 3DS-6 (iter 130) — the wrap pair, resolved here for the same reason as everything else in this
+     * plan: replay must not read live material state (see the C3dMatPlan.wrap_s comment). */
+    p->wrap_s = c3d_wrap_of((m->key.flags & TGFX_MF_MIRROR_S) ? 1 : 0,
+                            (m->key.flags & TGFX_MF_CLAMP_S)  ? 1 : 0);
+    p->wrap_t = c3d_wrap_of((m->key.flags & TGFX_MF_MIRROR_T) ? 1 : 0,
+                            (m->key.flags & TGFX_MF_CLAMP_T)  ? 1 : 0);
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
      * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
      * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
@@ -2050,9 +2082,12 @@ static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
 typedef struct { C3dMatPlan plan; TGfxMaterial mat; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
+/* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
+ * per-frame census; it is the number that says whether the wrap rule can move any pixel at all. */
+static int       s_wrap_nr;
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
-void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; }
+void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
  * is what the queued cmd carries — the array is the backend's, so the cmd only has to name an entry. */
@@ -2071,6 +2106,24 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     e->plan = p;
     e->mat  = *m;
     s_nat_mat_count++;
+    /* ★ 3DS-6 (iter 130) — NAME the first world materials that ask for a non-repeat wrap. This is the
+     * falsifiable half of the change: if NO world material carries CLAMP/MIRROR then the wrap rule can
+     * move no pixel, and that has to be an observation in the boot log rather than an inference from
+     * "the flags exist". `s_wrap_nr` counts every non-repeat plan staged (the tally is printed with the
+     * per-frame census below), so "how much of the world is wrapped non-repeat" is a number. */
+    if (p.wrap_s != (int) GPU_REPEAT || p.wrap_t != (int) GPU_REPEAT) {
+        extern int g_cfg_debug;
+        static int s_wl;
+        s_wrap_nr++;
+        if (g_cfg_debug && s_wl < 3) {
+            char lb[160];
+            snprintf(lb, sizeof lb,
+                     "[tgfx3ds] natwrap cc=%u wr=%d/%d flags=%08x (non-repeat wrap staged)",
+                     (unsigned) m->key.combine, p.wrap_s, p.wrap_t, (unsigned) m->key.flags);
+            plat3dsBootLog(lb);
+            s_wl++;
+        }
+    }
     return s_nat_mat_count;
 }
 
@@ -2095,7 +2148,16 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     c3d_mat_apply(&nm->plan, &nm->mat);
     ti = (int) nm->mat.tex - 1;
     if (nm->mat.tex > TGFX_NULL) tgfx_c3d_tex_gpu(nm->mat.tex, &gtex, &us, &vs);
-    if (gtex) C3D_TexBind(0, (C3D_Tex *) gtex);
+    if (gtex) {
+        /* ★ 3DS-6 (iter 130) — re-assert THIS draw's wrap BEFORE the bind, because the parameter lives on
+         * the shared (content-hash keyed) texture object and the previous draw may have left its own
+         * there. Unconditional rather than deduped, exactly like the Fast3D arm's replay re-assert
+         * (gfx_citro3d.cpp:2775): the shadow would have to be keyed by (texture, wrapS, wrapT) and the
+         * mutation is a couple of ALU ops on a word, so a shadow here buys nothing and can go stale. */
+        C3D_TexSetWrap((C3D_Tex *) gtex, (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_s,
+                                        (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_t);
+        C3D_TexBind(0, (C3D_Tex *) gtex);
+    }
     /* ★ 3DS-6: NAME the resolved plan for the first few world draws. The remaining 3DS-6 surface is
      * "state" (depth map / alpha pipe / blend), and a claim about state that cannot be read back out of
      * a boot log is not a measurement \u2014 the next finding refused to guess. One line per draw for the
@@ -2298,6 +2360,10 @@ static void c3d_census_report(void)
              s_cen.verts ? 100.0 * s_cen.znear / s_cen.verts : 0.0,
              s_cen.verts ? 100.0 * s_cen.zfar / s_cen.verts : 0.0,
              s_cen.verts ? 100.0 * s_cen.zfar_raw / s_cen.verts : 0.0);
+    /* ★ 3DS-6 (iter 130): the wrap tally rides the same line's neighbour — a separate call site would
+     * need its own cadence, and the census already owns the "what did this frame actually contain" job. */
+    plat3dsBootLog(line);
+    snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
     plat3dsBootLog(line);
     memset(&s_cen, 0, sizeof s_cen);
 }
