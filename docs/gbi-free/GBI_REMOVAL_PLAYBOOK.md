@@ -784,6 +784,31 @@ kept because it is the faithful rule). Separately: Fast3D's TEXEL1 tile offset c
 building a native mip-1 sampler would move away from the oracle. Details:
 [findings/blend-derived-fog-gate-and-trilerp-collapse.md](../findings/blend-derived-fog-gate-and-trilerp-collapse.md).
 
+### ★ S2 — per-draw COLOURS are display-list side effects too: capture them at the emit site (iter 41)
+
+The S2 material builder was built on the (correct) rule "never re-derive the combine/render choice —
+copy the numeric mode id the game already decided". That rule does NOT extend to **colours**: on the
+`fx_mode` path `CGeometry__DrawSection` *overrides the prim/env it emits* (env = `fx_color[0..3]` for
+every fx branch; prim ALPHA = `fx_color[4]` for `FXMODE_TOCOLORANDTRANSPARENT`; env alpha =
+`fx_color[3]` in the pseudocolor branch) while `turokMaterialFromSection` published the cart's
+`m_Color`/`m_BlackColor`. Result: an enemy melting / freezing / regenerating / glaring rendered its
+combine correctly but mixed toward the **wrong constant**, i.e. the effect vanished on the native
+path and only there. Fixed by capturing the emitted prim/env into two file-scope byte arrays at the
+emit sites (`src/PR/tengine/geometry.c:48-95`, wrappers `turokEmitPrimColor`/`turokEmitEnvColor`,
+per-section reset seeded from the cart colours so a non-emitting branch keeps the old behaviour).
+**Transferable: a colour the interpreter receives as a COMMAND (prim/env/fog/blend/fill) is not a
+function of the material id — publish it from the emit site, exactly as this port already publishes
+depth/ZMODE from the interpreter (iter 31).** Measuring it needed a new instrument because a live
+fx scene cannot be scripted headlessly (zero fx sections in 200-frame runs at warps
+0/2000/3000/6000/8000): `TUROK_FXFORCE=<FXMODE_*>` forces one fx mode on every section **in both
+arms** (it changes the scene, never one renderer — the same discipline as a golden scene's env), and
+`TUROK_NATIVE_FXOLD=1` restores the pre-fix derivation so the fix is falsified inside ONE binary.
+`--mask s1,s2` at w0/frame 120 (`mae` 8-bit, native vs GBI ref): TOTRANSPARENT 3.78→**1.73**,
+TOCOLOR 17.52→**0.10**, FROMCOLOR_TOTRANSPARENT 54.92→**1.67**, TOCOLORANDTRANSPARENT 25.52→**0.88**,
+GLARE 18.37→**0.58** — every fx mode now sits at the non-fx world baseline (iter 39's `mae 1.23`),
+and the default `TUROK_NATIVE=0` path stays `AE = 0` against the golden `w0`. Full write-up:
+[findings/s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md).
+
 ### Combiner fidelity — the CYCLE TYPE gate (iter 30)
 `g_turok_cc_selectors` is a **2-cycle** table (16 selectors/row) but the draw decides how many cycles the
 RDP runs: Fast3D generates the cycle-2 combiner only for 2-cycle draws (`gfx_opengl.cpp:504`) and Turok's

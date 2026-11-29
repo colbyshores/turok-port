@@ -513,6 +513,22 @@
   consumer stays gated on `tgfx_native_draw_supported() == 1` (still 0 in `tgfx_c3d.c`). See
   [findings/s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
+  - PARTIAL (iter 41) — **the `fx_mode` half is verified (with a substitute instrument); the box is NOT ticked.** The
+    native material was publishing the section's CART prim/env, so every fx draw (melt / freeze /
+    regenerate-appearance / glare / portal) mixed toward the wrong constant — the combine ids were right, the colours
+    were not. Now captured at the emit sites (`src/PR/tengine/geometry.c:48-95` wrappers +
+    `:1024/:1076/:1100/:1127/:1151/:1194/:1218`, builder publishes `s_turokSecPrim/Env`). **A live fx scene cannot be
+    scripted headlessly** (0 fx sections in 200-frame runs at warps 0/2000/3000/6000/8000, `TUROK_NATIVE_FXLOG=1`), so
+    verification used `TUROK_FXFORCE=<FXMODE_*>` (forces one fx mode on every section in BOTH arms — changes the scene,
+    never one renderer) plus `TUROK_NATIVE_FXOLD=1` (restores the pre-fix derivation) for falsification inside one
+    binary. `--mask s1,s2`, w0/frame 120, 8-bit `mae` native-vs-GBI-ref: TOTRANSPARENT 3.78→1.73, TOCOLOR 17.52→0.10,
+    FROMCOLOR_TOTRANSPARENT 54.92→1.67, TOCOLORANDTRANSPARENT 25.52→0.88, GLARE 18.37→0.58 (non-fx baseline 1.23).
+    Default `TUROK_NATIVE=0` stays `AE=0` vs golden `w0`. **Still open for the box:** a *scripted enemy-death*
+    capture (the box's literal wording — needs a scripted kill with the camera on the dying enemy), and the
+    "full 3D scene parity with HUD on Fast3D" leg, which is the iter-39 world numbers + the unmigrated S11/S12 scenes.
+    PC `GFX=egl` build green; 3DS build/emu not run this turn (change is `PLATFORM_PORT`-gated and inert on 3DS:
+    `tgfx_native_draw_supported()==0`, the QA lever defaults off). See
+    [findings/s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md).
 
 ## Phase 3 — Dynamic geometry (S8, S9)
 - [ ] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.

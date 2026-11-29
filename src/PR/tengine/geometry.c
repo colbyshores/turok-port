@@ -41,6 +41,68 @@ BOOL			draw_intersect_geometry = TRUE ;
 DWORD			fx_mode = FXMODE_NONE;
 float			fx_color[5] = { 255, 255, 255, 255, 255 };
 
+#ifdef PLATFORM_PORT
+/* ============================================================================
+ * GBI-free S2 — the section's ACTUAL prim/env colour, captured AT THE EMIT SITES.
+ *
+ * DrawSection OVERRIDES the section's cart colours on the fx_mode path (melting / freeze /
+ * regenerate-appearance / glare / portal — set per object by CGameObjectInstance__PreDraw,
+ * romstruc.c:8969..9245):
+ *   - every fx branch emits `gDPSetEnvColor(fx_color[0..3])` — ENV *is* the "to colour" the
+ *     G_CC_FXMODE_* combiners mix toward (geometry.h:48-80);
+ *   - FXMODE_TOCOLORANDTRANSPARENT additionally replaces the PRIM alpha with fx_color[4];
+ *   - the pseudocolor branch takes its ENV alpha from fx_color[3] when fx_mode != NONE.
+ * turokMaterialFromSection() used to read the cart's m_Color/m_BlackColor unconditionally, so a
+ * natively staged fx draw (an enemy melting / freezing / regenerating / glaring) was mixed toward
+ * the section's DEFAULT env colour instead of the effect's — i.e. the effect was lost on the
+ * native path while Fast3D drew it correctly.
+ *
+ * Capturing at the emit sites (one writer, no re-derivation of the branch tree) is what keeps the
+ * native material from drifting from the GBI path: whatever the display list is told, the material
+ * gets. TUROK_SEC_RESET() re-seeds the defaults per section, so a branch that emits nothing
+ * inherits exactly what the old code assumed (N64-faithful for the plain section colours).
+ * ==========================================================================*/
+static BYTE s_turokSecPrim[4] = { 255, 255, 255, 255 };
+static BYTE s_turokSecEnv[4]  = {   0,   0,   0, 255 };
+#define TUROK_SEC_RESET(ps)	(														\
+		s_turokSecPrim[0] = (BYTE) (ps)->m_Color[0],								\
+		s_turokSecPrim[1] = (BYTE) (ps)->m_Color[1],								\
+		s_turokSecPrim[2] = (BYTE) (ps)->m_Color[2],								\
+		s_turokSecPrim[3] = (BYTE) (ps)->m_Color[3],								\
+		s_turokSecEnv[0]  = (BYTE) (ps)->m_BlackColor[0],							\
+		s_turokSecEnv[1]  = (BYTE) (ps)->m_BlackColor[1],							\
+		s_turokSecEnv[2]  = (BYTE) (ps)->m_BlackColor[2],							\
+		s_turokSecEnv[3]  = (BYTE) (ps)->m_Color[3] )
+
+static void turokRecordPrimColor(float r, float g, float b, float a)
+{
+	s_turokSecPrim[0] = (BYTE) r; s_turokSecPrim[1] = (BYTE) g;
+	s_turokSecPrim[2] = (BYTE) b; s_turokSecPrim[3] = (BYTE) a;
+}
+static void turokRecordEnvColor(float r, float g, float b, float a)
+{
+	s_turokSecEnv[0] = (BYTE) r; s_turokSecEnv[1] = (BYTE) g;
+	s_turokSecEnv[2] = (BYTE) b; s_turokSecEnv[3] = (BYTE) a;
+}
+/* Single-statement wrappers so an emit site can be replaced 1:1 (gDPSetPrimColor is a brace
+ * block, so it cannot be wrapped in a comma expression). */
+static void turokEmitPrimColor(Gfx **ppDLP, int m, int l, float r, float g, float b, float a)
+{
+	turokRecordPrimColor(r, g, b, a);
+	gDPSetPrimColor((*ppDLP)++, m, l, r, g, b, a);
+}
+static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
+{
+	turokRecordEnvColor(r, g, b, a);
+	gDPSetEnvColor((*ppDLP)++, r, g, b, a);
+}
+#else
+/* N64 / first-party build: no capture, straight to the GBI (byte-identical emit). */
+#define TUROK_SEC_RESET(ps)						((void) 0)
+#define turokEmitPrimColor(dl, m, l, r, g, b, a)	gDPSetPrimColor((*(dl))++, (m), (l), (r), (g), (b), (a))
+#define turokEmitEnvColor(dl, r, g, b, a)		gDPSetEnvColor((*(dl))++, (r), (g), (b), (a))
+#endif
+
 // CGeometry implementation
 /////////////////////////////////////////////////////////////////////////////
 
@@ -657,15 +719,79 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 	DWORD	matFlags = pGameSect->m_dwMatFlags;
 	DWORD	flags = 0;
 	int	i;
+	static int s_fxOld = -1;
+
+	if (s_fxOld < 0)
+	{
+		extern char *getenv(const char *);
+		s_fxOld = getenv("TUROK_NATIVE_FXOLD") ? 1 : 0;
+	}
 
 	(void) Inter; (void) Better;   /* AA/RA and Inter collapse in the HAL */
 
 	for (i = 0; i < 4; i++)
 	{
-		pOut->prim[i] = pGameSect->m_Color[i];
-		pOut->env[i]  = pGameSect->m_BlackColor[i];
+		/* Captured at the emit sites: on the fx_mode path these are fx_color, not the cart's
+		 * m_Color/m_BlackColor (see the turokEmitPrimColor/EnvColor note at the top of this file).
+		 * TUROK_NATIVE_FXOLD=1 restores the PRE-FIX derivation (cart colours, fx ignored) — the
+		 * falsification arm of the fx A/B, so the fix's contribution is measured, not asserted. */
+		if (!s_fxOld)
+		{
+			pOut->prim[i] = s_turokSecPrim[i];
+			pOut->env[i]  = s_turokSecEnv[i];
+		}
+		else
+		{
+			pOut->prim[i] = pGameSect->m_Color[i];
+			pOut->env[i]  = pGameSect->m_BlackColor[i];
+		}
 	}
 	pOut->prim_lod = hasTexture ? (BYTE) pTexInfo->m_pFormat->m_Effect : 0;
+
+	/* GBI-free S2 — fx_mode census (TUROK_NATIVE_FXLOG=1). Falsifiable evidence that the fx
+	 * colours are actually published instead of ASSUMED: it prints, per fx_mode, how many sections
+	 * per frame carried it and how far the published prim/env moved from the cart defaults the
+	 * material used to be built from (a non-zero delta is the effect the native path used to lose). */
+	{
+		extern char *getenv(const char *);
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+		static int		s_on = -1;
+		static unsigned long	s_cnt[8], s_maxd[8];
+		static unsigned s_frame = 0xffffffffu;
+		int		nFrame = (int) game_frame_number;
+
+		if (s_on < 0)
+			s_on = getenv("TUROK_NATIVE_FXLOG") ? 1 : 0;
+		if (s_on)
+		{
+			if (nFrame != s_frame)
+			{
+				int	k;
+				for (k = 1; k < 8; k++)
+					if (s_cnt[k])
+						fprintf(stderr, "[fx] frame=%u mode=%d sections=%lu maxdelta=%lu\n",
+							s_frame, k, s_cnt[k], s_maxd[k]);
+				for (k = 0; k < 8; k++) { s_cnt[k] = 0; s_maxd[k] = 0; }
+				s_frame = nFrame;
+			}
+			if (fx_mode && fx_mode < 8)
+			{
+				unsigned long	d = 0;
+				for (i = 0; i < 4; i++)
+				{
+					int	a1 = (int) (s_turokSecPrim[i] - pGameSect->m_Color[i]);
+					int	a2 = (int) (s_turokSecEnv[i] - pGameSect->m_BlackColor[i]);
+					if (a1 < 0) a1 = -a1;
+					if (a2 < 0) a2 = -a2;
+					if ((unsigned) a1 > d) d = a1;
+					if ((unsigned) a2 > d) d = a2;
+				}
+				s_cnt[fx_mode]++;
+				if (d > s_maxd[fx_mode]) s_maxd[fx_mode] = d;
+			}
+		}
+	}
 
 	/* GBI-free S2 — TEXCOORD NORMALIZATION (this was rendering every world surface as a
 	 * single flat texel colour). Fast3D does NOT feed the RSP's raw 10.5 texcoords to the
@@ -877,6 +1003,33 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	// in decompressed section, block 0 is the CGameSection struct
 	pGameSect = (CGameSection*) CIndexedSet__GetBlock(pisSection, 0);
 
+	TUROK_SEC_RESET(pGameSect);
+
+#ifdef PLATFORM_PORT
+	{	/* GBI-free S2 — QA capture lever `TUROK_FXFORCE=<FXMODE_*>` (1..7): force one special-effect
+		 * mode on EVERY section. The fx path only fires on live game state (an enemy melting,
+		 * freezing, regenerating or glaring — romstruc.c:8969..9245, or a portal device), which
+		 * cannot be scripted headlessly, so this makes the fx prim/env publication A/B-able: it
+		 * changes the SCENE for both arms of a comparison, never one renderer. Capture-only. */
+		extern char *getenv(const char *);
+		static int s_fx = -1;
+		if (s_fx < 0)
+		{
+			const char *e = getenv("TUROK_FXFORCE");
+			int	n = 0;
+			while (e && *e >= '0' && *e <= '9') n = n * 10 + (*e++ - '0');
+			s_fx = e ? n : 0;
+		}
+		if (s_fx > 0 && s_fx < 8)
+		{
+			fx_mode = s_fx;
+			/* the two fx colours the game sets per object; pick values a diff can see */
+			fx_color[0] = 240; fx_color[1] = 40; fx_color[2] = 40; fx_color[3] = 200;
+			fx_color[4] = 128;
+		}
+	}
+#endif
+
 	if (pGameSect->m_TextureLoader.m_rpTextureSet)
 	{
 		if (!CTextureLoader__RequestTextureSet(&pGameSect->m_TextureLoader, pCache, "Geometry Texture"))
@@ -955,7 +1108,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 		if (pGameSect->m_dwMatFlags & MATERIAL_PSEUDOCOLOR)
 		{
-			gDPSetEnvColor((*ppDLP)++,
+			turokEmitEnvColor(ppDLP,
 								pGameSect->m_BlackColor[0],
 								pGameSect->m_BlackColor[1],
 								pGameSect->m_BlackColor[2],
@@ -1007,7 +1160,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				}
 				else
 				{
-					gDPSetEnvColor((*ppDLP)++,
+					turokEmitEnvColor(ppDLP,
 										fx_color[0], fx_color[1], fx_color[2], fx_color[3]);
 
 					switch (fx_mode)
@@ -1031,7 +1184,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 							break;
 
 						case FXMODE_TOCOLORANDTRANSPARENT:
-							gDPSetPrimColor((*ppDLP)++,
+							turokEmitPrimColor(ppDLP,
 						 						 0, 0,						// LOD stuff
 						 						 pGameSect->m_Color[0],
 						 						 pGameSect->m_Color[1],
@@ -1058,7 +1211,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				}
 				else
 				{
-					gDPSetEnvColor((*ppDLP)++,
+					turokEmitEnvColor(ppDLP,
 										fx_color[0], fx_color[1], fx_color[2], fx_color[3]);
 
 					switch (fx_mode)
@@ -1082,7 +1235,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 							break;
 
 						case FXMODE_TOCOLORANDTRANSPARENT:
-							gDPSetPrimColor((*ppDLP)++,
+							turokEmitPrimColor(ppDLP,
 						 						 0, 0,						// LOD stuff
 						 						 pGameSect->m_Color[0],
 						 						 pGameSect->m_Color[1],
@@ -1103,7 +1256,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	{
 		gDPPipeSync((*ppDLP)++);
 
-		gDPSetPrimColor((*ppDLP)++,
+		turokEmitPrimColor(ppDLP,
 						 	0, 0,						// LOD stuff
 						 	pGameSect->m_Color[0],
 						 	pGameSect->m_Color[1],
@@ -1125,7 +1278,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			}
 			else
 			{
-				gDPSetEnvColor((*ppDLP)++,
+				turokEmitEnvColor(ppDLP,
 									fx_color[0], fx_color[1], fx_color[2], fx_color[3]);
 
 				switch (fx_mode)
@@ -1149,7 +1302,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 						break;
 
 					case FXMODE_TOCOLORANDTRANSPARENT:
-						gDPSetPrimColor((*ppDLP)++,
+						turokEmitPrimColor(ppDLP,
 						 					 0, 0,						// LOD stuff
 						 					 pGameSect->m_Color[0],
 						 					 pGameSect->m_Color[1],
