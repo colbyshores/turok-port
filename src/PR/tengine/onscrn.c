@@ -2981,8 +2981,167 @@ void COnScreen__DrawText(Gfx **ppDLP,
 // Prepare for 16bit texture 4bit opacity draw
 //
 // --------------------------------------------------------------------------------------------------------------
+#ifdef PLATFORM_PORT
+/* ★ S10 (HUD/2D) native path — the on-screen half of the GBI-free HAL.
+ *
+ * The 16-bit HUD graphics are `gSPTextureRectangle` quads over TWO tiles: an RGBA16 image and a
+ * 4bpp `I` opacity block, combined by `G_CC_16RGBA_4A__G_CC_PASS2` (COnScreen__Init16BitDraw below,
+ * geometry.h:97-99) whose ALPHA row is `(TEXEL1-0)*ENV+0` — RGB = the image, A = the opacity nibble
+ * x ENV.a, where ENV.a is the `opacity` argument of COnScreen__Init16BitDraw. That is a pure
+ * RGB/alpha SPLIT, so it collapses to a single CPU precombine into one RGBA32 texture: no second
+ * texture unit, no new combiner preset (findings/s10-hud-2d-seam-design.md).
+ *
+ * Two facts decide the shape of the emit:
+ *  - ORDERING. This runs in the DL BUILD phase, when Fast3D has drawn nothing yet (it batches up to
+ *    255 triangles first), so a quad is STAGED and replayed at its own `gDPNoOpTag` marker — the
+ *    same transport S6/S8/S11 use, one marker per block so the strict 1..N replay assertion in
+ *    tgfx_common.c holds.
+ *  - NO MATRIX. A texrect has no MVP in the DL at all: `gfx_dp_texture_rectangle` builds its four
+ *    verts straight from the U10.2 coordinates (port/fast3d/gfx_pc.cpp:2801-2816), which is why the
+ *    prim kind is TGFX_PRIM_QUADS_NDC (screen-space, identity MVP) and why the X goes through
+ *    tgfx_hud_ndc() to pick up the very same aspect + pillarbox factors.
+ *
+ * `opacity` is DL state, never a draw argument, so the last COnScreen__Init16BitDraw value is
+ * latched in s_on16_opacity. Getting it wrong scales the whole HUD's alpha uniformly. */
+#define	ONSCRN_NATIVE_TEXES		96
+#define	ONSCRN_NATIVE_MAXPIX	(320*128)          /* texels; the widest HUD block is a bar row */
+
+static int			s_on16_opacity = 255;
+static TGfxTex	s_on16_tex[ONSCRN_NATIVE_TEXES];
+static uint64_t	s_on16_hash[ONSCRN_NATIVE_TEXES];
+static int			s_on16_ntex;
+static uint8_t	s_on16_pix[ONSCRN_NATIVE_MAXPIX * 4];
+static int			s_on16_state;			/* 0 = untested, 1 = native, -1 = GBI */
+
+static int on16_native_on(void)
+{
+	if (s_on16_state == 0)
+		s_on16_state = (tgfx_native_seam(TGFX_SEAM_S10) && tgfx_native_draw_supported()) ? 1 : -1;
+	return s_on16_state > 0;
+}
+
+/* Content hash over BOTH source blocks + the block dims + the live ENV.a: the HUD re-draws the
+ * same overlays every frame, so this makes the precombine a one-time cost per distinct block. */
+static uint64_t on16_hash(const void *img, const void *op, int w, int h, int alpha)
+{
+	uint64_t x = 1469598103934665603ULL;
+	const uint8_t *p = (const uint8_t *) img;
+	int i, n;
+
+	for (i = 0, n = w * h * 2; i < n; i++) x = (x ^ p[i]) * 1099511628211ULL;
+	p = (const uint8_t *) op;
+	for (i = 0, n = (w * h) / 2; i < n; i++) x = (x ^ p[i]) * 1099511628211ULL;
+	x = (x ^ (uint64_t) w)     * 1099511628211ULL;
+	x = (x ^ (uint64_t) h)     * 1099511628211ULL;
+	x = (x ^ (uint64_t) alpha) * 1099511628211ULL;
+	return x ? x : 1ULL;
+}
+
+/* Image RGBA16 (big-endian, 5/5/5/1) + 4bpp `I` opacity -> one RGBA32 texel per pixel: RGB is the
+ * image expanded to 8 bits, A is `nibble*17 * opacity / 255` — what the RDP's `(TEXEL1-0)*ENV+0`
+ * alpha row produces once ENV.a is folded in. */
+static TGfxTex on16_tex(void *image, void *opacity, int w, int h, int alpha)
+{
+	uint64_t hash;
+	int i, k;
+	TGfxTex t;
+
+	if (w <= 0 || h <= 0 || (w * h) > ONSCRN_NATIVE_MAXPIX)
+		return TGFX_NULL;
+	hash = on16_hash(image, opacity, w, h, alpha);
+	for (i = 0; i < s_on16_ntex; i++)
+		if (s_on16_hash[i] == hash)
+			return s_on16_tex[i];
+	{
+		const uint8_t *img = (const uint8_t *) image;
+		const uint8_t *op  = (const uint8_t *) opacity;
+		for (k = 0; k < w * h; k++)
+		{
+			uint32_t hi = img[k * 2 + 0], lo = img[k * 2 + 1];
+			uint32_t r5 = hi >> 3;
+			uint32_t g5 = ((hi & 0x07u) << 2) | (lo >> 6);
+			uint32_t b5 = (lo >> 2) & 0x1fu;
+			uint32_t n4 = (uint32_t) ((k & 1) ? (op[k >> 1] & 0x0fu) : (op[k >> 1] >> 4));
+			uint8_t *d = &s_on16_pix[k * 4];
+			d[0] = (uint8_t) ((r5 << 3) | (r5 >> 2));
+			d[1] = (uint8_t) ((g5 << 3) | (g5 >> 2));
+			d[2] = (uint8_t) ((b5 << 3) | (b5 >> 2));
+			d[3] = (uint8_t) ((n4 * 17u * (uint32_t) alpha) / 255u);
+		}
+	}
+	t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
+	if (t == TGFX_NULL)
+		return TGFX_NULL;
+	if (s_on16_ntex < ONSCRN_NATIVE_TEXES)
+	{
+		s_on16_tex[s_on16_ntex]  = t;
+		s_on16_hash[s_on16_ntex] = hash;
+		s_on16_ntex++;
+	}
+	return t;
+}
+
+/* Stage ONE block as a screen-space quad and emit its marker. `x`/`y`/`w`/`h` are N64 on-screen
+ * PIXELS (already de-scaled out of the U10.2 texrect units). Returns 1 when staged. */
+static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
+{
+	TGfxVtxDyn		v[4];
+	TGfxMaterial	mat;
+	uint32_t		idx;
+	float			x0, x1, y0, y1;
+	int				i;
+
+	if (tex == TGFX_NULL)
+		return 0;
+	tgfx_hud_ndc(x,     y,     &x0, &y0);
+	tgfx_hud_ndc(x + w, y + h, &x1, &y1);
+
+	{   /* TEMP PROBE (TUROK_NATIVE_HUDLOG=1): the rect + texture identity of each staged 2-D
+	     * block, so the A/B residual can be attributed to a wrong RECT vs a wrong PIXEL. */
+		extern char *getenv(const char *);
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+		static int s_on = -1, s_n = 0;
+		if (s_on < 0) s_on = getenv("TUROK_NATIVE_HUDLOG") ? 1 : 0;
+		if (s_on && s_n++ < 40)
+			fprintf(stderr, "[hud] tex=%u px=(%.0f,%.0f %.0fx%.0f) ndc=(%.3f..%.3f, %.3f..%.3f)\n",
+				(unsigned) tex, (double) x, (double) y, (double) w, (double) h,
+				(double) x0, (double) x1, (double) y0, (double) y1);
+	}
+
+	/* ul, ll, ur, lr — a TRIANGLE_STRIP of (ul,ll,ur) + (ll,ur,lr), the same two triangles the
+	 * interpreter submits as (ul,ll,ur) + (ll,lr,ur) (gfx_pc.cpp:2847-2848); culling is off, so the
+	 * reversed winding of the second triangle is not observable. */
+	v[0].x = x0; v[0].y = y0; v[0].z = -1.0f; v[0].u = 0.0f; v[0].v = 0.0f;
+	v[1].x = x0; v[1].y = y1; v[1].z = -1.0f; v[1].u = 0.0f; v[1].v = 1.0f;
+	v[2].x = x1; v[2].y = y0; v[2].z = -1.0f; v[2].u = 1.0f; v[2].v = 0.0f;
+	v[3].x = x1; v[3].y = y1; v[3].z = -1.0f; v[3].u = 1.0f; v[3].v = 1.0f;
+	for (i = 0; i < 4; i++)
+		v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
+
+	mat.key.combine = (uint16_t) TGFX_CC_MODULATERGB;   /* TEXEL0 * SHADE; shade 255 => pass-through */
+	mat.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;
+	mat.key.flags   = 0;
+	mat.tex         = tex;
+	mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
+	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
+	mat.prim_lod    = 0;
+	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
+	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;   /* no integer-UV quantizer on a 2-D quad */
+
+	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+	if (idx == 0)
+		return 0;
+	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	return 1;
+}
+#endif /* PLATFORM_PORT */
+
 void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 {
+#ifdef PLATFORM_PORT
+	s_on16_opacity = opacity;
+#endif
 	gDPPipeSync((*ppDLP)++);
 	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
 
@@ -3219,6 +3378,16 @@ void COnScreen__Draw16BitGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, INT16 X, I
 
 			image = ((C16BitPart *)Part)->m_pData ;
 			opacity = ((C16BitPart *)Part)->m_pData + (width*height*2);
+#ifdef PLATFORM_PORT
+			if (on16_native_on())
+			{
+				/* the native twin of the COnScreen__Draw16BitTexture texrect: same block, same
+				 * pixel rect, staged instead of emitted (see the S10 note above). */
+				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_opacity),
+							(float) curx, (float) Y, (float) width, (float) height);
+			}
+			else
+#endif
 			COnScreen__Draw16BitTexture(ppDLP, image, opacity,
 												curx, Y,
 												width, height) ;
@@ -3253,6 +3422,17 @@ void COnScreen__Draw16BitScaledGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, floa
 			height = ONSCRN_SW32(((C16BitPart *)Part)->m_BlockHeight) ;
 			image = ((C16BitPart *)Part)->m_pData ;
 			opacity = ((C16BitPart *)Part)->m_pData + (width*height*2);
+#ifdef PLATFORM_PORT
+			if (on16_native_on())
+			{
+				/* Same staged quad, scaled: the reference varies only the texrect's step
+				 * (COnScreen__Draw16BitScaledTexture), so the rect is (w,h)*scale at the same
+				 * origin while the texture still spans 0..1. */
+				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_opacity),
+						curx, Y, (float) width * XScale, (float) height * YScale);
+			}
+			else
+#endif
 			COnScreen__Draw16BitScaledTexture(ppDLP, image, opacity,
 														curx, Y,
 														width, height,

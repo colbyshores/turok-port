@@ -334,7 +334,20 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - → detail: [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md)
+  - **★ iter 80 — the first CONSUMERS are landed and the arm is not yet trustworthy.** `COnScreen__Draw16BitGraphic`
+    and `COnScreen__Draw16BitScaledGraphic` (`src/PR/tengine/onscrn.c:3043` `on16_tex` CPU precombine of
+    image-RGB x opacity-alpha, `:3086` `on16_stage` = 4 NDC verts + one NOOP marker per block) now stage native
+    quads; `tgfx_hud_ndc` (`port/src/tgfx_gl.c:776`, C3D stub `tgfx_c3d.c:357`) supplies the screen->NDC mapping.
+    Verified drawing: 40 staged blocks/frame at `w0`, rects at the life-force readout
+    (`x 18..87, y 248..268`); `TUROK_NATIVE=0` and `TUROK_HUD=0` stay byte-identical. **Two fixes found while
+    landing it:** the texrect divisor is HALF the screen (160/120, not 320/240 — the first cut compressed the
+    whole HUD toward the centre), and a `TGFX_PRIM_QUADS_NDC` quad must zero `u_uvBias` because the interpreter's
+    half-texel bias is inside `if (!is_rect)` (`port/fast3d/gfx_pc.cpp:2135-2145`). **The A/B is FAIL and NOT yet
+    attributable:** `--mask s10` measures `w0 mae 0.61` / `pause mae 3.77` even with zero `[hud]` lines, because
+    `textload.c:407` gates the native TEXTURE decode on `TGFX_SEAM_TEXTURE_USERS` = `S2|S6|S8|S9|S10`
+    (`port/include/turok_gfx.h:57`) — a seam bit is not a seam arm. Next: `--mask s2,s6,s8,s9` vs `--mask all`.
+  - → detail: [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md),
+    [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)

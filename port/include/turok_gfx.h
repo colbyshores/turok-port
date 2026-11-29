@@ -516,6 +516,11 @@ void        tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim /* TGfxPrim */);
 void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);
 
 /* ---------- 2D ---------- */
+/* S10: an N64 on-screen PIXEL (not U10.2) -> device NDC, mirroring the interpreter's texrect
+ * vertex build (gfx_pc.cpp:2801-2816): x/320-1, 1-y/240, then the X aspect adjustment and the
+ * widescreen 2-D pillarbox. Used by the staged TGFX_PRIM_QUADS_NDC consumer (COnScreen__Draw16Bit*
+ * in onscrn.c) so a native 2-D draw lands exactly where its gSPTextureRectangle twin does. */
+void tgfx_hud_ndc(float px, float py, float *ox, float *oy);
 void tgfx_2d_begin(int w, int h);                  /* ortho, depth off */
 void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
                   float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm);

@@ -351,6 +351,14 @@ void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active) 
     (void)ofs; (void)scale; (void)ratio; (void)fb_active;
 }
 
+/* S10: the C3D backend is a stub for the native 2-D dynamic path (tgfx_draw_dyn_mvp below draws
+ * nothing), so this is the plain screen->NDC mapping without the aspect/pillarbox correction the
+ * GL backend applies. Keep the two in step when the C3D dyn path lands. */
+void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
+    if (ox) *ox = px * (1.0f / 160.0f) - 1.0f;   /* HALF_SCREEN_WIDTH, see tgfx_gl.c */
+    if (oy) *oy = 1.0f - py * (1.0f / 120.0f);   /* HALF_SCREEN_HEIGHT */
+}
+
 /* ============================ dynamic geometry ============================ */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }

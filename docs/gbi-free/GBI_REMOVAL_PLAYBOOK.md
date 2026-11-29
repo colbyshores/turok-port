@@ -1702,3 +1702,31 @@ a **separate additive pass**. That turned a one-pixel mystery into a named defec
 material's second pass is not emitted), which is a thing that can be found by counting draws instead of by
 staring at a pixel. The arithmetic test on a per-channel delta is cheap and it eliminates whole families of
 hypotheses; do it before writing the mechanism down.
+
+### Phase 4 / S10 — the native 2-D quads land, and a seam bit is not a seam arm (iter 80)
+
+S10's first consumer slice is in (`COnScreen__Draw16BitGraphic` + `…ScaledGraphic` stage a
+`TGFX_PRIM_QUADS_NDC` quad instead of `gSPTextureRectangle`), and it produced two generalizable rules plus
+one arithmetic trap. **The trap:** the N64 texrect vertex is a U10.2 pixel divided by **half** the screen —
+`x / (4 * HALF_SCREEN_WIDTH) - 1` with `HALF_SCREEN_WIDTH = SCREEN_WIDTH / 2` = 160, `HALF_SCREEN_HEIGHT` =
+120 (`port/fast3d/gfx_pc.cpp:53-54`, `:2801-2806`). Writing the obvious `/320` and `/240` halves every 2-D
+rect's offset from the centre; the HUD still draws, just pulled toward the middle, so it survives a
+"something rendered" check. It was caught only because the staged-rect probe printed `py = 248` mapping to
+`ndc −0.033`, and 248 cannot be 3 % below the centre of a 240-line screen. **Print the rect, not the
+existence of a draw.** Related: a texrect must take **no half-texel bias** — the interpreter's `u += 0.5f`
+sits inside `if (!is_rect)` (`gfx_pc.cpp:2135-2145`), so the `TGFX_PRIM_QUADS_NDC` branch now zeroes
+`u_uvBias` exactly as the lines branch does.
+
+**The rule:** *a seam bit is not a seam arm.* `--mask s10` was measured at `w0 mae 0.61` / `pause mae 3.77`
+**before any HUD geometry existed in the arm** — the probe printed zero `[hud]` lines while the A/B still
+differed, because `textload.c:407` gates the native texture decode on
+`g_turok_native & TGFX_SEAM_TEXTURE_USERS` = `S2|S6|S8|S9|S10` (`port/include/turok_gfx.h:57`). Enabling one
+member of that set switches on the *whole texture path*. This is the S7/iter-44 lesson ("a seam measured
+alone is not a seam measured in the mask") arriving through a different door: not an ablated renumbering, but
+a **multi-bit consumer** that a single-bit mask silently satisfies. Before trusting a single-seam arm, grep
+the mask constants for `&` — any `SEAM_A|SEAM_B|…` consumer makes every member's "own" arm a contaminated one,
+and the usable measurement is `<all-but-one>` vs `<all>`. Consequence here: the S10 residual is not yet
+attributable, and the next instrument is `--mask s2,s6,s8,s9` vs `--mask all` so the only delta is the HUD
+quads. The named suspect after that is sampler filter (`G_TF_POINT` in the game's 2-D path vs
+`GL_LINEAR_MIPMAP_LINEAR` in `tgfx_tex_create`, `port/src/tgfx_gl.c:885`), which is largest on exactly the
+high-contrast font strokes that dominate the `pause` scene.

@@ -768,6 +768,26 @@ static inline float aspect_adjust_x(float x, float w) {
     return (s_ar_ofs * w + x) * s_ar_scale / s_ar_ratio;
 }
 
+/* ---- S10 (HUD/2D): an N64 screen PIXEL -> device NDC, exactly as the interpreter builds a
+ * texrect's four vertices (gfx_pc.cpp:2801-2816): `x/320 - 1`, `-(y/240) + 1`, then the same X
+ * aspect adjustment, then the widescreen 2-D pillarbox (gfx_pc.cpp:1535-1538). Doing it in the
+ * backend keeps the two 2-D consumers (the staged quad here and the immediate tgfx_2d_* path)
+ * from each re-deriving it, and keeps the game side free of `g_cfg_widescreen` knowledge. */
+void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
+    extern int g_cfg_widescreen;
+    extern float g_turok_aspect;
+    /* ★ The divisor is HALF the screen, not the whole screen: the interpreter's texrect build is
+     * `x / (4 * HALF_SCREEN_WIDTH) - 1` with SCREEN_WIDTH = 320, i.e. `pixel_x / 160 - 1`
+     * (gfx_pc.cpp:53-54 + :2801-2806). Dividing by 320/240 instead halves every 2-D rect's offset
+     * from the centre — the whole HUD shrinks toward the middle of the screen. */
+    float x = px * (1.0f / 160.0f) - 1.0f;
+    float y = 1.0f - py * (1.0f / 120.0f);
+    x = aspect_adjust_x(x, 1.0f);
+    if (g_cfg_widescreen && g_turok_aspect > 1.3334f) x *= (4.0f / 3.0f) / g_turok_aspect;
+    if (ox) *ox = x;
+    if (oy) *oy = y;
+}
+
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
     /* s_fog_rgba is a float[4]; copy COMPONENT-WISE. A memcpy(s_fog_rgba, rgba, 4) only writes
      * the first float's bytes (r,g,b,a reinterpreted as an IEEE float -> a huge/negative number)
@@ -2362,6 +2382,13 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
         upload_uv_uniforms(mat, 1.0f, 1.0f);
+        /* NO HALF-TEXEL BIAS: the interpreter applies its `u += 0.5f` corner->centre correction
+         * only to NON-rect draws (gfx_pc.cpp:2135-2145, both the `*0.5f` and the `+0.5f` sit
+         * inside `if (!is_rect)`), so a texrect — which is what every 2-D quad here is a native
+         * copy of — samples the texel CORNER, not the centre. upload_uv_bias() ran for the bound
+         * material and would shift the whole quad half a texel, which on the HUD's 1-pixel font
+         * strokes is a visible ripple. */
+        if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);
         prim = TGFX_PRIM_STRIP;   /* 4 verts -> the tail's GL_TRIANGLE_STRIP mapping */
         ndc = 1;
     }
