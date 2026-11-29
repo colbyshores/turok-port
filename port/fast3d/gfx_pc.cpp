@@ -337,6 +337,13 @@ extern "C" {
     unsigned int g_gbiflush_texbytes;      /* ... and their length, so the probe can hash them */
     unsigned int g_gbiflush_texdims;       /* width << 16 | height, in texels */
     unsigned int g_gbiflush_texfmt;        /* fmt << 8 | siz */
+    /* iter 70: the FOG term of the same flush (findings/p1-fog-factor-is-a-cancellation-not-a-
+     * gradient.md §4 named this probe). `fogcol` is rdp.fog_color RGB — the colour the two arms
+     * mix toward; `fogmn/fogmx` are the interpreter's own per-vertex fog BYTES over this batch
+     * (min..max, -1 = the batch carried none), i.e. the number gfx_pc wrote at :1688/:1695. */
+    unsigned int g_gbiflush_fogcol;
+    int g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog;
+    int g_gbiflush_fogmn, g_gbiflush_fogmx;
 }
 
 #ifdef PLATFORM_PORT
@@ -513,6 +520,11 @@ static void gfx_flush(void) {
             g_gbiflush_texbytes = lt->size_bytes;
             g_gbiflush_texdims = ((unsigned) rdp.texture_tile[ft].width << 16) | (unsigned) rdp.texture_tile[ft].height;
             g_gbiflush_texfmt = ((unsigned) rdp.texture_tile[ft].fmt << 8) | (unsigned) rdp.texture_tile[ft].siz;
+            g_gbiflush_fogcol = ((unsigned) rdp.fog_color.r << 16) | ((unsigned) rdp.fog_color.g << 8)
+                              | (unsigned) rdp.fog_color.b;
+            g_gbiflush_fogmul = (int) rsp.fog_mul;
+            g_gbiflush_fogoff = (int) rsp.fog_offset;
+            g_gbiflush_geomfog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
         }
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
@@ -2049,6 +2061,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
 
     struct GfxClipParameters clip_parameters = gfx_rapi->get_clip_parameters();
 
+    { extern int g_gbiflush_fogmn, g_gbiflush_fogmx; g_gbiflush_fogmn = 999; g_gbiflush_fogmx = -1; }
     for (int i = 0; i < 3; i++) {
         float z = v_arr[i]->z, w = v_arr[i]->w;
         if (clip_parameters.z_is_from_0_to_1) {
@@ -2161,6 +2174,13 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
             buf_vbo[buf_vbo_len++] = rdp.fog_color.g / 255.0f;
             buf_vbo[buf_vbo_len++] = rdp.fog_color.b / 255.0f;
             buf_vbo[buf_vbo_len++] = v_arr[i]->fog / 255.0f; // fog factor
+            {   /* iter 70 fog probe: the interpreter's OWN per-vertex fog byte, accumulated over
+                 * this batch so the GBI-arm watch can print it next to the native shader's
+                 * v_fog for the same geometry. */
+                extern int g_gbiflush_fogmn, g_gbiflush_fogmx;
+                if ((int) v_arr[i]->fog < g_gbiflush_fogmn) g_gbiflush_fogmn = (int) v_arr[i]->fog;
+                if ((int) v_arr[i]->fog > g_gbiflush_fogmx) g_gbiflush_fogmx = (int) v_arr[i]->fog;
+            }
         }
 
         if (use_grayscale) {

@@ -98,6 +98,18 @@
     suspect list and the next probe is the **fog colour / source colour** (`u_fogColor` ↔ `rdp.fog_color`) plus the
     reference's per-vertex fog byte(`loaded_vertices[i].fog`). → detail:
     [p1-fog-factor-is-a-cancellation-not-a-gradient.md](findings/p1-fog-factor-is-a-cancellation-not-a-gradient.md)
+  - NOTE (iter 70): the iter-69 named probe was built and it **refutes** the iter-68 inference. The flush publish now
+    also carries the fog term (`rdp.fog_color`, `rsp.fog_mul/offset`, `G_FOG`, and the min..max of the interpreter's own
+    per-vertex fog byte for the batch) and the native watch prints its fog uniforms. On `map` @ `(320,399)`/frame 200 the
+    two arms are **identical on every fog field**: colour `(72,88,120)`, `fogMul=25600`, `fogOff=-25344`, `geoFog=gFogOn=1`,
+    and factor `16/255` (reference bytes `11..22`; native derived `0.990627*25600-25344 = 16.0`). So the α-150 divergence
+    is NOT the fog term. Side correction: iter 69's `(16000, -15744)` is per-REGION (`gSPFogPosition(m_FogStart,1000)`), not
+    per-scene — at this draw the words are `(25600, -25344)`. Also **retracted**: `(320,399)` is not a pixel both arms paint
+    with the same draw (reference α-150 = `prim=e3f517ff` on a 32x32 tile; native = `M36 prim=ffffff96` on the 16x16
+    `shadow02`), so iter 68's "coverage parity" and its "~15 LSB less darkening" reading compared two different stacks. The
+    only same-draw paint on that pixel is the first (world: ref `(55,65,53)` vs native `(56,66,54)`, Δ≤1). The gate is
+    unchanged (`mae 0.9255`, `bad_pct 0.9775%`); the next probe is a whole-frame **draw-identity census diff**, not another
+    pixel. → detail: [p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md](findings/p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

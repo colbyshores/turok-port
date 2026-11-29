@@ -1539,3 +1539,22 @@ measured (iter 63's `z24 4275317502` tie). Rules: (1) before believing a diagnos
 two distinct settings that produce a byte-identical image is one `compare` away and marks the lever as a switch;
 (2) print the live uniform values before theorising about a shader's sensitivity; (3) an amplifier that makes a
 lever useless is still the most sensitive available *cross-check* — use it as evidence, not as a knob.
+
+**Iter 70 — instrument the INPUT, and stop using a pixel as a draw identifier
+(findings/p1-fog-term-matches-and-the-prop-parity-pixel-is-retracted.md).** Iter 69 named "print the fog colour /
+source colour and the reference's per-vertex fog byte" as the next probe; built (the flush publish now carries
+`rdp.fog_color`, `rsp.fog_mul/offset`, `G_FOG` and the min..max per-vertex fog byte; the native watch prints its fog
+uniforms), it refuted the iter-68 inference in one capture: on `map` @ `(320,399)`/frame 200 both arms agree on
+**every** fog field (colour `(72,88,120)`, `fogMul=25600`, `fogOff=-25344`, flag on) and on the factor (`16/255`;
+reference bytes `11..22`, native `0.990627·25600 − 25344 = 16.0`), so the α-150 divergence is not the fog term. Two
+by-products worth carrying forward: (1) **a per-region constant is not a per-scene constant** — `G_MW_FOG` words come
+from `gSPFogPosition(m_FogStart, 1000)` per region, so iter 69's `(16000, −15744)` at one draw is `(25600, −25344)` at
+another (ramp windows 1.6 % vs 1.0 % of `z/w`); print them at the draw under investigation. (2) **a pixel is only a
+probe if both arms paint the SAME DRAW on it** — the material rows proved the two arms paint different α-150 draws
+there (reference `prim=e3f517ff` on a 32×32 tile, native `M36 prim=ffffff96` on the 16×16 `shadow02`), retracting
+iter 68's coverage-parity reading and its "~15 LSB less darkening" number. On a frame where the native path
+**re-stages** draws (S7 shadow records, S10 2D, S11 lines) the native mesh boundaries do not align with the
+interpreter's flush boundaries, so per-pixel material comparison silently compares different draws; the affordable
+honest probe is a whole-frame **draw-identity census diff** (bucket every draw on both arms by
+`(combiner class, render mode, prim, env, texture hash)` + projected AABB, diff the populations), which turns
+"a pixel got a different draw" into "N draws exist in one arm and not the other".

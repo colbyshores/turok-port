@@ -1665,7 +1665,7 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
          * key space, so prim/env and the texture identity are the only directly comparable
          * material fields — and prim ALPHA is a blend input, which a "different texel" reading has
          * to exclude before it can be believed. */
-        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
+        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) fogCol=%u,%u,%u fogMul=%d fogOff=%d fogOn=%d dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
                 watch_nlog++, kind, id,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
                 mat ? mat->prim[0] : 0u, mat ? mat->prim[1] : 0u,
@@ -1677,6 +1677,9 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
                 mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f,
                 mat ? mat->tex_q_s : 0.0f, mat ? mat->tex_q_t : 0.0f,
                 s0, s1, t0, t1, watch_lastz, watch_lastz24, zd ? "*z" : "",
+                (unsigned) s_fog_rgba[0], (unsigned) s_fog_rgba[1], (unsigned) s_fog_rgba[2],
+                (int) s_fog_mul, (int) s_fog_off,
+                (mat && (mat->key.flags & TGFX_MF_FOG) && s_geom_fog && s_draw_fog) ? 1 : 0,
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
                 (unsigned) dfn, (int) glIsEnabled(GL_POLYGON_OFFSET_FILL), watch_proj,
                 have ? "was" : "init", px[0], px[1], px[2], px[3]);
