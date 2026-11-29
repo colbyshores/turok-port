@@ -50,7 +50,7 @@ synthesised non-existent combiners (`pdgfx.h:170-187`).** Four revisions are fla
 native draw lands: (1) add `tgfx_mat_invalidate`/`tgfx_note_pipeline_lost` so a Fast3D state program
 invalidates the native material shadow (`pdgfx.h:506/515`); (2) rewind the native staging list at
 **end**-of-frame, not start (`turok_gfx.c:76,114`) — PD failure-catalogue #7, unsafe under 3DS stereo
-replay; (3) add a **native near-clip** (`pdgfx.h:4500/4709/4881`) — Turok is F3DEX *NoN* and the PICA has
+replay; (3) add a **native near-clip** (`pdgfx_c3d.cpp:4500/4709/4881`) — Turok is F3DEX *NoN* and the PICA has
 no near-clip (GL is safe via hardware clip); (4) free mesh/texture handles on cart-cache eviction (PD
 failure #1, our open S1 item). Two transferable lessons carried in: PD's **permanent-oracle rule**
 (`SPEC-finish §1.1` — gate Fast3D off, never delete it) and the **GPU-MVP scope correction**

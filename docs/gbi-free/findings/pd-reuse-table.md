@@ -99,7 +99,7 @@ Citations are `../perfect_dark/<file>:<line>` unless noted.
 | `pdgfx.h:736` `pdgfxRecordNative`, `:756` `pdgfxReplayNative`, `pdgfx_c3d.cpp:5860` | Snapshot a draw's per-record state; replay per eye | **Reuse the compaction (S4/frame).** Our staging list (`tgfx_common.c`) is the same idea with far less per-record state. PD snapshots projection/palette/aspect/fog/texgen/lights per record — we currently snapshot only `mesh+material`; PD's list is the checklist for what the C3D replay must carry. |
 | `pdgfx.h:639` `pdgfxFrameBegin` (rewinds frame pools), with the **end-of-`end_frame` placement** rule (`pdgfx.h:630-638`) | Reset the frame-scoped record/imm pools **after both eyes** | **★ DIVERGE-4 → failure-catalogue #7.** Our `tgfx_native_begin_frame()` resets the staging list at **start-of-frame** (`turok_gfx.c:76,114`). Safe on PC mono (list consumed within the same `gfx_run` before the next StartFrame), **unsafe once 3DS stereo replays the list twice** — the GPU may still read a slot the next frame overwrites. Move the reset to end-of-frame for the C3D/stereo path. |
 | `pdgfx.h:91-99` backend selection (`PDGFX_BACKEND_C3D` vs `_GBI`), both backends keep *behaviourally identical* semantics | Two backends behind one API; the GBI one is the oracle | **Reuse the pattern.** Our `tgfx_gl.c` / `tgfx_c3d.c` split is the same. PD's `pdgfx_gbi.c` (`:1-40`) is the best reading for what each HAL call must *mean*. |
-| `pdgfx.h:4500` `pdgfxNearClipEnabled`, `:4709` `ncClipTriangle`, `:4881` `ncClampTriangle` (PD's CPU near-clip) | The native replay has **no** near-clip; the interpreter does (§29), so PD re-implements Sutherland–Hodgman + all-behind clamp | **★ Reuse — critical for Turok's `gfx_c3d.c`.** Turok's Fast3D is **F3DEX NoN** (no hardware near-clip) and `gfx_pc.cpp` software-near-clips straddling tris. Our **GL** native path is safe (GL hardware-clips in clip space), but the **PICA has no near-clip** — the C3D native draw MUST reproduce the interpreter's clip, exactly as PD does. |
+| `pdgfx_c3d.cpp:4500` `pdgfxNearClipEnabled`, `:4709` `ncClipTriangle`, `:4881` `ncClampTriangle` (PD's CPU near-clip) | The native replay has **no** near-clip; the interpreter does (§29), so PD re-implements Sutherland–Hodgman + all-behind clamp | **★ Reuse — critical for Turok's `gfx_c3d.c`.** Turok's Fast3D is **F3DEX NoN** (no hardware near-clip) and `gfx_pc.cpp` software-near-clips straddling tris. Our **GL** native path is safe (GL hardware-clips in clip space), but the **PICA has no near-clip** — the C3D native draw MUST reproduce the interpreter's clip, exactly as PD does. |
 
 ### E. Immediate / dynamic geometry (S8/S9/S10)
 
@@ -196,7 +196,7 @@ void tgfx_native_end_frame(void);       /* rewind the staging list AFTER both ey
 ## Top borrows, ranked
 
 1. **The permanent-oracle policy** (`SPEC-finish §1.1`) — gate Fast3D off, never delete it.
-2. **The native near-clip** (`pdgfx.h:4500/4709/4881`) — mandatory for the PICA C3D native draw
+2. **The native near-clip** (`pdgfx_c3d.cpp:4500/4709/4881`) — mandatory for the PICA C3D native draw
    (Turok is NoN; PICA has no near-clip).
 3. **Material-cache invalidation on interpreter state changes** (`pdgfx.h:506/515`) — required for
    the Fast3D ⇄ native C3D coexistence.
