@@ -108,6 +108,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T135002Z.md`
 > sha256 of the pre-compaction file: `d1eb0849b1f95a2a3aff17122108c058e017e989ef15f181e23193a35f7c6d3c`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T135650Z.md`
+> sha256 of the pre-compaction file: `635c352ab4cc3eb7016702b900bb1508510e94a04f0e4066d7b5681f0b719067`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -279,7 +285,7 @@
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
 - [x] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
   - **CLOSED (iter 101), PC leg.** Both S8 oracle scenes re-measured on one binary: `particles` **1.13 /
-  - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md), [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md) … (+1 more in findings/)
+  - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md), [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
@@ -289,15 +295,7 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md](findings/s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md), [s10-glyph-residual-is-the-precombine-not-the-placement.md](findings/s10-glyph-residual-is-the-precombine-not-the-placement.md), **[s10-two-tile-glyph-refutes-the-precombine-filter-theory.md](findings/s10-two-tile-glyph-refutes-the-precombine-filter-theory.md)**
-  - **iter 103 — the glyph residual is NOT the fold.** The true TWO-TEXTURE-UNIT glyph now exists (`TGFX_MF_TEX1`
-    + `TGfxMaterial.tex1` + a real `TEXEL1` sample on unit 1, `TUROK_NATIVE_FONT=2`), and it reproduces the
-    one-texture precombine's frame to **0.07 LSB** (`pause` 0.93 vs 0.96 mae, 0 differing pixels >10/255 between
-    the two staged arms). That **refutes iter 96's inference** that `bilinear(ramp)*bilinear(cov)` vs
-    `bilinear(ramp*cov)` is the residual — the two are numerically indistinguishable here. The observation stands
-    (staged glyphs are ~0.2 mae worse than the GBI texrect, 0.73) but the mechanism is something COMMON to every
-    staged 2-D glyph quad; the difference image is still glyph-shaped with a handful of *bright* reference pixels
-    rendered ~0.67x darker. Next probes are named in the finding. Default stays `TUROK_NATIVE_FONT=0` (GBI draw).
+  - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md) … (+3 more in findings/)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
