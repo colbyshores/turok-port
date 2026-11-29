@@ -345,6 +345,13 @@ extern "C" {
     unsigned int g_gbiflush_fogcol;
     int g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog;
     int g_gbiflush_fogmn, g_gbiflush_fogmx;
+    /* iter 86: the interpreter's OWN normalised texcoord span for this batch (min..max per axis,
+     * in exactly the `s/32/width` units it writes to the VBO at :2199). The native watch already
+     * prints the same span for the staged material (tgfx_gl.c:1751 `uv=`), so a UV-scale or
+     * UV-fetch difference becomes directly readable instead of inferred from a pixel delta.
+     * Named by findings/p1-map-residual-texture-identical-sampling-levers.md (the residual is the
+     * sampled texel; this is the one unread input of that fetch). Sentinel: mn>mx = no tex batch. */
+    float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
 }
 
 #ifdef PLATFORM_PORT
@@ -2072,6 +2079,9 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
     struct GfxClipParameters clip_parameters = gfx_rapi->get_clip_parameters();
 
     { extern int g_gbiflush_fogmn, g_gbiflush_fogmx; g_gbiflush_fogmn = 999; g_gbiflush_fogmx = -1; }
+    { extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+      g_gbiflush_uvmn_s = 1e30f; g_gbiflush_uvmx_s = -1e30f;
+      g_gbiflush_uvmn_t = 1e30f; g_gbiflush_uvmx_t = -1e30f; }
     /* ★ attribute the batch to the material it was QUEUED with, not the live state at flush */
     if (buf_vbo_num_tris == 0) gb_material_snapshot();
     for (int i = 0; i < 3; i++) {
@@ -2151,8 +2161,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 static int s_uvlog = -1;
                 if (s_uvlog < 0) s_uvlog = getenv("TUROK_GBI_UVLOG") ? 1 : 0;
                 if (s_uvlog) {
-                    static int _c = 0;
-                    if (_c++ < 4000) {
+                    static int _c = 0, _cap = -1;
+                    if (_cap < 0) { const char *cv = getenv("TUROK_GBI_UVCOUNT");
+                                    _cap = cv ? atoi(cv) : 4000; }
+                    if (_c++ < _cap) {
                         const __typeof__(rdp.texture_tile[0]) *tt = &rdp.texture_tile[rdp.first_tile_index + tile];
                         fprintf(stderr, "[gbiuv] v=%d t=%d tile=%u tc=(%d,%d) sc=(%u,%u) shifts=%d,%d uls=%u,%u"
                                         " flt=%d persp=%d rect=%d tex=%ux%u -> u=%.6f v=%.6f\n",
@@ -2167,6 +2179,17 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 }
             }
 
+            {   /* iter 86 probe: the span of the uv THIS loop hands the GPU, unit 0 only (the native
+                 * `uv=` span is per-material/unit-0, so unit 1 would make them incomparable). */
+                extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+                if (t == 0) {
+                    const float us = u / tex_width[t], vs = v / tex_height[t];
+                    if (us < g_gbiflush_uvmn_s) g_gbiflush_uvmn_s = us;
+                    if (us > g_gbiflush_uvmx_s) g_gbiflush_uvmx_s = us;
+                    if (vs < g_gbiflush_uvmn_t) g_gbiflush_uvmn_t = vs;
+                    if (vs > g_gbiflush_uvmx_t) g_gbiflush_uvmx_t = vs;
+                }
+            }
             buf_vbo[buf_vbo_len++] = u / tex_width[t];
             buf_vbo[buf_vbo_len++] = v / tex_height[t];
 

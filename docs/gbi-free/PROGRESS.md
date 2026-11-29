@@ -313,3 +313,34 @@
   0.90/0.9756, `particles` 1.49/0.5804, `w6000` 0.66/0.5413. `particles` and `w6000` are marginal and in the
   same self-illuminated world-surface family, so one cause should move all three.
 - No box ticked; no source changed this iteration (measurement only). Build untouched/green.
+
+### iter 86 — P1 `map` worst pixel: uniform ~0.54 luminance, lighting refuted, and the two arms' UV regions for that draw are disjoint
+
+- **Instrument added** (the probe iter 85 named): the reference batch now reports its own normalised
+  texcoord span. `g_gbiflush_uvmn_s/uvmx_s/uvmn_t/uvmx_t` (`port/fast3d/gfx_pc.cpp:354`, reset per batch
+  `:2082-2084`, accumulated `:2184-2192` in the exact VBO units `:2193-2194`, unit 0 only) printed as
+  `uv=…` on the `[gbiwatch] mat` line (`port/fast3d/gfx_opengl.cpp:1046-1059`). Lifted the `[gbiuv]` cap
+  from a hard 4000 to `TUROK_GBI_UVCOUNT` (default unchanged).
+- **Same pixel/frame/draw, both arms** (`[gbiwatch] #2` vs `[watch] #3 M101`): identical combiner
+  (`cm=001ff1fffef93fff` = `G_CC_ROB_SELFILLUM_TEXTURE` = native `cc=6`), identical `rm` word, identical
+  `prim=e3f517ff`, identical 32x32 CI8 texture, identical depth (`0.995588`), identical fog
+  (`fogMul=25600 fogOff=-25344 fogcol=485878`). Pixel: reference **(116,100,74)**, native **(63,54,39)** —
+  `0.543/0.540/0.527` = a **uniform ~0.54 same-hue scale**, which no combiner/fog/depth disagreement can
+  produce and a *different region of one radially-falloff texture* does.
+- **Lighting refuted for `cc=6`.** `TUROK_NATIVE_LITOVERRIDE=0|1` is byte-identical here, so iter 79's
+  constant-ratio⇒SHADE reading stays scoped to `cc=13` (`TEXEL0*SHADE`) and must not be extended.
+- **The one staged field that differs is `env.a`** (`ffffff64` vs `ffffffff`) and it cannot explain 0.54
+  (0x64/0xff = 0.392); the combiner never reads `ENV` for RGB. Recorded, not chased.
+- **★ New asymmetry, and it is not an artifact:** `tgfx_gl.c:1733-1743` computes the native span over the
+  DRAWN index list, so the two spans are apples-to-apples — reference `s ∈ [0.802,0.960]`,
+  native `s ∈ [-0.50,0.31]`. **Disjoint.** For this draw the two arms cannot be sampling the same texel
+  region (and with `G_TX_WRAP` a negative `s` lands in a different repeat, `geometry.c:1080-1088`).
+- **Next (P1), in order:** (1) give `TUROK_GBI_UVLOG` a draw selector (`…_UVTEX=WxH` / `…_UVFIRST=n`) —
+  a count is useless because the log starts at run start, and `UVCOUNT=400000` only reached end-of-run HUD
+  texrects (`sc=(4096,8192) shifts=14`); the single most informative datum is `sc.s` for the M101 batch
+  (`ts=1/32768` ⇒ `sc.s = multU = 2048`; if the reference says otherwise the S2 `tex_scale` staging is
+  wrong and one fix moves `map`+`particles`+`w6000`); (2) confirm whether the reference's 9-tri batch is a
+  *subset* of the native section mesh (`geometry.c:1789-1844`) — a partition difference over-covers and
+  would also read as "a different texel here".
+- Finding: `docs/gbi-free/findings/p1-map-worst-pixel-is-a-uniform-half-luminance-and-the-two-arms-uv-regions-do-not-overlap.md`.
+- No box ticked; no seam behaviour changed (instrument only). Build green; 4 bounded EGL/SDL runs rc=0.

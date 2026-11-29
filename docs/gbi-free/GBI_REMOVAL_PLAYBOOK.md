@@ -1887,3 +1887,26 @@ the pair you analyse, and check its timestamp against the binary you just built.
   run (`gfx_pc.cpp:2155`), so a frame-200 dump silently does not exist; the per-vertex UV comparison this
   iteration needed could not be made because of it. When a probe's output "looks wrong/empty", check its cap
   before the code it instruments.
+* **A residual that is a UNIFORM same-hue luminance ratio is a different texel neighbourhood, and nothing
+  else.** Measured at the worst `map` pixel: reference (116,100,74) vs native (63,54,39) = 0.543/0.540/0.527.
+  No combiner, fog, depth or render-mode disagreement can scale all three channels by one constant and keep
+  the hue — fog mixes toward a fixed colour (it would go bluer here), a combiner changes per-channel weights,
+  a depth/order bug changes *which* draw wins. A radially-falloff texture sampled in a different region does
+  exactly this, and it is why a large UV error can hide inside a 0.9-mae gate. When a pixel delta is a
+  constant ratio, stop decoding combiner words and go straight to the texcoord/fetch path.
+* **Twin the instrument, not the theory.** The reference arm could name a batch's combiner, prim, env, texture
+  identity, fog and depth but not the texcoords it submitted, so "the residual is the sampled texel" had no
+  reference-side number for four iterations. Adding the batch UV span to the existing `[gbiwatch] mat` line
+  (`gfx_pc.cpp:354`/`:2082-2084`/`:2184-2192`, printed `gfx_opengl.cpp:1046-1059`) made the mismatch measurable
+  in one run. Rule: for every field the native watch prints, the reference watch must print the *same field in
+  the same units* — a one-arm instrument silently converts a measurement into an inference.
+* **Check that both arms' spans are computed over the same population before calling them comparable — then
+  believe the result even when it is impossible.** The native `uv=` span looked like a whole-mesh envelope
+  (which would have made the comparison meaningless); `tgfx_gl.c:1733-1743` shows it walks the drawn index
+  list, so reference `s ∈ [0.802,0.960]` vs native `s ∈ [-0.50,0.31]` is a real, disjoint measurement for the
+  same 9 triangles. Verify the population, then do not soften an implausible number into "the spans differ a
+  bit".
+* **Scope a refutation to its combiner.** `TUROK_NATIVE_LITOVERRIDE` was byte-identical for `cc=6`
+  (`G_CC_ROB_SELFILLUM_TEXTURE`, RGB = `TEXEL0` alone) while the same unexplained constant ratio holds for
+  `cc=13` (`TEXEL0*SHADE`) — two combiners, one symptom, and only the second one *can* be shade. A
+  constant-ratio reading generalised across combiners is how the wrong term gets fixed twice.

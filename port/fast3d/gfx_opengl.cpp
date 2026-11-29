@@ -1043,15 +1043,26 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
         extern unsigned int g_gbiflush_fogcol;
         extern int g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog;
         extern int g_gbiflush_fogmn, g_gbiflush_fogmx;
+        /* iter 86: the interpreter's own normalised texcoord span for this batch — the reference
+         * twin of the native watch's `uv=` span (tgfx_gl.c:1751). mn>mx ⇒ the batch carried no
+         * texcoords (a flat draw), printed as `uv=none`. */
+        extern float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
+        char uvbuf[64];
+        if (g_gbiflush_uvmx_s >= g_gbiflush_uvmn_s)
+            snprintf(uvbuf, sizeof uvbuf, "%.3f..%.3f,%.3f..%.3f",
+                     (double) g_gbiflush_uvmn_s, (double) g_gbiflush_uvmx_s,
+                     (double) g_gbiflush_uvmn_t, (double) g_gbiflush_uvmx_t);
+        else
+            snprintf(uvbuf, sizeof uvbuf, "none");
         fprintf(stderr, "[gbiwatch]   mat cc=%016llx cm=%016llx ccid=%d cyc=%u rm=%08x geo=%08x prim=%08x env=%08x"
-                " tex=%08x %ux%u fmt=%04x bytes=%u fogcol=%06x fogMul=%d fogOff=%d geoFog=%d fogByte=%d..%d\n",
+                " tex=%08x %ux%u fmt=%04x bytes=%u fogcol=%06x fogMul=%d fogOff=%d geoFog=%d fogByte=%d..%d uv=%s\n",
                 (unsigned long long) g_gbiflush_cc, (unsigned long long) g_gbiflush_cm,
                 gbw_decode_cc(g_gbiflush_cm), g_gbiflush_cyc,
                 g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env,
                 th, (unsigned) (g_gbiflush_texdims >> 16), (unsigned) (g_gbiflush_texdims & 0xffffu),
                 g_gbiflush_texfmt, g_gbiflush_texbytes,
                 g_gbiflush_fogcol, g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog,
-                g_gbiflush_fogmn, g_gbiflush_fogmx);
+                g_gbiflush_fogmn, g_gbiflush_fogmx, uvbuf);
     }
 }
 
