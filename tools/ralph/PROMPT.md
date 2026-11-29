@@ -15,6 +15,36 @@ turn; **all durable state lives in files, not in your memory.**
 3. `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` — accumulated findings from prior turns. Do not
    rediscover something already written there; build on it.
 4. `CLAUDE.md` §11 (build & debug recipe) and §11.1 (the repo's ralph convention).
+5. **THE KNOWLEDGE BASE — mine it before you design anything.** The vault at
+   `/mnt/nas/Vaults/port-docs` is the accumulated hard-won knowledge of FIVE N64→3DS ports
+   (Turok, Perfect Dark, Forsaken, Banjo, GoldenEye) and it already contains a **master pattern
+   for this exact migration**:
+   - `30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md` — *"Migrating a
+     Fast3D/GBI interpreter to a native GPU pipeline — the reusable seams"* with **Seam 1** (the
+     NOOP-marker record/replay bridge — our S2 protocol), **Seam 2** (reset frame-local record
+     arrays AFTER replay, not at start-of-frame — our PD-revision 2), **Seam 3** (the
+     interpreter-capture TEE — the A/B/parity instrument), **Seam 4** (per-material dedup → u16
+     index buffer). Read it before touching any seam; our own S1–S4 and the PD revisions were
+     independently reinventing its content.
+   - `10-projects/perfect-dark/findings/` — **93 findings** from the parallel effort doing the
+     IDENTICAL GBI→native-Citro3D bypass, distilled. This is the closest thing to a solution
+     manual for the seams in this spec.
+   - `30-architecture/patterns/` — **493 cross-project patterns**, deliberately generic (they
+     transfer): e.g. `a-native-object-must-leave-the-state-its-display-list-left.md` (our
+     PD-revision 1), `a-per-subject-check-consumed-at-its-first-marker-misreads-a-subject-
+     rendered-twice-per-frame.md` (our marker protocol), `citro3d-display-list-stereo-replay-
+     non-fast3d.md`, `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`,
+     `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md`,
+     `3ds-emulator-masks-real-hardware-bugs.md` (our emu gate is not a hardware oracle).
+   - `50-tooling/` — tooling patterns, including ones about THIS loop and its A/B metric (e.g.
+     `a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`,
+     `a-claude-p-iteration-that-ends-its-turn-kills-its-lanes.md`).
+   - Search it with `tools/vault_search.sh <terms>` (disk search; no MCP needed) or the obsidian
+     `search_notes` tool when the MCP is available. Search for the seam/effect you are on, plus
+     `citro3d`, `pica`, `tev`, `texenv`, `emulator`, `stereo`, `linearalloc`, and the name of the
+     function you are changing. **Cite the note path (`30-architecture/patterns/<slug>.md`) for
+     every pattern you apply**, and when a pattern says our current approach is wrong, follow the
+     pattern and say so in the finding note.
 
 ## The one rule that matters
 Do **exactly one** seam sub-step this turn (one row of the spec §2 table, or one numbered
