@@ -76,3 +76,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T07:57:42Z | 66 | deepseek-v4.1-flash-th | done | green | 0a1dec7 | 3 | P1 acceptance / GBI-arm pixel watch (two-sided attribution; depth-tie mechanism refuted at the `map` residual pixel) — done — build green [emu:BOOT_OK] [review:FAIL] |
 | 2026-11-29T08:05:40Z | 67 | deepseek-v4.1-flash-th | done | green | 167b91e | 6 | P1 `map` residual — reference-arm material publish + two-sided owner diff — done — build green [emu:LAUNCH_FAIL] |
 | 2026-11-29T08:13:31Z | 68 | deepseek-v4.1-flash-th | done | green | ab21885 | 3 | S7 shadow/material parity probes (P1 attribution) — done — build green [emu:LAUNCH_FAIL] |
+| 2026-11-29T08:27:39Z | 69 | deepseek-v4.1-flash-th | ran | n/a | b6031c4 | 2 | P1 `map` residual — fog-lever validation → fog factor is a cancellation (instrument defect + retraction; gate unmoved) — build green |
