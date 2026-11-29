@@ -240,6 +240,12 @@ static int on16_force_point(void)
 	}
 	return s_v;              /* 1 = point, 0 = bilinear, -1 = no override (use the latch) */
 }
+
+/* Forward declarations for the two native stagers: COnScreen__DrawBox (a solid 2-D fill) sits
+ * ABOVE the S10 block that defines them. */
+static int on16_native_on(void);
+static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
+							int r, int g, int b, int a);
 #endif
 
 static void *pNumbers[10]=
@@ -2158,6 +2164,23 @@ void COnScreen__InitBoxDraw(Gfx **ppDLP)
 
 // Draw box
 //
+#ifdef PLATFORM_PORT
+/* ONE solid on-screen rect: staged on the native path (S10) or the GBI fill otherwise. Both
+ * C0nScreen__DrawBox and C0nScreen__DrawBoxOutLine go through here so no fill can be left behind
+ * on the GBI path when Fast3D is removed in Phase 5. */
+static void onbox_fill(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
+					   UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
+{
+	if (on16_native_on())
+		onbox_stage(ppDLP, X1, Y1, X2, Y2, Red, Green, Blue, Alpha);
+	else
+		gDPScisFillRectangle((*ppDLP)++, X1,Y1,X2,Y2) ;
+}
+#define	ONBOX_FILL(dl,x1,y1,x2,y2,r,g,b,a)	onbox_fill(dl,x1,y1,x2,y2,r,g,b,a)
+#else
+#define	ONBOX_FILL(dl,x1,y1,x2,y2,r,g,b,a)	gDPScisFillRectangle((*(dl))++, x1,y1,x2,y2)
+#endif
+
 void COnScreen__DrawBox(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 								UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
 {
@@ -2168,7 +2191,7 @@ void COnScreen__DrawBox(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 						 Red, Green, Blue,	// R,G,B
 						 Alpha);					// Alpha
 
-	gDPScisFillRectangle((*ppDLP)++, X1,Y1,X2,Y2) ;
+	ONBOX_FILL(ppDLP, X1,Y1,X2,Y2, Red, Green, Blue, Alpha) ;
 }
 
 
@@ -2185,16 +2208,16 @@ void COnScreen__DrawBoxOutLine(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 
 						 Alpha);					// Alpha
 
 	// Top edge
-	gDPScisFillRectangle((*ppDLP)++, X1,Y1, X2,Y1+Thickness) ;
+	ONBOX_FILL(ppDLP, X1,Y1, X2,Y1+Thickness, Red, Green, Blue, Alpha) ;
 
 	// Bottom edge
-	gDPScisFillRectangle((*ppDLP)++, X1,Y2-Thickness, X2,Y2) ;
+	ONBOX_FILL(ppDLP, X1,Y2-Thickness, X2,Y2, Red, Green, Blue, Alpha) ;
 
 	// Left edge
-	gDPScisFillRectangle((*ppDLP)++, X1,Y1+Thickness, X1+Thickness,Y2-Thickness) ;
+	ONBOX_FILL(ppDLP, X1,Y1+Thickness, X1+Thickness,Y2-Thickness, Red, Green, Blue, Alpha) ;
 
 	// Right edge
-	gDPScisFillRectangle((*ppDLP)++, X2-Thickness,Y1+Thickness, X2,Y2-Thickness) ;
+	ONBOX_FILL(ppDLP, X2-Thickness,Y1+Thickness, X2,Y2-Thickness, Red, Green, Blue, Alpha) ;
 }
 
 void COnScreen__DrawHilightBox(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2, INT32 thick, BOOL invert,
@@ -3253,6 +3276,81 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	mat.prim_lod    = 0;
 	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
 	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;   /* no integer-UV quantizer on a 2-D quad */
+
+	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+	if (idx == 0)
+		return 0;
+	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	return 1;
+}
+
+/* ================================ S10 — solid 2-D fills ================================
+ * `COnScreen__DrawBox` is the other half of the 2-D layer: not a textured block but a
+ * `gDPScisFillRectangle` under COnScreen__InitBoxDraw's pair — `G_CC_PRIMITIVE__G_CC_PRIMITIVE`
+ * and `G_RM_XLU_SURF__G_RM_XLU_SURF2` (:2148-2156). It draws the pause menu's selection bar and
+ * its highlight border, the options box, and the HUD's borders.
+ *
+ * ★ WHY THIS WAS INVISIBLE TO THE A/B UNTIL NOW. Nothing in this function emitted a GBI *draw* the
+ * native path could disagree with — the fill is a `G_FILLRECT`, and the interpreter renders it
+ * through its own shared `gfx_draw_rectangle` (gfx_pc.cpp:3175-3186). Both arms therefore called
+ * the SAME code and the `pause` scene's 0.73 mae was, for the box specifically, VACUOUS: parity
+ * was guaranteed by the pixels being drawn by Fast3D in both arms. Staging the fill is what makes
+ * that scene's verdict mean something for the menu body (the text/graphics/blocks were already
+ * staged — 13 blocks/frame — the box was the last GBI-only 2-D consumer).
+ *
+ * The material KEY is copied straight from the engine's mode globals rather than re-derived, the
+ * same rule S2/S12 use (geometry.c:608-612, fx.c:823) — one decision tree, no drift. The vertex
+ * colour is deliberately NOT used: `G_CC_PRIMITIVE` reads PRIM alone (`gfx_pc.cpp` hands the rect
+ * verts `rdp.fill_color`, which a PRIMITIVE combine never reaches), so the quad carries the
+ * box's own RGBA in `mat.prim` and flags stay 0 (no texture, and TGFX_MF_FOG off — the reference
+ * combine has no FOG selector, so the interpreter mixes no fog either). */
+static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
+					   int r, int g, int b, int a)
+{
+	TGfxVtxDyn		v[4];
+	TGfxMaterial	mat;
+	uint32_t		idx;
+	float			x0, y0, x1f, y1f;
+	int				i;
+
+	tgfx_hud_ndc((float) x1, (float) y1, &x0, &y0);
+	tgfx_hud_ndc((float) x2, (float) y2, &x1f, &y1f);
+
+	{   /* same probe/env as the block stager, so a capture's staged 2-D list covers both kinds */
+		extern char *getenv(const char *);
+		extern int atoi(const char *);
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+		static int s_on = -1, s_n = 0, s_cap = 0;
+		if (s_on < 0) {
+			const char *e = getenv("TUROK_NATIVE_HUDLOG");
+			s_on = e ? 1 : 0;
+			s_cap = (e && e[0] >= '1' && e[0] <= '9') ? atoi(e) : 0;
+			if (s_cap < 40) s_cap = 40;
+		}
+		if (s_on && s_n++ < s_cap)
+			fprintf(stderr, "[hud] box px=(%d,%d %dx%d) rgba=(%d,%d,%d,%d) cmb=%lu rm=%lu\n",
+					(int) x1, (int) y1, (int) (x2 - x1), (int) (y2 - y1), r, g, b, a,
+					(unsigned long) current_combine_mode, (unsigned long) current_render_mode);
+	}
+
+	v[0].x = x0;  v[0].y = y0;  v[0].z = -1.0f; v[0].u = 0.0f; v[0].v = 0.0f;
+	v[1].x = x0;  v[1].y = y1f; v[1].z = -1.0f; v[1].u = 0.0f; v[1].v = 1.0f;
+	v[2].x = x1f; v[2].y = y0;  v[2].z = -1.0f; v[2].u = 1.0f; v[2].v = 0.0f;
+	v[3].x = x1f; v[3].y = y1f; v[3].z = -1.0f; v[3].u = 1.0f; v[3].v = 1.0f;
+	for (i = 0; i < 4; i++)
+		v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
+
+	mat.key.combine = (uint16_t) current_combine_mode;
+	mat.key.render  = (uint16_t) current_render_mode;
+	mat.key.flags   = 0;
+	mat.tex         = TGFX_NULL;
+	mat.prim[0] = (uint8_t) r; mat.prim[1] = (uint8_t) g;
+	mat.prim[2] = (uint8_t) b; mat.prim[3] = (uint8_t) a;
+	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
+	mat.prim_lod    = 0;
+	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
+	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
 
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)

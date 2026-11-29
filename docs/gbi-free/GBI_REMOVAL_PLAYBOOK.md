@@ -2083,3 +2083,26 @@ into what looks like a passing one — the same failure as an unreachable thresh
 Corollary for effects specifically: effects are state-gated, so a probe needs a *cause* (a specific weapon's death,
 a specific device in view), not just a trigger. If the cause cannot be scripted, say so and keep the substitute
 instrument rather than manufacturing a scene.
+
+### A seam can be complete and still win nothing: fills are the same code in both arms
+
+`COnScreen__DrawBox` was never a "missing native path" that showed up as a residual — it was
+invisible to the instrument, and a `G_FILLRECT` is the clean example of why. The interpreter
+renders fills with its own shared `gfx_draw_rectangle` (`port/fast3d/gfx_pc.cpp:3175-3186`), so a
+fill that no native path handles is still drawn *identically* in both arms; the scene's `mae`
+covers it perfectly and credits Fast3D for the pixels. A whole category of DL opcodes behaves this
+way (`G_FILLRECT`, `G_TEXRECT` with a pre-loaded block, `G_SETOTHERMODE`-only spans), and each one
+converts an unmigrated seam into what reads as a passing one.
+
+The cheap way to catch them is a **census at the seam, not a residual**: put the same
+`TUROK_NATIVE_HUDLOG` probe on every stager and count its lines for one frame. A seam with a probe
+that prints zero lines is unmigrated in the strongest sense — nothing tells you until the fallback
+is deleted, at which point the draw is simply gone. That is the concrete reason the P5 build is a
+gate and not a cleanup: P5 is where every one of these invisible gaps becomes a hole.
+
+And when the probe is added, it immediately pays for itself, because the honest list of "what is
+staged" is usually smaller than the parity table implies. Here a single `[hud] box` count turned
+"the pause menu passes at 0.74" into "the menu *box* passes at 0.74; its **text** is still GBI",
+i.e. three named draw sites (large font `onscrn.c:2793`, small font `:2829`, health bar `:2509`)
+that the next turn must own. A parity number is a claim about the pixels the *seam* produced —
+scope it with a count, or it silently claims the whole frame.
