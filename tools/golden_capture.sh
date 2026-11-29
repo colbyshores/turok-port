@@ -17,6 +17,7 @@
 #     input.c   : TUROK_FAKEINPUT=9 (pause) / =10 (stable map)
 #     camera.c  : TUROK_QA_YAW / TUROK_QA_PITCH  (aim the render camera)
 #     tengine.c : TUROK_QA_SUN=1, TUROK_QA_TINT="r,g,b,a"
+#     introcam.c: TUROK_FRONTENDLOG=1 (permanent: front-end stage/mode trace, + TUROK_MODELOG)
 #     sched.c   : CSunFrameData__RDPComplete on the finished last task (else the sun never draws)
 #   The warp scenes need only already-committed hooks (TUROK_WARP / TUROK_HUD).
 #
@@ -108,7 +109,25 @@ fi
 # mode onto every world section. It changes the SCENE for BOTH arms of an A/B and never one
 # renderer — which is exactly what makes the fx prim/env publication measurable rather than
 # asserted (findings/s2-fx-mode-prim-env-publication.md).
+# `title` is the SEAM-OWNERSHIP scene for S14 (title / attract front-end). It is the ONLY scene
+# that boots the REAL front-end: with no TUROK_WARP the engine takes its normal MODE_RESETGAME path
+# -> legal screen -> Acclaim/Iggy/bow intros -> zoom-to-logo -> MODE_TITLE (the title menu drawn by
+# CPause__Draw on top of the logo level). That path could not be captured before because
+# CCamera__Update early-returned whenever m_pPlayer was NULL (camera.c), and the intro camera code
+# is what ENDS each stage (introcam.c CCamera__Code_INTRO_ZOOM_TO_LOGO sets MODE_TITLE) — so the
+# front-end froze at the final zoom and MODE_TITLE was never reached. Frame 1500 is ~400 render
+# frames after MODE_TITLE is entered (title starts ~1110) and well before the 20 s attract demo
+# hands off (~1910), so the capture is the title screen itself, not the demo. See
+# findings/s14-the-front-end-never-reached-mode-title.md.
+# ★ The MENU on top of the logo needs a SECOND fix, or this scene A/Bs vacuously (the logo renders
+# but nothing from CPause__Draw does): the scheduler's OS_SC_RETRACE_MSG was never delivered in the
+# port, so the game's retrace handler (tengine.c:3829) ran once per PROCESS instead of once per
+# frame — m_ModeTime never advanced, MODE_TITLE's one-shot CPause__Construct never ran, and the
+# title menu therefore never existed. sched.c scSendCommand now posts the retrace to every
+# scheduler client on each presented LAST_TASK, matching __scHandleRetrace (sched.c:464). Verified
+# by probing the menu: font-colour px 0 -> 296 in this frame.
 SCENES="
+title|1500|1600|
 w0|120|200|TUROK_WARP=0
 w0-nohud|120|200|TUROK_WARP=0 TUROK_HUD=0
 w2000|120|220|TUROK_WARP=2000

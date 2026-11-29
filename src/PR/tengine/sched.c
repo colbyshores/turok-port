@@ -209,7 +209,6 @@ void scSendCommand(OSSched *sc, OSScTask *pTask)
 	 * model, so dispatch the task here. Gfx tasks go through osSpTaskStartGo -> Fast3D
 	 * (os_shim/turok_gfx); audio tasks are handled by the software mixer (M4) and ignored.
 	 * Then notify the task's client (the DONE message) so any wait on it completes. */
-	(void)sc;
 	if (pTask->list.t.type == M_GFXTASK)
 	{
 		osSpTaskLoad(&pTask->list);
@@ -263,6 +262,25 @@ void scSendCommand(OSSched *sc, OSScTask *pTask)
 		 * open. Gate the gfx DONE on LAST_TASK so it's exactly one per frame (map open or not). */
 		if ((pTask->flags & OS_SC_LAST_TASK) && pTask->msgQ)
 			osSendMesg(pTask->msgQ, pTask->msg, OS_MESG_NOBLOCK);
+
+		/* ★ PORT: deliver the RETRACE message (the vblank event) as well.
+		 * On N64 __scHandleRetrace (sched.c:464) posts OS_SC_RETRACE_MSG to every scheduler client on
+		 * each vblank; the port's scheduler thread never runs, so the game's retrace handler
+		 * (tengine.c:3829) — which advances m_ModeTime and performs each mode's ONE-SHOT setup (e.g.
+		 * CPause__Construct/bPause for MODE_TITLE, the LEGALSCREEN fade-up) — was only ever reached
+		 * ONCE, at startup (measured: 1 retrace in 1700 frames). Consequence: m_ModeTime never
+		 * advanced, so the title screen could never time out into the attract demo, and MODE_TITLE's
+		 * pause-menu construction never ran, so the title menu never drew at all. Post the retrace
+		 * after the DONE (one per presented frame, ~60Hz as on hardware) so both handler legs run.
+		 * The retrace handler's world-update leg is gated on nDisplayLists, matching the N64 pacing:
+		 * nDisplayLists is refilled to MAX_DISPLAY_LISTS during MODE_WAITFORDISPLAY, so the retrace
+		 * update only runs while there are free frame slots — the DONE leg remains the steady driver. */
+		if (pTask->flags & OS_SC_LAST_TASK)
+		{
+			OSScClient	*client;
+			for (client = sc->clientList; client != 0; client = client->next)
+				osSendMesg(client->msgQ, (OSMesg) &sc->retraceMsg, OS_MESG_NOBLOCK);
+		}
 	}
 	else if (pTask->msgQ)
 	{

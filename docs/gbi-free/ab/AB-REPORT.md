@@ -7,13 +7,14 @@
 
 | scene | mae | bad_pct (>10/255) | max_delta | diff_pct | verdict |
 |---|---|---|---|---|---|
+| title | 0.27 | 0.0000% | 15.00 | 34.0765% | PASS |
 | w0 | 0.91 | 0.0000% | 18.00 | 48.4326% | PASS |
 | w0-nohud | 0.93 | 0.0000% | 18.00 | 49.2008% | PASS |
 | w2000 | 0.95 | 0.0000% | 12.93 | 62.2048% | PASS |
 | w6000 | 0.05 | 0.0000% | 20.10 | 10.9860% | PASS |
 | w8000 | 1.14 | 0.0000% | 18.00 | 78.7321% | PASS |
-| pause | 0.73 | 0.0000% | 18.00 | 41.5465% | PASS |
-| map | 0.32 | 0.0000% | 13.84 | 41.7100% | PASS |
+| pause | 0.88 | 0.0000% | 18.00 | 48.1904% | PASS |
+| map | 1.07 | 0.0000% | 17.68 | 57.0358% | PASS |
 | sun | 0.32 | 0.0000% | 15.00 | 42.5560% | PASS |
 | tint | 0.33 | 0.0000% | 11.98 | 40.2959% | PASS |
 | fx6000 | 0.04 | 0.0000% | 1.00 | 9.5622% | PASS |
@@ -23,4 +24,4 @@
 | fxglare | 0.32 | 0.0000% | 23.44 | 46.0605% | PASS |
 | pflame | 0.05 | 0.0010% | 41.88 | 11.4505% | PASS |
 
-generated: 2026-11-29T14:04:01Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
+generated: 2026-11-29T14:20:58Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only

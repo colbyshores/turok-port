@@ -306,7 +306,26 @@
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
-- [ ] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
+- [x] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
+  - **DONE (iter 106) as predicted — no S14-specific transport was needed** (`DrawTITLE` is a legal-screen-style
+    2D composite + a `CPause__Draw` overlay, i.e. S4 tiles + S10 sprites/font). What S14 *did* cost was two
+    GAME-side bugs that kept the front-end from existing at all, both in shared code (they fix Fast3D too):
+    (1) `CCamera__Update` early-returned whenever `m_pPlayer` was NULL, and the intro camera code is exactly what
+    ends each front-end stage (`introcam.c CCamera__Code_INTRO_ZOOM_TO_LOGO` sets `MODE_TITLE`) — so the boot
+    froze mid-intro at warp 32003 and `MODE_TITLE` was never entered. Narrowed to skip only when there is no
+    player *and* the camera is not cinematic.
+    (2) The scheduler's `OS_SC_RETRACE_MSG` was never delivered in the port: the retrace handler
+    (`tengine.c:3829`) ran **once per process** (measured: 1 retrace in 1700 frames) because `scSendCommand`
+    bypasses the scheduler thread that posts it. That handler owns `m_ModeTime += frame_increment` and every
+    mode's one-shot setup, so `CPause__Construct` never ran for `MODE_TITLE` (`m_Pause.m_Mode` stayed
+    `PAUSE_NULL`) and `CPause__Draw` had nothing to draw. `sched.c scSendCommand` now posts the retrace to every
+    scheduler client on each presented `OS_SC_LAST_TASK`, matching `__scHandleRetrace` (sched.c:464).
+  - **`title` scene: PASS `mae 0.27`, `bad_pct 0.0000%`** (full 16-scene `--mask all` sweep re-run on the same
+    binary: 16/16 PASS, worst `mae 1.14` — the retrace delivery changed no gameplay scene).
+  - ★ The scene was **falsifiable, not vacuous**: font-colour pixels in the menu region 0 → **287**, and the
+    title menu box/menu items are visible over the logo. Before fix (2) this scene would have PASSed while
+    exercising only S4+S5 (the logo), because both arms drew no menu.
+  - → detail: [s14-the-front-end-never-reached-mode-title.md](findings/s14-the-front-end-never-reached-mode-title.md)
 - [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
 
 ## Phase 5 — Effects long tail, then delete Fast3D from game path (S12, S13)

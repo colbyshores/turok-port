@@ -7,6 +7,7 @@ resolution: 640x480   ROM: baserom.us.v12.z64
 
 | scene | file | capture frame | env | pixel-sha256 |
 |---|---|---|---|---|
+| title | title.png | 1500 | `` | `3688ac2f9fa9ec9469d93ea735755fa92e235b30c6dc365059bee4d3cd9caf1c` |
 | fxtotrans | fxtotrans.png | 120 | `TUROK_WARP=0 TUROK_FXFORCE=1` | `9e7e5a81e3cd2029993c20c001024f61977ed445171bfffcb58c30674407ef12` |
 | fxtocolor | fxtocolor.png | 120 | `TUROK_WARP=0 TUROK_FXFORCE=3` | `1bf077ce473ae4cd7b4e477baf05abefb939d5d5eac524f76818f19c7724bee8` |
 | fxglare | fxglare.png | 120 | `TUROK_WARP=0 TUROK_FXFORCE=7` | `77119f85f1670edb77ee77b2c82651a3f121630153d66c8555f26f68e044e061` |

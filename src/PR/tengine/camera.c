@@ -662,11 +662,17 @@ void CCamera__WarpOut(CCamera *pThis)
 void CCamera__Update(CCamera *pThis)
 {
 #ifdef PLATFORM_PORT
-	/* PORT: the camera follows the player (m_pCurrentRegion etc.), which is NULL on the
-	 * legal/title screens (no level loaded). N64 tolerates the NULL derefs; a protected host
-	 * faults. Skip the camera update until a level/player exists. (Title-screen camera setup
-	 * for the M2 render path is a TODO once rendering is wired.) */
-	if (!CEngineApp__GetPlayer(GetApp())) return;
+	/* PORT: on the LEGAL/TITLE screens no level is loaded and m_pPlayer is NULL; the gameplay
+	 * camera path (CCamera__Code_TUROK_EYE / the follow camera) derefs it, which the N64 tolerates
+	 * (no MMU) but a protected host faults. Skip the camera update in that case.
+	 * ★ BUT the CINEMATIC/INTRO path (legal logo, Acclaim/Iggy/bow intros, zoom-to-logo, the
+	 * title-screen logo camera, attract playback, death/key cinematics) does NOT need the player:
+	 * it reads pThis->m_View set up by its own setup/code functions, and the intro sequences DRIVE
+	 * their own stage timing from that code (introcam.c CCamera__Code_INTRO_ZOOM_TO_LOGO ends by
+	 * setting MODE_TITLE). Skipping it froze the front-end at the final zoom, so MODE_TITLE was
+	 * never reached. Only the player-dependent bits inside the cinematics are guarded
+	 * (CCamera__KeepBelowCeiling). */
+	if ((!CEngineApp__GetPlayer(GetApp())) && (!pThis->m_CinemaMode)) return;
 #endif
 	//Mtx						mProjection[2];
 	CMtxF						mfLookAt,
@@ -1641,6 +1647,13 @@ void CCamera__KeepBelowCeiling(CCamera *pThis)
 	{
 		pTurok = pThis->m_pObject ;
 	}
+
+#ifdef PLATFORM_PORT
+	/* PORT: the intro/logo/title camera runs with no player instance (no level loaded). The N64
+	 * tolerates the NULL derefs below; a protected host faults. Nothing to keep below a ceiling
+	 * when there is no player to follow, so no-op. */
+	if (!pTurok) return ;
+#endif
 
 	// Keep camera below ceiling
 	pRegionSet = CScene__GetRegionAttributes(&GetApp()->m_Scene, pTurok->ah.ih.m_pCurrentRegion) ;

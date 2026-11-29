@@ -2373,3 +2373,34 @@ Operational rules:
    `cyc=1 lin=1 fmt=I siz=4b wh=16x8`) and `w0`. That single number is what says S10's consumer list is
    fully native — one census covers onscrn.c, gfx16bit.c, `CPause__*` and options.c because they all draw
    through the same `COnScreen__*` entry points.
+
+## Rule: a faked scheduler seam is *present* AND *notify* — count both before calling it done
+
+The port's `scSendCommand` has now been wrong three separate times in three different ways, once per
+message the N64 scheduler sends: it presented after every gfx task instead of only `OS_SC_LAST_TASK`
+(flicker), it sent the `DONE` after every task instead of only `LAST_TASK` (double `UpdateGAME`, a
+leaking `nDisplayLists`), and it **never sent `OS_SC_RETRACE_MSG` at all** — the retrace handler had run
+**once per process** (1 in 1700 frames) because the branch that posts it (`__scHandleRetrace`,
+`src/PR/tengine/sched.c:482`) lives in the scheduler thread the port bypasses. A present-only port looks
+fine (the screen isn't black), so the loss is invisible until a *state machine* depends on the missing
+message: here the retrace handler owns `m_ModeTime += frame_increment`
+(`src/PR/tengine/tengine.c:3848`) and every mode's one-shot setup, so `CPause__Construct` never ran for
+`MODE_TITLE` (`tengine.c:4058-4062`) — the title logo drew, the menu did not, and the attract demo was
+unreachable because mode time never advanced. Fix: post the retrace to every scheduler client on each
+presented `OS_SC_LAST_TASK`, and keep its world-update leg gated on `nDisplayLists` (refilled only in
+`MODE_WAITFORDISPLAY`, `tengine.c:4549`) so the `DONE` leg stays the steady driver — verified by
+16/16 golden scenes still PASSing (`title` `mae 0.27`).
+
+Operational rules:
+1. **Enumerate the scheduler messages from the recovered scheduler TU, not from the game's symptom.** The
+   contract is "on each vblank notify every client with the retrace; on task completion notify the
+   client's own message" — implement both, then gate each on the same flags hardware gates them on.
+2. **Count deliveries at the entry of the branch before trusting its body.** One counter
+   (`[RETRACELOG] n=0` at frame 1700) localized this instantly; reading the branch's code could not.
+3. **A diagnostic that lives inside the suspect branch inherits its liveness.** `TUROK_MODELOG` sits in
+   the retrace handler, so its silence for `MODE_TITLE` was read as "the mode is never entered" when the
+   truth was "the handler never runs" (`vault: 30-architecture/patterns/a-call-site-existing-is-not-a-call-being-emitted.md`).
+   Put the probe one level *above* what you are testing.
+4. **A front-end scene needs a content probe, not just an A/B.** The first `title` scene PASSed
+   (`mae 0.51`) while rendering no menu at all — its crop was byte-identical to the intro frame. The gate
+   is now font-colour pixels in the menu rect (`0 → 287`).

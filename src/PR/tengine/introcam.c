@@ -661,6 +661,21 @@ void CCamera__Code_INTRO_ZOOM_TO_LOGO(CCamera *pThis)
 	CCameraView__TweenPosTrack(&pThis->m_ViewA, &ZoomArrowCameraPosTrack, Blend) ;
 	CCameraView__TweenPosTrack(&pThis->m_ViewB, &ZoomArrowActualPosTrack, Blend) ;
 
+#ifdef PLATFORM_PORT
+	/* TUROK_FRONTENDLOG=1 — PERMANENT QA hook (not temporary instrumentation): one line per render
+	 * frame from the zoom-to-logo camera, the last stage of the boot front-end. The whole legal ->
+	 * Acclaim -> Iggy -> bow -> zoom -> MODE_TITLE chain is driven by the INTRO camera codes, so when
+	 * the front-end silently freezes again (the S14 bug: CCamera__Update skipped with no player, so
+	 * this stage never advanced and MODE_TITLE was never reached) this shows the stage, its timer and
+	 * the app mode. Pair it with TUROK_MODELOG (printed from the retrace handler, so it ALSO proves
+	 * retrace delivery is alive — it printed nothing for MODE_TITLE until sched.c posted the retrace). */
+	{ extern char *getenv(const char*); extern int fprintf(void*,const char*,...); extern void *stderr;
+	  static int il=-2; if(il==-2){const char*e=getenv("TUROK_FRONTENDLOG"); il=(e&&*e=='1')?1:0;}
+	  if(il) fprintf(stderr,"[FRONTENDLOG] f=%d warpID=%d appMode=%d m_Time=%.1f camMode=%d cinema=%d player=%p\n",
+	    (int)game_frame_number,(int)GetApp()->m_WarpID,(int)GetApp()->m_Mode,pThis->m_Time,(int)pThis->m_Mode,(int)pThis->m_CinemaMode,
+	    (void*)pTurok); }
+#endif
+
 	// The end?
 	if (GetApp()->m_WarpID == INTRO_ZOOM_TO_LOGO_WARP_ID)
 	{
