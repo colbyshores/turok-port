@@ -171,6 +171,22 @@
     per-draw float multiply on fields both backends already read). Still open in this box: those
     `max_delta` blobs, and the 3DS PROF leg (`BLOCKED: needs a real 3DS`).
     See [findings/s6-sky-residual-is-the-tile-shift.md](findings/s6-sky-residual-is-the-tile-shift.md).
+  - NOTE (iter 56): **the `w0` S1/S2 blob is a MISSING bright draw, not a shading/combine error** — the
+    iter-51 "colour source" reading is retracted as an inference (the colours are real; grey is the object,
+    green is the ground behind it). Measured on the current binary (`--mask s1,s2 --only w0 --keep`,
+    mae 1.23 / max_delta 87 reproduced): over the 75 failing pixels in `x[138,172] y[205,250]` the
+    **reference** mean is `[87.1,95.2,87.2]` (≈2x brighter than its own 3x3 neighbourhood) while the
+    **native** value at each sample sits *at* its own neighbourhood mean (`41,60,38` vs `46,64,41`) —
+    i.e. native shows background where the reference paints a thin bright structure. Excluded by reading
+    (not by guess): the coverage rules match the interpreter exactly (texture-edge `c.a > 0.19`, amask
+    `< 8/256`, `port/src/tgfx_gl.c:358-359` vs `port/fast3d/gfx_opengl.cpp:538` + `gfx_pc.cpp:1862/1887`);
+    a *failed* native stage cannot remove a draw (`geometry.c:1493-1507` falls back to `gSPDisplayList`);
+    and `--mask s1` alone is `0.00` (S2 is the staging gate, so that arm is vacuous — the s1/s2 split
+    cannot localise further by mask). Two candidates remain, both separable by a per-staged-draw
+    screen-bbox + key census: wrong depth for that section, or a **morph section staged from a stale
+    static mesh** ("morph sections stale" is already open above). Cheapest next probe:
+    `TUROK_NATIVE_MORPHLOG=1` at warp 0 — a morph hit at the fire pit settles it without new code.
+    See [findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md](findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

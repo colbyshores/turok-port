@@ -1275,3 +1275,22 @@ multiplier and the texture size will silently drop — and the failure is invisi
 (nothing moves) and to shading probes (it is texture *content*). Localise it by mapping the *signed*
 difference in blocks: patchy sign flips mean content, a smooth field means shading. Detail:
 [`findings/s6-sky-residual-is-the-tile-shift.md`](findings/s6-sky-residual-is-the-tile-shift.md).
+
+**iter 56 — attributing the last `w0` blob: it is a MISSING draw, and the method that says so.**
+`w0`'s residual (`mae 1.23`, `max_delta 87`, 132 px in 91 clusters) had been narrated as "an object
+whose colour source differs" (grey ref vs green native). Measuring each failing pixel against **its
+own 3x3 neighbourhood on both arms** retracts that inference: the reference is ~2x brighter than its
+neighbourhood (object), the native pixel sits *at* its neighbourhood mean (background). Grey is the
+object, green is the ground behind it — one arm drops a thin bright structure near the fire-pit spawn.
+Three explanations were then excluded by reading rather than by guess: the native GL shader's
+texture-edge (`c.a > 0.19`) and alpha-mask (`< 8/256`) rules are identical to the interpreter's
+(`port/src/tgfx_gl.c:358-359` vs `port/fast3d/gfx_opengl.cpp:538`, `gfx_pc.cpp:1862/1887`); a *failed*
+stage cannot remove a draw because `CGeometry__DrawSection` falls back to `gSPDisplayList` when
+`tgfx_native_stage` returns 0 (`src/PR/tengine/geometry.c:1493-1507`); and `--mask s1` alone is `0.00`
+because S2 is the staging gate, so the s1/s2 split is vacuous and cannot localise further.
+Survivors: wrong depth for that section, or a **morph section staged from a stale static mesh**
+(`TUROK_NATIVE_MORPHLOG=1` at warp 0 is the cheapest probe). LESSON (generalises to any Fast3D→native
+parity chase): once `mae` is ~1 LSB, attribute a localized `max_delta` blob against each pixel's
+**neighbourhood on both arms** before drafting a shading/combine theory — "equals its own
+neighbourhood on one arm" means a missing draw, and shading theories about it are wasted turns.
+Detail: [`findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md`](findings/s1s2-w0-residual-is-a-missing-bright-draw-not-shading.md).
