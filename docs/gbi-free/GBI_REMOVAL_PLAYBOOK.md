@@ -2919,3 +2919,32 @@ one run. Measured at warp 2000: `zFar` 98.7 % → 18.0 % (the remap was real and
 37 of 60 staged draws with a vertex in the panel (the transform is sane). That is a two-way split of the
 whole search space for one boot, and it is what moved this from "parity is bad" to "the state is wrong".
 Build the census before the next theory.
+
+## 3DS-6 — a state shadow must describe the SILICON, never the pass (iter 127)
+
+`gfx_citro3d` shadows whether the PICA fixed-function fog unit is armed (`sCurFogOn`), and `replayRange`
+opened by setting it to `false` — "force the first fogged draw of this pass to rebind". That is a claim about
+hardware that nothing had made true: the fog unit is global GPU state, it survives the end of a range *and*
+the end of a frame, and the fragment unit applies it to whatever draws next, including a **native** draw that
+does its fog in a TEV stage and therefore disowns it. Turok's frame opens with the native world, so the
+world's first draw of every frame ran with the FogLut armed by the *previous* frame's last Fast3D draw while
+the shadow said "off" — and the disown, gated on that shadow, never fired. (The 3DS-3c finding had already
+measured the same fingerprint on a probe: a REPLACE(prim 64,128,255) quad rendering as the level's own
+(80,80,64) fog colour.)
+
+**Fix and rule:** at every range start, *disarm for real* (`C3D_FogGasMode(GPU_NO_FOG, …)`) instead of
+declaring the hardware off; a Fast3D fogged draw re-arms it lazily. One register write per range (2-3 per
+frame) buys a shadow that cannot drift. Generalise: any shadow of *global* GPU state that crosses pass/frame
+boundaries must be re-derived from an action you actually performed, never reset to a convenient default —
+and put the value in the trace line (`fogwas=<0|1>`) so the next reader can check the claim in a boot log.
+
+**And then measure the fix instead of believing it.** Here the shadow really was lying (`fogwas=1` on the
+frame's first native draw) and fixing it moved **zero pixels**: `iter127_B` vs the pre-fix `iter126_B2` is
+`max delta 0`. A confirmed mechanism is not a confirmed *cause*. That negative is the useful result: it
+removes fog from the invisible-world search with evidence, alongside transform (census), cull and depth-test
+(the TEMP arms). What remains is the pair the probes have not yet exercised together — a **real section mesh
+with a real `MP_matrix`**: the existing `nativedrawprobe 3` material probe renders the whole panel
+pixel-exactly, but with a quad and an identity `mp`, so it proves the plan and the queue and says nothing
+about the vertices a section actually submits. Before the next theory, count staged native draws against the
+Fast3D arm's draw count for one frame: a staged section suppresses its Fast3D emit, so a section that never
+gets a mesh vanishes silently.

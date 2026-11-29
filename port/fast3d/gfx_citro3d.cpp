@@ -2974,7 +2974,19 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     // contiguous at frame end, so this is ~1-2 uniform writes, not per-draw).
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     bool curMono = false;
-    sCurFogOn = false;    // FOG: force the first fogged draw of this pass to (re)bind (each eye/range resets)
+    /* ★ 3DS-6 — THIS USED TO BE `sCurFogOn = false;` AND THAT WAS A LIE ABOUT HARDWARE STATE.
+     * `sCurFogOn` shadows whether the PICA FIXED-FUNCTION FOG UNIT (the FogLut path, C3D_FogGasMode) is
+     * armed. That unit is global GPU state: it survives the end of a range AND the end of a frame, and the
+     * fragment unit applies it to whatever is drawn next — including a NATIVE draw, which does its fog in a
+     * TEV stage and expects the unit OFF (see the native-cmd disown below). Zeroing the shadow at the start
+     * of every range made the shadow disagree with the silicon on exactly the draws that matter: a range
+     * that OPENS with the native world inherited the FogLut armed by the previous range/frame, `sCurFogOn`
+     * said "off", the disown below therefore did not fire, and the world was fogged to the fog colour by a
+     * unit it never asked for. (Same fingerprint 3DS-3c measured for the probe: "the REPLACE(prim
+     * 64,128,255) quad rendered as the level's own (80,80,64) fog colour".) So the range start DISARMS for
+     * real instead of assuming: one cheap register write per range (2-3 per frame) for a shadow that cannot
+     * drift, and a Fast3D fogged draw re-arms it lazily on its own first use. */
+    if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
     cmdStateInvalidate(); // dedup: force the first draw of this pass to re-apply depth/blend/alpha (per eye/range)
     for (int i = start; i < end; i++) {
         const DrawCmd *cmd = &sCmds[i];
@@ -3000,11 +3012,17 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * swapped, so the Fast3D path's state is untouched — but its shadows are dropped afterwards
              * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
             const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
+            /* `fogwas` is the SHADOW at entry, i.e. what the FogLut was doing to THIS draw before the
+             * disown below. It is in the trace line for one reason: the 3DS-6 diagnosis of the invisible
+             * world is "the FogLut was armed and fogged the native draw to the fog colour", and a boot log
+             * has to be able to NAME that instead of leaving it to be inferred from pixels. fogwas=1 on a
+             * world cmd means the disown is load-bearing; fogwas=0 on every cmd means the fog theory is dead. */
+            int fogwas = sCurFogOn ? 1 : 0;
             { extern int g_cfg_debug; static int s_nlog;
               if (g_cfg_debug && s_nlog < 8) {
-                  char lb[160];
-                  snprintf(lb, sizeof(lb), "[c3d] replay native idx=%u cmd=%d verts=%u flags=%08x",
-                           (unsigned) cmd->natIdx, i, (unsigned) cmd->vertCount, (unsigned) nd->flags);
+                  char lb[176];
+                  snprintf(lb, sizeof(lb), "[c3d] replay native idx=%u cmd=%d verts=%u flags=%08x fogwas=%d",
+                           (unsigned) cmd->natIdx, i, (unsigned) cmd->vertCount, (unsigned) nd->flags, fogwas);
                   plat3dsBootLog(lb); s_nlog++;
               } }
             applyViewport(cmd);
@@ -3016,7 +3034,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * same way in a foggy level, because both sit at mid-depth. The native arm does fog in the TEV
              * stage (3DS-3d), never in the FogLut, so it turns the unit OFF and marks the Fast3D shadow
              * dirty — the next Fast3D fogged draw then re-arms it rather than assuming it is still on. */
-            if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
+            if (fogwas) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
             /* ★ 3DS-3c: a WORLD cmd carries its material (TEV stages, blend/depth/cull/alpha-test and
              * the folded PRIM/ENV constant) instead of the probe's flat fill. Applying it HERE rather
              * than at record time is forced by the backend being record/replay — and by the second eye,
@@ -3067,7 +3085,9 @@ static bool replayBottom(void) {
     C3D_SetViewport(0, 0, BOTTOM_W, BOTTOM_H);
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, &sMonoTf);
-    sCurFogOn = false;
+    /* Same rule as replayRange's range start (see the note there): disarm for real rather than declaring
+     * the hardware off. The bottom screen is 2-D UI and must never be fogged. */
+    if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
     cmdStateInvalidate();
     for (int i = 0; i < sCmdCount; i++) {
         const DrawCmd *cmd = &sCmds[i];
