@@ -308,6 +308,26 @@ horizontal band. Full numbers + next lead (the band is a flat eye-level surface 
 `G_RM_RA_ZB_OPA_INTER2`, whose N64 blend is `FORCE_BL | (A_IN, 1MA)`, not plain opaque):
 [findings/near-clip-consumer-and-ae-vs-mae.md](findings/near-clip-consumer-and-ae-vs-mae.md).
 
+### S2 — the draw-ORDER half of the marker bridge: flush the interpreter's triangle batch first (iter 20)
+The marker/replay bridge preserves coarse ordering (the replay happens at the marker's position in the
+stream) but **not the fine-grained ordering inside Fast3D's own batching**: `gfx_sp_tri1` queues into
+`buf_vbo` and only flushes at `MAX_BUFFERED` (256 tris, `port/fast3d/gfx_pc.cpp:2159`), so up to 255
+triangles sit UNDRAWN when the marker is reached. Without `gfx_flush()` before `tgfx_native_replay` the
+native section is submitted first and those triangles land after it — the native world is painted in
+front of geometry the display list puts behind it. One line (`port/fast3d/gfx_pc.cpp:3121`) moved w0
+`mae` 11.82 → 5.67 and w2000 13.35 → 4.98, `max_delta` 194 → 58 at w2000. This is the working case of
+`30-architecture/patterns/the-command-stream-is-the-ordering-authority.md` ("the command stream is the
+ordering authority") at the *backend* scale, and of
+`a-native-object-must-leave-the-state-its-display-list-left.md` (state **and** order). Two transferable
+points: (1) **any interpreter that batches has an implicit flush boundary that a native re-entry must
+honour — grep the batch size, do not assume per-primitive submission**; (2) after the fix the residual
+is *separable*, so measure it by fuzz-thresholded connected components rather than `diff_pct`: at w0 just
+1.84 % of pixels exceed a 12 % delta (one 86x33 blob — foreground log/ground quads) and at w2000 0.80 %,
+concentrated in the **top 60 rows = the sky band** (8 219 px in `366x63+0+0`, 2 519 in `182x41+458+10`),
+which points the next seam at **S6 sky** + the exact per-vertex fog factor, not more S2 work. Mean
+luminance agrees to ~1 LSB on both scenes, so nothing is dimmed or missing a layer. Full write-up:
+[findings/adversarial-draw-order-inversion.md](findings/adversarial-draw-order-inversion.md).
+
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a

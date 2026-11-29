@@ -1,18 +1,13 @@
-# Golden A/B report — w0 (level 1, frame 120)
+# GBI-free A/B parity report
 
-Binary: `TUROK_OUT=/tmp/turok_gldbg` (release, `GFX=egl`), `TUROK_NATIVE=s1,s2`.
-Reference: `w0-ref.png` (Fast3D/GBI path, same ROM/cart/settings).
+> Arm A (reference) = `TUROK_NATIVE=0` (Fast3D / the GBI interpreter).
+> Arm B (test) = `TUROK_NATIVE=s1,s2` (native path).
+> Same binary, same scene, same frame. Threshold: diff_pct <= 0.5%, max_delta <= 16.
+> Regenerate with `tools/golden_ab.sh --mask s1,s2`.
 
-| metric | value |
-|---|---|
-| mae (mean abs err / channel) | **11.72** |
-| max_delta | 123 |
-| diff_pct | 92.76 % |
+| scene | diff_pct | max_delta | mae | verdict |
+|---|---|---|---|---|
+| w0 | 88.0677% | 103.00 | 5.67 | FAIL |
+| w2000 | 96.7744% | 58.00 | 4.98 | FAIL |
 
-`diff_pct <= 0.5 %` remains unreachable by construction (Turok's `AA`/`RA` render modes are
-coverage-AA + random dither that the port does not reproduce); treat `mae`/`max_delta` as the gate.
-
-Iteration 18 moved `mae` 11.82 -> 11.72 and lifted the blacked-out sky rectangle from R=0.0 to
-R=11.1 (reference ≈ 74) by correcting the TEX_EDGE fragment rule — see
-`findings/tex-edge-rule-and-sky-depth.md`. The region is still far too dark, so the remaining
-error there is a second, independent cause.
+generated: 2026-11-29T01:06:11Z  mask=s1,s2  threshold(diff_pct<=0.5%, max_delta<=16)

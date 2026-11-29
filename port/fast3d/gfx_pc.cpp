@@ -3111,6 +3111,16 @@ static void gfx_run_dl(Gfx* cmd) {
                         unsigned char fog[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, 255 };
                         tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
                     }
+                    /* ★ The command stream is the ordering authority (PD `pdgfx.h:618`; vault
+                     * 30-architecture/patterns/the-command-stream-is-the-ordering-authority.md +
+                     * a-native-object-must-leave-the-state-its-display-list-left.md):
+                     * Fast3D only flushes at MAX_BUFFERED (256 tris, gfx_pc.cpp:2159), so up to 255
+                     * triangles can be queued and UNdrawn at this marker. Without this flush the native
+                     * draw is submitted first and those triangles land AFTER it — the world is drawn in
+                     * front of geometry the display list puts behind it. MEASURED (current tree, w0/frame120,
+                     * mask s1,s2, GFX=egl): mae 11.82 -> 5.67, max_delta 123 -> 103, diff_pct 92.77 -> 88.07;
+                     * w2000 mae 13.35 -> 4.98, max_delta 194 -> 58. */
+                    gfx_flush();
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */
