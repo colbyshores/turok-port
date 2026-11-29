@@ -1734,3 +1734,29 @@ mechanism and lost a member.
 - **NEXT:** name what the fog mixes toward — print the frozen `plan.fog_rgba` (+`fog_mul`/`fog_off`) on the
   `bandd` line and compare with the reference's `stFogColor` (`port/fast3d/gfx_citro3d.cpp:2272-2300`); then
   audit the fog GATE (`c3d_mat_wants_fog`, `port/src/tgfx_c3d.c:1788`) against the interpreter's live bits.
+
+### Iter 141 — 3DS-6: the viewmodel residual is a MIX to a constant, and the constant is the ambient shade
+
+**Box not ticked** (`mae 6.05`; no new frame — the form was measurable from the existing artifacts). Iter 140
+handed the family's next lever to "the shade"; this iteration measures the cells' *form* first and gets a number
+with an owner. Conditioned on the reference's luma inside the viewmodel cells the residual is monotone and
+**crosses zero** (+13.6 at ref 45 → −21.9 at 80 → −48.3 at 120 → −67.3 at 145) with the two arms bit-agreeing at
+the crossing point, and the native arm's **ceiling** in those cells is 124-125 against the reference's 146-157.
+Two-point solve: `B = A + f·(C − A)`, `C = 57.6`, `f = 0.77` ⇒ **`B ≈ 0.23·A + 44.4`** — a `(PRIM−ENV)·TEXEL0+ENV`
+combiner with `ENV = 58` and `shade = 0.23`, and `58/255 = 0.227`: **one hypothesis (the native draw's shade is
+the ambient term alone) produces both the slope and the intercept.**
+
+* Retired first: **displacement** (exhaustive shift search, `dx,dy ∈ [−4,4]` — the identity shift is the `mae`
+  minimum on the viewmodel rect and the whole frame), so the family left is shading, not placement.
+* Retired: "23-32 % darker" as a mechanism (it is the averaged effect of a sign-changing mix) and, with iter 140,
+  the fog stage in every form.
+* Added instrument (`port/src/tgfx_c3d.c:2551` `c3d_census_shade`, reported as `natshade f=… lit=… of … draws
+  shade=… amb=… dir=… nl=… ambc=RRGGBB`): a CPU replica of the program's `int8`-normal shading over the *staged
+  mesh*, so one boot separates "the directional colours are zero" (shade==amb, dir>0) from "the coefficients are
+  zero / the normals are a colour" (shade==amb, dir≈0) from "the shading is live and the owner is a different
+  draw" (shade≫amb). `g_cfg_debug`-only, writes no GPU state.
+* → detail: [findings/3ds6-the-viewmodel-residual-is-a-mix-to-the-shade-constant.md](findings/3ds6-the-viewmodel-residual-is-a-mix-to-the-shade-constant.md)
+* Build: 3DS green (`build_3ds/turok.3dsx`); the seam it instruments is 3DS-only, PC untouched.
+* **NEXT:** one `debug 1` boot (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`) reading `natshade`;
+  `shade == amb` ⇒ the fix is the light state handed over at the marker (`port/fast3d/gfx_pc.cpp:3343-3371`), not
+  the shader. If `shade ≫ amb`, take iter 138 survivor 2 (a second additive pass the native arm omits).

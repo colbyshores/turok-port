@@ -2626,6 +2626,27 @@ static struct {
  * panel edge is which — an arm that fires on the wrong pole is still a measurement. */
 #define C3D_BAND_NY 0.72f
 
+/* ★ 3DS-6 (iter 141) — THE SHADE CENSUS, and the arithmetic that put it here.
+ *
+ * The residual's bright end is a *mix toward a constant*, not a darkening: in the viewmodel cells the two
+ * arms agree at reference luma ~57 and diverge monotonically to either side (+13 luma at ref 45, -48 at
+ * ref 120, -67 at ref 145), and the native arm's CEILING in those cells is 124-125 where the reference
+ * reaches 146-157 (findings/3ds6-the-viewmodel-residual-is-a-mix-to-the-shade-constant.md). Solving the
+ * two-point form `B = A + f*(C - A)` gives `C = 57.6`, `f = 0.77` — i.e. `B = 0.23*A + 44.4`.
+ *
+ * That is the shape of a `(PRIM-ENV)*TEXEL0 + ENV` combiner with **shade = 0.23 and ENV = 58**, and 0.227 is
+ * `ambient/255` for ambient 58: the native arm's SHADE for those draws looks like the AMBIENT ALONE, with
+ * the directional lights contributing nothing. The shader's lighting block is faithful term-for-term
+ * (iter 138 checked it), so what is in doubt is its INPUT — whether `s_lit_coeff[]`/`s_lit_col[]` are the
+ * lights this draw actually has.
+ *
+ * This scores that on the CPU, from the same recorded state the shader is handed, for every native draw:
+ * the mean SHADE the program computes, the mean AMBIENT-ONLY shade, and the mean best `n.l` — three
+ * numbers that separate "no directional light reached this draw" (shade == amb, best n.l > 0 still) from
+ * "the normals are wrong" (best n.l ~ 0) from "the shade is right and the residual is elsewhere".
+ * `debug 1` only; a play build computes nothing. */
+static struct { int draws, lit; double s_shade, s_amb, s_dir; } s_shd;
+
 /* Returns 1 when the draw reaches the edge band, and fills `bb` with {nxLo,nxHi,nyLo,nyHi} in NDC so
  * the caller (which is the only place that knows the material and its resolved plan) can name it. */
 static int c3d_census_draw(const float *v, int n, const float *mp, float *bb)
@@ -2673,6 +2694,51 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb)
     return band;
 }
 
+static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir, int step_in)
+{
+    int i, j, step;
+    /* `lit` counts the draws the program will actually light: the material says LIGHTING *and* at least
+     * one directional light is recorded (`s_light_n` includes the ambient slot). A draw that fails either
+     * gate runs the shader's unlit arm, where cn is a COLOUR — so its shade is whatever the model baked in. */
+    s_shd.draws++;
+    if (!(matflags & TGFX_MF_LIGHTING) || ndir <= 0) return;
+    s_shd.lit++;
+    if (ndir > 4) ndir = 4;
+    step = step_in > 0 ? step_in : 1;
+    {
+        double acc_lit = 0.0, acc_amb = 0.0, acc_dir = 0.0;
+        int cnt = 0;
+        for (i = 0; i + step <= n; i += step) {
+            const float *p = &v[i * 10];
+            /* the shader's own int8 reinterpretation: 0..255 byte -> -128..127, then /127 */
+            float nx = p[6], ny = p[7], nz = p[8], best = 0.0f, r[3];
+            if (nx >= 128.0f) nx -= 256.0f;
+            if (ny >= 128.0f) ny -= 256.0f;
+            if (nz >= 128.0f) nz -= 256.0f;
+            nx *= (1.0f / 127.0f); ny *= (1.0f / 127.0f); nz *= (1.0f / 127.0f);
+            r[0] = s_lit_amb[0]; r[1] = s_lit_amb[1]; r[2] = s_lit_amb[2];
+            for (j = 0; j < ndir; j++) {
+                float d = nx * s_lit_coeff[j][0] + ny * s_lit_coeff[j][1] + nz * s_lit_coeff[j][2];
+                if (d < 0.0f) continue;
+                if (d > best) best = d;
+                r[0] += d * s_lit_col[j][0];
+                r[1] += d * s_lit_col[j][1];
+                r[2] += d * s_lit_col[j][2];
+            }
+            for (j = 0; j < 3; j++) { if (r[j] > 255.0f) r[j] = 255.0f; }
+            acc_lit += (r[0] + r[1] + r[2]) * (1.0f / 765.0f);
+            acc_amb += (s_lit_amb[0] + s_lit_amb[1] + s_lit_amb[2]) * (1.0f / 765.0f);
+            acc_dir += best;
+            cnt++;
+        }
+        if (cnt) {
+            s_shd.s_shade += acc_lit / cnt;
+            s_shd.s_amb   += acc_amb / cnt;
+            s_shd.s_dir   += acc_dir / cnt;
+        }
+    }
+}
+
 static void c3d_census_report(void)
 {
     static int s_calls;
@@ -2711,6 +2777,24 @@ static void c3d_census_report(void)
     snprintf(line, sizeof line,
              "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d of %d native draws",
              f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, s_cen.draws);
+    plat3dsBootLog(line);
+    /* iter 141: the shade census (c3d_census_shade). `shade` is the mean shade this program computes for
+     * the lit draws, `amb` the mean ambient-only shade over the same vertices, `dir` the mean best n.l.
+     * shade == amb with dir > 0 means the directional terms are cancelling/failing at the INPUT (the
+     * lights handed over are not this draw's); shade == amb with dir ~ 0 means the normals are wrong;
+     * shade >> amb means the shading is live and the residual's owner is elsewhere. `lit` is the
+     * population, so an empty arm cannot be read as a null result. */
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natshade f=%d lit=%d of %d native draws shade=%.3f amb=%.3f dir=%.3f "
+             "nl=%d ambc=%02x%02x%02x",
+             f, s_shd.lit, s_shd.draws,
+             s_shd.lit ? s_shd.s_shade / s_shd.lit : 0.0,
+             s_shd.lit ? s_shd.s_amb / s_shd.lit : 0.0,
+             s_shd.lit ? s_shd.s_dir / s_shd.lit : 0.0,
+             s_light_n,
+             (unsigned) (s_lit_amb[0] < 0 ? 0 : (int) s_lit_amb[0]),
+             (unsigned) (s_lit_amb[1] < 0 ? 0 : (int) s_lit_amb[1]),
+             (unsigned) (s_lit_amb[2] < 0 ? 0 : (int) s_lit_amb[2]));
     plat3dsBootLog(line);
     /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are
@@ -2803,6 +2887,13 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           plat3dsBootLog(lb); s_mplog++;
       } }
     mi = c3d_native_stage_mat(mat, s_exp, ni, mp);
+    /* ★ 3DS-6 (iter 141): the shade census — see c3d_census_shade's block comment for why the residual's
+     * shape (a mix to a constant, ceiling 124 vs 146) makes the SHADE INPUT the thing to count, not the
+     * shading formula (that was checked term-for-term in iter 138 and is faithful). */
+    { extern int g_cfg_debug;
+      if (g_cfg_debug && mi > 0 && mi <= s_nat_mat_count)
+          c3d_census_shade(s_exp, ni, s_nat_mats[mi - 1].mat.key.flags, s_light_n - 1, 0);
+    }
     /* ★ 3DS-6 (iter 134) — name the band's owners. The census projects every vertex with the same
      * compose the shader runs, so which draws reach the outer band is a CPU fact, and the plan
      * (`cc`/`fog`/`blend`/`at`/`nst`) is already resolved here: one boot then says whether the band's

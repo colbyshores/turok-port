@@ -3274,3 +3274,20 @@ band's *dark* half, and the bright cells the previous iteration named are not fo
   fog GATE (`c3d_mat_wants_fog`, `port/src/tgfx_c3d.c:1788`, answers with two recorded bits where the reference
   gates on the interpreter's live `G_FOG` plus the combiner's `opt_fog`) — a native draw that gets a stage the
   reference does not is over-application with a perfectly correct factor.
+
+* **A residual that changes sign is a MIX; the crossing point names the constant.** 3DS-6's viewmodel band read
+  as "23-32 % darker" for two iterations. Conditioned on the reference's own luma *inside the cell* the residual
+  is monotone and crosses zero (+13.6 at ref luma 45, −21.9 at 80, −48.3 at 120, −67.3 at 145) and the arms are
+  **bit-agreeing at the crossing point** — the signature of `B = A + f·(C − A)`, not of any scale. Two points give
+  `C = 57.6`, `f = 0.77`; the cells' ceilings (124-125 native vs 146-157 reference) confirm it independently.
+  Fit two points, never a line: over a 24×24 cell the same data yields slopes from −1.4 to +0.35 (the
+  ill-conditioning `tools/ppm_ab.py` already documents).
+* **When the constant equals another part's value in the same units, you have the owner.** `C ≈ 58` and the draw's
+  AMBIENT colour is 58 = 0.227·255, and `1 − f = 0.23` — one hypothesis ("this draw's shade is ambient-only")
+  produces both the intercept and the slope. So the census to write is not about the shading *formula* (checked
+  term-for-term two iterations running, faithful) but about its *input*: mean computed shade vs mean ambient-only
+  shade vs mean best `n·l` per lit draw (`c3d_census_shade`, `port/src/tgfx_c3d.c`). A formula you cannot fault
+  usually means an input you have not counted.
+* **Exhaustive shift beats any argument about geometry.** Before believing a shading difference, score A against B
+  sampled at `(x+dx, y+dy)` for `dx,dy ∈ [−4,4]`; if the identity shift is the minimum the geometric family
+  (offset, stitch, viewport) is dead and the rest of the boot belongs to shading. One script, entire class removed.
