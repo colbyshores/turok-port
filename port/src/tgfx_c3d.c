@@ -32,11 +32,12 @@ typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
     uint64_t   hash;   int used;
+    int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
     float      mn[3], mx[3];
 } C3dMesh;
 typedef struct {
-    void *data; int w, h; int fmt; uint64_t hash; int used;
+    void *data; int w, h; int fmt; uint64_t hash; int used; int refs;
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -141,20 +142,31 @@ void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) { (void)rgba; (
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
-    if (h2 != TGFX_NULL) return h2;
-    if (s_ntex == s_captex) {
-        int nc = s_captex ? s_captex * 2 : 128;
-        C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
-        if (!nt) return TGFX_NULL;
-        s_textures = nt; s_captex = nc;
+    if (h2 != TGFX_NULL) {
+        if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
+            s_textures[(int)h2 - 1].refs++;
+        return h2;
     }
-    int id = s_ntex++;
-    /* TODO(S3DS): decode + PICA-swizzle + C3D_TexInit here (the texture-loader seam, S2). */
-    s_textures[id].data = NULL;
-    s_textures[id].w = w; s_textures[id].h = h; s_textures[id].fmt = (int)fmt;
-    s_textures[id].hash = content_hash; s_textures[id].used = 1;
-    (void)texels;
-    return (TGfxTex)(id + 1);
+    {
+        int id = -1;
+        for (int i = 0; i < s_ntex; i++) if (!s_textures[i].used) { id = i; break; }
+        if (id < 0) {
+            if (s_ntex == s_captex) {
+                int nc = s_captex ? s_captex * 2 : 128;
+                C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
+                if (!nt) return TGFX_NULL;
+                s_textures = nt; s_captex = nc;
+            }
+            id = s_ntex++;
+        }
+        /* TODO(S3DS): decode + PICA-swizzle + C3D_TexInit here (the texture-loader seam, S2). */
+        s_textures[id].data = NULL;
+        s_textures[id].w = w; s_textures[id].h = h; s_textures[id].fmt = (int)fmt;
+        s_textures[id].hash = content_hash; s_textures[id].used = 1; s_textures[id].refs = 1;
+        (void)texels;
+        tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
+        return (TGfxTex)(id + 1);
+    }
 }
 TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
     if (content_hash == 0) return TGFX_NULL;
@@ -165,46 +177,65 @@ TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
+    /* PD-revision 4: refcounted (content-hash dedup shares one object between blocks). */
+    if (--s_textures[i].refs > 0) return;
     if (s_textures[i].data) linearFree(s_textures[i].data);
-    s_textures[i].used = 0;
+    s_textures[i].data = NULL;
+    s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
 /* ============================ meshes ============================ */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxMesh h = tgfx_mesh_lookup(content_hash);
-    if (h != TGFX_NULL) return h;
-    if (s_nmesh == s_capmesh) {
-        int nc = s_capmesh ? s_capmesh * 2 : 256;
-        C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
-        if (!nm) return TGFX_NULL;
-        s_meshes = nm; s_capmesh = nc;
+    if (h != TGFX_NULL) {
+        if (tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t) h))
+            s_meshes[(int)h - 1].refs++;
+        return h;
     }
-    int id = s_nmesh++;
-    C3dMesh *m = &s_meshes[id];
-    memset(m, 0, sizeof *m);
-    /* Store a linearAlloc (GPU-visible) copy, keyed by content hash. The C3D_BufInfo +
-     * retained draw land with S1's 3DS verification. */
-    if (nv > 0 && v) {
-        m->verts = (TGfxVtxN64 *)linearAlloc((size_t)nv * sizeof(TGfxVtxN64));
-        if (m->verts) memcpy(m->verts, v, (size_t)nv * sizeof(TGfxVtxN64));
-        m->nv = nv;
+    {
+        /* PD-revision 4: reuse a freed slot so an evict/reload cycle cannot grow this table
+         * without bound (the cart cache relocates blocks by design). */
+        int id = -1;
+        for (int i = 0; i < s_nmesh; i++) if (!s_meshes[i].used) { id = i; break; }
+        if (id < 0) {
+            if (s_nmesh == s_capmesh) {
+                int nc = s_capmesh ? s_capmesh * 2 : 256;
+                C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
+                if (!nm) return TGFX_NULL;
+                s_meshes = nm; s_capmesh = nc;
+            }
+            id = s_nmesh++;
+        }
+        {
+            C3dMesh *m = &s_meshes[id];
+            memset(m, 0, sizeof *m);
+            /* Store a linearAlloc (GPU-visible) copy, keyed by content hash. The C3D_BufInfo +
+             * retained draw land with S1's 3DS verification. */
+            if (nv > 0 && v) {
+                m->verts = (TGfxVtxN64 *)linearAlloc((size_t)nv * sizeof(TGfxVtxN64));
+                if (m->verts) memcpy(m->verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+                m->nv = nv;
+            }
+            if (ni > 0 && idx) {
+                m->idx = (uint16_t *)linearAlloc((size_t)ni * sizeof(uint16_t));
+                if (m->idx) memcpy(m->idx, idx, (size_t)ni * sizeof(uint16_t));
+                m->ni = ni;
+            }
+            m->hash = content_hash;
+            m->used = 1;
+            m->refs = 1;
+            /* PD-revision 3: object-space AABB (bounds the whole vertex array; see tgfx_gl.c). */
+            { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+              for (int i = 0; i < m->nv; i++) {
+                  const float p[3] = { (float)m->verts[i].x, (float)m->verts[i].y, (float)m->verts[i].z };
+                  for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+              }
+              for (int k = 0; k < 3; k++) { m->mn[k] = mn[k]; m->mx[k] = mx[k]; } }
+        }
+        tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t)(id + 1));
+        return (TGfxMesh)(id + 1);
     }
-    if (ni > 0 && idx) {
-        m->idx = (uint16_t *)linearAlloc((size_t)ni * sizeof(uint16_t));
-        if (m->idx) memcpy(m->idx, idx, (size_t)ni * sizeof(uint16_t));
-        m->ni = ni;
-    }
-    m->hash = content_hash;
-    m->used = 1;
-    /* PD-revision 3: object-space AABB (bounds the whole vertex array; see tgfx_gl.c). */
-    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
-      for (int i = 0; i < m->nv; i++) {
-          const float p[3] = { (float)m->verts[i].x, (float)m->verts[i].y, (float)m->verts[i].z };
-          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
-      }
-      for (int k = 0; k < 3; k++) { m->mn[k] = mn[k]; m->mx[k] = mx[k]; } }
-    return (TGfxMesh)(id + 1);
 }
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
     if (content_hash == 0) return TGFX_NULL;
@@ -215,9 +246,20 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    if (--s_meshes[i].refs > 0) return;
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-    s_meshes[i].used = 0;
+    s_meshes[i].verts = NULL; s_meshes[i].idx = NULL;
+    s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
+}
+
+/* PD-revision 4 leak probe (TUROK_NATIVE_RESLOG=1): live handle counts. */
+void tgfx_resource_stats(int *mesh_live, int *tex_live) {
+    int m = 0, t = 0, i;
+    for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) m++;
+    for (i = 0; i < s_ntex; i++)  if (s_textures[i].used) t++;
+    if (mesh_live) *mesh_live = m;
+    if (tex_live)  *tex_live = t;
 }
 
 /* PD-revision 3: classify a mesh against the eye plane (see turok_gfx.h). Lives here because the

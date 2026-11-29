@@ -219,6 +219,182 @@ static int tgfx_nearclip_selftest(void)
 static struct { unsigned in, straddle, behind, total; } s_nearcount;
 static int s_nearlog = -1;
 
+/* ============================ PD-revision 4: resource ownership ============================
+ * The ledger behind turok_gfx.h's owner API: every mesh/texture create records (owner, kind,
+ * handle) while an owner is current; evicting that owner's cart-cache entry moves its records to
+ * a pending list that tgfx_owner_flush() drains at END of frame. See the header comment for why
+ * frees are deferred and why the handles are refcounted (the backends own the refcounts). */
+typedef struct { const void *owner; uint32_t handle; uint16_t kind; } TGfxOwnerRef;
+
+static TGfxOwnerRef *s_ownrefs;  static int s_nown, s_capown;
+static TGfxOwnerRef *s_pending;  static int s_npending, s_cappending;
+static const void   *s_cur_owner;
+static int           s_reslog = -1;
+
+static int own_push(const void *owner, uint32_t handle, int kind)
+{
+    TGfxOwnerRef **arr = &s_pending;
+    int *n = &s_npending, *cap = &s_cappending;
+    TGfxOwnerRef *a;
+    if (*n == *cap) {
+        int nc = *cap ? *cap * 2 : 256;
+        a = (TGfxOwnerRef *) realloc(*arr, (size_t) nc * sizeof(**arr));
+        if (!a) return 0;
+        *arr = a; *cap = nc;
+    }
+    (*arr)[*n].owner  = owner;
+    (*arr)[*n].handle = handle;
+    (*arr)[*n].kind   = (uint16_t) kind;
+    (*n)++;
+    return 1;
+}
+
+static int sref_push(const void *owner, uint32_t handle, int kind)
+{
+    TGfxOwnerRef *a;
+    if (s_nown == s_capown) {
+        int nc = s_capown ? s_capown * 2 : 512;
+        a = (TGfxOwnerRef *) realloc(s_ownrefs, (size_t) nc * sizeof(*s_ownrefs));
+        if (!a) return 0;
+        s_ownrefs = a; s_capown = nc;
+    }
+    s_ownrefs[s_nown].owner  = owner;
+    s_ownrefs[s_nown].handle = handle;
+    s_ownrefs[s_nown].kind   = (uint16_t) kind;
+    s_nown++;
+    return 1;
+}
+
+void tgfx_owner_begin(const void *owner) { s_cur_owner = owner; }
+void tgfx_owner_end(void) { s_cur_owner = NULL; }
+
+/* Record `handle` as owned by the current owner, ONCE per (owner, handle, kind). Returns 1 when
+ * this is the first time THIS owner holds the handle (the caller then bumps the backend refcount),
+ * 0 when it already does (a re-create of the same content: no new reference). */
+int tgfx_owner_adopt(int kind, uint32_t handle)
+{
+    int i;
+    if (handle == TGFX_NULL || s_cur_owner == NULL) return 0;
+    for (i = 0; i < s_nown; i++)
+        if (s_ownrefs[i].owner == s_cur_owner &&
+            s_ownrefs[i].handle == handle &&
+            s_ownrefs[i].kind == (uint16_t) kind)
+            return 0;
+    /* On a ledger allocation failure report 1 (leak) rather than 0 (an unbalanced decrement
+     * that could destroy an object another owner still references). */
+    sref_push(s_cur_owner, handle, kind);
+    return 1;
+}
+
+void tgfx_owner_release(const void *owner)
+{
+    int i, kept = 0, n = 0;
+    static int s_calls = 0;
+    s_calls++;
+    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
+    if (owner == NULL || s_nown == 0) {
+        if (s_reslog > 0 && (s_calls < 8 || (s_calls % 64) == 0))
+            fprintf(stderr, "[reslog] release #%d owner=%p ledger=%d (nothing to drop)\n",
+                    s_calls, owner, s_nown);
+        return;
+    }
+    for (i = 0; i < s_nown; i++) {
+        if (s_ownrefs[i].owner == owner) {
+            own_push(owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+            n++;
+        } else {
+            s_ownrefs[kept++] = s_ownrefs[i];
+        }
+    }
+    s_nown = kept;
+    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
+    if (s_reslog > 0)
+        fprintf(stderr, "[reslog] release #%d owner %p dropped: %d native resource(s) -> pending %d (ledger %d)\n",
+                s_calls, owner, n, s_npending, s_nown);
+}
+
+/* Drain the queued releases. Runs at END of frame, after every stereo eye has replayed the
+ * staged draws (PD: never free mid-frame, ../perfect_dark/port/fast3d/gfx_pc.cpp:8324). */
+static void tgfx_owner_flush(void)
+{
+    int i;
+    if (s_npending == 0) return;
+    for (i = 0; i < s_npending; i++) {
+        if (s_pending[i].kind == TGFX_RES_TEX) tgfx_tex_release((TGfxTex) s_pending[i].handle);
+        else                                   tgfx_mesh_release((TGfxMesh) s_pending[i].handle);
+    }
+    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
+    if (s_reslog > 0) {
+        int ml = 0, tl = 0;
+        tgfx_resource_stats(&ml, &tl);
+        fprintf(stderr, "[reslog] flushed %d handle(s); live meshes=%d textures=%d\n",
+                s_npending, ml, tl);
+    }
+    s_npending = 0;
+}
+
+/* ---- PD-revision 4 self-test (TUROK_NATIVE_OWNERTEST=1) ----
+ * The ownership contract, made falsifiable without a capture:
+ *   (1) a created resource is owned (adopt), and a SECOND owner of the same content-hash shares
+ *       it (live count unchanged) rather than duplicating it;
+ *   (2) releasing ONE of two owners must NOT destroy the shared object (refcount), releasing the
+ *       second must;
+ *   (3) re-adopting the same handle for the SAME owner (the per-frame texture re-select) must not
+ *       inflate the refcount - otherwise the object is immortal and the ledger grows forever
+ *       (measured: 24 re-adopts/frame at warp 0 before this rule).
+ * Needs a live backend (a GL/C3D context), so it is called from turokGfxInit after gfx_init(). */
+static int own_fail;
+#define OWN_CHECK(cond, fmt, ...) do { if (!(cond)) { fprintf(stderr, "[ownertest] " fmt "\n", __VA_ARGS__); own_fail++; } } while (0)
+
+int tgfx_owner_selftest(void)
+{
+    static const uint64_t kTexHash  = 0x0000dead0000beefULL;
+    static const uint64_t kMeshHash = 0x0000feed0000cafeULL;
+    static const uint16_t idx[3]    = { 0, 1, 2 };
+    static TGfxVtxN64 vtx[3];
+    static char kOwnerA = 1, kOwnerB = 2;   /* two distinct, stable owner addresses */
+    int m0 = 0, t0 = 0, m1 = 0, t1 = 0;
+
+    tgfx_resource_stats(&m0, &t0);
+
+    /* (1) two owners, one object */
+    tgfx_owner_begin(&kOwnerA);
+    tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash);
+    tgfx_owner_end();
+    tgfx_owner_begin(&kOwnerB);
+    tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash);
+    tgfx_owner_end();
+    tgfx_resource_stats(&m1, &t1);
+    OWN_CHECK(t1 - t0 == 1, "dedup: 2 creates of one hash -> %d texture(s), want 1", t1 - t0);
+
+    /* (2) one owner gone, the object must survive; the last one takes it down */
+    tgfx_owner_release(&kOwnerA);
+    tgfx_owner_flush();
+    tgfx_resource_stats(&m1, &t1);
+    OWN_CHECK(t1 - t0 == 1, "refcount: releasing 1 of 2 owners destroyed it (%d left, want 1)", t1 - t0);
+    tgfx_owner_release(&kOwnerB);
+    tgfx_owner_flush();
+    tgfx_resource_stats(&m1, &t1);
+    OWN_CHECK(t1 == t0, "refcount: releasing the last owner left %d texture(s)", t1 - t0);
+
+    /* (3) re-adoption by the SAME owner must not inflate the count */
+    tgfx_owner_begin(&kOwnerA);
+    tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash);
+    tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash);   /* the per-frame re-select */
+    tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash);
+    tgfx_owner_end();
+    tgfx_resource_stats(&m1, &t1);
+    OWN_CHECK(m1 - m0 == 1, "re-adopt: 3 creates by one owner -> %d mesh(es), want 1", m1 - m0);
+    tgfx_owner_release(&kOwnerA);
+    tgfx_owner_flush();
+    tgfx_resource_stats(&m1, &t1);
+    OWN_CHECK(m1 == m0 && t1 == t0, "re-adopt: after release %d mesh / %d tex left (want 0/0)",
+              m1 - m0, t1 - t0);
+
+    fprintf(stderr, "[ownertest] 5 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
+    return own_fail;
+}
+
 /* ============================ native draw transport (S2) ============================
  * Platform-agnostic staging for the marker/replay draw (see turok_gfx.h). A TGfxMaterial is
  * copied by value so the record is self-contained; tgfx_native_replay() just consults it and
@@ -246,6 +422,21 @@ void tgfx_native_end_frame(void)
         s_nearcount.in = s_nearcount.straddle = s_nearcount.behind = s_nearcount.total = 0;
     }
     s_native_count = 0;
+    /* PD-revision 4: the staged draws are gone, so handles whose owning cart block was evicted
+     * during this frame's build phase can now be destroyed for real. */
+    tgfx_owner_flush();
+
+    /* PD-revision 4 leak probe: a periodic ledger/live-resource line makes "is the table
+     * bounded?" a measurement instead of an assumption (absence of a drop is not zero drops). */
+    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
+    if (s_reslog > 0) {
+        static unsigned s_f = 0;
+        if ((s_f++ % 120) == 0) {
+            int ml = 0, tl = 0;
+            tgfx_resource_stats(&ml, &tl);
+            fprintf(stderr, "[reslog] f=%u ledger=%d live meshes=%d textures=%d\n", s_f, s_nown, ml, tl);
+        }
+    }
 }
 
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)

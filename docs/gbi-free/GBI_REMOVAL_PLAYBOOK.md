@@ -228,21 +228,135 @@ back per mesh) and a `BEHIND ⇒ skip` fast path is a free ~28 % draw cut in a b
 `TUROK_NATIVE_CLIPTEST=1` (5 cases, PASS) makes the clipper falsifiable with no GPU; the default path
 stayed byte-identical (AE 0 px vs golden w0).
 
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Phase 3 — dynamic geometry (S8/S9)
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Phase 4 — 2D & map (S10/S11/S14)
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Phase 5 / 5b — effects, Fast3D removal, offline bake (S12/S13)
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Phase 6 — perf
+**PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
+Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
+native renderer builds retained VBO/texture objects out of a cart block that the engine re-decompresses at a
+new address by design (`cart.c` `Alloc → DiscardCacheEntry → DeleteCacheEntry`), so each one needs an owner
+and a release, and on 3DS they are `linearAlloc`/FCRAM rather than merely wasteful. Three transferable points:
+(1) the release must run at **end of frame**, after the interpreter replayed this frame's staged native draws
+(and both stereo eyes) — PD's `../perfect_dark/port/fast3d/gfx_pc.cpp:8324` "free at frame reset (NEVER
+pdgfxMeshFree mid-frame)"; (2) **★ the refcount must be per OWNER, not per create call** — the texture loader
+re-selects the current texture every time its bitmap/palette state changes, so `tgfx_tex_create` is called
+~24×/frame on dedup hits at warp 0; counting those made the ledger grow 24/frame forever while nothing could
+ever reach zero (measured 20160 entries and climbing), and after making re-adoption idempotent per
+`(owner, handle)` the ledger is flat at 303 = 205 meshes + 96 textures; (3) a release hook nobody calls is not
+a fix — PD's `pdgfxMaterialFree` had **zero** call sites while every recompile leaked (pdgfx.h:487-493), so
+hook `CCartCache__DeleteCacheEntry` **and** `CCartCache__Empty` at the same time as the API. The contract is
+made falsifiable with no capture: `TUROK_NATIVE_OWNERTEST=1` (5 checks: dedup shares, 1-of-2 release keeps the
+object, last release destroys it, 3 re-adopts = 1 ref) plus a periodic `[reslog] ledger/live` line — and note
+that a PC run does NOT exercise the release leg (the 32MB pool never evicted in a 900-frame level reload, 0
+releases logged), so absence of a log line is not evidence of zero leaks.
+
 _(ralph appends here)_
 
 ## Cross-cutting lessons

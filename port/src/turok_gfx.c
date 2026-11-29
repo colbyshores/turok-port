@@ -71,6 +71,9 @@ void turokGfxInit(int w, int h)
      * isn't blitted to the OSMesa buffer, giving a black capture. */
     gfx_framebuffers_enabled = 0;
     s_inited = 1;
+    /* PD-revision 4: the resource-ownership contract self-test (needs the backend context, which
+     * gfx_init just created). Falsifiable with no capture and no device: TUROK_NATIVE_OWNERTEST=1. */
+    if (getenv("TUROK_NATIVE_OWNERTEST")) tgfx_owner_selftest();
     gfx_start_frame();        /* open the first frame so the first gfx task has a frame */
     s_frame_open = 1;
     /* NOTE: the native-draw staging list starts empty (static zero) and is rewound in

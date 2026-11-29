@@ -27,9 +27,10 @@
 
 /* ============================ handle tables ============================ */
 typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used;
+                 int refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
                  /* PD-revision 3: object-space AABB, for the near-plane straddle test. */
                  float mn[3], mx[3]; } GlMesh;
-typedef struct { GLuint tex; int w, h; uint64_t hash; int used; } GlTex;
+typedef struct { GLuint tex; int w, h; uint64_t hash; int used; int refs; } GlTex;
 
 static GlMesh *s_meshes; static int s_nmesh, s_capmesh;
 static GlTex  *s_textures; static int s_ntex, s_captex;
@@ -421,30 +422,44 @@ void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char 
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
-    if (h2 != TGFX_NULL) return h2;
+    if (h2 != TGFX_NULL) {
+        /* PD-revision 4: dedup hit = another owner on the same GPU object. */
+        if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
+            s_textures[(int)h2 - 1].refs++;
+        return h2;
+    }
     if (getenv("TUROK_TEX_CENSUS")) fprintf(stderr, "[texcensus] create w=%d h=%d fmt=%d hash=%llx\n", w, h, (int)fmt, (unsigned long long)content_hash);
     /* SKELETON: upload as RGBA8 / 16-bit luminance from the resolved bytes; the exact
      * RGBA16/IA8/I8 decode is S2's texture-loader seam. */
-    if (s_ntex == s_captex) {
-        int nc = s_captex ? s_captex * 2 : 128;
-        GlTex *nt = (GlTex *)realloc(s_textures, nc * sizeof(GlTex));
-        if (!nt) return TGFX_NULL;
-        s_textures = nt; s_captex = nc;
+    {
+        int id = -1;
+        for (int i = 0; i < s_ntex; i++) if (!s_textures[i].used) { id = i; break; }
+        if (id < 0) {
+            if (s_ntex == s_captex) {
+                int nc = s_captex ? s_captex * 2 : 128;
+                GlTex *nt = (GlTex *)realloc(s_textures, nc * sizeof(GlTex));
+                if (!nt) return TGFX_NULL;
+                s_textures = nt; s_captex = nc;
+            }
+            id = s_ntex++;
+        }
+        {
+            GLuint tex = 0;
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            GLint ifmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_R8 : GL_RGBA8;
+            GLenum efmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_RED : GL_RGBA;
+            glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, efmt, GL_UNSIGNED_BYTE, texels);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            s_textures[id].tex = tex; s_textures[id].w = w; s_textures[id].h = h;
+            s_textures[id].hash = content_hash; s_textures[id].used = 1; s_textures[id].refs = 1;
+        }
+        tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
+        return (TGfxTex)(id + 1);
     }
-    int id = s_ntex++;
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    GLint ifmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_R8 : GL_RGBA8;
-    GLenum efmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_RED : GL_RGBA;
-    glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, efmt, GL_UNSIGNED_BYTE, texels);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    s_textures[id].tex = tex; s_textures[id].w = w; s_textures[id].h = h;
-    s_textures[id].hash = content_hash; s_textures[id].used = 1;
-    return (TGfxTex)(id + 1);
 }
 TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
     if (content_hash == 0) return TGFX_NULL;
@@ -455,44 +470,65 @@ TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
+    /* PD-revision 4: one owner going away must not destroy an object another live block
+     * still references (content-hash dedup shares the GPU object). */
+    if (--s_textures[i].refs > 0) return;
     glDeleteTextures(1, &s_textures[i].tex);
-    s_textures[i].used = 0;
+    s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
 /* ============================ meshes ============================ */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxMesh h = tgfx_mesh_lookup(content_hash);
-    if (h != TGFX_NULL) return h;
-    if (s_nmesh == s_capmesh) {
-        int nc = s_capmesh ? s_capmesh * 2 : 256;
-        GlMesh *nm = (GlMesh *)realloc(s_meshes, nc * sizeof(GlMesh));
-        if (!nm) return TGFX_NULL;
-        s_meshes = nm; s_capmesh = nc;
+    if (h != TGFX_NULL) {
+        /* PD-revision 4: dedup hit = another owner on the same GPU buffers. */
+        if (tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t) h))
+            s_meshes[(int)h - 1].refs++;
+        return h;
     }
-    int id = s_nmesh++;
-    glGenBuffers(1, &s_meshes[id].vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, s_meshes[id].vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v, GL_STATIC_DRAW);
-    GLuint ibo = 0;
-    if (ni > 0 && idx) {
-        glGenBuffers(1, &ibo);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint16_t)), idx, GL_STATIC_DRAW);
+    {
+/* PD-revision 4: reuse a freed slot instead of only ever appending, so an evict/reload
+ * cycle (the cart cache relocates by design) does not grow this table without bound. */
+        int id = -1;
+        for (int i = 0; i < s_nmesh; i++) if (!s_meshes[i].used) { id = i; break; }
+        if (id < 0) {
+            if (s_nmesh == s_capmesh) {
+                int nc = s_capmesh ? s_capmesh * 2 : 256;
+                GlMesh *nm = (GlMesh *)realloc(s_meshes, nc * sizeof(GlMesh));
+                if (!nm) return TGFX_NULL;
+                s_meshes = nm; s_capmesh = nc;
+            }
+            id = s_nmesh++;
+        }
+        memset(&s_meshes[id], 0, sizeof(s_meshes[id]));
+        glGenBuffers(1, &s_meshes[id].vbo);
+        glBindBuffer(GL_ARRAY_BUFFER, s_meshes[id].vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v, GL_STATIC_DRAW);
+        {
+            GLuint ibo = 0;
+            if (ni > 0 && idx) {
+                glGenBuffers(1, &ibo);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+                glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint16_t)), idx, GL_STATIC_DRAW);
+            }
+            s_meshes[id].ibo = ibo;
+        }
+        s_meshes[id].index_count = (GLsizei)ni;
+        s_meshes[id].hash = content_hash;
+        s_meshes[id].used = 1;
+        s_meshes[id].refs = 1;
+        /* PD-revision 3: object-space AABB (only the vertices the index list actually references are
+         * needed, but the whole array bounds them too and is cheaper). */
+        { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+          for (int i = 0; i < nv; i++) {
+              const float p[3] = { (float)v[i].x, (float)v[i].y, (float)v[i].z };
+              for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+          }
+          for (int k = 0; k < 3; k++) { s_meshes[id].mn[k] = mn[k]; s_meshes[id].mx[k] = mx[k]; } }
+        tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t)(id + 1));
+        return (TGfxMesh)(id + 1);
     }
-    s_meshes[id].ibo = ibo;
-    s_meshes[id].index_count = (GLsizei)ni;
-    s_meshes[id].hash = content_hash;
-    s_meshes[id].used = 1;
-    /* PD-revision 3: object-space AABB (only the vertices the index list actually references are
-     * needed, but the whole array bounds them too and is cheaper). */
-    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
-      for (int i = 0; i < nv; i++) {
-          const float p[3] = { (float)v[i].x, (float)v[i].y, (float)v[i].z };
-          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
-      }
-      for (int k = 0; k < 3; k++) { s_meshes[id].mn[k] = mn[k]; s_meshes[id].mx[k] = mx[k]; } }
-    return (TGfxMesh)(id + 1);
 }
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
     if (content_hash == 0) return TGFX_NULL;
@@ -503,9 +539,21 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    /* PD-revision 4: refcounted — see tgfx_tex_release. */
+    if (--s_meshes[i].refs > 0) return;
     glDeleteBuffers(1, &s_meshes[i].vbo);
     if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
-    s_meshes[i].used = 0;
+    s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
+    s_meshes[i].vbo = s_meshes[i].ibo = 0; s_meshes[i].index_count = 0;
+}
+
+/* PD-revision 4 leak probe (TUROK_NATIVE_RESLOG=1): live handle counts. */
+void tgfx_resource_stats(int *mesh_live, int *tex_live) {
+    int m = 0, t = 0, i;
+    for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) m++;
+    for (i = 0; i < s_ntex; i++) if (s_textures[i].used) t++;
+    if (mesh_live) *mesh_live = m;
+    if (tex_live)  *tex_live = t;
 }
 
 /* PD-revision 3: classify a mesh against the eye plane (see turok_gfx.h). Column-major mp, the

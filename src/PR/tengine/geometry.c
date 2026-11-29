@@ -2097,10 +2097,16 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
                ASSERT(cVertex == nVertices);
 
 #ifdef PLATFORM_PORT
-				/* GBI-free S1: build the native HAL mesh from the same decoded stream. */
-				if (g_turok_native & TGFX_SEAM_S1)
+				/* GBI-free S1: build the native HAL mesh from the same decoded stream.
+				 * PD-revision 4: the mesh is owned by THIS cache entry — when the cart cache drops the
+				 * block (it re-decompresses at a new address by design) the handle is released at
+				 * end of frame instead of leaking for the session. */
+				if (g_turok_native & TGFX_SEAM_S1) {
+					tgfx_owner_begin(*ppceTarget);
 					pbNewGameSection->m_tgfxMesh =
 						(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices);
+					tgfx_owner_end();
+				}
 #endif
 
    			 	gSPEndDisplayList(pDLP++);

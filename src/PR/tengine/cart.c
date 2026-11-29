@@ -1987,6 +1987,16 @@ void CCartCache__DeleteCacheEntry(CCartCache *pThis, CCacheEntry *pCacheEntry)
       pCacheEntry->m_pNext->m_pLast = pCacheEntry->m_pLast;
 
    // deallocate
+#ifdef PLATFORM_PORT
+   /* GBI-free PD-revision 4: native HAL resources (section meshes / textures) built out of
+    * this block's data belong to this entry. The cart cache re-decompresses blocks at a new
+    * address by design, so without this every level transition leaked the previous level's
+    * VBOs and textures for the rest of the session (on 3DS they are linearAlloc/FCRAM).
+    * The HAL only QUEUES them here; it destroys them at end of frame, after the interpreter
+    * has replayed the frame's staged native draws (PD: never free a mesh mid-frame —
+    * ../perfect_dark/port/fast3d/gfx_pc.cpp:8324). */
+   tgfx_owner_release(pCacheEntry);
+#endif
    CCacheEntry__DeallocData(pCacheEntry);
 	CCartCache__DeallocCacheEntry(pThis, pCacheEntry);
 }
@@ -2017,6 +2027,11 @@ void CCartCache__Empty(CCartCache *pThis)
       pCacheEntry = pCacheEntry->m_pNext;
 
       // deallocate
+#ifdef PLATFORM_PORT
+      /* GBI-free PD-revision 4: same release as CCartCache__DeleteCacheEntry (this is the
+       * level-teardown path). */
+      tgfx_owner_release(pDeleteEntry);
+#endif
       CCacheEntry__DeallocData(pDeleteEntry);
 		CCartCache__DeallocCacheEntry(pThis, pDeleteEntry);
 

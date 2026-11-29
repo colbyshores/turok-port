@@ -242,6 +242,42 @@ void     tgfx_mesh_release(TGfxMesh m);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
 void     tgfx_draw_mesh(TGfxMesh m);
 
+/* ---------- PD-revision 4: resource ownership (cart-cache eviction) ----------
+ * Turok STREAMS geometry/texture blocks through a small cart cache that re-decompresses a block
+ * at a NEW address by design (cart.c CCartCache__Alloc -> DiscardCacheEntry -> DeleteCacheEntry),
+ * so every native VBO/texture built from a block is dead the moment that block is dropped. With
+ * no release the GPU tables grow for the whole session (a level transition re-creates every
+ * section mesh); on 3DS those are linearAlloc (FCRAM) allocations, so the same leak is fatal
+ * rather than merely wasteful. PD hit this class twice and both halves of its cure transfer:
+ *   - pdgfxMaterialFree had ZERO call sites while "every recompile leaked its whole material set
+ *     on the MAIN heap, which freeMinKB (the LINEAR heap) cannot see"
+ *     (../perfect_dark/port/include/pdgfx.h:487-493) - a release API nobody calls is not a fix;
+ *   - the timing rule is "free at frame reset (NEVER pdgfxMeshFree mid-frame)"
+ *     (../perfect_dark/port/fast3d/gfx_pc.cpp:8324) - a mesh freed mid-frame can still be
+ *     referenced by the queued replay / the second stereo eye.
+ *
+ * Shape here: a block's creates are tagged with the owning cache entry (tgfx_owner_begin/end);
+ * when the entry leaves the cart cache, tgfx_owner_release() moves the tagged handles to a
+ * pending list that tgfx_native_end_frame() drains AFTER the frame's replay. Handles are
+ * REFCOUNTED because content-hash dedup means one mesh/texture can be created for (and owned by)
+ * several blocks - releasing one owner only drops a reference, and the object dies with the last
+ * one. A release that races a re-create of the same content is therefore balanced, not fatal.
+ *
+ * ★ The reference count is per OWNER, not per create call: a texture is re-selected every time
+ * the loader's bitmap/palette state changes, so the same (owner, handle) pair is re-adopted many
+ * times per frame (24/frame measured at warp 0). tgfx_owner_adopt() therefore reports "new for
+ * this owner" and the backend only bumps refs on a 1 - otherwise the count (and the ledger) grow
+ * without bound and nothing is ever freed.
+ */
+#define TGFX_RES_MESH 1
+#define TGFX_RES_TEX  2
+void tgfx_owner_begin(const void *owner);   /* tag subsequent create calls with `owner` */
+void tgfx_owner_end(void);
+void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
+int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
+int  tgfx_owner_selftest(void);   /* TUROK_NATIVE_OWNERTEST=1: falsifiable ownership contract */
+void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak probe) */
+
 /* ---------- Fast3D ⇄ native shared-GPU-state invalidation (PD-revision 1) ----------
  * The native backend keeps a shadow of the GPU state it last programmed (material key +
  * program) so it can skip redundant binds. But Fast3D and the native path share one GPU
@@ -274,7 +310,8 @@ void     tgfx_note_pipeline_lost(void);
  * caller keeps the Fast3D gSPDisplayList. */
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
 int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
-void     tgfx_native_end_frame(void);       /* rewind the staging list AFTER both eyes replay */
+void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
+                                             * AFTER both eyes replay (PD-revision 4) */
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
 void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
 
