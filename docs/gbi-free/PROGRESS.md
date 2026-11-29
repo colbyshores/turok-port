@@ -372,6 +372,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T233727Z.md`
 > sha256 of the pre-compaction file: `bed9a3db5c170dcd8d10cb6704c1d293e616630e2ca800bfa578556f10205f1c`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T235336Z.md`
+> sha256 of the pre-compaction file: `a1d6214296713679c7e8f0d12a50796d5c997ff441c1416803d1738ecbd56bbe`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -608,25 +614,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
-  - **iter 146 — the residual is a per-DRAW detail deficit; combiner, fog and mips are exonerated.** New
-  **owner lattice** instrument (`c3d_census_owner`/`c3d_owner_dump` → `sdmc:/3ds/turok/ownermap.pgm` + the
-  `ownmat` table; read by `tools/ppm_ab.py --owner/--owner-log`) puts every staged draw on one ranked line.
-  240x400 device pair (`/tmp/iter130_A.ppm` vs `/tmp/iter146_own.ppm`, frame-locked): frame `mae 6.0475`,
-  `bad_pct 27.3927 %`; **mats 4/2/5 pixel-identical (`mae 0.00/0.11/0.15`)** so the seam's compose/depth/
-  viewport/stage-chain/bind are not globally wrong; worst owner `mat 10` (`mae 12.44`, 119 probes). `cc=12` with
-  identical `flags=00000005` spans `sdB/sdA` 0.52→1.08 ⇒ **the TEV chain is not the variable**; the deficit is
-  pooled high-pass energy 0.42-0.81 on every *textured* draw and exactly 1.00 on the flat ones (no detail to
-  lose) ⇒ sampling, not a computed value. Fog column: `fa=fc=163.6` with identical `zw` ⇒ **fog exonerated**;
-  the mix-to-a-constant form predicts `sd×(1−f)` but the patch's detail ratio is 1.001 ⇒ **refuted**; the
-  `nativemip 1` A/B (chains 0→32) moves the frame only 6.0475→5.9146 with per-material ratios unchanged ⇒ **mips
-  exonerated** (2 %, keep as a small win). Killed on the tree without a boot: texture decode/tile/swizzle
-  (identical code + `texselftest mism=0`), world filter bits (only `G_TF_POINT` in the world path is the
-  QUACKMODE cheat; `SetupDraw` emits BILERP) ⇒ both arms LINEAR, and the uv-math transcription
-  (`tgfx_c3d.c:2563` vs `tgfx_gl.c:1362`). Next probe (one boot): a per-material **uv-placement column** — the
-  `uvx` lanes uploaded, the interpolated `(s,t)` at the probe pixel and its texel index, beside the
-  interpreter's texel index on the same `mp`.
-  - → detail: [3ds6-the-residual-is-a-per-draw-detail-deficit.md](findings/3ds6-the-residual-is-a-per-draw-detail-deficit.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+2 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
