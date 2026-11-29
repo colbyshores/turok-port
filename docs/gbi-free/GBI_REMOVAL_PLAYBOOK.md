@@ -1211,3 +1211,17 @@ one-run discriminator ladder — identical checksum at identical dims (texture),
 (filter), best-shift + gradient fit (resampling), then the combine id + what it actually reads (shade
 rgb/alpha vs texel alpha). Each rung is minutes, and each dead end is worth writing down: four of them cost
 less than one wrong implementation.
+
+### iter 53 — the sky residual's SHAPE names its cause class (S6)
+
+Judge a fan/backdrop draw by the *shape* of its pixel difference, not only its magnitude. The
+pitch-1.0 sky residual (`mae 4.00`) is **zero at the fan's shared centre vertex** (`vC[0]`, the one
+vertex all 8 fan triangles share) and grows with distance and `1/w` from it, decaying to 0.65 LSB at
+the horizon; per-row best-shift searches return `dy = 0` everywhere, which closes the last
+"wrong u/v slope" variant after texture/filter/UV-bias/UV-shift were already measured closed. A
+draw-order or depth-boundary explanation is *excluded by that shape* (both sky levels are
+depth-test/no-write, so their overlap order is unobservable) — so the remainder is a per-vertex
+attribute the two arms carry differently (`cn[3]` = the authored `TOP_OPAC`/`BOTTOM_OPAC` ramp, or a
+shade-alpha leak into RGB). Finding:
+[`findings/s6-sky-residual-shape-is-depth-proportional-radial.md`](findings/s6-sky-residual-shape-is-depth-proportional-radial.md);
+vault pattern applied: `30-architecture/patterns/retract-the-inference-not-the-observation.md`.

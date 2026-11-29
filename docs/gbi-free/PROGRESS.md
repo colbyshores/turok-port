@@ -114,6 +114,26 @@
     = 0.47, so S6 owns it all), `--only sun` mae **2.86**. Next instrument: the fan's 8 staged triangles vs
     the reference's `gSPVertex`/`gSP1Triangle` calls (positions/`ndc`/`zw`), not its shading.
     See [findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md](findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md).
+  - NOTE (iter 53): **measured the SHAPE of the pitch-1.0 sky residual instead of another shading
+    theory, and it is radial + depth-proportional: it is zero at the fan's shared centre vertex and
+    grows with distance from it, decaying to 0.65 LSB at the horizon.** Per-40-row mean `|d|`:
+    10.00 (y0) → 8.44 → 6.77 → 7.04 → 5.53 → 3.61 → 2.56 → 1.32 → 0.65 (y320) → ~0.7 on the ground;
+    per-column `|d|` is ~1 LSB at the edges and peaks 6.7-8.1 through x160..400 (where `vC[0]`, the
+    one vertex all 8 fan triangles share, projects); signed band means flip sign mid-frame
+    (−4.08 → +4.58 → 0). Point samples x=320: ref `(90,81,77)` vs native `(42,40,42)` at y0 (native
+    48 darker), ref `(69,74,90)` vs native `(87,89,104)` at y120 (native 18 brighter). **A per-row
+    best-shift search returns dy=0 at every row from y=80 down** (and the two exceptions gain <1.3
+    LSB), which closes the last "the fan samples the texture at the wrong u/v slope" variant —
+    texture, filter, UV bias, UV shift and UV slope are now all measured closed. `mae 4.00 /
+    max_delta 93` reproduced on the current binary; mask-without-s6 is still the 0.47 control.
+    This **retracts the iter-52 inference** that the remainder is "which pixels the fan wins
+    (submission order + depth test)" — a smooth field that is exactly zero at the fan's shared
+    vertex cannot come from draw order or a depth boundary (both levels are depth-test/no-write, so
+    their order is unobservable where they overlap). Next instrument, named in the finding: dump the
+    SAME 24 `Vtx` (tc, `cn[0..3]`) at the emit site (`src/PR/tengine/scene.c:4340`) and the native
+    staged copy, then check `tgfx_gl`'s `cc=33` MODULATERGB for any `shadeA`/`cn[3]`→RGB leak (at
+    warp 0 `nearColor == farColor == 255`, so a correct MODULATERGB cannot tint the fan at all).
+    See [findings/s6-sky-residual-shape-is-depth-proportional-radial.md](findings/s6-sky-residual-shape-is-depth-proportional-radial.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
