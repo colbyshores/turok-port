@@ -3913,6 +3913,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 	CTextureInfo			textureInfo;
 	static float			cFrame = 0;
 	int						cAnimFrame;
+	int						skyTileShift = 15;   /* the RDP tile shift the sky loads its bitmap with (below) */
 	static float			cScrollX = 0;
 	static float			cScrollZ = 0;
 	BOOL						underWater, lookingUp;
@@ -3978,7 +3979,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 										 (1 << textureInfo.m_pFormat->m_HeightShift) * 384,
 										 G_TX_WRAP | G_TX_NOMIRROR, G_TX_WRAP | G_TX_NOMIRROR,
 										 //G_TX_NOLOD);
-										 15);
+										 skyTileShift);
 
   	gSPMatrix((*ppDLP)++,
 				 RSP_ADDRESS(&mtx_identity),
@@ -4373,7 +4374,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 		extern TGfxTex	g_turok_native_tex;
 		TGfxMaterial	mat;
 		DWORD			multU, multV;
-		float			texW, texH;
+		float			texW, texH, shiftScale;
 		uint32_t		idx;
 		int				i;
 
@@ -4392,10 +4393,21 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			             ? pThis->m_LevelInfo.m_WhiteColor[i] : 255;
 		mat.env[3]      = 255;
 		mat.prim_lod    = (BYTE) textureInfo.m_pFormat->m_Effect;
-		mat.tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW;
-		mat.tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH;
-		mat.tex_q_s     = (float) multU / 65536.0f;
-		mat.tex_q_t     = (float) multV / 65536.0f;
+		/* ★ S6 TILE SHIFT. Fast3D applies the RDP tile's 4-bit `shift` to the texel coordinate
+		 * (port/fast3d/gfx_pc.cpp:2046-2062): shifts>10 behaves as a LEFT shift by (16-shifts)
+		 * (= a negative shift in two's complement), else a right shift. The sky is the ONLY
+		 * Turok caller that passes a non-zero shift (15 here; geometry.c:1094 / particle.c:2769
+		 * pass G_TX_NOLOD=0), so before this the native fan sampled the sky bitmap at HALF the
+		 * reference's texel rate — same screen position, different texels, which is exactly the
+		 * pitch-1.0 residual (findings/s6-sky-residual-is-the-tile-shift.md). Applied to the
+		 * texel-space quantities (tex_scale + tex_q), so both the plain and the quantized UV
+		 * path and BOTH backends (tgfx_gl / tgfx_c3d) pick it up from the same field. */
+		shiftScale = (skyTileShift > 10) ? (float) (1 << (16 - skyTileShift))
+		                                : 1.0f / (float) (1 << skyTileShift);
+		mat.tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW * shiftScale;
+		mat.tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH * shiftScale;
+		mat.tex_q_s     = (float) multU / 65536.0f * shiftScale;
+		mat.tex_q_t     = (float) multV / 65536.0f * shiftScale;
 
 		idx = tgfx_native_stage_dyn(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS);
 		if (idx != 0)

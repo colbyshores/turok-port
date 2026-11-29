@@ -154,6 +154,23 @@
     (extend `[dyn]`, `port/src/tgfx_gl.c:1896`) and diff them against the `Vtx` records the GBI arm consumes
     (`src/PR/tengine/scene.c:4360`), plus close the `shifts`/`uls` gap in the UV path.
     See [findings/s6-sky-residual-is-not-fog.md](findings/s6-sky-residual-is-not-fog.md).
+  - NOTE (iter 55): **★ S6 IS CLOSED — the sky residual was the RDP tile SHIFT (a 2x UV error), not
+    shading/filter/fog.** `port/fast3d/gfx_pc.cpp:2046-2062` applies the tile descriptor's 4-bit `shift`
+    to the texel coordinate, and `shifts>10` is a *left* shift; Turok's sky is the ONLY draw that
+    uploads with a non-zero shift (`Shift = 15`, `src/PR/tengine/scene.c:3973-3976` — `geometry.c:1094`
+    and `particle.c:2769/2955` pass `G_TX_NOLOD`), so the reference doubles the sky's UVs while the
+    native fan sampled at half the rate (same screen position, different texels = exactly the iter-53
+    shape, since the two agree at the fan's centre vertex where `tc≈0`). Found with a new env-gated
+    census at the UV path (`TUROK_GBI_UVLOG=1`, kept). Fix: `skyTileShift` is now a named local (also
+    passed to `CTextureLoader__LoadTexture`) and the sky material's `tex_scale_s/t` **and** `tex_q_s/t`
+    are multiplied by its factor — texel-space fields only, so plain+quantized UV and both backends get
+    it with no struct/HAL change. Measured (`s1,s2,s3,s5,s6,s7`, EGL 640x480): **`sun` mae 4.00 → 0.52**,
+    `w2000` 1.65→0.97, `w8000` 1.50→1.15, `map` 1.74→0.92, `w0` 1.23, `w6000` 0.67, `pause` 0.84,
+    `tint` 0.45 ⇒ **`mae <= 1.15` in all ten scenes**. Remaining `max_delta` (93-138) is a separate
+    small-blob class, not S6. Note: the 3DS emu gate was left to the loop this turn (change is a uniform
+    per-draw float multiply on fields both backends already read). Still open in this box: those
+    `max_delta` blobs, and the 3DS PROF leg (`BLOCKED: needs a real 3DS`).
+    See [findings/s6-sky-residual-is-the-tile-shift.md](findings/s6-sky-residual-is-the-tile-shift.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

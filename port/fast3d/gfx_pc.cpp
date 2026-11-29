@@ -2076,6 +2076,28 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 }
             }
 
+            /* TEMP PROBE (TUROK_GBI_UVLOG=1): the UV path's per-draw inputs, so they can be diffed
+             * against the native staging (findings/s6-sky-residual-is-not-fog.md implication 2). */
+            {
+                static int s_uvlog = -1;
+                if (s_uvlog < 0) s_uvlog = getenv("TUROK_GBI_UVLOG") ? 1 : 0;
+                if (s_uvlog) {
+                    static int _c = 0;
+                    if (_c++ < 4000) {
+                        const __typeof__(rdp.texture_tile[0]) *tt = &rdp.texture_tile[rdp.first_tile_index + tile];
+                        fprintf(stderr, "[gbiuv] v=%d t=%d tile=%u tc=(%d,%d) sc=(%u,%u) shifts=%d,%d uls=%u,%u"
+                                        " flt=%d persp=%d rect=%d tex=%ux%u -> u=%.6f v=%.6f\n",
+                                i, t, tile, (int) v_arr[i]->u, (int) v_arr[i]->v,
+                                (unsigned) rsp.texture_scaling_factor.s, (unsigned) rsp.texture_scaling_factor.t,
+                                (int) tt->shifts, (int) tt->shiftt, (unsigned) tt->uls, (unsigned) tt->ult,
+                                ((rdp.other_mode_h & (3U << G_MDSFT_TEXTFILT)) != G_TF_POINT) ? 1 : 0,
+                                (rdp.other_mode_h & G_TP_PERSP) ? 1 : 0, is_rect ? 1 : 0,
+                                (unsigned) tex_width[t], (unsigned) tex_height[t],
+                                (double) (u / tex_width[t]), (double) (v / tex_height[t]));
+                    }
+                }
+            }
+
             buf_vbo[buf_vbo_len++] = u / tex_width[t];
             buf_vbo[buf_vbo_len++] = v / tex_height[t];
 

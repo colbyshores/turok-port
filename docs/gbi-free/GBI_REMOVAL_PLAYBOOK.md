@@ -1245,3 +1245,33 @@ term before touching the fog math.** Second result: `TUROK_NATIVE_QUANT=7` (UV q
 `shifts`/`uls` terms at `port/fast3d/gfx_pc.cpp:2044-2066`), and the shader comment claiming "Default 7 =
 the faithful path" was stale — the compiled default is 0 (corrected). Detail:
 [`findings/s6-sky-residual-is-not-fog.md`](findings/s6-sky-residual-is-not-fog.md).
+
+### iter 55 — S6 CLOSED: the sky residual was the RDP tile SHIFT (a 2x UV error)
+
+Following iter 54's own lead ("our quantized UV path omits the tile `shifts`/`uls` terms") to the
+arithmetic instead of building another shading dump: `port/fast3d/gfx_pc.cpp:2046-2062` applies the
+**tile descriptor's 4-bit `shift`** to the texel coordinate, and `shifts > 10` is a *left* shift
+(negative shift in two's complement). Turok's sky is the **only** draw in the game that uploads with a
+non-zero shift — `Shift = 15` at `src/PR/tengine/scene.c:3973-3976`; `geometry.c:1094` and
+`particle.c:2769/2955` all pass `G_TX_NOLOD` (0) — so the reference **doubles** the sky's UVs and the
+native fan was sampling the bitmap at half the texel rate. Same screen position, different texels =
+the pitch-1.0 residual, and the reason it looked like a smooth field (it is content-mismatch between a
+pattern and itself at 2x, which is *identical* at the fan's centre vertex where `tc ≈ 0`, exactly the
+iter-53 shape).
+
+Found with a new env-gated census at the UV path (`TUROK_GBI_UVLOG=1`, prints tile `shifts/uls`,
+`sc`, filter/persp flags, texture dims and the final uv — kept, it costs nothing when unset). Fix: name
+the shift (`skyTileShift = 15`, also passed to `CTextureLoader__LoadTexture` so there is one source of
+truth) and multiply the sky material's `tex_scale_s/t` **and** `tex_q_s/t` by its factor — texel-space
+fields only, so the plain and quantized UV paths and both backends (`tgfx_gl`/`tgfx_c3d`) pick it up
+with no struct/HAL change and no bias error.
+
+Result: `sun` (pitch 1.0) **mae 4.00 → 0.52**; every other scene improved or held (`w2000` 1.65→0.97,
+`w8000` 1.50→1.15, `map` 1.74→0.92, `w0` 1.23, `w6000` 0.67, `pause` 0.84, `tint` 0.45).
+**`mae <= 1.15` across all ten golden scenes.** Remaining `max_delta` (93-138) is a separate
+small-blob class, not the sky. LESSON (generalises to every Fast3D→native port): the tile descriptor's
+`shifts/shiftt` + `uls/ult` are UV post-processing that a port which reads only `gSPTexture`'s
+multiplier and the texture size will silently drop — and the failure is invisible to geometry probes
+(nothing moves) and to shading probes (it is texture *content*). Localise it by mapping the *signed*
+difference in blocks: patchy sign flips mean content, a smooth field means shading. Detail:
+[`findings/s6-sky-residual-is-the-tile-shift.md`](findings/s6-sky-residual-is-the-tile-shift.md).
