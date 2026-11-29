@@ -254,7 +254,11 @@ semantic, a relocation or content-hash trick, a dead end and why):
 3. Append a one-paragraph summary to `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` under the right
    phase/seam heading, linking the finding file.
 Before writing a new finding, `search_notes` (MCP) or grep `docs/gbi-free/findings/` for the
-topic first — extend an existing note rather than duplicating it.
+topic first — extend an existing note rather than duplicating it. **Every `file:line` you cite
+must be the file and line you actually read** — if you cite
+`../perfect_dark/port/src/pdgfx_c3d.cpp:4709`, the summary must not rename it to `pdgfx.h:4709`
+(the next turn reads these citations and will chase the wrong file). The vault has the same
+lesson in `30-architecture/patterns/anchor-greps-that-feed-conclusions.md`.
 
 ## Finish
 End your turn with a single line: `ITER <n>: <seam/step> — <done|blocked: reason> — build <green|broken|n/a>`.
