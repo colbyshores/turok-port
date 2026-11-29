@@ -1201,6 +1201,7 @@ extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_set_draw_fog(int on);
+extern "C" void tgfx_set_cycle_2cyc(int on);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 #endif
@@ -3154,6 +3155,12 @@ static void gfx_run_dl(Gfx* cmd) {
                      * the interpreter's OWN expression keeps the two paths from drifting. */
                     tgfx_set_draw_fog((((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) ||
                                        ((rdp.other_mode_l >> 26) == G_BL_A_FOG)) ? 1 : 0);
+                    /* The THIRD state fact the combiner needs: the CYCLE TYPE. Fast3D generates the
+                     * cycle-2 combiner only for a 2-cycle draw (gfx_opengl.cpp:504), and Turok's
+                     * world display list is G_CYC_1CYCLE (dlists.c:42), so a native shader that always
+                     * evaluates both cycles applies a cycle the reference skips. Publish the
+                     * interpreter's own expression (gfx_pc.cpp:1858) so the two paths cannot drift. */
+                    tgfx_set_cycle_2cyc(((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE) ? 1 : 0);
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */

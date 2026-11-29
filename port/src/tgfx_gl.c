@@ -51,6 +51,7 @@ static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
+              s_u_2cyc,
               s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat;
 /* GBI-free S2 texgen: the interpreter's live lookat axes (see tgfx_native_set_lookat).
  * `s_tg_valid` is 0 until the first native marker publishes them, and the texgen branch is
@@ -225,6 +226,12 @@ static GLuint build_program(void) {
         "uniform float u_lod;\n"
         "uniform float u_primlod;\n"
         "uniform int u_cc[16];\n"
+        /* CYCLE: Turok's world is G_CYC_1CYCLE (dlists.c:42), and the interpreter only emits the
+         * cycle-2 combiner when the draw is 2-cycle (gfx_opengl.cpp:504 loops c < opt_2cyc?2:1).
+         * Running cycle 2 unconditionally multiplied the cycle-1 result by a SECOND cycle the
+         * reference never evaluates, for every mode whose cycle 2 is not PASS2 (e.g. mode 12
+         * TRILERP__MODULATERGB2 = TEXEL0*SHADE). Published per draw by the interpreter. */
+        "uniform int u_2cyc;\n"
         /* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF): when .a > 0.5 every fragment of this
          * draw is painted with its own mesh-id colour instead of shading, so a captured frame tells
          * you WHICH draw owns each pixel. Non-destructive (a diagnostic mode, never the default). */
@@ -281,8 +288,14 @@ static GLuint build_program(void) {
         "  vec4 t0 = (u_useTex == 1) ? texture(u_tex, v_uv) : vec4(1.0);\n"
         "  vec4 t1 = t0;\n"   /* no second tile: TEXEL1 approximates TEXEL0 (TRILERP collapses) */
         "  vec4 c0 = cc_cycle(ivec4(u_cc[0],u_cc[1],u_cc[2],u_cc[3]), ivec4(u_cc[4],u_cc[5],u_cc[6],u_cc[7]), t0,t1,u_prim,u_env,v_color,vec4(0.0));\n"
-        "  c0 = WRAP(c0, -1.01, 1.01);\n"
-        "  vec4 c = cc_cycle(ivec4(u_cc[8],u_cc[9],u_cc[10],u_cc[11]), ivec4(u_cc[12],u_cc[13],u_cc[14],u_cc[15]), t0,t1,u_prim,u_env,v_color,c0);\n"
+        /* Fast3D wraps BETWEEN cycles only, and skips cycle 2 entirely for G_CYC_1CYCLE. */
+        "  vec4 c;\n"
+        "  if (u_2cyc == 1) {\n"
+        "    c0 = WRAP(c0, -1.01, 1.01);\n"
+        "    c = cc_cycle(ivec4(u_cc[8],u_cc[9],u_cc[10],u_cc[11]), ivec4(u_cc[12],u_cc[13],u_cc[14],u_cc[15]), t0,t1,u_prim,u_env,v_color,c0);\n"
+        "  } else {\n"
+        "    c = c0;\n"
+        "  }\n"
         "  c = WRAP(c, -0.51, 1.51);\n"
         "  c = clamp(c, 0.0, 1.0);\n"
         "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
@@ -348,6 +361,7 @@ void tgfx_init(void) {
         s_u_cc       = glGetUniformLocation(s_prog, "u_cc[0]");
         s_u_edge     = glGetUniformLocation(s_prog, "u_edge");
         s_u_amask    = glGetUniformLocation(s_prog, "u_amask");
+        s_u_2cyc     = glGetUniformLocation(s_prog, "u_2cyc");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
         s_u_texgen   = glGetUniformLocation(s_prog, "u_texgen");
@@ -554,6 +568,16 @@ void tgfx_set_geom_fog(int on)
  * says "compute a fog factor"; whether that factor is MIXED INTO THE COLOUR is decided by the draw's
  * blend mode (gfx_pc.cpp:1845), and Turok's `G_RM_PASS__...` render modes deliberately do not fog even
  * though the section asks for it. Default 1 so a frame that never publishes keeps the old behaviour. */
+/* GBI-free combiner fidelity: the interpreter's CYCLE TYPE for the draw being replayed. Fast3D
+ * emits the cycle-2 combiner ONLY when the draw is G_CYC_2CYCLE (gfx_opengl.cpp:504), and Turok's
+ * world is G_CYC_1CYCLE (dlists.c:42 gsDPSetCycleType(G_CYC_1CYCLE)), so a native shader that
+ * always evaluates both cycles is wrong for every material whose cycle-2 selectors are not PASS2
+ * (G_CC_PASS2 = 0,0,0,COMBINED is identity; G_CC_MODULATERGB2 = TEXEL0*SHADE is not, and mode 12
+ * TRILERP__MODULATERGB2 is a world mode). Default 1 = 2 cycles so a frame that never publishes
+ * keeps the previous behaviour. Published per draw from the live other_mode_h. */
+static int s_cycle_2cyc = 1;
+void tgfx_set_cycle_2cyc(int on) { s_cycle_2cyc = on ? 1 : 0; }
+
 static int s_draw_fog = 1;
 void tgfx_set_draw_fog(int on)
 {
@@ -928,6 +952,7 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
      * section's coverage rule. */
     if (s_u_edge >= 0) glUniform1i(s_u_edge, s_tex_edge);
     if (s_u_amask >= 0) glUniform1i(s_u_amask, (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : 0);
+    if (s_u_2cyc  >= 0) glUniform1i(s_u_2cyc, s_cycle_2cyc);
     if (s_u_lod >= 0) glUniform1f(s_u_lod, 0.0f);
     if (s_u_primlod >= 0) glUniform1f(s_u_primlod, m->prim_lod / 255.0f);
 }

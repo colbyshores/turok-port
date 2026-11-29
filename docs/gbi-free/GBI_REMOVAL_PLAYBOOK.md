@@ -748,3 +748,12 @@ kept because it is the faithful rule). Separately: Fast3D's TEXEL1 tile offset c
 `TEXTURE_EFFECT_NONE` (`gfx_pc.cpp:1666`), so `G_CC_TRILERP` is *already* plain `TEXEL0` in the reference —
 building a native mip-1 sampler would move away from the oracle. Details:
 [findings/blend-derived-fog-gate-and-trilerp-collapse.md](../findings/blend-derived-fog-gate-and-trilerp-collapse.md).
+
+### Combiner fidelity — the CYCLE TYPE gate (iter 30)
+`g_turok_cc_selectors` is a **2-cycle** table (16 selectors/row) but the draw decides how many cycles the
+RDP runs: Fast3D generates the cycle-2 combiner only for 2-cycle draws (`gfx_opengl.cpp:504`) and Turok's
+world display list is `G_CYC_1CYCLE` (`dlists.c:42`). A native evaluator that always runs both cycles is
+wrong for every mode whose cycle 2 is not `G_CC_PASS2` (identity) — mode 12 `TRILERP__MODULATERGB2` is
+`TEXEL0*SHADE`. Now published per draw (`tgfx_set_cycle_2cyc`, `u_2cyc`) from the interpreter's own
+expression. Measured inert on w0/w2000/w6000 (`mae 4.81/3.63/4.01`), so the remaining residual is not this;
+finding: [findings/cycle-type-cycle2-combiner-gate.md](findings/cycle-type-cycle2-combiner-gate.md).

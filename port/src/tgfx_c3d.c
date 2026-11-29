@@ -172,6 +172,7 @@ void tgfx_set_geom_fog(int on) { (void)on; }
  * the C3D backend still renders world draws on the GBI path, so there is nothing to gate; defined so
  * gfx_pc.cpp's publication links on 3DS. */
 void tgfx_set_draw_fog(int on) { (void)on; }
+void tgfx_set_cycle_2cyc(int on) { (void)on; }
 
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {

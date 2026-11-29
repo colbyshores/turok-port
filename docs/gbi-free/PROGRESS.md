@@ -138,6 +138,21 @@
     pixels** (TRILERP/`MM16RGBA` detail + the fog fold) — measurable now without the visibility confound.
     Next: S6 sky, then the TRILERP detail residual. See
     [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md).
+  - **iter 30 — the CYCLE TYPE is now honoured by the native combiner (the 16-selector table is a
+    2-cycle table; Turok's world is 1-cycle).** `gfx_opengl.cpp:504` generates the cycle-2 combiner only
+    when `opt_2cyc`; Turok's world base list is `G_CYC_1CYCLE` (`dlists.c:42`), so the reference evaluates
+    cycle 1 only. The native shader evaluated BOTH, which is not cosmetic: `G_CC_PASS2` is identity but
+    `G_CC_MODULATERGB2` (=`TEXEL0*SHADE`, mode 12 `TRILERP__MODULATERGB2`, a real world mode) is not.
+    Landed `tgfx_set_cycle_2cyc()` (`port/include/turok_gfx.h`, `port/src/tgfx_gl.c` `u_2cyc` + the
+    `if (u_2cyc == 1)` gate with Fast3D's between-cycles-only `WRAP(-1.01,1.01)`, stub in
+    `port/src/tgfx_c3d.c`) published from the interpreter's own expression at the S2 marker
+    (`port/fast3d/gfx_pc.cpp`, `gfx_pc.cpp:1858`). **Measured INERT** — w0 `mae 4.81` / `max_delta 87`,
+    w2000 `3.63` / `55`, w6000 `4.01` / `202`, identical to baseline — so on these scenes the staged draws
+    are 2-cycle or their cycle 2 is identity. Kept as the faithful rule. **Still open in this box:** the
+    per-draw cycle-type census that would attribute "inert" to data (see the finding), the sky (S6 row),
+    and the note that the per-draw `TEXTFILT == G_TF_POINT` gap is **2D-only** (verified: the world always
+    sets `G_TF_BILERP` at `tengine.c:1408`; only `onscrn.c:3003` and the QUACKMODE cheat use POINT), so it
+    belongs to S10, not here. See [findings/cycle-type-cycle2-combiner-gate.md](findings/cycle-type-cycle2-combiner-gate.md).
   - **iter 29 — the SECOND fog rule landed (blend-derived), and the TEXEL1/TRILERP gap was investigated
     and deliberately NOT implemented.** Two findings. (1) **Landed seam:** `G_FOG` only says a fog *factor*
     exists; whether it is *mixed into the colour* is decided by the draw's `other_mode_l`

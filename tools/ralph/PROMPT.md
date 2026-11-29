@@ -223,6 +223,37 @@ change one line of code.
   thrash or fabricate.
 
 ## Documentation duty (every turn that learns anything)
+
+### Vault policy: extend, never overwrite — and coexist with a contradiction
+The vault (`/mnt/nas/Vaults/port-docs`, also the obsidian MCP) is **shared** by five N64→3DS
+ports. It is a record of what each project found, and the projects' microcode genuinely differs —
+Turok is the original Iguana source on **F3DEX 1.x No-Nearclipping** via the Banjo-derived
+Fast3D; Perfect Dark is an F3DEX2 decomp; gdx-3ds is F3DEX2 via libultraship. **The same GBI
+construct can therefore legitimately behave differently in Turok than in another port, and both
+claims can be true.** So:
+- **Write only under `10-projects/turok/findings/`.** `10-projects/perfect-dark/`,
+  `30-architecture/`, `50-tooling/`, `40-incidents/`, `20-runbooks/` and `60-references/` are
+  **READ-ONLY for this branch.** Never edit, rewrite, "correct", or delete another project's note
+  or a cross-project pattern — not even when it looks wrong for Turok. If a note is wrong for
+  Turok, that is a Turok-local divergence, not an error in their note.
+- **Same topic, same claim refined → extend.** If a note with your slug already exists, **append**
+  a dated section to it (never overwrite the whole file), and bump its `updated:` date. Earlier
+  text stays: a later reader must be able to see what changed and when.
+- **A CONTRADICTION → leave your notes ALONGSIDE, never overwrite the other claim.** Do not
+  rewrite the note you disagree with. Write a NEW note beside it whose slug names the divergence
+  (e.g. `fog-factor-turok-vs-pd.md`), and in it:
+  1. cite the contradicted note's path (`30-architecture/patterns/<slug>.md` or
+     `10-projects/perfect-dark/findings/<slug>.md`) in the body **and** in `related:`;
+  2. state **why** they differ — the microcode/port difference (F3DEX 1.x NoN + Banjo Fast3D vs
+     F3DEX2 + libultraship-style macros; different display-list generation; N64 display lists
+     have no state scoping; different combiner ids) — not just "it differs here";
+  3. say which is true *for Turok* and leave the other project's claim intact for its project.
+  A finding that uses contradiction language ("contradicts", "differs from", "disagrees with",
+  "not the same as") **must** cite the note it diverges from; the adversarial gate checks this.
+- **Never retract an observation to fix a story.** If a new measurement invalidates your own
+  earlier *inference*, append the correction and keep the observation — retract the inference, not
+  the data (vault: `30-architecture/patterns/retract-the-inference-not-the-observation.md`).
+
 The point of this branch is to produce a reusable record for GBI-removal porting. Whenever
 you discover something that would help a similar effort (a polystream/vertex decode detail,
 a combiner/render-mode → HAL preset mapping, a PICA200/GL gotcha, a fog/lighting/texgen

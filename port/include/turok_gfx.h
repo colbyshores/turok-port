@@ -288,6 +288,10 @@ void tgfx_set_geom_fog(int on);
  * `PASS` family exists so the texel is written untouched); the `G_RM_FOG_SHADE_A__...` family does.
  * Published at the S2 marker from the interpreter's OWN expression so the two can never drift. */
 void tgfx_set_draw_fog(int on);
+/* GBI-free combiner fidelity: the draw's CYCLE TYPE (1 = G_CYC_2CYCLE, 0 = 1-cycle). Fast3D emits the
+ * cycle-2 combiner only for 2-cycle draws; Turok's world is 1-cycle (dlists.c:42). Published per draw
+ * from the interpreter's live other_mode_h at the S2 marker. */
+void tgfx_set_cycle_2cyc(int on);
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
