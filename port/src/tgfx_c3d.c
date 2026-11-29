@@ -32,6 +32,8 @@ typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
     uint64_t   hash;   int used;
+    /* PD-revision 3: object-space AABB for the near-plane straddle test. */
+    float      mn[3], mx[3];
 } C3dMesh;
 typedef struct {
     void *data; int w, h; int fmt; uint64_t hash; int used;
@@ -195,6 +197,13 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
     }
     m->hash = content_hash;
     m->used = 1;
+    /* PD-revision 3: object-space AABB (bounds the whole vertex array; see tgfx_gl.c). */
+    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+      for (int i = 0; i < m->nv; i++) {
+          const float p[3] = { (float)m->verts[i].x, (float)m->verts[i].y, (float)m->verts[i].z };
+          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      }
+      for (int k = 0; k < 3; k++) { m->mn[k] = mn[k]; m->mx[k] = mx[k]; } }
     return (TGfxMesh)(id + 1);
 }
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
@@ -209,6 +218,24 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
     s_meshes[i].used = 0;
+}
+
+/* PD-revision 3: classify a mesh against the eye plane (see turok_gfx.h). Lives here because the
+ * bounds are per-mesh backend state; the clipper itself is shared (tgfx_common.c). */
+int tgfx_mesh_near_state(TGfxMesh m, const float *mp) {
+    int i = (int)m - 1, nIn = 0, nOut = 0;
+    if (mp == NULL || i < 0 || i >= s_nmesh || !s_meshes[i].used) return TGFX_NEAR_IN;
+    for (int c = 0; c < 8; c++) {
+        const float p[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
+                             (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
+                             (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
+        const float z = p[0]*mp[2] + p[1]*mp[6] + p[2]*mp[10] + mp[14];
+        const float w = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+        if (z + w * (1.0f + TGFX_NEAR_GB) >= 0.0f) nIn++; else nOut++;
+    }
+    if (nOut == 0) return TGFX_NEAR_IN;
+    if (nIn == 0)  return TGFX_NEAR_BEHIND;
+    return TGFX_NEAR_STRADDLE;
 }
 
 void tgfx_bind_material(const TGfxMaterial *m) { (void)m; /* TODO(S3DS): C3D_TexEnv + blend/depth from the key */ }

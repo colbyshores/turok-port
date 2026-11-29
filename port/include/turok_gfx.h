@@ -287,6 +287,34 @@ void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by t
  * Fast3D's object/eye space), `cols` is n*3 bytes, ambient = cols[(n-1)*3..]. */
 void     tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 
+/* ---------- PD-revision 3: native near-clip ----------
+ * PICA200 has no `GL_DEPTH_CLAMP`, and it clips x/y BEFORE the eye plane, so a triangle with
+ * a vertex behind the camera dies whole (a hole) instead of being cut — the interpreter avoids
+ * this with its own Sutherland-Hodgman near-clip (§29 in gfx_pc.cpp, ../perfect_dark
+ * docs/gbi_removal/44_kill_the_gbi_log.md §44.97 measures the same loss on PD's native path).
+ * Our native path submits a whole SECTION mesh with no CPU transform, so it needs the same cut.
+ *
+ * The clip plane is the interpreter's own: `d = z + w*(1+TGFX_NEAR_GB) >= 0` (Turok's F3DEX 1.x
+ * clip space is N64/guPerspective, near at z=+w, eye at w=0; this predicate is the eye-plane
+ * guard-band the 3DS §29 code has shipped on), so a clipped native draw is cut where Fast3D cuts
+ * it. `tgfx_clip_near_tri` is pure and backend-agnostic (kept in tgfx_common.c so both backends
+ * and the self-test share one implementation). */
+#define TGFX_NEAR_GB 1e-4f     /* same guard band as gfx_pc.cpp §29 */
+typedef struct { float x, y, z, w; } TGfxClipPos;
+/* Returns the number of output vertices (3 or 4) and fills out[]; 0 = entirely behind (drop).
+ * Does NOT interpolate u/v — callers that need attributes lerp with the same t (see PD
+ * pdgfx_c3d.cpp's near-clip pool: position-only clipping is enough for a CPU clip of a retained
+ * mesh because the PICA re-fetches attributes interpolated from the ORIGINAL vertices). */
+int  tgfx_clip_near_tri(const TGfxClipPos in[3], TGfxClipPos out[4]);
+/* Would this mesh be safe on a clipper with no near plane? Tests the mesh's object-space AABB
+ * (8 corners) through `mp` (modelview*projection, i.e. what the draw would submit):
+ *   0 = fully in front of the near plane  → safe to submit as-is
+ *   1 = straddles                         → must be near-clipped (or left on Fast3D)
+ *   2 = fully behind                      → invisible; drop without touching the GPU
+ * AABB-based, so 1 is CONSERVATIVE (the mesh may straddle with no straddling triangle). */
+int  tgfx_mesh_near_state(TGfxMesh m, const float *mp);
+enum { TGFX_NEAR_IN = 0, TGFX_NEAR_STRADDLE = 1, TGFX_NEAR_BEHIND = 2 };
+
 /* GBI-free S2 — combine-mode selector table (built in geometry.c from the game's own
  * G_CC_* macros via the SAME token-paste gDPSetCombineMode uses, so it can never drift).
  * 16 bytes/row, 1:1 with TGfxCombine (== current_combine_mode): the 4 rgb selectors

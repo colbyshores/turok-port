@@ -26,7 +26,9 @@
 #include "glad/glad.h"
 
 /* ============================ handle tables ============================ */
-typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used; } GlMesh;
+typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used;
+                 /* PD-revision 3: object-space AABB, for the near-plane straddle test. */
+                 float mn[3], mx[3]; } GlMesh;
 typedef struct { GLuint tex; int w, h; uint64_t hash; int used; } GlTex;
 
 static GlMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -482,6 +484,14 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
     s_meshes[id].index_count = (GLsizei)ni;
     s_meshes[id].hash = content_hash;
     s_meshes[id].used = 1;
+    /* PD-revision 3: object-space AABB (only the vertices the index list actually references are
+     * needed, but the whole array bounds them too and is cheaper). */
+    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+      for (int i = 0; i < nv; i++) {
+          const float p[3] = { (float)v[i].x, (float)v[i].y, (float)v[i].z };
+          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      }
+      for (int k = 0; k < 3; k++) { s_meshes[id].mn[k] = mn[k]; s_meshes[id].mx[k] = mx[k]; } }
     return (TGfxMesh)(id + 1);
 }
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
@@ -496,6 +506,24 @@ void tgfx_mesh_release(TGfxMesh m) {
     glDeleteBuffers(1, &s_meshes[i].vbo);
     if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
     s_meshes[i].used = 0;
+}
+
+/* PD-revision 3: classify a mesh against the eye plane (see turok_gfx.h). Column-major mp, the
+ * same layout the draw submits, so the classification is in the draw's own clip space. */
+int tgfx_mesh_near_state(TGfxMesh m, const float *mp) {
+    int i = (int)m - 1, nIn = 0, nOut = 0;
+    if (mp == NULL || i < 0 || i >= s_nmesh || !s_meshes[i].used) return TGFX_NEAR_IN;
+    for (int c = 0; c < 8; c++) {
+        const float p[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
+                             (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
+                             (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
+        const float z = p[0]*mp[2] + p[1]*mp[6] + p[2]*mp[10] + mp[14];
+        const float w = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+        if (z + w * (1.0f + TGFX_NEAR_GB) >= 0.0f) nIn++; else nOut++;
+    }
+    if (nOut == 0) return TGFX_NEAR_IN;
+    if (nIn == 0)  return TGFX_NEAR_BEHIND;
+    return TGFX_NEAR_STRADDLE;
 }
 
 /* Map a material key's render mode (1:1 with geometry.h's render-mode ids, see

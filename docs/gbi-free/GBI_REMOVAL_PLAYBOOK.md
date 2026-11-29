@@ -212,6 +212,22 @@ fill-rects, so they land with the C3D native frame or Phase 5).
   correct-ish structured frame scored `99.7` with half the `mae`) — use mae/per-channel mean for
   "getting closer", `diff_pct` only for "is it right yet". Also: re-measure the mask after stripping
   instrumentation, because an instrumented binary's number is not the tree's number.
+**PD-revision 3 — native near-clip** ([finding](findings/pd-revision-3-native-near-clip.md)). The
+native path needs the interpreter's near-clip because the PICA200 has no depth clamp and clips x/y
+BEFORE the eye plane, so a camera-straddling triangle dies whole. Three transferable points: (1) the
+plane is **`z + w*(1+1e-4) >= 0`**, the interpreter's own predicate (`gfx_pc.cpp:1679`) — Turok's
+clip space is N64/guPerspective (`w = -z_view`, near at `z = +w`) and GL/PICA's volume is *larger*
+than Turok's, so only `w <= 0` vertices break; (2) **never substitute a `z = max(z,-w)` clamp** — PD
+shipped that and it made hardware worse (`44_kill_the_gbi_log.md` §44.95 row 7 / §44.96): for `w < 0`
+it is a large *positive* value, corrupting depth and the clip crossing; the clamp is only safe after a
+software clip, which is its precondition; (3) **measure the straddle/behind split before designing the
+clip**. `tgfx_clip_near_tri` (shared, `tgfx_common.c`) + `tgfx_mesh_near_state` (per-backend AABB) land
+the HAL; the census (`TUROK_NATIVE=s1,s2 TUROK_NATIVE_NEARLOG=1`) reads 1/357 straddling draws at warps
+0/2000 but **12/126 straddle + 35/126 fully behind at warp 6000** — so the C3D draw must clip (or fall
+back per mesh) and a `BEHIND ⇒ skip` fast path is a free ~28 % draw cut in a big level. Self-test
+`TUROK_NATIVE_CLIPTEST=1` (5 cases, PASS) makes the clipper falsifiable with no GPU; the default path
+stayed byte-identical (AE 0 px vs golden w0).
+
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
