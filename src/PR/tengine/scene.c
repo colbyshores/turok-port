@@ -3985,6 +3985,17 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #ifdef PLATFORM_PORT
 	skyNative = ((g_turok_native & TGFX_SEAM_S6) && tgfx_native_draw_supported()) ? TRUE : FALSE;
+	if (skyNative)
+	{
+		/* ★ A native draw must never be staged WITHOUT its texture: TGFX_NULL makes the shader
+		 * sample t0 = (1,1,1,1), so `(ENV-SHADE)*TEXEL0+SHADE` collapses to ENV and the fan paints a
+		 * flat, opaque-ish colour over the whole sky band (this was the iter-36 "the native sky
+		 * over-paints" result — see findings/s6-sky-texture-publish.md). If the handle is absent the
+		 * GBI fan below keeps the sky correct. */
+		extern TGfxTex g_turok_native_tex;
+		if (g_turok_native_tex == TGFX_NULL)
+			skyNative = FALSE;
+	}
 #endif
 
 	// makes sky look better (due to alpha values interpolation)

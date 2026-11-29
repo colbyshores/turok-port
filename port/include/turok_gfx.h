@@ -48,6 +48,13 @@ enum {
 };
 
 extern uint32_t g_turok_native;              /* the live seam mask; 0 = Fast3D only */
+/* Every seam that CONSUMES a native texture handle. `CTextureLoader__LoadTexture` decodes +
+ * publishes `g_turok_native_tex` under this mask — NOT under S2 alone. The S6 sky (and the
+ * future S8/S9/S10 consumers) bind the same handle, so gating the publish on S2 made an
+ * s6-only arm draw its native sky with TGFX_NULL (= a black, untextured fan over the whole
+ * sky band: the iter-36 "the native sky over-paints" measurement). One predicate, so a new
+ * consumer cannot silently inherit an empty texture. */
+#define TGFX_SEAM_TEXTURE_USERS (TGFX_SEAM_S2 | TGFX_SEAM_S6 | TGFX_SEAM_S8 | TGFX_SEAM_S9 | TGFX_SEAM_S10)
 void     tgfx_native_init(void);             /* parse TUROK_NATIVE once (idempotent) */
 void     tgfx_native_set(uint32_t mask);     /* programmatic set (tests / cfg plumbing) */
 int      tgfx_native_seam(uint32_t seam);    /* 1 when seam is enabled */

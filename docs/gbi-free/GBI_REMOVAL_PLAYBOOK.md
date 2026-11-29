@@ -852,3 +852,31 @@ while skipping the draw reproduces the reference at `mae 0.49`). Next: the per-f
 (`G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` = `(ENV-SHADE)*TEXEL0+SHADE`, CI4_IA palette alpha, `rm=13`'s
 coverage rule, depth), not the transform. Full numbers + candidates:
 [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).
+
+### Iter 37 — the iter-36 "the native sky over-paints" lead was a MISSING TEXTURE, not the combiner
+
+The S6 consumer builds its material from the handle `CTextureLoader__LoadTexture` publishes into
+`g_turok_native_tex` — and that publish sat inside `if (g_turok_native & TGFX_SEAM_S2)`. So the arm
+iter 36 measured (`--mask s6`, world still on the GBI) staged the fan with `mat.tex == TGFX_NULL`;
+the shader substitutes `t0 = vec4(1.0)` when untextured (`port/src/tgfx_gl.c:322`), which collapses
+`G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` to `RGB = ENV` with `alpha = shade.a` — i.e. one flat env-coloured
+fan carrying the authored `TOP_OPAC(200) → 0` gradient. That IS the measured `-17.7 → 0` band
+gradient. **The seam was not shading wrongly; it was drawing an untextured quad, because a different
+seam's flag owned the producer of its input.** One run of the new per-draw census
+`TUROK_NATIVE_DYNLOG=1` printed `tex=0 0x0` and settled it.
+
+Landed: `TGFX_SEAM_TEXTURE_USERS` (= `S2|S6|S8|S9|S10`) is now the publish gate
+(`port/include/turok_gfx.h`, `src/PR/tengine/textload.c`), so a new texture consumer adds its bit
+instead of silently inheriting `TGFX_NULL`; and the consumer refuses to stage an untextured native
+draw (`CScene__DrawSky` clears `skyNative` on `TGFX_NULL` → the GBI fan keeps the sky). Measured
+(`--mask s6`, EGL 640x480, frame 120, same binary): w2000 `mae 3.71 → 0.77`, `max_delta 47.59 →
+15.11`; w0/w6000 stay `0.00` (no sky → inert); the S2 arm is unregressed (`mae 4.46 / 87`).
+**Reusable rules:** (1) a producer's lifecycle must not depend on another feature's consumer gate —
+when a shared per-frame input gains consumers, the gate must be the union of the consumers, not one
+of them; (2) a dynamic consumer must treat `tex == TGFX_NULL` as "do not draw natively" (an
+untextured N64 draw plus a `TEXEL0` combiner is a flat colour, never a subtle difference); (3) `t0 =
+vec4(1.0)` makes a missing texture look like a *combiner* defect, so a uniform/gradient error over a
+whole surface is evidence for a missing input, not for the combiner. Also noted: the S6 row's
+"depth-test off" phrasing is wrong for Turok — the sky is `Z_CMP`-tested against an already-drawn
+world, which is why an untextured fan was so visible. Full write-up:
+[findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).

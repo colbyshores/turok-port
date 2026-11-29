@@ -99,6 +99,10 @@
     two scenes is NOT the coverage rule (w0 = the 86x33 foreground blob, w2000 = the sky band). PC
     `GFX=egl` build green. See [findings/tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md).
   - **★ A/B INSPECTION (2026-11-29 00:15, fresh EGL build, `mask=s1,s2`, w0/frame120):** the native path DOES draw the world now (sky + water/fog + rock geometry + Fast3D weapon), so the ~99.7% diff is NOT "nothing renders". The dominant error is a **large translucent blue overlay covering roughly the upper-left 60% of the frame** — big wedge-shaped shards over the sky, consistent with a wrong transform / degenerate or mis-projected polygon (the sky's radial rays, S6, or a bad projection) rather than subtle shading. SECONDARY: per-mask check — `mask=0`, `mask=s1` and `mask=s2` are byte-identical to each other (31982 colours, mean brightness 0.2076), i.e. the draw is correctly gated on the S2 seam; only `mask=s1,s2` (and `all`) differ (8407 colours, mean 0.2928). Note the `ab/png/` images in the repo are STALE (from the 23:50 run, before the iter-12 fog/texcoord unit-chain fix) — re-run with `--keep` before judging a frame. Work the overlay artifact first: it dominates the pixel diff and is a transform/projection bug, not a combiner bug.
+  - **iter 37 — a stale lead removed from this box:** the "native sky over-paints" residual (iter 36) is NOT a
+    combiner defect — the S6 arm was drawing an UNTEXTURED fan (texture handle published only under S2). Fixed; see
+    the S6 row + [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md). Do not chase `cc=32`/`rm=13`
+    for it.
   - NOTE: `tools/golden_ab.sh` reuses the scene table from `tools/golden_capture.sh`; the A/B frames must be captured with the SAME build config as the goldens (GFX=egl) or the diff is meaningless.
   - **iter 23 — RESIDUAL LOCALIZED BY MAP (no code change; the item's premise re-based on fresh
     numbers).** Fresh baseline on the current tree (`--mask s1,s2 --no-build`): w0 `mae 5.20 /
@@ -380,6 +384,24 @@
     `G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` + `rm=13` + CI4_IA palette alpha + depth), not the transform or
     UVs. PC `GFX=egl` build green; 3DS unaffected (`supported()==0`). See
     [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md) (iter-36 section).
+  - **PARTIAL (iter 37) — the iter-36 "native sky over-paints" lead was a MISSING TEXTURE, not the per-fragment
+    combiner, and it is fixed.** `g_turok_native_tex` was published (in `CTextureLoader__LoadTexture`) only under
+    `g_turok_native & TGFX_SEAM_S2`, so the `--mask s6` arm staged the sky with `mat.tex == TGFX_NULL`; the shader
+    substitutes `t0 = vec4(1.0)` untextured (`port/src/tgfx_gl.c:322`), collapsing `G_CC_ROB_PSEUDOCOLOR_SHADEALPHA`
+    to `RGB = ENV` at `alpha = shade.a` — i.e. a flat env-coloured fan carrying the `TOP_OPAC → 0` gradient, which
+    is exactly the measured `-17.7 → 0` band gradient. Landed: `TGFX_SEAM_TEXTURE_USERS` = `S2|S6|S8|S9|S10`
+    (`port/include/turok_gfx.h`) as the publish gate (`src/PR/tengine/textload.c`), plus a consumer guard —
+    `CScene__DrawSky` clears `skyNative` when the handle is `TGFX_NULL` so the GBI fan keeps the sky
+    (`src/PR/tengine/scene.c`). New census kept: `TUROK_NATIVE_DYNLOG=1` (`port/src/tgfx_gl.c` `dynlog_draw`) =
+    per-dynamic-draw material key + texture dims/alpha + applied depth/blend + CPU NDC/`z/w` box; it printed
+    `tex=0 0x0` and settled the question in one run. **A/B (`--mask s6`, EGL 640x480, frame 120): w2000 `mae 3.71 →
+    0.77`, `max_delta 47.59 → 15.11`, `diff_pct 24.65 → 23.12`; w0/w6000 `0.00` (no sky → inert); S2 arm unregressed
+    (`--mask s1,s2 w0` = `mae 4.46 / 87`, the iter-34 baseline).** A one-off reference probe (fan `cn[3] = 0`) showed
+    the GBI sky does contribute (band `mae 2.26`) — more than the 1.55 that remains — so the native sky is now
+    closer to the reference than no sky at all. **Still open:** the residual band `mae 1.55`; sky scenes outside the
+    golden set (w3000/w4000/w8000, underwater/ice, attract); and note the row's "depth-test off" is wrong for Turok
+    (the sky is `Z_CMP`-tested against an already-drawn world). See
+    [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).
 - [ ] S7 Shadows (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL` (depth bias).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
 

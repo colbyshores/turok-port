@@ -404,7 +404,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
 		 * PD-revision 4: the texture is owned by the texture-set cache entry, so it is
 		 * released when that block leaves the cart cache (not leaked for the session). */
-		if (g_turok_native & TGFX_SEAM_S2) {
+		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
 			tgfx_owner_begin(pThis->m_pceTextureSet);
 			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette);
 			tgfx_owner_end();

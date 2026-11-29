@@ -1582,6 +1582,59 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
  * first user: 12 world-space triangles, modelview identity, per-vertex shade carrying the
  * authored opacity in cn[3]. Everything below mirrors the static path (material bind, per-DRAW
  * depth state, context hand-back) minus the near-clip/IBO half, which a dynamic fan cannot use. */
+/* TEMP diagnostic (TUROK_NATIVE_DYNLOG=1): one line per dynamic (sky/particle) draw with the
+ * material key, its texture's decoded dims/alpha range, the render/depth state the two paths will
+ * apply, and the CPU-projected NDC box + z/w range of its vertices. Answers whether a dynamic
+ * draw is (a) sampling the right texture, (b) covered by the wrong alpha, or (c) landing at the
+ * wrong depth (i.e. it should have been depth-rejected against the world the GBI path rejects it
+ * against). */
+static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, const float *mp)
+{
+    static int s_on = -1; static int s_n = 0;
+    if (s_on < 0) s_on = getenv("TUROK_NATIVE_DYNLOG") ? 1 : 0;
+    if (!s_on || s_n++ > 40 || !mp) return;
+    {
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+        float zmin = 1e30f, zmax = -1e30f, wmin = 1e30f, amin = 1e30f, amax = -1e30f;
+        int tw = 0, th = 0, tamin = -1, tamax = -1;
+        for (int k = 0; k < nv; k++) {
+            const TGfxVtxDyn *q = &v[k];
+            const float X = q->x*mp[0] + q->y*mp[4] + q->z*mp[8]  + mp[12];
+            const float Y = q->x*mp[1] + q->y*mp[5] + q->z*mp[9]  + mp[13];
+            const float Z = q->x*mp[2] + q->y*mp[6] + q->z*mp[10] + mp[14];
+            const float W = q->x*mp[3] + q->y*mp[7] + q->z*mp[11] + mp[15];
+            if (W < wmin) wmin = W;
+            if (W > 1e-6f) {
+                const float nx = X / W, ny = Y / W, nz = Z / W;
+                if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+                if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+                if (nz < zmin) zmin = nz; if (nz > zmax) zmax = nz;
+            }
+            if ((float) q->rgba[3] < amin) amin = (float) q->rgba[3];
+            if ((float) q->rgba[3] > amax) amax = (float) q->rgba[3];
+        }
+        if (mat && mat->tex != TGFX_NULL) {
+            const int ti = (int) mat->tex - 1;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+                tw = s_textures[ti].w; th = s_textures[ti].h;
+                tamin = s_textures[ti].amin; tamax = s_textures[ti].amax;
+            }
+        }
+        fprintf(stderr, "[dyn] nv=%d tex=%u %dx%d texA=%d..%d shadeA=%.0f..%.0f cc=%u rm=%u fl=%08x"
+                        " env=%u,%u,%u,%u depth=%d,%d,%d,%d,%d blend=%d opaque=%d"
+                        " ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zw=(%.6f..%.6f)\n",
+                nv, mat ? mat->tex : 0u, tw, th, tamin, tamax, (double) amin, (double) amax,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->key.flags : 0u,
+                mat ? mat->env[0] : 0, mat ? mat->env[1] : 0,
+                mat ? mat->env[2] : 0, mat ? mat->env[3] : 0,
+                s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
+                glIsEnabled(GL_BLEND), s_opaque,
+                (double) x0, (double) x1, (double) y0, (double) y1, (double) wmin,
+                (double) zmin, (double) zmax);
+    }
+}
+
 void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                        const float *mp, int prim)
 {
@@ -1589,6 +1642,7 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     if (!s_prog || v == NULL || nv < 3) return;
     if (mat) tgfx_bind_material(mat);
     apply_depth_state();
+    dynlog_draw(v, nv, mat, mp);
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
     if (s_u_idc >= 0) glUniform4f(s_u_idc, 0.0f, 0.0f, 0.0f, 0.0f);
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
