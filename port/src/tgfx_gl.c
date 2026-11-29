@@ -1236,7 +1236,7 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     }
     for (t = 0; t + 2 < ni; t += 3) {
         ClipVtx in[3], cl[4];
-        int np;
+        int np, idx[6], nf;
         for (int k = 0; k < 3; k++) {
             const int vi = gm->indices[t + k];
             if (vi < 0 || vi >= nv) { np = 0; break; }
@@ -1245,7 +1245,12 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         }
         if (np != 1) continue;
         np = clipv_tri(in, cl);
-        for (int k = 0; k < np; k++) s_out[nout++] = cl[k];
+        /* ★ FAN, do not append the polygon: a 4-vertex (quad) clip result must become two
+         * triangles. Appending 4 vertices into a GL_TRIANGLES list drops half the quad AND
+         * shifts every following triangle's vertex alignment by one, so the remainder of a
+         * straddling mesh rasterises as garbage (tgfx_clip_fan_indices, turok_gfx.h). */
+        nf = tgfx_clip_fan_indices(np, idx);
+        for (int k = 0; k < nf; k++) s_out[nout++] = cl[idx[k]];
     }
     *out = s_out;
     return nout;

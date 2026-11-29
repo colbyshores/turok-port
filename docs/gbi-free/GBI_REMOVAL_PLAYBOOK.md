@@ -635,3 +635,23 @@ Rules that fall out of it:
    refutation. This cost an iteration.
 
 Details: [findings/draw-id-attribution-and-fog-factor-maps.md](findings/draw-id-attribution-and-fog-factor-maps.md).
+
+### ★ A clipped polygon must be FANNED into a triangle list (and the count invariant is the cheap test)
+
+The near-clip consumer appended the Sutherland-Hodgman **polygon** straight into the vertex buffer
+it submits as `GL_TRIANGLES`. For a straddling triangle the clip returns a 3- or 4-vertex polygon;
+4 verts in a triangle list means **one** triangle is drawn (68.5 % of the quad's area lost — the
+hole a camera hugging a surface shows the world through) **and** the leftover 4th vertex is
+consumed as the first vertex of the *next* triangle, so every following triangle in that mesh is
+assembled from the wrong vertices. The mesh corrupts from its first straddling triangle onward,
+including geometry nowhere near the eye plane. Fix: a shared `tgfx_clip_fan_indices(np, idx[6])`
+in `tgfx_common.c` returning always a multiple of three (`0,1,2` / `0,1,2 + 0,2,3`), used by the
+backend that emits the draw, so the future C3D consumer cannot re-derive it. Measured effect of
+that one fix on the A/B (`s1,s2` vs `0`, EGL 640×480): **w6000 `mae 32.30 → 4.01`**, w0 `5.47 →
+4.81`, w2000 `4.80 → 3.63` — w6000 is the only scene with many straddling draws, and it went from
+the worst scene by 6× to parity with the rest. Assert the *count* invariant (`emitted % 3 == 0`)
+alongside the geometric one; a degenerate quad can pass an area test while still misaligning the
+buffer. And remember the second trap found here: the first version of the self-test used `fabsf`
+in a TU without `<math.h>` — implicitly declared as `int f()`, so it returned garbage and
+*manufactured* a confident wrong measurement (`np=3` for a case that clips to a quad). Details:
+[findings/near-clip-quad-fan-triangle-list-alignment.md](findings/near-clip-quad-fan-triangle-list-alignment.md).

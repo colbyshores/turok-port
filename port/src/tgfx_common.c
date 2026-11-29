@@ -15,6 +15,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
+ * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
+ * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
+ * The self-tests below therefore use explicit comparisons, never a libm call. */
 
 uint32_t g_turok_native = 0u;      /* 0 = Fast3D handles everything (Phase 0 default) */
 
@@ -104,12 +108,12 @@ int tgfx_native_seam(uint32_t seam)
  * path and the self-test below cannot drift.
  *
  * ★ WHY THE PLANE IS `z + w*(1+GB)` AND NOT `z >= 0`: Turok's clip space is N64/guPerspective
- * (lib/ultralib/src/gu/perspective.c: m[2][3] = -1 => w = -z_view, near at z = +w). The GL/PICA
- * clip volume is -w <= z <= w, i.e. LARGER than the N64's near..far range, so the only vertices
- * that actually break are the ones with w <= 0 (behind the eye), where PICA's clip is ill-defined.
- * The interpreter's guard-band form (z + w*(1+1e-4) >= 0) is that eye-plane test expressed in
- * clip z/w and is what the shipped 3DS path uses; copying the PREDICATE (not just the idea) is
- * what makes a native cut land on the same edge as the interpreter's.
+ * (lib/ultralib/src/gu/perspective.c: m[2][3] = -1, so with N64's ROW-vector convention
+ * w = -z_view > 0 in front of the eye; m[2][2] = (n+f)/(n-f), m[3][2] = 2nf/(n-f), and checking
+ * z_view = -n and -f gives clip z = -w at NEAR and +w at FAR, i.e. the ordinary GL/PICA clip
+ * volume -w <= z <= w). `-w <= z` is therefore the near plane and this predicate is it with the
+ * interpreter's guard band; the earlier wording in this comment ("near at z = +w") was simply
+ * wrong. No vertex inside the volume is cut, so only the guard band's tolerance changes.
  *
  * ★ PD's warning, ported: do NOT "clamp z" instead of clipping. §44.95 row 7 / 44.96
  * (../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md) is a shipped, hardware-confirmed
@@ -140,6 +144,17 @@ int tgfx_clip_near_tri(const TGfxClipPos in[3], TGfxClipPos out[4])
         }
     }
     return (np >= 3) ? np : 0;
+}
+
+int tgfx_clip_fan_indices(int np, int idx[6])
+{
+    if (np < 3) return 0;
+    idx[0] = 0; idx[1] = 1; idx[2] = 2;
+    if (np == 3) return 3;
+    /* a quad MUST become two triangles; emitting 4 vertices into a triangle list is a
+     * corruption bug, not a seam (see the declaration comment in turok_gfx.h). */
+    idx[3] = 0; idx[4] = 2; idx[5] = 3;
+    return 6;
 }
 
 /* ---- self-test (TUROK_NATIVE_CLIPTEST=1): falsifiable, no GPU needed ----
@@ -207,6 +222,64 @@ static int tgfx_nearclip_selftest(void)
             fails++;
         }
         fprintf(stderr, "[cliptest] case %d np=%d mind=%.5f maxw=%.2f\n", c, np, mind, maxw);
+    }
+
+    /* ---- (5) THE FAN — the property that was WRONG in the GL consumer. A clip result is a
+     * POLYGON; a triangle-list draw needs a FAN of it. The GL path used to append the polygon's
+     * 4 vertices verbatim into a GL_TRIANGLES list, which (a) drops half of every quad and
+     * (b) shifts every FOLLOWING triangle's vertex alignment by one, so the rest of a straddling
+     * mesh rasterises as garbage. Falsifiable here without a GPU: the fanned triangles' total area
+     * must equal the polygon's own area, and the emitted count must be a multiple of 3. ---- */
+    {
+        TGfxClipPos in[3], poly[4];
+        int idx[6], np, ni, k, ntri = 0, fails_fan = 0;
+        double a_poly = 0.0, a_tri = 0.0;
+        cases++;
+        /* x/y from a real section-sized face; z from the projection. The third vertex is pushed
+         * past the plane (z+w < 0) so the cut produces a QUAD - the case the fan must handle. */
+        MK(in[0], -300.0f, -100.0f, -50.0f);
+        MK(in[1],  250.0f, -120.0f, -60.0f);
+        MK(in[2],   40.0f,  320.0f,   5.0f);
+        /* keep w > 0 (no libm here: see the include note above) */
+        if (in[2].w < 0.0f) in[2].w = -in[2].w;
+
+        np = tgfx_clip_near_tri(in, poly);
+        ni = tgfx_clip_fan_indices(np, idx);
+        if (np != 4) { fprintf(stderr, "[cliptest] fan: clip returned np=%d (want 4, a quad)\n", np); fails_fan++; }
+        if (ni % 3 != 0 || ni != (np == 4 ? 6 : 3)) {
+            fprintf(stderr, "[cliptest] fan: emitted %d indices for np=%d (want a multiple of 3)\n", ni, np);
+            fails_fan++;
+        }
+        for (k = 0; k < ni; k++)
+            if (idx[k] < 0 || idx[k] >= np) { fprintf(stderr, "[cliptest] fan: index %d out of range\n", idx[k]); fails_fan++; }
+        if (np >= 3) {
+            /* shoelace in NDC x/y (these verts all have comparable w, so the divide is monotone) */
+            for (k = 0; k < np; k++) {
+                const int k2 = (k + 1) % np;
+                a_poly += (double) poly[k].x / poly[k].w * poly[k2].y / poly[k2].w
+                        - (double) poly[k2].x / poly[k2].w * poly[k].y / poly[k].w;
+            }
+            a_poly = (a_poly < 0.0) ? -a_poly : a_poly;
+            a_poly *= 0.5;
+            for (k = 0; k + 2 < ni; k += 3) {
+                const TGfxClipPos *p0 = &poly[idx[k]], *p1 = &poly[idx[k + 1]], *p2 = &poly[idx[k + 2]];
+                double t = (double) p0->x / p0->w * p1->y / p1->w - (double) p1->x / p1->w * p0->y / p0->w
+                         + (double) p1->x / p1->w * p2->y / p2->w - (double) p2->x / p2->w * p1->y / p1->w
+                         + (double) p2->x / p2->w * p0->y / p0->w - (double) p0->x / p0->w * p2->y / p2->w;
+                a_tri += (t < 0.0 ? -t : t) * 0.5;
+                ntri++;
+            }
+            if (ntri != (np == 4 ? 2 : 1)) { fprintf(stderr, "[cliptest] fan: %d triangles for np=%d\n", ntri, np); fails_fan++; }
+            const double adiff = (a_poly - a_tri < 0.0) ? (a_tri - a_poly) : (a_poly - a_tri);
+            if (a_poly > 1e-6 && adiff > 1e-3 * a_poly) {
+                fprintf(stderr, "[cliptest] fan: area %.4f != polygon area %.4f (uncovered %.1f%%)\n",
+                        a_tri, a_poly, 100.0 * (a_poly - a_tri) / a_poly);
+                fails_fan++;
+            }
+        }
+        fprintf(stderr, "[cliptest] case %d fan np=%d indices=%d tris=%d area %.4f/%.4f -> %s\n",
+                cases - 1, np, ni, ntri, a_tri, a_poly, fails_fan ? "FAIL" : "OK");
+        fails += fails_fan;
     }
     #undef MK
     fprintf(stderr, "[cliptest] %d cases, %d failures -> %s\n", cases, fails, fails ? "FAIL" : "PASS");

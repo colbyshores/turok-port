@@ -390,9 +390,10 @@ void     tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned c
  * Our native path submits a whole SECTION mesh with no CPU transform, so it needs the same cut.
  *
  * The clip plane is the interpreter's own: `d = z + w*(1+TGFX_NEAR_GB) >= 0` (Turok's F3DEX 1.x
- * clip space is N64/guPerspective, near at z=+w, eye at w=0; this predicate is the eye-plane
- * guard-band the 3DS §29 code has shipped on), so a clipped native draw is cut where Fast3D cuts
- * it. `tgfx_clip_near_tri` is pure and backend-agnostic (kept in tgfx_common.c so both backends
+ * clip space is N64/guPerspective, lib/ultralib/src/gu/perspective.c: m[2][3] = -1 => w = -z_view,
+ * i.e. z = -w at near and z = +w at far in the GL/PICA clip volume; this predicate is the
+ * eye-plane guard-band the 3DS §29 code has shipped on), so a clipped native draw is cut where
+ * Fast3D cuts it. `tgfx_clip_near_tri` is pure and backend-agnostic (kept in tgfx_common.c so both backends
  * and the self-test share one implementation). */
 #define TGFX_NEAR_GB 1e-4f     /* same guard band as gfx_pc.cpp §29 */
 typedef struct { float x, y, z, w; } TGfxClipPos;
@@ -401,6 +402,14 @@ typedef struct { float x, y, z, w; } TGfxClipPos;
  * pdgfx_c3d.cpp's near-clip pool: position-only clipping is enough for a CPU clip of a retained
  * mesh because the PICA re-fetches attributes interpolated from the ORIGINAL vertices). */
 int  tgfx_clip_near_tri(const TGfxClipPos in[3], TGfxClipPos out[4]);
+/* Fan a clipped polygon into a TRIANGLE LIST: writes 0-based indices into the polygon and
+ * returns how many (3 for a triangle, 6 for a quad) — ALWAYS a multiple of 3, so the caller can
+ * append the listed vertices to a flat vertex list and submit it as GL_TRIANGLES / C3D_TRI.
+ * ★ A 4-vertex clip result is a QUAD and MUST be fanned into two triangles (0,1,2)+(0,2,3).
+ * Appending the 4 vertices and letting a triangle-list draw read them drops half the quad AND
+ * shifts every FOLLOWING triangle's vertex alignment by one, so the rest of the mesh rasterises
+ * as garbage from the first straddling triangle onward — i.e. this is not a cosmetic seam. */
+int  tgfx_clip_fan_indices(int np, int idx[6]);
 /* Would this mesh be safe on a clipper with no near plane? Tests the mesh's object-space AABB
  * (8 corners) through `mp` (modelview*projection, i.e. what the draw would submit):
  *   0 = fully in front of the near plane  → safe to submit as-is
