@@ -1187,3 +1187,27 @@ skipping the shadow's own slot changed nothing, because the bug was never in the
 mixed-mode GBI+native renderer, a CREATE path mutates the same shared context state as a draw — hand the
 context back on every path that binds, and debug with buffer readback, not with the mesh description.**
 Detail: [findings/s7-wedge-is-a-foreign-vbo-upload.md](findings/s7-wedge-is-a-foreign-vbo-upload.md).
+
+### S6, iter 52 — the pitch-1.0 sky residual: five suspects measured, four dead
+The P1 tail (the `sun` scene's `TUROK_QA_PITCH=1.0` half, owned entirely by S6: mask `s1,s2,s3,s5` = mae
+0.47, `+s6` = 4.00) was attacked with the iter-51 note's named instrument plus three falsifying runs.
+**Closed:** the native texture decode is byte-identical to the interpreter's upload — `TUROK_GBI_TEXCEN=1`
+(Fast3D's `upload_texture`, `port/fast3d/gfx_opengl.cpp:747-751`) and `TUROK_TEX_CENSUS=1`
+(`tgfx_tex_create`, `port/src/tgfx_gl.c:752-757`) print the same checksum at the same dims (`w=64 h=64`
+→ `2b298d94 / 76552613 / f7b96e88 / fec3ab0e`), so `textload.c:187-345`'s re-implementation of
+`gfx_pc.cpp:1106-1125` is exact. **Dead:** the missing per-draw `TEXTFILT` bit (a new env probe
+`TUROK_NATIVE_MAGFILTER=1` forces NEAREST — i.e. what a `G_TF_POINT` draw does — and the scene gets
+*worse*, 4.00 → 5.72); a UV shift/scale (best 2-D shift `(0,0)`, a gradient-fit model explains ~0 % of the
+variance); and **alpha** (at warp 0 the sky is `cc=33` `G_CC_MODULATERGB` — the `CI4_RGBA` branch — with an
+opaque texture and white shade, so `TEXEL0.a` is 255 and the authored `TOP_OPAC/BOTTOM_OPAC` ramp the fan
+writes into `cn[3]` is *ignored by the combine*; the earlier S6 note analysed the sky as `cc=32`/`CI4_IA`
+with `a = SHADE.a*TEXEL0.a`, which is level-dependent, not universal). What is left is a **low-frequency
+field** (8×8 block means carry 5.7 of the 6.45 mae) over a fan whose pixels are decided purely by
+submission order + the depth test (`ZMODE_XLU`, no depth write), so the next instrument is the fan's 8
+staged triangles vs the reference's `gSPVertex`/`gSP1Triangle` calls — not its shading. Detail:
+[findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md](findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md).
+**Reusable:** on a mixed GBI+native renderer, "the two arms disagree on a textured draw" has a cheap
+one-run discriminator ladder — identical checksum at identical dims (texture), nearest-vs-bilinear probe
+(filter), best-shift + gradient fit (resampling), then the combine id + what it actually reads (shade
+rgb/alpha vs texel alpha). Each rung is minutes, and each dead end is worth writing down: four of them cost
+less than one wrong implementation.

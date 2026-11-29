@@ -45,3 +45,11 @@ Localization of the `>40`-delta pixel clusters (`scipy.ndimage.label` on the max
 | sun | 3228 px in blobs inside the sky band only (y<300, 0 below the horizon) | S6 sky shading/overdraw, not geometry |
 | map | 5769 px in region/line blobs + one `[200,200,0]` yellow pixel present in ref, absent in native | S11 line coverage (a line pixel is dropped) |
 | w6000 / fx6000 | ~400 px, ref `[1,108,153]` cyan vs native dark | translucent cyan FX/swoosh pixel-class differences |
+
+## iter 52 — S6 sky leg (single-scene runs, not part of the sweep above)
+
+`--only sun`, mask `s1,s2,s3,s5,s6,s7`, same binary: `mae 2.86 / max_delta 93`.
+`TUROK_QA_PITCH=1.0` without the sun, same mask: `mae 4.00`; mask `s1,s2,s3,s5` (no S6): `mae 0.47`.
+Probes on the same scene: `TUROK_NATIVE_MAGFILTER=1` (point sampling) `mae 5.72`; `+MINFILTER_OFF` `6.05`.
+Texture parity: `TUROK_GBI_TEXCEN` vs `TUROK_TEX_CENSUS` identical checksums at identical dims.
+Detail: `findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md`.

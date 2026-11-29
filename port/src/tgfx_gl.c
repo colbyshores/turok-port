@@ -795,7 +795,23 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                                 pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             }
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            /* ★ PROBE (TUROK_NATIVE_MAGFILTER=nearest|<n>): the per-draw TEXTFILT bit is NOT
+             * modelled here yet (see the OPEN above), so every native draw is bilinear while the
+             * GBI arm honours G_TF_POINT. On a hugely magnified surface (the S6 sky: a 64x64 texture
+             * stretched over the whole frame) nearest-vs-bilinear is a per-pixel difference with NO
+             * spatial shift, which is exactly the residual's shape. This lever makes the native side
+             * sample like a point-filtered draw so the hypothesis is measurable. Diagnostic only. */
+            {
+                static int s_mag = -2;
+                if (s_mag == -2) {
+                    const char *e = getenv("TUROK_NATIVE_MAGFILTER");
+                    s_mag = (e && *e && *e != '0') ? 1 : 0;
+                }
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, s_mag ? GL_NEAREST : GL_LINEAR);
+                if (s_mag && getenv("TUROK_NATIVE_MINFILTER_OFF")) {
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                }
+            }
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
             s_textures[id].tex = tex; s_textures[id].w = w; s_textures[id].h = h;

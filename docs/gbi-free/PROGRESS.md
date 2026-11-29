@@ -100,6 +100,20 @@
     `texA=lo..hi` for the staged draw; the GBI side needs the same range added to `TUROK_GBI_TEXCEN`),
     then the `TEXTURE_FORMAT_CI4_IA` decode (`cc=32` = `SHADE.a * TEXEL0.a`, `src/PR/tengine/scene.c:4024`).
     See [findings/p1-tail-is-sky-at-high-pitch-not-s12.md](findings/p1-tail-is-sky-at-high-pitch-not-s12.md).
+  - NOTE (iter 52): **the iter-51 instrument was run and the sky's residual is now narrower: texture,
+    filter, UV shift and shade/alpha are all measured or structurally excluded; what is left is a
+    low-frequency field over a fan whose pixels are decided by submission order + the depth test.**
+    Texture parity is CONFIRMED (`TUROK_GBI_TEXCEN` vs `TUROK_TEX_CENSUS`: identical checksums at identical
+    dims, e.g. the sky's `64x64` → `2b298d94/76552613/f7b96e88/fec3ab0e`), so `textload.c:187-345` matches
+    `gfx_pc.cpp:1106-1125` exactly. Falsified by measurement: the missing per-draw `TEXTFILT` bit (new probe
+    `TUROK_NATIVE_MAGFILTER=1` forces NEAREST → mae 4.00 → **5.72**, worse), a UV shift/scale (best 2-D shift
+    `(0,0)`; a gradient-fit model explains ~0% of the variance), and alpha (warp 0's sky is `cc=33`
+    `G_CC_MODULATERGB` — opaque texture, white shade, `TEXEL0.a`=255 — so the fan's authored
+    `TOP_OPAC/BOTTOM_OPAC` ramp is *ignored by the combine*; the earlier `cc=32`/`CI4_IA` analysis is
+    level-dependent, not universal). Numbers on the current tree: pitch-1.0 mae **4.00** (mask without `s6`
+    = 0.47, so S6 owns it all), `--only sun` mae **2.86**. Next instrument: the fan's 8 staged triangles vs
+    the reference's `gSPVertex`/`gSP1Triangle` calls (positions/`ndc`/`zw`), not its shading.
+    See [findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md](findings/s6-sky-residual-is-not-texture-filter-uv-or-shade.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
