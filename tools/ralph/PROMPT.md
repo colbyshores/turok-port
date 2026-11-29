@@ -262,11 +262,15 @@ Turok is the original Iguana source on **F3DEX 1.x No-Nearclipping** via the Ban
 Fast3D; Perfect Dark is an F3DEX2 decomp; gdx-3ds is F3DEX2 via libultraship. **The same GBI
 construct can therefore legitimately behave differently in Turok than in another port, and both
 claims can be true.** So:
-- **Write only under `10-projects/turok/findings/`.** `10-projects/perfect-dark/`,
-  `30-architecture/`, `50-tooling/`, `40-incidents/`, `20-runbooks/` and `60-references/` are
-  **READ-ONLY for this branch.** Never edit, rewrite, "correct", or delete another project's note
-  or a cross-project pattern — not even when it looks wrong for Turok. If a note is wrong for
-  Turok, that is a Turok-local divergence, not an error in their note.
+- **Write findings under `10-projects/turok/findings/`.** `10-projects/perfect-dark/`,
+  `40-incidents/`, `20-runbooks/` and `60-references/` are **READ-ONLY for this branch.** Never
+  edit, rewrite, "correct", or delete another project's note — not even when it looks wrong for
+  Turok. If a note is wrong for Turok, that is a Turok-local divergence, not an error in their note.
+- **`30-architecture/patterns/` and `50-tooling/` are ADD-ONLY for you: you may ADD a NEW note
+  there when a finding generalizes (see the promotion duty below), but you may never MODIFY an
+  existing pattern or tooling note.** If a pattern already covers your finding, do not edit it —
+  either append a dated section to it (keeping the earlier text) or write a new note alongside it
+  and cross-link.
 - **Same topic, same claim refined → extend.** If a note with your slug already exists, **append**
   a dated section to it (never overwrite the whole file), and bump its `updated:` date. Earlier
   text stays: a later reader must be able to see what changed and when.
@@ -313,7 +317,19 @@ semantic, a relocation or content-hash trick, a dead end and why):
      path `10-projects/turok/findings/<kebab-slug>.md` and the identical content.
    - If it says UNAVAILABLE: write the identical file to the vault fallback dir given in
      RUNTIME STATE (`.../10-projects/turok/findings/<kebab-slug>.md`).
-3. Append a one-paragraph summary to `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` under the right
+3. **Promote what generalizes (the flywheel's outward direction).** The vault's own checklist asks:
+   *"does this belong only in this project's `findings/`, or does it belong in
+   `30-architecture/patterns/` / `50-tooling/` where the next project will actually see it?"* If the
+   finding is a **technique, gotcha or recipe** that applies beyond this project — the same
+   platform pair (N64→3DS), the same backend (PICA/Citro3D), or the same TOOLING (a renderer A/B
+   metric, a measurement instrument, a loop mechanic) — then ALSO write it to
+   `30-architecture/patterns/<kebab-slug>.md` (or `50-tooling/<kebab-slug>.md` for tooling),
+   tagged with the platform pair, keeping the project-local finding as the specific instance.
+   **ADD-ONLY: never modify an existing pattern** — if one already covers it, append a dated
+   section (keeping the earlier text) or write a new note alongside it and cross-link. Name the
+   pattern after the *lesson*, not after the project, so the next port can find it by its problem.
+   A finding that stays project-local is a finding the next project cannot use.
+4. Append a one-paragraph summary to `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` under the right
    phase/seam heading, linking the finding file.
 Before writing a new finding, `search_notes` (MCP) or grep `docs/gbi-free/findings/` for the
 topic first — extend an existing note rather than duplicating it. **Every `file:line` you cite
