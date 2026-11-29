@@ -70,6 +70,16 @@ fi
 
 mkdir -p "$OUT_DIR"
 MAN="$OUT_DIR/MANIFEST.md"
+
+# ★ `--only` must NOT destroy the manifest. The manifest is rewritten from scratch below (one row
+# per CAPTURED scene), so a subset capture used to leave a one-row manifest that silently dropped
+# every other scene's row (observed: a `--only fx6000` run reduced it to a single line). Snapshot the
+# existing scene rows BEFORE the truncation and append the ones this run does not re-capture.
+OLD_ROWS=""
+if [ -n "$ONLY" ] && [ -f "$MAN" ]; then
+  OLD_ROWS="$(grep -E '^\| [A-Za-z0-9_-]+ \| [A-Za-z0-9_.-]+\.png \|' "$MAN")"
+fi
+
 : > "$MAN"
 
 # scene table: name | capture_frame | max_frames | extra env (space-separated K=V, may be empty)
@@ -132,5 +142,13 @@ printf '%s' "$SCENES" | while IFS='|' read -r name frame maxf env; do
   printf '| %s | %s | %s | `%s` | `%s` |\n' "$name" "$name.png" "$frame" "$env" "$sig" >> "$MAN"
   n=$((n+1))
 done
+
+if [ -n "$OLD_ROWS" ]; then
+  printf '%s\n' "$OLD_ROWS" | while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    nm="${row#| }"; nm="${nm%% |*}"
+    grep -q "^| $nm |" "$MAN" || printf '%s\n' "$row" >> "$MAN"
+  done
+fi
 
 echo "golden: wrote captures to $OUT_DIR ($(ls "$OUT_DIR"/*.png 2>/dev/null | wc -l | tr -d ' ') png)"

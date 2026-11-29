@@ -29,6 +29,17 @@
   - → detail: [progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md](findings/progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md)
   - → detail: [progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md](findings/progress-p0-2-prof-on-device-twice-normal-and-with-turok-native-rende.md)
 - [x] P0.3 Golden captures: PC headless GL frames at warps 0/2000/6000/8000 + HUD, pause, map, sun-flare, tint. Parity oracle for later phases.
+  - NOTE (iter 78): **the set is now COMPLETE (11/11) and its manifest is correct again.** `docs/gbi-free/golden/`
+    was missing `fx6000.png` — the one scene that gives S9's FX ribbon a non-vacuous A/B — although `SCENES` in
+    `tools/golden_capture.sh:94-106` listed it; it was captured this turn at frame 190
+    (`TUROK_WARP=6000`, pixel signature `c8e202fc9ef0225411a38c826017811035696557b7501cbc9ed844b5159019b9`).
+    Root cause of the missing row/file pair: `tools/golden_capture.sh` truncated `MANIFEST.md` (`: > "$MAN"`) at
+    the top of EVERY run but writes only the rows it captures, so any `--only <scene>` run silently reduced the
+    manifest to that one row (the file on disk was a single `particles` row when this turn started). Fixed by
+    snapshotting the existing scene rows *before* the truncation and appending the rows this run does not
+    re-capture (`tools/golden_capture.sh:78-81` read, `:146-152` merge) — verified by replaying the merge over a
+    1-row manifest, which returns all 11 rows. The manifest itself was rebuilt from the STORED PNGs (their
+    `%#` signature equals the recorded `pixel-sha256`, so no re-capture was needed) plus the `SCENES` table.
   - DONE: `tools/golden_capture.sh` builds GFX=egl and captures 9 deterministic scenes into `docs/gbi-free/golden/` (+ `MANIFEST.md` with per-scene env, frame, and raw-pixel SHA-256). Scenes: `w0`, `w0-nohud`, `w2000`, …
   - → detail: [golden-capture-determinism.md](findings/golden-capture-determinism.md)
 

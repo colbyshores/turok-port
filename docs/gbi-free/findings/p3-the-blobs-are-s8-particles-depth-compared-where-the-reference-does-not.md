@@ -13,7 +13,7 @@ tags: [finding, gbi-free, p3, s8, texrect-census, pixel-watch]
 
 > **★★ PARTIALLY RETRACTED (iter 77) — the §4 mechanism is refuted by measurement; the blob attribution
 > stands.** `0xc8112478 & 0x10 = 0x10` and `& 0x20 = 0x20`, so the reference's covering batch DOES run
-> `Z_CMP`/`Z_UPD` (→ `GL_LEQUAL` + depth write, `gbi.h:655`); it is not `GL_ALWAYS`. The particles fail on a
+> `Z_CMP`/`Z_UPD` (→ `GL_LEQUAL` + depth write, `lib/ultralib/include/PR/gbi.h:655`); it is not `GL_ALWAYS`. The particles fail on a
 > depth **TIE** against an S2 world mesh, and they paint the reference's exact colour when that mesh is ablated
 > (`TUROK_NATIVE_ONLYMESH=101` → `(93,77,45)` vs `(61,49,28)`). See
 > [p3-particles-paint-once-the-world-is-out-of-the-way.md](p3-particles-paint-once-the-world-is-out-of-the-way.md).

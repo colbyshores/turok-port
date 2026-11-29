@@ -1644,7 +1644,7 @@ pixel *between* the blobs to prove it.
 
 Iteration 76 concluded that the S8 particle billboards were being depth-*compared* where the reference runs them
 `GL_ALWAYS`, and named the fix ("snapshot a per-record depth state"). Iteration 77 refuted it with arithmetic on the
-reference's own logged word — `0xc8112478 & 0x10 = 0x10` (`Z_CMP`) and `& 0x20 = 0x20` (`Z_UPD`), `gbi.h:655`, so the
+reference's own logged word — `0xc8112478 & 0x10 = 0x10` (`Z_CMP`) and `& 0x20 = 0x20` (`Z_UPD`), `lib/ultralib/include/PR/gbi.h:655`, so the
 covering batch runs `GL_LEQUAL` **and** writes depth — and with one pre-existing ablation that needs no code:
 `TUROK_NATIVE_ONLYMESH=101` drops every staged *mesh* while leaving the `gDPNoOpTag` dynamic transport intact, so the
 billboards were shown painting the reference's **exact** pixel (`(93,77,45)`) once the world was out of the way, versus
@@ -1663,3 +1663,16 @@ Three transferable points:
    `mae 1.48 / bad_pct 0.5788 %` against `--mask all`'s `1.48 / 0.5804 %`: the seam is contributing zero pixels
    because every draw it submits is occluded. That number is what distinguishes "the seam is fine" from "the seam is
    invisible", and it is why the residual was re-attributed to S2 (one mesh's depth/order at one pixel).
+
+### Rule: a derived artifact must not be truncated by a partial run
+
+Iteration 78 found `docs/gbi-free/golden/` missing `fx6000.png` — the only golden where S9's FX ribbon lands on
+pixels — while `SCENES` in `tools/golden_capture.sh:94-106` had listed it for turns: `tools/golden_capture.sh` wiped
+`MANIFEST.md` at the top of every run (`: > "$MAN"`) but emitted rows only for the scenes it captured, so any
+`--only <scene>` invocation silently collapsed the manifest to one row (the file on disk was a single-scene row).
+The gate that depends on these frames (`tools/golden_ab.sh`) never noticed because it reads `SCENES`, not the
+manifest — so the loss was invisible for as long as nobody compared the two. Two transferable points: (1) when a
+tool regenerates an index for a *subset* selection it runs, snapshot the previous index and merge, never truncate
+(`tools/golden_capture.sh:78-81` + `:146-152`); (2) the absence of a scene's file is not self-announcing — a
+per-scene signature is only meaningful next to a manifest that lists every scene, so a "complete" capture set should
+be checked as `rows == len(SCENES)`.
