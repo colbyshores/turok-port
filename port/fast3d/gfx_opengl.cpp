@@ -740,6 +740,15 @@ static void gfx_opengl_upload_texture(const uint8_t* rgba32_buf, uint32_t width,
                     width, height);
         return;
     }
+    /* TEMP diagnostic (TUROK_GBI_TEXCEN=1): census every uploaded world texture (dims + a byte
+     * checksum) so it can be diffed against the native path's [texcensus] line - the A/B residual
+     * at warp 0 is fine-grained texture detail, so the first question is whether both paths upload
+     * the SAME bitmap at the SAME size. */
+    if (getenv("TUROK_GBI_TEXCEN")) {
+        unsigned sum = 0;
+        for (uint32_t i = 0; i < width * height * 4; i++) sum = sum * 31u + rgba32_buf[i];
+        fprintf(stderr, "[gbitex] w=%u h=%u sum=%08x\n", width, height, sum);
+    }
 #endif
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba32_buf);
 	if (gen_mipmaps || current_filter_mode == FILTER_THREE_POINT) {

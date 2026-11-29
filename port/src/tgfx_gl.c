@@ -701,7 +701,12 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
-    if (getenv("TUROK_TEX_CENSUS")) fprintf(stderr, "[texcensus] create w=%d h=%d fmt=%d hash=%llx\n", w, h, (int)fmt, (unsigned long long)content_hash);
+    if (getenv("TUROK_TEX_CENSUS")) {
+        unsigned sum = 0;
+        const unsigned char *bp = (const unsigned char *) texels;
+        for (int i = 0; bp && i < w * h * 4; i++) sum = sum * 31u + bp[i];
+        fprintf(stderr, "[texcensus] create w=%d h=%d fmt=%d hash=%llx sum=%08x\n", w, h, (int)fmt, (unsigned long long)content_hash, sum);
+    }
     /* SKELETON: upload as RGBA8 / 16-bit luminance from the resolved bytes; the exact
      * RGBA16/IA8/I8 decode is S2's texture-loader seam. */
     {

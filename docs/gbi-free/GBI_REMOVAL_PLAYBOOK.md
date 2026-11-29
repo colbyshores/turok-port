@@ -769,3 +769,22 @@ expressed by a render id. Factor the interpreter's expression into ONE helper us
 on the key, so a bind-time apply leaves a de-duped draw with the previous draw's func). Measured at warp 0
 (`--mask s1,s2`, EGL, frame 120): `mae 4.81 → 4.46`, `max_delta 103 → 87`; w2000 unchanged. Full note:
 [findings/native-depth-state-seam.md](findings/native-depth-state-seam.md).
+
+### ★ Compare the uploaded BITMAPS before comparing filters (iter 32)
+
+Two turns of notes attributed warp 0's residual to a texture-detail/LOD defect. A 20-line checksum census
+refutes the whole family in one run: `TUROK_GBI_TEXCEN=1` (`[gbitex] w= h= sum=`,
+`port/fast3d/gfx_opengl.cpp:747-751`) vs `TUROK_TEX_CENSUS=1` (`[texcensus] … sum=`,
+`port/src/tgfx_gl.c:706-712`) shows **0 cases of the same checksum at different dimensions** — both paths
+upload the same world bitmaps at the same sizes (ref-only entries are the non-POT 2D/HUD tiles the native
+path does not draw yet). So the residual is **not** content, **not** mip LOD and **not** anisotropy
+(`current_anisotropy_level` defaults to 0 → 1.0 = disabled, and the reference only sets the sampler param
+when it generated mips, `port/fast3d/gfx_opengl.cpp:780-783`). What is left is *number format*: the
+interpreter truncates UV to 1/32 texel (`port/fast3d/gfx_pc.cpp:1520-1521`), accumulates lighting in `int`
+with per-light truncation (`:1546-1557`), and stores the per-vertex fog factor in a `uint8_t` (`:87`,
+`:1643-1653`, re-expanded at `:2097`) — the native path keeps all three in float. The measured signature
+matches that exactly: zero-mean, content-correlated speckle with the native frame 6-10 % higher in local
+`sd`, which blurring cannot remove (7.49 vs 8.00) and a global 1-px shift only shaves 15 % (9.05 → 6.85).
+Next honest step if it is worth chasing: one "per-vertex quantity parity" change (quantize all three), A/B
+it; if `mae` does not move, the rest is the AA/RA coverage floor. Full note:
+[findings/texture-set-parity-and-residual-quantization.md](findings/texture-set-parity-and-residual-quantization.md).
