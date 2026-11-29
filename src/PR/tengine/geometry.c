@@ -1367,6 +1367,145 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
 }
 
+#ifdef PLATFORM_PORT
+/* ============================================================================
+ * GBI-free S7 — the native blob shadow (docs/gbi-free/findings/s7-shadow-decal-seam.md).
+ *
+ * CGeometry__DrawShadow is the CHEAPEST seam in the table: everything it draws is a constant.
+ *   - geometry: `shadow_vtxs`, a 2x2 quad written ONCE by CEngineApp__SetupShadowVtxs
+ *     (tengine.c:752) — a stock 16-byte Vtx, i.e. exactly TGfxVtxN64's layout, host-order
+ *     integers the game itself wrote (no ORDERBYTES involved);
+ *   - texture: `shadow_texture`, a 16x16 I8 falloff (shadowt.h), imported by Fast3D as
+ *     `dest[0..3] = intensity` (gfx_pc.cpp import_texture_i8:1090) so it decodes to RGBA32
+ *     here the same way the S2 seam decodes cart textures;
+ *   - material: combine `G_CC_ROB_BLACK_PRIMALPHA` + `G_RM_FOG_SHADE_A` with
+ *     ZB_CLD_SURF2 (opaque blob) or ZB_XLU_DECAL2 (decal), i.e. fixed mode ids 34 / 23 / 24;
+ *   - and one matrix, which the marker protocol already carries (the interpreter's LIVE MP at
+ *     the marker, after the gSPMatrix LOAD right above it).
+ * So S7 needs NO dynamic transport: it stages one STATIC mesh (built once, content-hashed) and
+ * emits the same TGFX_NATIVE_TAG marker S2 uses. The state half of the display list is still
+ * EMITTED (shadow_state_dl, dlists.c) so the interpreter/Fast3D state this draw leaves behind is
+ * identical to the GBI path's; only the vertex+triangle leaf is replaced.
+ * ==========================================================================*/
+#define TUROK_SHADOW_MESH_HASH	0x736861646f773031ULL	/* "shadow01" */
+#define TUROK_SHADOW_TEX_HASH	0x736861646f773032ULL	/* "shadow02" */
+
+static TGfxTex turokNativeShadowTex(void)
+{
+	static TGfxTex	s_tex;
+	static int		s_tried;
+	unsigned char	rgba[16 * 16 * 4];
+	int			i;
+
+	if (s_tex != TGFX_NULL || s_tried)
+		return s_tex;
+	s_tried = 1;
+
+	for (i = 0; i < 16 * 16; i++)
+	{
+		unsigned char iv = shadow_texture[i];
+
+		rgba[4*i + 0] = iv;
+		rgba[4*i + 1] = iv;
+		rgba[4*i + 2] = iv;
+		rgba[4*i + 3] = iv;
+	}
+
+	s_tex = tgfx_tex_create(16, 16, TGFX_TF_RGBA32, rgba, TUROK_SHADOW_TEX_HASH);
+	return s_tex;
+}
+
+static TGfxMesh turokNativeShadowMesh(void)
+{
+	static TGfxMesh		s_mesh;
+	static int		s_tried;
+	static const uint16_t	idx[6] = { 0, 1, 2, 2, 3, 0 };  /* shadow_geom_dl's gsSP2Triangles order */
+
+	if (s_mesh != TGFX_NULL || s_tried)
+		return s_mesh;
+	s_tried = 1;
+
+	s_mesh = tgfx_mesh_create((const TGfxVtxN64 *) shadow_vtxs, 4, idx, 6, TUROK_SHADOW_MESH_HASH);
+	{
+		/* One-shot handle print: lets a probe target just the shadow draw with
+		 * TUROK_NATIVE_ONLYMESH / TUROK_NATIVE_SKIPMESH=<mesh> (see findings note). */
+		extern char *getenv(const char *);
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+
+		if (getenv("TUROK_NATIVE_SHADOWLOG"))
+			fprintf(stderr, "[shadow] handles mesh=%u tex=%u\n",
+			        (unsigned) s_mesh, (unsigned) turokNativeShadowTex());
+	}
+	return s_mesh;
+}
+
+/* Stage one native shadow draw. Returns the 1-based replay index (0 = keep the GBI display list). */
+static uint32_t turokNativeStageShadow(BOOL Decal, BYTE Alpha)
+{
+	TGfxMesh	mesh = turokNativeShadowMesh();
+	TGfxTex		tex  = turokNativeShadowTex();
+	TGfxMaterial	mat;
+
+	if (mesh == TGFX_NULL || tex == TGFX_NULL)
+		return 0;
+
+	memset(&mat, 0, sizeof(mat));
+	mat.key.combine = (uint16_t) TGFX_CC_BLACK_PRIMALPHA_PASS2;
+	mat.key.render  = (uint16_t) (Decal ? TGFX_RM_FOG_SHADE_A_ZB_XLU_DECAL
+	                                    : TGFX_RM_FOG_SHADE_A_ZB_CLD_SURF);
+	/* The blob is a world-space decal: it takes the frame's fog (the DL sets G_FOG and its render
+	 * mode folds fog into the colour, gfx_pc.cpp:1858) and it CLAMPs on both axes
+	 * (gDPLoadTextureBlock's G_TX_CLAMP), which also keeps the half-texel sampling bias from
+	 * bleeding the opposite edge. ★ Fog is KEPT because it is what the interpreter does — and it is
+	 * why the blob is nearly invisible on BOTH paths where the fog factor is high: the shadow's rgb
+	 * is black, so mix(black, fogColour, f) lands on the fogged backdrop and the 0.59-alpha blend
+	 * then differs from the ground by <=8 LSB (measured, see findings/s7-shadow-decal-seam.md).
+	 * Dropping TGFX_MF_FOG makes the blob visually POP (max_delta 25 vs the no-shadow reference)
+	 * but then it no longer matches the interpreter at all (11.5k px differ): that is an ART
+	 * question about the fogged look, not a seam-parity one. */
+	mat.key.flags   = TGFX_MF_FOG | TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T;
+	mat.tex         = tex;
+	mat.prim[0] = mat.prim[1] = mat.prim[2] = 255;
+	mat.prim[3] = Alpha;
+	/* gsSPTexture(0x8000, 0x8000) == Fast3D's texture_scaling_factor 0.5; the quad's texcoords are
+	 * 10.5 fixed (0..32*32) over a 16x16 texture, so the same normalisation
+	 * turokMaterialFromSection() uses applies: factor/65536 / 32 / width. */
+	mat.tex_scale_s = (0x8000 / 65536.0f) / 32.0f / 16.0f;
+	mat.tex_scale_t = mat.tex_scale_s;
+	mat.tex_q_s = mat.tex_q_t = (float) (0x8000 / 65536.0f);
+
+	return tgfx_native_stage(mesh, &mat);
+}
+
+/* Census (TUROK_NATIVE_SHADOWLOG=1): count native vs GBI shadows per frame, so "S7 is on" is
+ * measured rather than assumed (the same instrument shape as S6's SKYLOG / S1's MORPHLOG). */
+static void turokShadowCensus(int native)
+{
+	extern char *getenv(const char *);
+	extern int fprintf(void *, const char *, ...);
+	extern void *stderr;
+	static int		s_on = -1;
+	static unsigned long	s_native, s_gbi;
+	static unsigned		s_frame = 0xffffffffu;
+	unsigned		frame = (unsigned) game_frame_number;
+
+	if (s_on < 0)
+		s_on = getenv("TUROK_NATIVE_SHADOWLOG") ? 1 : 0;
+	if (!s_on)
+		return;
+
+	if (frame != s_frame)
+	{
+		if (s_frame != 0xffffffffu && (s_native | s_gbi))
+			fprintf(stderr, "[shadow] frame=%u native=%lu gbi=%lu\n", s_frame, s_native, s_gbi);
+		s_native = s_gbi = 0;
+		s_frame = frame;
+	}
+	if (native) s_native++; else s_gbi++;
+}
+#endif /* PLATFORM_PORT */
+
 void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 {
 	gDPLoadTextureBlock(((*ppDLP)++),
@@ -1384,6 +1523,31 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
   	gSPMatrix((*ppDLP)++,
 				 RSP_ADDRESS(pmShadow),
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+
+#ifdef PLATFORM_PORT
+	{
+		uint32_t	idx = 0;
+
+		if ((g_turok_native & TGFX_SEAM_S7) && tgfx_native_draw_supported())
+			idx = turokNativeStageShadow(Decal, Alpha);
+
+		turokShadowCensus(idx != 0);
+
+		if (idx != 0)
+		{
+			/* The DL's STATE half, then the marker that replays the static quad mesh with the
+			 * interpreter's live MP (= this shadow's matrix), then the DL's clip-ratio restore —
+			 * exactly the sequence shadow_geom_dl would have emitted, minus the vertex load. */
+			gSPDisplayList((*ppDLP)++, RSP_ADDRESS(Decal ? decal_shadow_state_dl : shadow_state_dl));
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			gSPClipRatio((*ppDLP)++, FRUSTRATIO_5);
+
+			CGeometry__ResetDrawModes();
+			CTextureLoader__InvalidateTextureCache();
+			return;
+		}
+	}
+#endif
 
 	gSPDisplayList((*ppDLP)++,
 						RSP_ADDRESS(Decal ? decal_shadow_dl : shadow_dl));

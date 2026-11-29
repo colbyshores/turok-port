@@ -965,6 +965,13 @@ static void apply_render_state(TGfxRender rm) {
         case TGFX_RM_FOG_SHADE_A_XLU_SURF:
         case TGFX_RM_PASS_ZB_XLU_SURF:
         case TGFX_RM_FOG_SHADE_A_XLU_DECAL:
+        /* S7 shadow: `G_RM_ZB_XLU_DECAL2` (RM_ZB_XLU_DECAL, gbi.h:849) is Z_CMP|IM_RD|
+         * CVG_DST_FULL|FORCE_BL|ZMODE_DEC with blend (IN, A_IN, MEM, 1MA) — an alpha blend with
+         * NO depth write, exactly this group. Without the case it fell through to the opaque
+         * default, so a native decal shadow wrote depth and rendered solid black. The DEC z-mode's
+         * LEQUAL + polygon offset comes from apply_depth_state() (the interpreter's published
+         * depth state), not from here. */
+        case TGFX_RM_FOG_SHADE_A_ZB_XLU_DECAL:
         case TGFX_RM_XLU_INTER:
         case TGFX_RM_XLU_SURF:
         case TGFX_RM_ZB_XLU_DECAL:

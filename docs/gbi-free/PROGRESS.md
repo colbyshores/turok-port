@@ -495,7 +495,23 @@
     golden set (w3000/w4000/w8000, underwater/ice, attract); and note the row's "depth-test off" is wrong for Turok
     (the sky is `Z_CMP`-tested against an already-drawn world). See
     [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).
-- [ ] S7 Shadows (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL` (depth bias).
+- [x] **S7 Shadows** (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL`
+  (depth bias). Landed as a **constant-draw** seam — the quad (`shadow_vtxs`), the texture (`shadow_texture`
+  16×16 I8 → RGBA32) and the mode ids (34 / 23 / 24) are compile-time, and the matrix rides the marker's live
+  `MP`, so there is no dynamic transport at all. `dlists.c` splits the DL into `shadow_state_dl` +
+  `shadow_geom_dl` so the native path emits the state and replaces only the vertex/triangle leaf.
+  `tgfx_gl.c` gained the missing `TGFX_RM_FOG_SHADE_A_ZB_XLU_DECAL` case (it fell through to the opaque
+  default → a decal shadow would have drawn solid black). Census kept: `TUROK_NATIVE_SHADOWLOG=1` (counts
+  native-vs-GBI shadows per frame + prints the mesh/tex handles for `ONLYMESH`/`SKIPMESH` probing) — 15/frame
+  at w0, 17 @w2000, 7 @w3000, 9 @w6000, 16 @w8000, `gbi=0`. **A/B (EGL, `TICK=0/FPS=0`, frame 120): S7
+  isolated @640×480 = 33 px `max_delta 5`; whole-frame `0` vs `s7` @1280×960 = 267 px `max_delta 8`; w6000 =
+  0 px.** Within the gate (`max_delta ≤ 16`); the residual is sub-LSB rounding because the blob is nearly
+  invisible on BOTH paths under level fog (its rgb is black and `G_RM_FOG_SHADE_A` folds fog in). **Still
+  open:** a large unfogged-shadow scene (close enemy, bright floor) as a stronger parity signal — deferred to
+  the P2 capture; the decal `z compare range 255` has no GL/TEV equivalent (the observable part is
+  `ZMODE_DEC` → `glPolygonOffset(-2,-2)`, already reproduced from the published depth state); the 3DS
+  consumer stays gated on `tgfx_native_draw_supported() == 1` (still 0 in `tgfx_c3d.c`). See
+  [findings/s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
 
 ## Phase 3 — Dynamic geometry (S8, S9)

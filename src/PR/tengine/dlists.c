@@ -160,7 +160,15 @@ Gfx mip_map_detail4x4_dl[] =
 	gsSPEndDisplayList(),
 };
 
-Gfx shadow_dl[] =
+/* --------------------------------------------------------------------------
+ * GBI-free S7: the shadow draw is split into a STATE block and a GEOMETRY block so the
+ * native path can emit the state (leaving the interpreter/Fast3D state exactly as the GBI
+ * path leaves it) and replace ONLY the vertex+triangle part with a TGFX_NATIVE_TAG marker
+ * that replays a static quad mesh (see CGeometry__DrawShadow + findings/s7-shadow-decal-seam.md).
+ * shadow_dl/decal_shadow_dl compose the two halves, so the GBI path is unchanged: same ops,
+ * same order, one extra (nested) display list level.
+ * -------------------------------------------------------------------------- */
+Gfx shadow_state_dl[] =
 {
 	gsDPSetTextureLUT(G_TT_NONE),
 	gsSPTexture(0x8000, 0x8000,
@@ -175,6 +183,11 @@ Gfx shadow_dl[] =
 	// helps clipping problems
 	gsSPClipRatio(FRUSTRATIO_1),
 
+	gsSPEndDisplayList(),
+};
+
+Gfx shadow_geom_dl[] =
+{
 	gsSPVertex(RSP_ADDRESS(shadow_vtxs), 4, 0),
 
 	gsSP2Triangles(0, 1, 2, 0,
@@ -186,7 +199,15 @@ Gfx shadow_dl[] =
 	gsSPEndDisplayList(),
 };
 
-Gfx decal_shadow_dl[] =
+Gfx shadow_dl[] =
+{
+	gsSPDisplayList(RSP_ADDRESS(shadow_state_dl)),
+	gsSPDisplayList(RSP_ADDRESS(shadow_geom_dl)),
+
+	gsSPEndDisplayList(),
+};
+
+Gfx decal_shadow_state_dl[] =
 {
 	gsDPSetTextureLUT(G_TT_NONE),
 	gsSPTextureL(0x8000, 0x8000,
@@ -204,13 +225,13 @@ Gfx decal_shadow_dl[] =
 	// helps clipping problems
 	gsSPClipRatio(FRUSTRATIO_1),
 
-	gsSPVertex(RSP_ADDRESS(shadow_vtxs), 4, 0),
+	gsSPEndDisplayList(),
+};
 
-	gsSP2Triangles(0, 1, 2, 0,
-						2, 3, 0, 0),
-
-	// performance tuned for animated instances
-	gsSPClipRatio(FRUSTRATIO_5),
+Gfx decal_shadow_dl[] =
+{
+	gsSPDisplayList(RSP_ADDRESS(decal_shadow_state_dl)),
+	gsSPDisplayList(RSP_ADDRESS(shadow_geom_dl)),
 
 	gsSPEndDisplayList(),
 };

@@ -929,3 +929,29 @@ coordinate conventions the reference applies in UV space** (centre offset, `uls/
 selection) — and re-assert such per-draw uniforms on every draw, since a de-duped material bind can leave
 the previous draw's value bound. S6 detail: [findings/half-texel-uv-centre-offset.md](findings/half-texel-uv-centre-offset.md);
 sky [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).
+
+**S7 — the constant-draw seam, and "fog eats the shadow" (iter 40).** `CGeometry__DrawShadow` turned out to
+be the cheapest seam in the table: its quad, its texture, its combine/render ids are all compile-time
+constants, and the one per-instance variable — the shadow matrix — the marker protocol already carries (the
+interpreter's live `MP` after the `gSPMatrix LOAD`). No dynamic transport was needed; one content-hashed
+static VBO + one RGBA32 texture, built lazily. The only source change is that `shadow_dl` /
+`decal_shadow_dl` are now composed as `<state half>` + `<geometry half>` (`shadow_state_dl` +
+`shadow_geom_dl`), so the native path can emit the state (leaving the interpreter in exactly the state the
+GBI path leaves it) and drop a marker in place of the `gsSPVertex`+`gsSP2Triangles` leaf — one source of
+truth, GBI order preserved. **Two generalisable lessons:**
+1. **Verify the format the HAL *samples*, not just the size it uploads.** Turok's shadow texture is `I8`; the
+   HAL's `TGFX_TF_I8` is `GL_R8`, which samples as `(r,0,0,1)` — so an intensity *alpha* texture gets alpha
+   1 everywhere. Decode to RGBA32 with `dest[0..3] = intensity`, exactly what Fast3D's `import_texture_i8`
+   does, and the combiner behaves.
+2. **A "differs on N pixels, all ≤8 LSB, 0 % elsewhere" result is not yet parity — attribute it before
+   banking it.** Stage/skip ONE mesh (`TUROK_NATIVE_ONLYMESH` / `SKIPMESH`) so the whole-frame number becomes
+   that mesh's footprint, then flip one material term at a time in a single build. Here that turned an
+   apparent contradiction (33 px vs 588 px) into the real explanation: the blob's rgb is **black** and its
+   render mode folds fog into the colour, so `mix(black, fogColour, f)` makes the shadow equal the fogged
+   backdrop wherever `f` is large — the shadow is nearly invisible on *both* paths, and only the sub-LSB
+   rounding differs. Dropping `TGFX_MF_FOG` makes it pop (max_delta 25 vs 1) but then it no longer matches
+   the interpreter (11.5k px), so the faithful choice is to keep the fog and record the art question. **A
+   fence-post around "should this effect be visible at all?" is not a seam-parity question — keep the flag
+   the DL sets, and file the look as its own scene.**
+Detail, incl. the 4-variant diagnostic table and the exact numbers:
+[findings/s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md).
