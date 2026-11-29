@@ -59,11 +59,20 @@ die() { echo "emu: $1" >&2; echo "VERDICT: $2"; exit "${3:-2}"; }
 exec 9>"$LOCK"
 flock -w 300 9 || die "another ralph emu run holds $LOCK" "LAUNCH_FAIL" 2
 
-# ---- pick a free display if none given ----------------------------------------------------------
+# ---- pick a display we OWN ----------------------------------------------------
+# BUG FIXED (2026-11-29): the old picker probed for any display that answered xdpyinfo and then
+# REUSED it. On a shared box that means landing on a co-tenant's display (perfect_dark was using
+# :91-:99 and :120-:127), which produced Mandarine's "QPixmap: null pixmap" launch flake and a
+# spurious LAUNCH_FAIL — i.e. the 3DS verification signal was being destroyed by a display
+# collision, not by the game. Now we ALWAYS start our own Xvfb, on a range no other tenant uses,
+# and we never touch a display that already exists.
 free_display() {
   local n
-  for n in 91 92 93 94 95 96 97 98 120 121 122 123 124 125 126 127; do
-    DISPLAY=":$n" xdpyinfo >/dev/null 2>&1 || { echo "$n"; return 0; }
+  for n in 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339; do
+    # an existing X socket means someone owns it — never share
+    [ -e "/tmp/.X11-unix/X$n" ] && continue
+    DISPLAY=":$n" xdpyinfo >/dev/null 2>&1 && continue
+    echo "$n"; return 0
   done
   return 1
 }
@@ -104,12 +113,14 @@ set_cfg() {
 }
 set_cfg volume 0; set_cfg output_engine null; set_cfg output_type 0; set_cfg enable_realtime_audio false
 
-# ---- isolated offscreen display -----------------------------------------------------------------
-if ! DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1; then
-  nohup Xvfb ":$DISPLAY_NUM" -screen 0 1280x960x24 -nolisten tcp >/tmp/ralph_emu_xvfb.log 2>&1 9>&- &
-  for _ in 1 2 3 4 5 6 7 8 9 10; do DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+# ---- isolated offscreen display (OURS — never reuse an existing one) ----------------------------
+if [ -e "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then
+  echo "emu: display :$DISPLAY_NUM is already owned by another process — refusing to share" >&2
+  die "display :$DISPLAY_NUM already in use" "LAUNCH_FAIL" 2
 fi
-DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 || die "Xvfb :$DISPLAY_NUM did not come up" "LAUNCH_FAIL" 2
+nohup Xvfb ":$DISPLAY_NUM" -screen 0 1280x960x24 -nolisten tcp >/tmp/ralph_emu_xvfb.log 2>&1 9>&- &
+for _ in 1 2 3 4 5 6 7 8 9 10; do DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 || { echo "emu: Xvfb :$DISPLAY_NUM did not come up" >&2; tail -3 /tmp/ralph_emu_xvfb.log >&2; die "Xvfb :$DISPLAY_NUM did not come up" "LAUNCH_FAIL" 2; }
 
 # ---- teardown: our process group + dead mounts only ---------------------------------------------
 own_pids() { pgrep -f "DISPLAY=:$DISPLAY_NUM " 2>/dev/null; [ -n "${EMUPID:-}" ] && { echo "$EMUPID"; pgrep -P "$EMUPID" 2>/dev/null; }; }
@@ -133,19 +144,43 @@ foreign="$(pgrep -fc 'mandarine\.AppImage|AppRun\.wrapped' 2>/dev/null)"; foreig
 echo "emu: display :$DISPLAY_NUM  co-tenant mandarine procs on other displays: $(( foreign > 0 ? foreign : 0 ))"
 
 # ---- launch -------------------------------------------------------------------------------------
-DISPLAY=":$DISPLAY_NUM" XDG_CONFIG_HOME="$CFGHOME" LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
-  SDL_AUDIODRIVER=dummy ALSA_CARD=null AUDIODEV=null \
-  setsid nohup "$APPIMAGE" "$SD/turok.3dsx" >/tmp/ralph_emu_run.log 2>&1 &
-EMUPID=$!
+# A Mandarine launch can flake with "QPixmap: null pixmap" and no boot.log when the window could
+# not be created (a display/window-class problem, NOT a game crash). Retry once on a DIFFERENT
+# display so a transient collision does not destroy the 3DS verification signal.
+attempt=1
+max_attempts=2
+while : ; do
+  : > /tmp/ralph_emu_run.log
+  DISPLAY=":$DISPLAY_NUM" XDG_CONFIG_HOME="$CFGHOME" LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+    SDL_AUDIODRIVER=dummy ALSA_CARD=null AUDIODEV=null \
+    setsid nohup "$APPIMAGE" "$SD/turok.3dsx" >/tmp/ralph_emu_run.log 2>&1 &
+  EMUPID=$!
 
-# ---- poll for readiness (short sleeps) ----------------------------------------------------------
-READY=0
-for _ in $(seq 1 "$SECS"); do
-  if [ -f "$SD/boot.log" ] && grep -q "reset block done" "$SD/boot.log" 2>/dev/null; then READY=1; break; fi
-  kill -0 "$EMUPID" 2>/dev/null || break
-  sleep 1
+  # ---- poll for readiness (short sleeps) --------------------------------------------------------
+  READY=0
+  for _ in $(seq 1 "$SECS"); do
+    if [ -f "$SD/boot.log" ] && grep -q "reset block done" "$SD/boot.log" 2>/dev/null; then READY=1; break; fi
+    kill -0 "$EMUPID" 2>/dev/null || break
+    sleep 1
+  done
+  [ "$READY" -eq 1 ] && sleep 3   # let a few frames render before screenshot
+
+  # A window-class flake: the emulator died without ever writing boot.log.
+  if [ "$READY" -eq 0 ] && [ ! -f "$SD/boot.log" ] && [ "$attempt" -lt "$max_attempts" ]; then
+    echo "emu: launch produced no boot.log (window/display class) — retrying on a different display" >&2
+    tail -2 /tmp/ralph_emu_run.log >&2 || true
+    cleanup
+    attempt=$((attempt+1))
+    DISPLAY_NUM="$(free_display)" || die "no free Xvfb display for the retry" "LAUNCH_FAIL" 2
+    if [ -e "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then die "retry display :$DISPLAY_NUM is owned" "LAUNCH_FAIL" 2; fi
+    nohup Xvfb ":$DISPLAY_NUM" -screen 0 1280x960x24 -nolisten tcp >/tmp/ralph_emu_xvfb.log 2>&1 9>&- &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+    DISPLAY=":$DISPLAY_NUM" xdpyinfo >/dev/null 2>&1 || die "retry Xvfb :$DISPLAY_NUM did not come up" "LAUNCH_FAIL" 2
+    rm -f "$SD/boot.log"
+    continue
+  fi
+  break
 done
-[ "$READY" -eq 1 ] && sleep 3   # let a few frames render before screenshot
 
 # ---- optional screenshot (top screen = left half of the dual-screen window) ---------------------
 if [ -n "$SHOT" ]; then

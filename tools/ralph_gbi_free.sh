@@ -72,6 +72,7 @@ PROMPT_FILE="$REPO/tools/ralph/PROMPT.md"
 DONE_FILE="$DOCS/DONE"
 STATE="$LOOPDIR/state.env"
 LEDGER="$DOCS/LEDGER.md"
+REVIEWS="$DOCS/reviews"
 LOCK="$LOOPDIR/.ralph.lock"
 
 # runtime flags
@@ -294,6 +295,33 @@ mirror_findings() {
   done
 }
 
+# Adversarial gate (deterministic — no model). Recounts the agent's claims instead of trusting
+# them: every file:line citation resolved against the real file, every ledger row re-parsed,
+# every finding checked for its vault copy, every iteration commit checked for unrelated files,
+# and the A/B report checked for an unreachable threshold. It NEVER edits the agent's work.
+REVIEW_VERDICT="PASS"; REVIEW_ISSUES=""
+run_review_gate() {
+  local out rc
+  out="$(cd "$REPO" && tools/ralph_review.sh --no-write 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then
+    REVIEW_VERDICT="PASS"; REVIEW_ISSUES=""
+  else
+    REVIEW_VERDICT="FAIL"
+    REVIEW_ISSUES="$(printf '%s\n' "$out" | grep -E '^- \*\*FAIL\*\*' | sed -e 's/^- \*\*FAIL\*\* /  - /' -e 's/ — .*//')"
+  fi
+  mkdir -p "$REPO/$REVIEWS" 2>/dev/null || true
+  {
+    echo "# Ralph adversarial review — iteration $ITER"
+    echo ""
+    echo "generated: $(date -u +%FT%TZ) by tools/ralph_review.sh (deterministic; no model)"
+    echo ""
+    if [ -n "$REVIEW_ISSUES" ]; then printf '%s\n' "$REVIEW_ISSUES"; else echo "- no issues found"; fi
+    echo ""
+    echo "**Verdict: $REVIEW_VERDICT**"
+  } > "$REPO/$REVIEWS/review-iter_$(printf '%03d' "$ITER").md" 2>/dev/null || true
+  log "adversarial gate: $REVIEW_VERDICT${REVIEW_ISSUES:+ — $(printf '%s' "$REVIEW_ISSUES" | head -1)}"
+}
+
 save_state() {
   cat > "$REPO/$STATE" <<EOF
 # ralph loop runtime state (regenerated each iteration; safe to delete)
@@ -302,6 +330,7 @@ MODEL=$MODEL
 OBSIDIAN_OK=$OBSIDIAN_OK
 LAST_BUILD_OK=${BUILD_OK:-1}
 EMU_VERDICT=${EMU_VERDICT:-n/a}
+REVIEW_VERDICT=${REVIEW_VERDICT:-PASS}
 STALL=${STALL:-0}
 ESCALATE=${ESCALATE:-0}
 UPDATED=$(date -u +%FT%TZ)
@@ -336,6 +365,7 @@ ledger_append() { # $1=iterlog $2=rc $3=commit $4=nfiles
   step="$(printf '%s' "$status" | sed -E 's/^ITER [0-9]+: //' | tr '|' '/' | tr '\n' ' ')"
   [ -z "$step" ] && step="-"
   if [ -n "${EMU_VERDICT:-}" ] && [ "$EMU_VERDICT" != "n/a" ]; then step="$step [emu:$EMU_VERDICT]"; fi
+  if [ "${REVIEW_VERDICT:-PASS}" != "PASS" ]; then step="$step [review:FAIL]"; fi
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' \
     "$now" "$ITER" "${MODEL##*/}" "$outcome" "$build" "${commit:--}" "$nfiles" "$step" \
@@ -434,6 +464,13 @@ while : ; do
       echo "- BUILD STATUS: green."
     fi
     echo "- 3DS EMULATION: \`tools/ralph_emu_check.sh\` builds the 3DS target and boots it in Mandarine OFFSCREEN (isolated display, audio muted), printing a verdict: BOOT_OK (reached the game loop) / CRASH (unmapped access at a PC) / HANG (stalled partway) / NO_LOG. Run it yourself to verify any 3DS-relevant seam before you call a step done; add \`--shot /tmp/x.png\` for a frame. Last loop verdict: ${EMU_VERDICT}${EMU_NOTE:+ ($EMU_NOTE)}."
+    if [ "${REVIEW_VERDICT:-PASS}" = "FAIL" ]; then
+      echo "- *** ADVERSARIAL REVIEW FAILED on the previous iteration — fix these FIRST ***"
+      echo "  (tools/ralph_review.sh recounts your claims: citations are resolved against the real"
+      echo "   files, ledger rows re-parsed, findings checked for their vault copy, commits checked"
+      echo "   for unrelated files. These are mechanical defects — fix them before new work.)"
+      printf '    %s\n' "$REVIEW_ISSUES"
+    fi
     if [ "$ESCALATE" = 1 ]; then
       echo "- STALL WARNING: the last $STALL iterations produced no measurable progress."
       echo "  Change strategy: pick a DIFFERENT incomplete seam, shrink the step to the"
@@ -534,6 +571,11 @@ while : ; do
 
   # ---- knowledge base: mirror repo findings into the vault (no-clobber) ----
   mirror_findings
+
+  # ---- adversarial gate: deterministic recount of the agent's claims ----
+  # Never edits the agent's work; it RECOUNTS (citations resolve, ledger shape, vault parity,
+  # commit scope, A/B reachability). A FAIL becomes the next turn's first instruction.
+  run_review_gate
 
   # ---- progress / stall accounting ----
   DIGEST="$(progress_digest)"
