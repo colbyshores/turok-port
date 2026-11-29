@@ -174,6 +174,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T162706Z.md`
 > sha256 of the pre-compaction file: `2470e1dc6223eb0ebd7c5dda79ab68a92051314ea281b0e1b51759d05542bc5a`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T163302Z.md`
+> sha256 of the pre-compaction file: `9d06c5ca55c717fee319b90d047bf7834868e8c82240dd439fb3f116b9e26930`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -419,8 +425,8 @@
   - DONE (iter 5): [findings/gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md) — 14-row table with `file:line` + verdict. Key divergences: gdx-3ds is F3DEX2 via libultraship, Turok is F3DEX 1.x NoN via Banjo …
   - → detail: [gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md)
 - [x] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.
-  - DONE (iter 113) — **the box's premise is corrected: do NOT derive a `C3D_FogLut`.** `docs/3DS_FOG_INVESTIGATION.md` measured the FogLut banding at distance (its index is the f24 `1/w`), which is why the Fast3D route here fogged in the TEV instead; the native path inherits that conclusion, so the fog is an APPENDED TEV INTERPOLATE stage with an f32 factor. Implemented as recorded state + plan: `port/src/tgfx_c3d.c:312` records colour/fm/fo/geom-bit/draw-bit (`tgfx_set_fog`/`tgfx_set_geom_fog`/`tgfx_set_draw_fog`, were no-ops), `port/src/tgfx_c3d.c:690` appends the stage (`c3d_plan_fog`), `port/src/tgfx_c3d.c:868` chooses the factor's channel (`c3d_mat_wants_fog` + the alpha-uses-shade rule at `port/src/tgfx_c3d.c:675`). Device measurement: `fogged=72 maxstages=3 over_budget=0 perdraw=16 pervertex=56 factor(zw=0)=0.000 factor(zw=0.5)=0.392 factor(zw=1e9)=1.000`. Still open: the native DRAW (3DS-3) must upload the fog constant, and per-draw factors need a mesh z-range (that is 3DS-3's `mvp` pass).
-  - → detail: [findings/native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md](findings/native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md)
+  - DONE (iter 113) — **the box's premise is corrected: do NOT derive a `C3D_FogLut`.** `docs/3DS_FOG_INVESTIGATION.md` measured the FogLut banding at distance (its index is the f24 `1/w`), which is why the Fast3D route …
+  - → detail: [native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md](findings/native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md)
 
 ### iter 85 — P1 `map` residual: material signature proved identical, four levers measured, texture bytes proved identical
 
