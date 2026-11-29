@@ -46,3 +46,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T03:08:09Z | 36 | deepseek-v4.1-flash-th | done | green | d0f5e66 | 4 | S6 sky — dynamic fan consumption landed via the marker transport (w0/w6000 mae 0.00; w2000 residual confined to the sky band) — done — build green [emu:LAUNCH_FAIL] [review:FAIL] |
 | 2026-11-29T03:14:42Z | 37 | deepseek-v4.1-flash-th | done | green | f787f38 | 7 | S6 sky texture publish — done — build green [emu:LAUNCH_FAIL] |
 | 2026-11-29T03:22:51Z | 38 | deepseek-v4.1-flash-th | done | green | b98b873 | 4 | S3+S5 (subsumed by the marker protocol, measured) + Combiner-fidelity close-out — done — build green [emu:LAUNCH_FAIL] |
+| 2026-11-29T03:29:11Z | 39 | deepseek-v4.1-flash-th | done | green | b95d28a | 4 | S6 sky verification + half-texel UV centre offset (world `mae` 3.6x better) — done — build green [emu:LAUNCH_FAIL] |
