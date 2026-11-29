@@ -166,6 +166,20 @@
     the two third-paint rows can be diffed field-for-field.
   - → detail: [gbi-arm-pixel-watch-owner-colour-differs.md](findings/gbi-arm-pixel-watch-owner-colour-differs.md)
 
+  - **NOTE (iter 71) — the `map` residual is a MIXTURE, and 51 % of its interior share is ONE material class
+    (`cc=13 rm=6` = lit alpha-tested world cutout).** No new instrument: the residual was joined to the axis the
+    native arm already prints (`TUROK_NATIVE_MESHLOG=-1`, 385 rows of `cc`/`rm`/`tex`/AABB) by smallest-containing-box
+    ownership. Result: interior `bad` px 3746 → `cc=13 rm=6` **1909**, `cc=6 rm=8` 815, `cc=12 rm=9` 487, `cc=13
+    rm=9` 381. Two refutations, both one run each: (a) **no single scale error** — `native = 0.466·ref + 23.2` fits
+    the `bad` set with rms 16.3 against a mean |Δ| of 15, i.e. no global affine relation exists; (b) **not the
+    sampler filter** — `TUROK_NATIVE_MAGFILTER=nearest` makes it 2.7× worse (mae 0.925 → 2.652, 6529 → 17099 px),
+    so bilinear is correct and the documented `TEXTFILT`-bit OPEN is struck from the `map` suspect list. Also
+    recorded: `TUROK_NATIVE_IDBUF` is **unusable on this frame** (its id colour passes through the fog mix, so 89 %
+    of the frame loses its label). Gate unchanged (`mae 0.925`, `bad_pct 0.9775 %`); the next probe is a
+    `cc`/`rm`-SCOPED ablation (`TUROK_NATIVE_SKIPCLASS`), since handle-keyed `SKIPMESH` cannot express a class and
+    handles are not comparable across arms.
+  - → detail: [p1-map-residual-is-lit-cutout-foliage-not-an-affine-shift.md](findings/p1-map-residual-is-lit-cutout-foliage-not-an-affine-shift.md)
+
 
   - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
     left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,

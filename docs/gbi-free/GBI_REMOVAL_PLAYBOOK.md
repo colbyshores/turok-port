@@ -1558,3 +1558,37 @@ interpreter's flush boundaries, so per-pixel material comparison silently compar
 honest probe is a whole-frame **draw-identity census diff** (bucket every draw on both arms by
 `(combiner class, render mode, prim, env, texture hash)` + projected AABB, diff the populations), which turns
 "a pixel got a different draw" into "N draws exist in one arm and not the other".
+
+**Iter 71 — fit a model to the residual, then join it to a tag
+(findings/p1-map-residual-is-lit-cutout-foliage-not-an-affine-shift.md).** Eight iterations had each probed one
+`map` pixel and each ended in a coverage disagreement. Two one-shot measurements replaced that loop. (1) **Fit a
+model to the residual pixels** before probing a third: `native = a·ref + b` on the 6529 `bad` px gives
+`a=0.466, b=23.2`, **rms 16.3** against a mean |Δ| of ~15 — a model whose own residual equals the effect it
+explains is not a fit, so "one scale error" is dead in one line, and the 1666-component distribution (935
+single-pixel) says the same spatially. (2) **Join the residual to an axis already printed**: the native census
+(`TUROK_NATIVE_MESHLOG=-1` → per-draw `cc`/`rm`/`tex`/AABB) plus a smallest-containing-box join turned "1 % of the
+frame" into "**51 % of the interior share is `cc=13 rm=6`** = `TGFX_CC_LIGHTED_TEXTURE_NONE` +
+`TGFX_RM_FOG_SHADE_A_TEX_EDGE`, the lit alpha-tested world cutout (foliage/vines/fences)" — zero new code. Then it
+refuted the sampler theory with one run: `TUROK_NATIVE_MAGFILTER=nearest` makes the error **2.7× worse**
+(mae 0.925 → 2.652), so bilinear is the correct policy and the documented `TEXTFILT` OPEN is not this residual.
+Two by-products: **an owner map written through the shader is not an owner map** — `TUROK_NATIVE_IDBUF`'s ids go
+through the fog mix, so 89 % of the frame lost its label and the surviving "owners" were handles that do not exist;
+and **class attribution must be tested with a class-keyed lever** — `SKIPMESH`/`ONLYMESH` are handle-based and
+handles are not comparable across arms (§45), so the next instrument is `TUROK_NATIVE_SKIPCLASS="cc=13,rm=6"` with a
+flush-time equivalent on the reference arm. Rules: (1) fit the residual to the simplest model *before* the third
+pixel — an rms as large as the effect is the cheapest possible refutation; (2) a residual is unstructured only until
+joined to a tag you already print (vault `30-architecture/patterns/a-residual-is-unstructured-only-until-joined-to-
+a-tag.md`), and the caveat that constrains it — the draw owning a pixel is not the draw making the difference
+(`the-draw-that-owns-the-differing-pixels-is-not-the-draw-that-makes-the-difference.md`) — bounds the conclusion to
+the class, not the draw; (3) a diagnostic that paints its code through the shader must write it after all colour
+math, or a colour stage (fog here) rewrites the label.
+
+**Iter 71 addendum — the gate's `bad_pct` is 2.5× looser than its own comment.** `tools/golden_ab.sh:187` computes
+`bad_pct` with `compare -metric AE -fuzz "$FUZZ%"`, and on a Q16 ImageMagick a *percentage* fuzz is a fraction of the
+quantum range: `-fuzz 10%` ≈ 25.5/255, not the 10/255 the comment and the `--fuzz` help text promise. Measured on
+`map` frame 200: the tool reports 3002 px (0.9775 %) while `>10/255` is 6529 px (2.13 %) and `>26/255` is 2886 px
+(0.9395 %). Same population, two thresholds. Do NOT silently "fix" the fuzz to match the comment mid-investigation —
+that moves `map` further from passing (2.13 % vs the 0.5 % threshold) and it is a threshold decision for the
+acceptance box. The durable rule is the vault's: a metric whose documented definition and actual computation differ
+will be reasoned about using the *documentation* — always recompute the number you are gating on, once, from the
+raw images, and record which threshold the reported value really used.
