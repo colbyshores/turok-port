@@ -104,3 +104,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T12:24:46Z | 92 | deepseek-v4.1-flash-th | done | green | 922b256 | 6 | **ITER 93: S1/S2 texture-LOD sampler parity (map residual) — done — build green** [emu:BOOT_OK] |
 | 2026-11-29T12:32:27Z | 93 | deepseek-v4.1-flash-th | done | green | aa85953 | 4 | P1 acceptance closed on the PC leg + `fx_mode` death-probe falsified — done — build green [emu:BOOT_OK] |
 | 2026-11-29T12:43:41Z | 94 | deepseek-v4.1-flash-th | done | green | 57f63c8 | 4 | S10 solid 2-D fills (`COnScreen__DrawBox`/`DrawBoxOutLine` → `onbox_stage`) — done — build green [emu:BOOT_OK] |
+| 2026-11-29T13:08:58Z | 95 | deepseek-v4.1-flash-th | done | green | 043287c | 4 | S10 font/bar consumers (I4×I4 `G_CC_MULTIBIT_ALPHA` precombine, `TUROK_NATIVE_FONT` opt-in) — done — build green [emu:BOOT_OK] |
