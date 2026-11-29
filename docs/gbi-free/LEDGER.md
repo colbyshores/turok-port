@@ -116,3 +116,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T14:05:20Z | 103 | deepseek-v4.1-flash-th | done | green | e3cb01e | 5 | S10 glyph/2-D wrap parity — done — build green [emu:BOOT_OK] [review:FAIL] |
 | 2026-11-29T14:06:40Z | 104 | deepseek-v4.1-flash-th | ran | n/a | - | 0 | Warning: Model "deepseek-v4.1-flash-th" not found for provider "litellm". Using custom model id. |
 | 2026-11-29T14:24:16Z | 105 | deepseek-v4.1-flash-th | done | green | e9a63c6 | 9 | S14 title/attract front-end (camera NaN-player guard + scheduler retrace delivery) — done — build green [emu:BOOT_OK] |
+| 2026-11-29T15:23:04Z | 106 | deepseek-v4.1-flash-th | done | green | e7922a6 | 8 | P4 acceptance (S10 staged 2-D blocks / menu+HUD+map parity) — done — build green. [emu:BOOT_OK] |
