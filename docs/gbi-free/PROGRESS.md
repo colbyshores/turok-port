@@ -138,6 +138,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T152304Z.md`
 > sha256 of the pre-compaction file: `a73fcc0070fa0b387c866bf391566e80ba63703c0200c8bdb41dcf14efa25308`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T153424Z.md`
+> sha256 of the pre-compaction file: `468f0715205af163e25d138b91553e53721716897cb3461bc8782112d5645f10`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -328,18 +334,6 @@
 ## Phase 5 — Effects long tail, then delete Fast3D from game path (S12, S13)
 - [x] S12 Sun/lens flare (`CSun__ReadZDepth` in sun.c, `COnScreen__DrawSun`, `COnScreen__DrawLensFlare`): native Z-read replacement per spec §4.7 (CPU ray preferred).
   - **DONE (iter 107), both targets by construction.** The 2-D half (`COnScreen__DrawSun`, `COnScreen__DrawLensFlare`) was
-    already at parity via S10; the *measurement* was the gap — the `PLATFORM_PORT` branch hard-coded every z sample to the
-    far value (**the sun was never occluded**). Replaced by a CPU ray march against the region ground planes, carrying the
-    region across samples by hopping the already-decoded `CGameRegion::m_pNeighbors[]` graph — **no `CScene__NearestRegion`**
-    (that O(nRegions) scan is the documented 3DS slow-motion source). Emits nothing into the DL, so it is backend-independent:
-    the same code answers on GL and Citro3D, i.e. there is no separate 3DS leg to run.
-  - **Falsifiable:** `TUROK_NATIVE_SUNTEST=1` -> `down=blocked (MUST be blocked) up=clear slant=blocked -> PASS` (a
-    straight-down ray *must* hit the standing ground; an inert path prints `down=clear`). At warp 0 the sun ray is genuinely
-    clear (opacity 1.00), which is also what the old band-aid said — hence the self-test, not the pixels, is the instrument.
-  - **Parity:** `tools/golden_ab.sh --only sun --mask s12` -> `mae 0.00 / bad_pct 0.0000 %` (pixel-identical);
-    `--mask all` -> `mae 0.32 / bad_pct 0.0000 %` (the pre-existing S10 2-D level, untouched).
-  - **Limits (fail open):** ground surfaces only (an overhang with ground below it is missed) and the march stops at 4096
-    units, past which the ray is ~3000 units above the eye.
   - → detail: [s12-native-z-read-is-a-region-graph-ray.md](findings/s12-native-z-read-is-a-region-graph-ray.md)
 - [ ] S13 Screen effects (`CEngineApp__RenderTint`, blur/scope RT paths): `tgfx_fullscreen_tint`, `tgfx_rt_*`.
 ## Phase 3DS — port the native path to the 3DS (Citro3D) ← THE ACTUAL DELIVERABLE
