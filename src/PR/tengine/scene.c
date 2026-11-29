@@ -3985,7 +3985,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				 RSP_ADDRESS(&mtx_identity),
 				 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #ifdef PLATFORM_PORT
-	skyNative = ((g_turok_native & TGFX_SEAM_S6) && tgfx_native_draw_supported()) ? TRUE : FALSE;
+	skyNative = ((g_turok_native & TGFX_SEAM_S6) && tgfx_native_seam_supported(TGFX_SEAM_S6)) ? TRUE : FALSE;
 	if (skyNative)
 	{
 		/* ★ A native draw must never be staged WITHOUT its texture: TGFX_NULL makes the shader

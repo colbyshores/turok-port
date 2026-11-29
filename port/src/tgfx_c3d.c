@@ -1666,7 +1666,36 @@ void tgfx_note_pipeline_lost(void) { tgfx_mat_invalidate(); }
  * (S6), particles (S8/S9), the 2-D HUD (S10) and the automap (S11) in the game, and those are still stubs
  * here — so reporting 1 would erase them rather than migrate them. Spec §7: suppression is gated on a
  * backend capability query, not on the S2 bit alone. */
-int  tgfx_native_draw_supported(void) { return 0; }
+int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_SEAM_S2); }
+
+/* ★ 3DS-3e — WHICH PATH exists on this backend. The world mesh transport is complete (3DS-1..3d: mesh
+ * create, material plan, uniforms, replay-in-stream draw), and so are the two other consumers of the
+ * SAME transport: the shadow decal (a static quad mesh staged through the identical path, S7) and the
+ * seams that add no GPU transport of their own (S1 mesh build, S3 node transforms, S5 orchestration).
+ * Everything that needs a different transport is NOT supported yet, and each is named with the stub
+ * that is missing:
+ *   S6  sky        -> staged through tgfx_draw_dyn_mvp (C3D stub at :2409)
+ *   S8  particles  -> tgfx_draw_dyn_mvp (same stub)
+ *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp (same stub)
+ *   S10 HUD/text   -> tgfx_2d_quad / tgfx_2d_fill (C3D stubs at :2416/:2420)
+ *   S11 automap    -> tgfx_draw_lines (C3D stub at :2407)
+ *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (same stub)
+ * S12 (sun/z-read) is CPU-side (`Sun__NativeOpacity`): it needs no GPU transport, but it is left out
+ * of this set until the sky arm it describes is native too, so the mask cannot create a half-arm.
+ * Returning 0 for a path is the FAIL-SAFE: the caller keeps the Fast3D gSPDisplayList. */
+int  tgfx_native_seam_supported(uint32_t seam)
+{
+    switch (seam) {
+        case TGFX_SEAM_S1:   /* mesh build     — no GPU transport                */
+        case TGFX_SEAM_S2:   /* world section  — tgfx_draw_mesh_mvp              */
+        case TGFX_SEAM_S3:   /* node transforms — consumes the S2 transport      */
+        case TGFX_SEAM_S5:   /* orchestration  — no GPU transport                */
+        case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
+            return 1;
+        default:
+            return 0;
+    }
+}
 /* 3DS-3a: the C3D draw executes. `tgfx_native_draw_supported()` stays 0 for ONE reason, and it is an
  * ordering reason, not a capability one: gfx_citro3d is a RECORD/REPLAY backend, and this function is
  * called at RECORD time (gfx_pc.cpp:3433, inside gfx_run). A draw submitted here would execute BEFORE
@@ -2405,8 +2434,9 @@ void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
 void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (void)nv; (void)width_px; }
-/* S6/S8: the C3D native draw lands with the rest of the C3D consumer; tgfx_native_draw_supported()
- * is 0 here, so a caller never stages one (Turok's sky stays on Fast3D on 3DS). */
+/* S6/S8: the sky/particles/fx all arrive through this one dynamic transport, which is still a stub
+ * here — `tgfx_native_seam_supported()` reports 0 for those seams, so a caller never stages one and
+ * Turok's sky + particles + HUD stay on Fast3D on the device. */
 void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                        const float *mp, int prim)
 { (void)v; (void)nv; (void)mat; (void)mp; (void)prim; }

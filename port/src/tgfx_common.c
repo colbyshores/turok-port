@@ -61,9 +61,20 @@ void tgfx_native_set(uint32_t mask)
      * gate as every other device trace (a play build stays silent). */
     {   extern void plat3dsBootLog(const char *);
         extern int  tgfx_native_draw_supported(void);
-        char b[112];
-        snprintf(b, sizeof b, "[tgfx] native mask = 0x%08x draw_supported=%d (3DS-0 gate)",
-                 (unsigned)mask, tgfx_native_draw_supported());
+        extern int  tgfx_native_seam_supported(uint32_t seam);
+        /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
+         * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
+         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S5|S7) means the world,
+         * shadows and node transforms are native and the sky/HUD/particles/map are not. Without this
+         * number a `native all` arm on the device looks like four silent regressions. */
+        unsigned sup = 0;
+        int i;
+        char b[144];
+        for (i = 0; i < 14; i++)
+            if (tgfx_native_seam_supported(1u << i)) sup |= 1u << i;
+        snprintf(b, sizeof b,
+                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x",
+                 (unsigned)mask, tgfx_native_draw_supported(), sup);
         plat3dsBootLog(b);
     }
 #endif

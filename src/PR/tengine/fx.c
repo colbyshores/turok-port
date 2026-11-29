@@ -1048,7 +1048,7 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 #ifdef PLATFORM_PORT
 		/* GBI-free S9: stage the whole ribbon as one native TRIS draw under an identity
 		 * modelview (see FxSwooshNative). When it declines, the untouched GBI emit below runs. */
-		if ((g_turok_native & TGFX_SEAM_S9) && tgfx_native_draw_supported() &&
+		if ((g_turok_native & TGFX_SEAM_S9) && tgfx_native_seam_supported(TGFX_SEAM_S9) &&
 			 FxSwooshNative(pSwoosh, ppDLP, pEdge1, pEdge2, NoOfVertices, NoOfSides))
 		{
 			FxSwooshTally(TRUE, s_fxSwooshStatVerts) ;

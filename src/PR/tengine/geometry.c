@@ -1525,7 +1525,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			}
 			turokMatCensus(&mat);
 
-			if ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_draw_supported())
+			if ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2))
 			{
 				uint32_t	idx = tgfx_native_stage((TGfxMesh) pGameSect->m_tgfxMesh, &mat);
 				if (idx != 0)
@@ -1721,7 +1721,7 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 	{
 		uint32_t	idx = 0;
 
-		if ((g_turok_native & TGFX_SEAM_S7) && tgfx_native_draw_supported())
+		if ((g_turok_native & TGFX_SEAM_S7) && tgfx_native_seam_supported(TGFX_SEAM_S7))
 			idx = turokNativeStageShadow(Decal, Alpha);
 
 		turokShadowCensus(idx != 0);

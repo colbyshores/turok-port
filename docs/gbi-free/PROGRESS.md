@@ -1190,3 +1190,45 @@ not a smaller mesh, because `TGfxVtxN64` positions are integers.
   and the HUD. Mode 2's factor is per draw (flat), by design.
 - **NEXT:** a per-path capability query (world arm only) so the 3DS can enable the native world without enabling
   the still-stubbed 2-D/particle/sky/automap transports; then 3DS-6 (mae + bad_pct).
+
+### Iter 124 — 3DS-3e: capability is per PATH, and the first device world arm attributes cleanly
+
+**No box ticked** (3DS-6 needs frame-locked captures before a residual means anything; see the third arm
+below). What did change is the thing 3DS-3d said was next: `tgfx_native_draw_supported()` was one bit for
+a backend with two different sets of transports, so it could only ever be 0 on Citro3D — and flipping it
+would have *erased* the sky, particles, HUD and automap rather than migrating them.
+
+1. **One query per seam** — `tgfx_native_seam_supported(seam)` (`port/include/turok_gfx.h:464`,
+   `port/src/tgfx_gl.c:1582`, `port/src/tgfx_c3d.c:1686`). GL: constant `1` (one GL transport serves all
+   seams — the PC leg's acceptance already measured all of them). Citro3D: `S1|S2|S3|S5|S7` = `0x00000057`
+   — the world section, the shadow decal (same `tgfx_draw_mesh_mvp` transport) and the three CPU-side
+   staging seams. Everything that needs `tgfx_draw_dyn_mvp` / `tgfx_2d_quad` / `tgfx_2d_fill` /
+   `tgfx_draw_lines` reports 0, i.e. **fail-safe to Fast3D** (S6/S8/S9/S10/S11/S13 — the stubs are
+   `port/src/tgfx_c3d.c:2440`, `:2446`, `:2450`, `:2436`).
+   `tgfx_native_draw_supported()` is now `tgfx_native_seam_supported(TGFX_SEAM_S2)` on that backend
+   (`port/src/tgfx_c3d.c:1669`) and no game call site uses it any more; each consumer asks about its own
+   seam (`geometry.c:1528`/`:1724`, `scene.c:3988`, `particle.c:2931`, `fx.c:1051`, `onscrn.c:3272`,
+   `map.c:573`, `tengine.c:2019`).
+2. **The device now reports the capability word**, not one bit: `[tgfx] native mask = 0x… draw_supported=…
+   path_supported=0x…` (`port/src/tgfx_common.c:64-79`). Without it, a `native all` arm on hardware reads
+   as four silent regressions.
+3. **First device world arm, measured as a bisect** (`warp 2000`, top band 424×256, PIL):
+
+   | arm | `native` | mae | bad_pct |
+   |---|---|---|---|
+   | A | `0` (Fast3D) | — | — |
+   | C | `s1,s3,s5,s7` (mask without S2) | 2.72 | 3.97 % |
+   | D | `s2` alone | 1.00 | 1.69 % |
+   | B | `s1,s2,s3,s5,s7` | **15.73** | **48.59 %** |
+
+   B is a real arm (BOOT_OK, `texOOM=0`, 1 KB of retained mesh); D is the **null arm** and proves it —
+   the section meshes are built under S1, so S2 alone has no `TGfxMesh` to stage. **But A vs C is mae 2.72
+   / bad 3.97 % between two Fast3D frames of the same scene**: the emulator screenshot is taken at
+   wall-clock time, not at a frame index, so the 3DS shot harness has a noise floor *above* the PC gate's
+   0.5 % bad_pct. **3DS-6 therefore needs a frame-locked capture before it can judge any residual** — that
+   is the next unit, and it is a harness change, not a renderer change.
+
+- → detail: [3ds3e-per-path-capability-and-the-first-device-world-arm.md](findings/3ds3e-per-path-capability-and-the-first-device-world-arm.md)
+- Build: PC green (`tools/build_port.sh`), 3DS green (`make -f Makefile.3ds`), 4 emulator arms `BOOT_OK`.
+- **NEXT:** the frame-locked device capture (so `mae`/`bad_pct` mean something on the 3DS), then the
+  15.73 residual on the world arm, then the scissored viewport (`port/src/tgfx_c3d.c:1931`).

@@ -2016,7 +2016,7 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	 * so it replays HERE, in DL order — after the world it fades and, like the GBI fill, still
 	 * under the HUD that DrawGAME emits next. Fall through to the GBI draw when the seam is off
 	 * or the stage pool is full, so this is a clean A/B against the interpreter. */
-	if (g_turok_native & TGFX_SEAM_S13)
+	if ((g_turok_native & TGFX_SEAM_S13) && tgfx_native_seam_supported(TGFX_SEAM_S13))
 	{
 		uint32_t idx = tgfx_native_stage_tint(Color);
 		if (idx != 0)

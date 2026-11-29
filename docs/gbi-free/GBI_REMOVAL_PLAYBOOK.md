@@ -2839,3 +2839,32 @@ into silence. Convert as much of it as possible into a boot-time invariant over 
 plan, a write count on the apply path — and register the remainder with the device test that would settle it. The
 class matters as much as the claim: "the emulator agreed" and "the silicon agreed" are different evidence, and a
 green suite that conflates them is how the sibling port shipped four hardware bugs.
+
+### Iter 124 — a capability query that spans two different backends is not one bit
+
+`tgfx_native_draw_supported()` was a single global answer, and on GL it was honestly `1` because one GL
+transport serves every native seam. Citro3D has **one transport per family** — mesh (`tgfx_draw_mesh_mvp`),
+dynamic (`tgfx_draw_dyn_mvp`), 2-D (`tgfx_2d_quad`/`_fill`), lines (`tgfx_draw_lines`) — and only the mesh
+one existed. A single bit therefore could not be set without *deleting* the four features whose transports
+were still stubs, so it stayed 0 and the whole 3DS deliverable stayed unreachable in principle.
+
+Three rules came out of it:
+
+1. **Ask the question the caller actually has.** A backend-capability query named after one path
+   ("can you draw a staged world draw") must not be the gate for the sky, the particles and the HUD. If a
+   backend has more than one transport, the query is per seam and each consumer names its own.
+2. **A per-path query makes the fail-safe state free.** The unsupported answer routes the caller back into
+   its Fast3D `gSPDisplayList`, so "we haven't ported that transport" costs nothing to ship — the device
+   runs a *mixed* frame (native world, Fast3D sky/HUD) instead of not running at all. That mix is also what
+   makes 3DS-6 measurable: the residual is attributable to one seam because the rest of the frame is
+   unchanged.
+3. **Bisect an attribution with the mask, and include the null arm.** Adding S1+S2 moved the frame by
+   15.7 mae; `s2` alone moved it by 1.0, i.e. nothing, because the mesh build is gated on S1. Without the
+   null arm that would have been an unexplained contradiction ("I enabled the world seam and nothing
+   happened"); with it, it is a fact about where meshes are created.
+
+**And a harness lesson that would have burned the whole measurement:** two Fast3D runs of the *same*
+scene differed by **mae 2.72 / bad 3.97 %** — the device screenshot is taken at wall-clock time, not at a
+frame index. That is 8× the 0.5 % `bad_pct` gate. **Before measuring a parity residual on a console
+emulator, prove the capture is frame-locked by comparing two identical arms**; otherwise every number
+after it is noise with a mechanism story attached.

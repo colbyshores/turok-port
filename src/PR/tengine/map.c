@@ -570,7 +570,7 @@ void DoDrawMap(Gfx **ppDLP)
 	void						*pbRegionAttributes;
 
 #ifdef PLATFORM_PORT
-	s_mapNativeOn = tgfx_native_seam(TGFX_SEAM_S11) && tgfx_native_draw_supported();
+	s_mapNativeOn = tgfx_native_seam(TGFX_SEAM_S11) && tgfx_native_seam_supported(TGFX_SEAM_S11);
 	s_mapNativeN  = 0;
 #endif
 

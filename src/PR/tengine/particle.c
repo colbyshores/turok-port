@@ -2928,7 +2928,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 #ifdef PLATFORM_PORT
-	particleNative = ((g_turok_native & TGFX_SEAM_S8) && tgfx_native_draw_supported()) ? TRUE : FALSE;
+	particleNative = ((g_turok_native & TGFX_SEAM_S8) && tgfx_native_seam_supported(TGFX_SEAM_S8)) ? TRUE : FALSE;
 	if (particleNative)
 	{
 		/* A native draw must never be staged WITHOUT its texture: TGFX_NULL makes the shader

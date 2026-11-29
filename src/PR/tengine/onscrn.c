@@ -3269,7 +3269,7 @@ static int			s_on16_state;			/* 0 = untested, 1 = native, -1 = GBI */
 static int on16_native_on(void)
 {
 	if (s_on16_state == 0)
-		s_on16_state = (tgfx_native_seam(TGFX_SEAM_S10) && tgfx_native_draw_supported()) ? 1 : -1;
+		s_on16_state = (tgfx_native_seam(TGFX_SEAM_S10) && tgfx_native_seam_supported(TGFX_SEAM_S10)) ? 1 : -1;
 	return s_on16_state > 0;
 }
 

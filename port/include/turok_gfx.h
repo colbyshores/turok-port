@@ -451,9 +451,17 @@ void     tgfx_note_pipeline_lost(void);
  * Do NOT move that rewind to start-of-frame: once the C3D stereo replay reads the list
  * twice during end_frame, resetting before the replay completes frees slots still in use.
  * Backends that cannot draw natively return 0 from tgfx_native_draw_supported() so the
- * caller keeps the Fast3D gSPDisplayList. */
+ * caller keeps the Fast3D gSPDisplayList. Consumers that own a seam should prefer
+ * tgfx_native_seam_supported(seam): a backend can have one transport and not another. */
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
 int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
+/* ★ Per-PATH capability (3DS-3e). `tgfx_native_draw_supported()` answers "can this backend draw the
+ * staged WORLD section" — on the PC/GL backend every seam shares one GL transport, so the answer is
+ * unconditionally 1. On Citro3D the transports are separate: the world/shadow mesh path is complete
+ * (3DS-1..3d) while the 2-D (`tgfx_2d_quad`), dynamic (`tgfx_draw_dyn_mvp`) and automap-line paths are
+ * still stubs. A single global bit therefore cannot express the truth, and flipping it to 1 would
+ * ERASE the sky/HUD/particles/map instead of migrating them. Each consumer asks about its OWN seam. */
+int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for THIS seam exists here */
 
 /* ★ GBI-free 3DS-3b — the 3DS native-draw QUEUE flag word (shared constant: the recorder lives in
  * port/fast3d/gfx_citro3d.cpp and the backend half in port/src/tgfx_c3d.c).
