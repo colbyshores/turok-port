@@ -70,6 +70,20 @@ void turokGfxInit(int w, int h)
     settings.window_settings.height = (uint32_t)s_h;
 
     gfx_init(&settings);
+    /* ★ REFERENCE-ARM MIP LEVER (TUROK_GBI_NOMIP=1, diagnostic only). The GBI/Fast3D arm honours a
+     * PER-DRAW texture-LOD enable bit (rdp.tex_lod = other_mode_h & G_TL_LOD, gfx_pc.cpp:3200) and
+     * only samples the mip chain when it is set; with MIPMAP_DISABLED the min filter collapses to
+     * GL_LINEAR (gfx_opengl.cpp:782-783). Turok emits G_TL_LOD ONLY for MM16RGBA sections
+     * (geometry.c:1103) and G_TL_TILE otherwise (geometry.c:1522), while the native material key has
+     * no LOD field — so forcing both arms mip-less (this + TUROK_NATIVE_MINFILTER_OFF=2) is the
+     * matched A/A that isolates the `map` residual to the mip path. Default off = shipped policy. */
+    {
+        const char *e = getenv("TUROK_GBI_NOMIP");
+        if (e && e[0] && e[0] != '0') {
+            gfx_set_mipmap_filter(MIPMAP_DISABLED);
+            fprintf(stderr, "[turok_gfx] GBI arm MIPMAP_DISABLED (TUROK_GBI_NOMIP)\n");
+        }
+    }
     /* render straight to the default (captured) framebuffer — no FBO indirection. The
      * game's framebuffer-effect draws (G_SETCIMAGE to cfb) otherwise land in an FBO that
      * isn't blitted to the OSMesa buffer, giving a black capture. */

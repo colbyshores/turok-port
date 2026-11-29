@@ -146,12 +146,19 @@ static int native_mag_point(void) {
     }
     return s_m;
 }
+/* 0 = off; 1 = GL_NEAREST min (point, no mip — aliasing probe); 2 = GL_LINEAR min (bilinear, no
+ * mip — the FAITHFUL twin of the reference's MIPMAP_DISABLED min filter, gfx_opengl.cpp:782). Mode
+ * 2 is the matched arm for TUROK_GBI_NOMIP: both arms then sample level 0 bilinear, isolating the
+ * residual to the mip path itself rather than to nearest-vs-bilinear. */
 static int native_min_off(void) {
     static int s_o = -2;
     if (s_o == -2) {
         const char *v = getenv("TUROK_NATIVE_MINFILTER_OFF");
-        s_o = (v && v[0] && v[0] != '0') ? 1 : 0;
-        if (s_o) fprintf(stderr, "[tgfx_gl] sampler MIN=NEAREST/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
+        if (!v || !v[0] || v[0] == '0') s_o = 0;
+        else if (v[0] == '2' || v[0] == 'b' || v[0] == 'B') s_o = 2;  /* bilinear, no mip */
+        else s_o = 1;                                                 /* nearest, no mip */
+        if (s_o == 1) fprintf(stderr, "[tgfx_gl] sampler MIN=NEAREST/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
+        else if (s_o == 2) fprintf(stderr, "[tgfx_gl] sampler MIN=LINEAR/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
     }
     return s_o;
 }
@@ -1475,14 +1482,21 @@ void tgfx_bind_material(const TGfxMaterial *m) {
             int pot = (s_textures[ti].w > 0) && (s_textures[ti].h > 0)
                    && !(s_textures[ti].w & (s_textures[ti].w - 1))
                    && !(s_textures[ti].h & (s_textures[ti].h - 1));
+            /* ★ G_TL_TILE sections (non-MM16RGBA) sample LEVEL 0: the reference's rdp.tex_lod is
+             * OFF there, so set_sampler_parameters picks min_filters[..][0] = GL_LINEAR (no mip)
+             * (port/fast3d/gfx_opengl.cpp:782-783). Mirror it — this was the whole `map` residual
+             * (findings/s1s2-map-residual-is-the-mip-path.md). MM16RGBA sections keep the mip chain. */
+            int no_mip = (m->key.flags & TGFX_MF_NO_MIP) != 0;
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                            pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+                            (pot && !no_mip) ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         }
         /* Diagnostic sampler levers — applied HERE because this is the call that owns the state
          * (a create-time write is overwritten by the per-draw block above). Defaults are inert. */
         if (native_mag_point()) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        if (native_min_off())  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        {   int mo = native_min_off();
+            if (mo == 1)      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            else if (mo == 2) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); }
         {   float b = native_mip_bias();
             if (b != 0.0f) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, b); }
     }

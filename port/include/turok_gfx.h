@@ -215,6 +215,17 @@ enum {
      * because every sample lands exactly on a texel centre. The lever stays for the paths that are
      * not a 1:1/2:1 magnified rect. */
     TGFX_MF_TEX_POINT  = 1u << 11,
+    /* ★ TEXTURE LOD ENABLE (the `map` residual). The reference's per-draw mip flag is
+     * `rdp.tex_lod = (rdp.other_mode_h & G_TL_LOD) != 0` (port/fast3d/gfx_pc.cpp:3200), which selects
+     * `min_filters[current_filter_mode][mipmaps ? MIPMAP_LINEAR : 0]` — i.e. GL_LINEAR (level 0) when
+     * LOD is OFF, GL_LINEAR_MIPMAP_LINEAR when ON (gfx_opengl.cpp:774-789). Turok turns LOD ON only
+     * for MM16RGBA sections (geometry.c:1103, `gDPSetTextureLOD(G_TL_LOD)`) and OFF otherwise — the
+     * startup DLL seeds `G_TL_TILE` (dlists.c:47) and every MM16RGBA section restores it (geometry.c:1522).
+     * The native key had no LOD field, so it ALWAYS sampled the mip chain; the mismatch is a level-0
+     * vs mip-level disagreement on every minified, alpha-tested cutout. Set this for a NON-MM16RGBA
+     * draw so the backend collapses the min filter to GL_LINEAR (level 0, bilinear) — the measured
+     * exact twin of MIPMAP_DISABLED (findings/s1s2-map-residual-is-the-mip-path.md). */
+    TGFX_MF_NO_MIP     = 1u << 12,
 };
 
 typedef struct {

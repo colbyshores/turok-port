@@ -469,3 +469,31 @@
   sampler). Build green (PC EGL, `tools/build_port.sh release` rc=0). The 3DS target was NOT rebuilt this turn:
   `port/src/tgfx_gl.c` is wrapped whole in `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)` (line 16), so it
   compiles to nothing on 3DS and the change cannot reach that target. No box ticked.
+
+### Iter 93 — P1 `map`: the residual was the MIP PATH — the key had no texture-LOD bit; fixed → 11/11 PASS
+- **The decisive probe iter 92 named.** Added `TUROK_GBI_NOMIP=1` (`turokGfxInit` calls
+  `gfx_set_mipmap_filter(MIPMAP_DISABLED)`, `port/src/turok_gfx.c`) and extended `TUROK_NATIVE_MINFILTER_OFF`
+  to `=2` (GL_LINEAR min, bilinear-no-mip — the exact twin of the reference's `MIPMAP_DISABLED` min filter,
+  `port/src/tgfx_gl.c`). Matched A/A (both arms bilinear-no-mip): `map` **0.77/0.6781 % FAIL → 0.37/0.0000 %
+  PASS**, `max_delta` 102 → 12. `bad_pct` = literally zero ⇒ every visible-difference pixel was a mip-level sample.
+  Because the fix is bilinear (not nearest), it is faithful, not the iter-92 aliasing.
+- **Root cause (exact).** The reference's per-draw mip flag is `rdp.tex_lod = (other_mode_h & G_TL_LOD) != 0`
+  (`gfx_pc.cpp:3200`), feeding `set_sampler_parameters(..., rdp.tex_lod)` (`:2088`/`:945`) →
+  `min_filters[ft][mipmaps ? MIPMAP_LINEAR : 0]` (GL_LINEAR level-0 when OFF, `gfx_opengl.cpp:774-789`).
+  Turok sets `G_TL_LOD` (mips ON) **only** for `MM16RGBA` sections (`geometry.c:1103`) and restores `G_TL_TILE`
+  (OFF) at the section end (`geometry.c:1522`); the startup DLL seeds `G_TL_TILE` (`dlists.c:47`). The native
+  material key (`port/include/turok_gfx.h`) had **no LOD field**, so `tgfx_bind_material` always sampled the mip
+  chain → a level-0-vs-mip alpha disagreement on every minified alpha-tested cutout (the iter-73 one-pixel-edge
+  population). Reconciles iter 91: the alpha *was* wrong, because it came from a mip level, not the rule.
+- **Fix (real, not a lever).** New `TGFX_MF_NO_MIP = 1u<<12`; `turokMaterialFromSection` sets it when the section
+  format is not `TEXTURE_FORMAT_MM16RGBA` (`geometry.c`, PLATFORM_PORT); `tgfx_bind_material` collapses the min
+  filter to `GL_LINEAR` (level 0) for those draws (`tgfx_gl.c`). MM16RGBA sections keep the mip chain.
+- **Full `--mask all` suite, final binary: 11/11 PASS, `bad_pct = 0.0000 %` on EVERY scene** (w0 0.91, w0-nohud
+  0.93, w2000 0.95, w6000 0.05, w8000 1.14, pause 0.73, map 0.32, sun 0.32, tint 0.33, fx6000 0.04,
+  particles 1.13 — all mae ≤ 1.14). Build green (PC EGL `tools/build_port.sh release` rc=0). 3DS target not
+  rebuilt: `tgfx_gl.c` is `PLATFORM_PORT && !PLATFORM_3DS`-only; the geometry.c flag is inert on 3DS (no key
+  consumer there). The two probes are default-inert; `NO_MIP` is a shipped per-draw sampler fix.
+- **This closes the PC world+HUD parity leg of P1.** P1 acceptance also lists a 3DS PROF device leg, which stays
+  hardware-blocked — but no scene is over the gate any more.
+- Finding: `docs/gbi-free/findings/s1s2-map-residual-is-the-mip-path.md` (vault:
+  `10-projects/turok/findings/gbi-free-map-residual-is-the-mip-path.md`).

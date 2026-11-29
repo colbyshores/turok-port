@@ -877,6 +877,15 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 						|| (GetApp()->m_dwCheatFlags & CHEATFLAG_DISCO) ) ) ) ) )
 		flags |= TGFX_MF_LIGHTING;
 
+	/* ★ TEXTURE-LOD ENABLE, mirroring the reference's per-draw `rdp.tex_lod`. DrawSection sets
+	 * G_TL_LOD (mips) ONLY for MM16RGBA sections (geometry.c:1103) and G_TL_TILE (level 0) otherwise
+	 * (startup default dlists.c:47, restored at geometry.c:1522). The native GL backend otherwise
+	 * always samples the mip chain — that was the whole `map` residual (findings/
+	 * s1s2-map-residual-is-the-mip-path.md: matched no-mip both arms drops bad_pct 0.6781% -> 0.0000%). */
+	if (!(hasTexture && pTexInfo && pTexInfo->m_pFormat
+	      && pTexInfo->m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA))
+		flags |= TGFX_MF_NO_MIP;
+
 	pOut->key.flags = flags;
 }
 
