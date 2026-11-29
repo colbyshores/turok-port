@@ -2533,3 +2533,43 @@ Two properties of the tint that generalize:
 a path witness shows the native record is what drew: `TUROK_NATIVE_DYNLOG=1` prints `cc=25 rm=26
 nv=4` (`TGFX_CC_PRIMITIVE` / `TGFX_RM_PASS_CLD_SURF_2D` — the pair's only consumer in the tree).
 Full `--mask all` re-run after the change: 16/16 PASS, worst `mae` 1.14, `bad_pct ≤ 0.0010 %`.
+
+## Iter 109 — `#ifdef PLATFORM_PORT` is not "PC" in this tree; and a lever the target cannot set is not a lever
+
+Two cheap checks that would have reframed 3DS-0 before a line of backend code was written.
+
+1. **Read the build's `-D` set, not the macro's name.** 3DS-0 asserted the S2 marker/replay seam was
+   "compiled only for PC (`#ifdef PLATFORM_PORT`)". `Makefile.3ds:62` defines
+   `-DPLATFORM_PORT=1 -DPLATFORM_3DS=1`: `PLATFORM_PORT` means *any host*, and this tree's PC-only form is
+   `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`. The seam, the `tgfx_native_replay` externs and
+   both `case G_NOOP` marker blocks were already in the 3DS binary. A "why doesn't X work on target Y"
+   question should start with `grep -n PLATFORM Makefile.<target>` — the macro name is a hypothesis, the
+   `-D` line is the fact.
+
+2. **Separate the control plane from the data plane.** The native path was dead on 3DS for a reason that
+   had nothing to do with rendering: the migration mask's only transport was `getenv("TUROK_NATIVE")`, and
+   a 3DS has no environment variables — the exact class already paid for twice in this project
+   (`getenv("TUROK_ROM")` made *all* 3DS audio load NULL banks; CLAUDE.md §10). A lever whose only input is
+   unreachable on a platform is indistinguishable from an unimplemented feature, and it silently converts
+   "not wired" into "doesn't work there". So: **every runtime lever that the host drives through the
+   environment needs a cfg-file twin before the target matters** — and the precedence must be *env first*,
+   or a hand-edited cfg silently defeats the A/B driver that swaps arms by launch (here
+   `tools/golden_ab.sh`).
+
+3. **Reachability ≠ capability, and they belong in different places.** Capability stays a backend query
+   (`tgfx_native_draw_supported()`), consulted by every seam as `mask & SEAM_x && supported()`. Keeping the
+   seam bit out of the capability decision is what let the mask be armed on hardware *this turn* with zero
+   rendering risk: with the C3D draw still a stub the query is 0, so every seam keeps its `gSPDisplayList`
+   and the world is drawn by Fast3D exactly as before. If suppression were gated on the seam bit alone, an
+   armed mask on a draw-less backend would erase the world — the failure mode is total and obvious, which
+   is precisely why the guard exists, and why "open the gate" and "implement the backend" are separable
+   tasks rather than one.
+
+4. **Instrument the seam that already runs, instead of asserting the seam that doesn't.** Before 3DS-3 there
+   is exactly one native-side thing that executes on ARM: S1's retained mesh build, which happens at
+   cart-decompress time (`geometry.c:2551`) and is gated on the mask only. Logging its first `nv`/`ni` and
+   allocated linear bytes turns "the native path is reachable on 3DS" into two boot.log lines that fail
+   loudly if either the cfg transport or the seam regresses. And because that build `linearAlloc`s with no
+   consumer yet, the instrument is also the first half of the 3DS-3 budget measurement — the linear heap is
+   the tightest FCRAM slice, so arming `native all` on a device before the draw exists is a documented
+   footgun, not a neutral experiment.

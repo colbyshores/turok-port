@@ -7,9 +7,15 @@
  * parser for the TUROK_NATIVE lever, mirroring ../gdx-3ds `gdx3ds_native_cfg.h`'s
  * per-feature-lever idea (spec §2).
  *
- * Grammar accepted by TUROK_NATIVE (all optional whitespace):
+ * Grammar accepted by the mask lever (all optional whitespace):
  *   all | none | 0x<hex> | <dec> | s1,s2,s10 | s1|s2 | 3,7
  * Anything unparseable leaves the mask unchanged (fail-safe: stay on Fast3D).
+ *
+ * Two transports, ONE parser (mask_parse, below): the `TUROK_NATIVE` env var (host — the A/B driver
+ * sets it per arm) and the `native <mask>` turok.cfg key (device — the 3DS has no environment
+ * variables, so a getenv-only lever made the entire native path unreachable on hardware; that was
+ * the real 3DS-0 blocker, not the marker seam, which compiles for both targets because PLATFORM_PORT
+ * is defined for both — the gate is the backend capability query `tgfx_native_draw_supported()`).
  */
 #include "turok_gfx.h"
 #include <stdio.h>
@@ -48,26 +54,27 @@ void tgfx_native_set(uint32_t mask)
     if (mask == g_turok_native) return;
     g_turok_native = mask;
     fprintf(stderr, "[tgfx] native mask = 0x%08x\n", (unsigned)mask);
+#ifdef PLATFORM_3DS
+    /* ★ The 3DS has no env vars and no useful `stderr` (no console on hardware, and a shipped build
+     * does not init one), so the mask announcement must ride the boot.log channel or "did the lever
+     * arm on the device?" stays an assumption. Through plat3dsBootLog, so it obeys the same `debug 1`
+     * gate as every other device trace (a play build stays silent). */
+    {   extern void plat3dsBootLog(const char *);
+        extern int  tgfx_native_draw_supported(void);
+        char b[112];
+        snprintf(b, sizeof b, "[tgfx] native mask = 0x%08x draw_supported=%d (3DS-0 gate)",
+                 (unsigned)mask, tgfx_native_draw_supported());
+        plat3dsBootLog(b);
+    }
+#endif
 }
 
-void tgfx_native_init(void)
+/* One parser for both transports: the TUROK_NATIVE env var (host) and the `native` turok.cfg key
+ * (device — there are no env vars on the 3DS, CLAUDE.md §10). Kept as one function so the grammar
+ * cannot drift between the two legs. */
+static void mask_parse(const char *e)
 {
-    const char *e;
     uint32_t mask;
-
-    if (s_init_done) return;
-    s_init_done = 1;
-
-    /* PD-revision 3: the near-clip self-test. Runs before anything else so a broken clipper is
-     * caught without a GPU, a capture or a device ("every probe falsifiable"). */
-    if (getenv("TUROK_NATIVE_CLIPTEST"))
-        tgfx_nearclip_selftest();
-    /* S4: the frame-clear band decomposition, same rule. */
-    if (getenv("TUROK_NATIVE_FRAMETEST"))
-        tgfx_frameclear_selftest();
-
-    e = getenv("TUROK_NATIVE");
-    if (e == NULL || e[0] == '\0') return;
 
     if (strcmp(e, "all") == 0) { tgfx_native_set(TGFX_SEAM_ALL); return; }
     if (strcmp(e, "none") == 0 || strcmp(e, "0") == 0) { tgfx_native_set(0); return; }
@@ -93,6 +100,33 @@ void tgfx_native_init(void)
         }
     }
     tgfx_native_set(mask);
+}
+
+void tgfx_native_init(void)
+{
+    const char *e;
+
+    if (s_init_done) return;
+    s_init_done = 1;
+
+    /* PD-revision 3: the near-clip self-test. Runs before anything else so a broken clipper is
+     * caught without a GPU, a capture or a device ("every probe falsifiable"). */
+    if (getenv("TUROK_NATIVE_CLIPTEST"))
+        tgfx_nearclip_selftest();
+    /* S4: the frame-clear band decomposition, same rule. */
+    if (getenv("TUROK_NATIVE_FRAMETEST"))
+        tgfx_frameclear_selftest();
+
+    /* Env var wins (the host A/B driver sets it per arm); otherwise the turok.cfg key, which is the
+     * ONLY transport on a device. Precedence matters: tools/golden_ab.sh swaps arms by setting the env
+     * var on one launch and not the other, so a cfg key must never override an explicit env arm. */
+    e = getenv("TUROK_NATIVE");
+    if (e != NULL && e[0] != '\0') { mask_parse(e); return; }
+
+    {   extern const char *turokCfgNativeMask(void);
+        e = turokCfgNativeMask();
+        if (e != NULL && e[0] != '\0' && strcmp(e, "0") != 0) mask_parse(e);
+    }
 }
 
 int tgfx_native_seam(uint32_t seam)

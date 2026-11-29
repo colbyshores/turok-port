@@ -282,6 +282,27 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
               }
               for (int k = 0; k < 3; k++) { m->mn[k] = mn[k]; m->mx[k] = mx[k]; } }
         }
+        /* ★ 3DS-0 DEVICE INSTRUMENT — prove the S1 seam EXECUTES on ARM and measure what its
+         * retained table costs the LINEAR heap (where PICA textures live; the tightest FCRAM slice
+         * on an Old 3DS, so this number is the budget 3DS-3's draw and 3DS-5's linear-memory rule
+         * are judged against). Free unless `debug 1`. With `native s1` on device the world still
+         * renders through Fast3D (the native draw is 3DS-1..3), so this table is the ONLY
+         * observable of the gate — and it is exactly the table the C3D draw will consume, so
+         * "did the seam arm on hardware?" becomes a measurement instead of an assumption. */
+        {   extern int g_cfg_debug; extern void plat3dsBootLog(const char *);
+            static unsigned s_creates, s_kb; static int s_logged;
+            const unsigned b = (unsigned)((size_t)nv * sizeof(TGfxVtxN64) + (size_t)ni * sizeof(uint16_t));
+            s_creates++; s_kb += (b + 1023u) / 1024u;
+            if (!s_logged && g_cfg_debug) {
+                char line[128];
+                s_logged = 1;
+                snprintf(line, sizeof line,
+                         "[tgfx3ds] seam live: mesh #1 nv=%d ni=%d linear=%uKB total=%uKB",
+                         nv, ni, (b + 1023u) / 1024u, s_kb);
+                plat3dsBootLog(line);
+                (void)s_creates;
+            }
+        }
         tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t)(id + 1));
         return (TGfxMesh)(id + 1);
     }

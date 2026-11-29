@@ -365,7 +365,38 @@
 > part of PD's contribution is its vault findings and patterns (the traps and the reasoning); the
 > code is the shape.
 
-- [ ] **★ 3DS-0 — open the gate: make the native path reachable on the 3DS.** The marker/replay seam is compiled only for PC (`#ifdef PLATFORM_PORT` around the `case G_NOOP` handler in `port/fast3d/gfx_pc.cpp`), so on 3DS the interpreter never emits a native marker. Bring the 3DS build to the same seam, and make `TUROK_NATIVE` work on 3DS so the native path is **A/B-able against Fast3D on the device** (the same `TUROK_NATIVE=0` vs `<mask>` comparison the PC leg uses, via `tools/golden_ab.sh`-style capture or the boot log).
+- [x] **★ 3DS-0 — open the gate: make the native path reachable on the 3DS.** (DONE iter 109.)
+  - Original requirement, kept verbatim for the record: *"The marker/replay seam is compiled only for PC
+    (`#ifdef PLATFORM_PORT` around the `case G_NOOP` handler in `port/fast3d/gfx_pc.cpp`), so on 3DS the
+    interpreter never emits a native marker. Bring the 3DS build to the same seam, and make `TUROK_NATIVE` work on
+    3DS so the native path is A/B-able against Fast3D on the device (the same `TUROK_NATIVE=0` vs `<mask>`
+    comparison the PC leg uses, via `tools/golden_ab.sh`-style capture or the boot log)."*
+  - **The box's premise was wrong and it mattered:** the marker/replay seam is NOT `#ifdef PLATFORM_PORT`-only —
+    `Makefile.3ds:62` defines `-DPLATFORM_PORT=1 -DPLATFORM_3DS=1`, so `PLATFORM_PORT` means "any host" and the
+    S2 marker + `tgfx_native_replay` transport already compile into the 3DS binary (the real PC-only form in this
+    tree is `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`). The gate that actually kept 3DS native dead was
+    (a) the **mask transport** — `getenv("TUROK_NATIVE")` only, and the 3DS has no env vars (the same class as the
+    audio-bank `getenv("TUROK_ROM")` failure; it is also exactly what iter 101 recorded as this leg's BLOCKED
+    reason) — and (b) the **capability query** `tgfx_native_draw_supported()` (0 on C3D), which is 3DS-1..3 work,
+    not 3DS-0.
+  - **Landed:** one parser, two transports (`tgfx_common.c` `mask_parse`): `TUROK_NATIVE` when set, **else** the new
+    `turok.cfg` key `native <mask>` (`config.c`, string key parsed before the numeric path, emitted by
+    `turokConfigSave`, accessor `turokCfgNativeMask()`). **Env wins**, so `tools/golden_ab.sh`'s per-arm launch is
+    unaffected and the PC leg is byte-unchanged. `tgfx_native_set` also announces the mask on the device trace
+    channel with `draw_supported=`, so the gate's state is a boot.log line, not an assumption. Plus a device
+    instrument (`tgfx_c3d.c tgfx_mesh_create`) for the one seam that already executes on ARM (S1's mesh build at
+    cart-decompress time): first create logs `nv`/`ni`/linear bytes.
+  - **Measured on device** (Mandarine, warp 2000, `debug 1`, `native s1`):
+    `[tgfx] native mask = 0x00000001 draw_supported=0 (3DS-0 gate)` and
+    `[tgfx3ds] seam live: mesh #1 nv=9 ni=24 linear=1KB total=1KB`, `VERDICT: BOOT_OK` — world still Fast3D-rendered
+    because the capability query is 0 (the required fail-safe).
+  - **Hazard, stated:** `native s1` on device now builds + `linearAlloc`s the mesh table with no consumer, and the
+    linear heap is the tightest FCRAM slice. Key defaults `"0"` and is not in the options menu, so only a hand-edited
+    cfg reaches it — but **do not arm `native all` on a device until 3DS-3 draws**. 3DS-3 should first measure the
+    live/peak linear cost at warp 2000 (the instrument's `total` is cumulative, not live).
+  - **Not closed by this:** 3DS-6 (parity) has nothing to A/B yet since both arms render via Fast3D; 3DS-1..4 unchanged.
+  - Finding: [findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md](findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md)
+    (vault: `10-projects/turok/findings/gbi-free-3ds0-the-gate-was-the-mask-transport-not-the-seam.md`).
 - [ ] **3DS-1 — PICA vertex shader programs, one per material.** The native path needs a real PICA shader per material (vertex position/texcoord/colour, fog, lighting) instead of the PC GL shader. Reference: PD's shader construction in `../perfect_dark/port/src/pdgfx_c3d.cpp`; gdx-3ds' `port/3ds/gfx/` shaders. Vault: `30-architecture/patterns/author-gl-shaders-against-the-tev-budget-so-they-port.md` (write the shader against the TEXENV budget you actually have).
 - [ ] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
 - [ ] **3DS-3 — `C3D_BufInfo` + the draw.** Submit the native mesh with a `C3D_BufInfo` (attributes + index buffer) and `C3D_DrawArrays`. Vault hazards: `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent.md` (a BufInfo edited after its first draw is never re-sent), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic.md` (command-buffer overflow panics silently — size the buffer), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite.md` (the GPU reads the VBO lazily — do not overwrite a buffer mid-frame).
@@ -705,3 +736,48 @@
 - Finding: `docs/gbi-free/findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md`
   (vault: `10-projects/turok/findings/gbi-free-p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md`).
   Playbook: "When the reference batches, the reference may be the arm that is wrong".
+
+### Iter 109 — 3DS-0: the gate was the mask TRANSPORT (env-only), not the seam; the seam now executes on ARM
+
+- **Box ticked: 3DS-0.** Two premises had to be corrected before any code was worth writing.
+  (a) The box said the marker/replay seam is `#ifdef PLATFORM_PORT`-only, i.e. absent on 3DS. It is not:
+  `Makefile.3ds:62` defines **`-DPLATFORM_PORT=1 -DPLATFORM_3DS=1`**, so `PLATFORM_PORT` is "any host" and both
+  `case G_NOOP` blocks (`gfx_pc.cpp:3328` and the `PLATFORM_3DS` phase/bottom markers below it) compile on both
+  targets; this tree's PC-only form is `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`. (b) What *was*
+  dead is the **control plane**: `tgfx_native_init` read `getenv("TUROK_NATIVE")` only, and a 3DS has no env vars
+  (CLAUDE.md §10, the same class as the audio banks' `getenv("TUROK_ROM")` failure; iter 101 had already recorded
+  exactly this as the P3 3DS leg's BLOCKED reason). The per-seam gate is the backend capability query
+  `tgfx_native_draw_supported()` — 0 on C3D, correctly, because suppression gated on the seam bit alone would
+  erase the world with nothing to draw it. That is 3DS-1..3 work, so 3DS-0's honest content is
+  **reachability + measurability**, not a draw.
+- **Landed (3 files + 2 docs).** `tgfx_common.c`: the grammar refactored into one `mask_parse()`; transport is
+  `TUROK_NATIVE` when set **else** the new `turok.cfg` key `native <mask>` (env precedence is load-bearing —
+  `tools/golden_ab.sh` swaps arms per launch, so a cfg key must never override an explicit env arm; the PC leg is
+  byte-unchanged because it always sets the env). `config.c`: `native` parsed as a STRING key before the numeric
+  path, emitted by `turokConfigSave` (loader↔saver parity), read through `turokCfgNativeMask()` so the grammar
+  stays in one file. `tgfx_native_set` also announces the mask through `plat3dsBootLog` **with `draw_supported=`**,
+  because `stderr` is not a device channel — "did the lever arm?" is now a boot.log line. `tgfx_c3d.c`: a device
+  instrument on the one seam that runs on ARM today — S1's mesh build happens at cart-decompress time
+  (`geometry.c:2551`, gated on the mask only), so the first create logs `nv`/`ni`/linear bytes.
+- **Measured on device** (Mandarine, warp 2000, `debug 1`, `native s1` in `sdmc:/3ds/turok/turok.cfg`, SD cfg
+  restored afterwards): `[tgfx] native mask = 0x00000001 draw_supported=0 (3DS-0 gate)` and
+  `[tgfx3ds] seam live: mesh #1 nv=9 ni=24 linear=1KB total=1KB`; `VERDICT: BOOT_OK` (game loop reached,
+  `MEM frame=60`), and the world still rendered through Fast3D — the required fail-safe. Both lines are
+  falsifiable: the first vanishes if the cfg transport regresses, the second if S1 stops executing on ARM.
+- **The hazard this creates, stated not hidden:** arming `native s1` on device now builds + `linearAlloc`s the mesh
+  table **with no consumer**, and the linear heap is the tightest FCRAM slice (the OG tier already repacks textures
+  to 16-bit to fit). The key defaults `"0"` and is not in the options menu, so only a hand-edited cfg reaches it —
+  but **do not arm `native all` on a device until 3DS-3 draws.** 3DS-3's first measurement should be the live/peak
+  linear cost at warp 2000 (the instrument's `total` is cumulative, not live).
+- **Not closed:** 3DS-6 has nothing to A/B yet (both arms render via Fast3D); 3DS-1..4 unchanged. The mask is now
+  *armable on hardware*, which was the prerequisite for all of them.
+- Finding: `docs/gbi-free/findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md` (vault:
+  `10-projects/turok/findings/gbi-free-3ds0-the-gate-was-the-mask-transport-not-the-seam.md`).
+  Playbook: "Check a `#ifdef` claim against the build's actual `-D` set, not the macro's name" and
+  "A lever with a transport the target lacks (env var on a console) reads exactly like 'the feature doesn't work
+  there' — check the control plane before porting the backend."
+- **NEXT:** 3DS-1 (PICA vertex shader per material) — start from `../perfect_dark/port/src/pdgfx_c3d.cpp`
+  and the existing Fast3D→C3D shader in `port/fast3d/gfx_citro3d.cpp` (already a working PICA pipeline for
+  this game's command stream, so the native path can reuse its attribute layout rather than inventing one).
+  Before drawing: measure the S1 retained-table linear cost at warp 2000 with `native s1` (live + peak, not
+  the cumulative `total`) — it is the budget 3DS-3's draw and the 3DS-5 linear rule are judged against.

@@ -94,6 +94,13 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
+/* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
+ * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
+ * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
+ * audio-bank `getenv("TUROK_ROM")` lesson), so a getenv-only transport makes the whole native path
+ * unreachable on hardware — that was the actual 3DS-0 blocker (the seam itself compiles on 3DS because
+ * PLATFORM_PORT is defined for both targets; the gate is `tgfx_native_draw_supported()`). */
+char  g_cfg_native[64]   = "0";      /* turok.cfg `native <mask>`; "0" = Fast3D everywhere */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -300,6 +307,11 @@ float turok_drawdist_max(void)
 #endif
 }
 
+/* The native-path mask token string (turok.cfg `native`) for the ONE parser in tgfx_common.c.
+ * Deliberately an accessor, not an extern of the buffer: the single-writer/single-reader split keeps
+ * the grammar in one place (tgfx_common.c owns it for both the env var and this key). */
+const char *turokCfgNativeMask(void) { return g_cfg_native; }
+
 static const char *cfg_path(void)
 {
 #ifdef PLATFORM_3DS
@@ -349,6 +361,15 @@ void turokConfigLoad(void)
             }
         }
 #endif
+        /* GBI-free native mask (`native s1,s2` / `native all`) — a STRING value, so it must be
+         * consumed BEFORE the numeric parse below (which would reject it) — same reason as bind_/pad_. */
+        {   char nkey[64], nval[64];
+            if (sscanf(line, "%63s %63s", nkey, nval) == 2 && !strcmp(nkey, "native")) {
+                strncpy(g_cfg_native, nval, sizeof g_cfg_native - 1);
+                g_cfg_native[sizeof g_cfg_native - 1] = 0;
+                continue;
+            }
+        }
         if (sscanf(line, "%63s %lf", key, &val) != 2)
             continue;
         if      (!strcmp(key, "mouse_sensitivity")) g_cfg_mouse_sens   = (float)val;
@@ -445,6 +466,7 @@ void turokConfigSave(void)
     fprintf(f, "nearclip %.4f\n",          g_cfg_nearclip);
     fprintf(f, "memlog %d\n",              g_cfg_memlog);
     fprintf(f, "fogclamp %d\n",            g_cfg_fogclamp);
+    fprintf(f, "native %s\n",              g_cfg_native);
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     {   int i;
         fprintf(f, "# input bindings — key:<sdl name>, mouse1..5, wheelup/wheeldown, none\n");
