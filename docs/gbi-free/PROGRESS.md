@@ -138,6 +138,29 @@
     pixels** (TRILERP/`MM16RGBA` detail + the fog fold) — measurable now without the visibility confound.
     Next: S6 sky, then the TRILERP detail residual. See
     [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md).
+  - **iter 29 — the SECOND fog rule landed (blend-derived), and the TEXEL1/TRILERP gap was investigated
+    and deliberately NOT implemented.** Two findings. (1) **Landed seam:** `G_FOG` only says a fog *factor*
+    exists; whether it is *mixed into the colour* is decided by the draw's `other_mode_l`
+    (`use_fog`, `port/fast3d/gfx_pc.cpp:1845`), and Turok's `G_RM_PASS__...` render modes fold it into
+    neither `G_BL_CLR_FOG` nor `G_BL_A_FOG` — so the interpreter draws them **unfogged** while the section's
+    `TGFX_MF_FOG` flag still says "fog me". Added `tgfx_set_draw_fog()` (`port/include/turok_gfx.h`,
+    `port/src/tgfx_gl.c` `s_draw_fog` + the `int fog = ... && s_draw_fog` gate, no-op stub in
+    `port/src/tgfx_c3d.c`) published at the S2 marker from the interpreter's OWN expression
+    (`gfx_pc.cpp:3155`) so the two paths cannot drift, with the same de-dup shadow invalidation the
+    `G_FOG` gate needs. **Measured NEUTRAL** (`--mask s1,s2 --bin` the fresh EGL build): w0 `mae 4.81`
+    (was 4.81), `max_delta 103 → 87`; w2000 `mae 3.63` (was 3.63) — so this is the faithful rule, not a fix,
+    exactly like iter 24's `G_FOG` gate. (2) **TEXEL1 / TRILERP is a DEAD END for the native path — do not
+    build it.** Fast3D's second sampler is `rbp.first_tile_index + gfx_lod_tile_offset(1)`
+    (`gfx_pc.cpp:1903`) and with `gfx_detail_textures_enabled` on that is `(rdp.tex_lod && !rdp.tex_detail)
+    ? 0 : 1` (`gfx_pc.cpp:1666`) — i.e. for `TEXTURE_EFFECT_NONE` (detail `G_TD_CLAMP = 0`, the common case)
+    **tile 1 IS tile 0**, so Fast3D's `G_CC_TRILERP` collapses to plain `TEXEL0` and always has. Turok's
+    authored mips are real (`dlists.c:61-90` `mip_map_dl`: `gsDPSetTile(..., tmem=256, tile=1, ...)` = the
+    level-1 mip inside the same bitmap), so a native `textureLod(..,1.0)` would be *more* authentic but
+    would move AWAY from the A/B reference for the majority of TRILERP draws. Faithful emulation would have
+    to mirror `tex_detail` per draw — do that only if a capture shows the sharpness difference matters.
+    Still open in this box: sky (S6, own row), morph-section staleness (S1's VBO is static), per-draw
+    `TEXTFILT == G_TF_POINT` (a 2D/HUD concern — S10). See
+    [findings/blend-derived-fog-gate-and-trilerp-collapse.md](findings/blend-derived-fog-gate-and-trilerp-collapse.md).
   - **iter 28 — TEXGEN (the reflection map) is now native, and it is measured INERT (a scene fact, not a seam
     proof).** One enumerated gap in this box closed: `MATERIAL_REFLECT_MAP` sections set `TGFX_MF_TEXGEN` but the
     native vertex stage sampled the section's STORED texcoords, while the GBI path recomputes s,t from the normal

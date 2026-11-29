@@ -550,6 +550,19 @@ void tgfx_set_geom_fog(int on)
     s_bound_valid = 0;
 }
 
+/* GBI-free combiner fidelity: the interpreter's blend-derived fog bit (see turok_gfx.h). G_FOG only
+ * says "compute a fog factor"; whether that factor is MIXED INTO THE COLOUR is decided by the draw's
+ * blend mode (gfx_pc.cpp:1845), and Turok's `G_RM_PASS__...` render modes deliberately do not fog even
+ * though the section asks for it. Default 1 so a frame that never publishes keeps the old behaviour. */
+static int s_draw_fog = 1;
+void tgfx_set_draw_fog(int on)
+{
+    on = on ? 1 : 0;
+    if (on == s_draw_fog) return;
+    s_draw_fog = on;
+    s_bound_valid = 0;   /* same de-dup hazard as G_FOG: the flag is not part of the material key */
+}
+
 /* TEXGEN state (see turok_gfx.h): Fast3D publishes `current_lookat_coeffs` here at each native
  * marker, i.e. the SAME two vectors its own vertex path dots the normal against, so the native
  * reflection map cannot drift from the interpreter's. */
@@ -943,7 +956,7 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
      * Measured (w0/frame120, mask s1,s2, EGL): painting both paths' fog factor greyscale shows the
      * GBI factor is 0 over the whole near/mid ground band while the ungated native path mixed
      * 0.10-0.28 of the fog colour in - the band's blue over-tint. */
-    int fog = (m && (m->key.flags & TGFX_MF_FOG) && s_geom_fog) ? 1 : 0;
+    int fog = (m && (m->key.flags & TGFX_MF_FOG) && s_geom_fog && s_draw_fog) ? 1 : 0;
     {   /* TUROK_NATIVE_FOGGATE=0 restores the ungated behaviour (A/B the fix). */
         static int s_gate = -1;
         if (s_gate < 0) { const char *v = getenv("TUROK_NATIVE_FOGGATE");

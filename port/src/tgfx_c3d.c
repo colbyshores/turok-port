@@ -168,6 +168,10 @@ void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) { (void)rgba; (
  * for world draws, so there is nothing to gate yet; defined here so the shared seam links on 3DS the
  * moment gfx_pc.cpp publishes it. */
 void tgfx_set_geom_fog(int on) { (void)on; }
+/* The interpreter's live blend-derived fog bit (see turok_gfx.h). Same reasoning as tgfx_set_geom_fog:
+ * the C3D backend still renders world draws on the GBI path, so there is nothing to gate; defined so
+ * gfx_pc.cpp's publication links on 3DS. */
+void tgfx_set_draw_fog(int on) { (void)on; }
 
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {

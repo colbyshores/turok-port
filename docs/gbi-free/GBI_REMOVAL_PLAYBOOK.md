@@ -738,3 +738,13 @@ inert** — this one is `mae`-neutral at w0/w2000/w6000 (4.81 / 3.63 / 4.01, unc
 which scene *would* falsify it (here: the Acclaim-logo stage, whose lookat the game rotates specifically to animate
 the reflection map, `camera.c:983-988`) instead of calling it proven. Details:
 [findings/texgen-reflection-map-seam.md](findings/texgen-reflection-map-seam.md).
+
+### S2 / Phase 1 (iter 29) — the second fog rule, and why TEXEL1 is a dead end
+
+Fog is gated **twice**: `G_FOG` decides a fog *factor* exists, `other_mode_l` decides it is *mixed in*
+(`gfx_pc.cpp:1845`). Turok `G_RM_PASS__…` draws are unfogged by the interpreter, so the native path now
+consumes a `tgfx_set_draw_fog()`, mirroring the interpreter expression at the marker (measured neutral,
+kept because it is the faithful rule). Separately: Fast3D's TEXEL1 tile offset collapses to tile 0 for
+`TEXTURE_EFFECT_NONE` (`gfx_pc.cpp:1666`), so `G_CC_TRILERP` is *already* plain `TEXEL0` in the reference —
+building a native mip-1 sampler would move away from the oracle. Details:
+[findings/blend-derived-fog-gate-and-trilerp-collapse.md](../findings/blend-derived-fog-gate-and-trilerp-collapse.md).

@@ -281,6 +281,13 @@ void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo);  /* gSPFogPosi
  * factor). Published at the S2 marker: the native path must fog exactly the draws the interpreter
  * fogs, and the section's material flag alone is not sufficient (Turok clears G_FOG for 2D/UI). */
 void tgfx_set_geom_fog(int on);
+/* The interpreter's live BLEND-derived fog bit (gfx_pc.cpp:1845 `use_fog`): fog is folded into the
+ * fragment colour only when the draw's other_mode_l sends cycle-0 P from FOG (`G_BL_CLR_FOG`) or its
+ * blend alpha from FOG (`G_BL_A_FOG`). Turok's `G_RM_PASS__...` render modes do NEITHER, so Fast3D
+ * runs those draws unfogged even though G_FOG is set and the section material says "fog me" (the
+ * `PASS` family exists so the texel is written untouched); the `G_RM_FOG_SHADE_A__...` family does.
+ * Published at the S2 marker from the interpreter's OWN expression so the two can never drift. */
+void tgfx_set_draw_fog(int on);
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
