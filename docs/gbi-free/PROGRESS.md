@@ -222,6 +222,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T174531Z.md`
 > sha256 of the pre-compaction file: `d5136aa5682479bc965bdefb07a78f6fba0ce477113e058ab8396c27ce236110`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T182035Z.md`
+> sha256 of the pre-compaction file: `29962a0a50b1e5a0f859424518ad41bf730643dc2be213658f6d2773584d7822`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -448,28 +454,7 @@
   - → detail: [3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md](findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md)
 - [x] **3DS-3 — `C3D_BufInfo` + the draw.** (DONE iter 115, with one documented deviation.) The draw executes IN
   STREAM ORDER and lands on the top screen at a derived, pixel-exact place. Deviation: it does **not** install a
-  - [x] **3DS-3c — the material travels with the cmd. DONE (iter 122).** `tgfx_draw_mesh_mvp` now RECORDS (de-index
-    → queue with a retained `C3dMatPlan` + material copy), and `replayRange` applies plan/TEV/blend/depth/folded
-    constant at replay time. Probe mode 3 measures the real path: full-panel `REPLACE(PRIM)` quad =
-    **108,544 / 109,312 px exactly rgb(64,128,255)**. Three defects found by it — the Fast3D normalisation mirror
-    zeroed slot `d` (every plan was `REPLACE(0)`, latent since 3DS-2), the stages past the plan's last are the
-    chain's output, and **the PICA fog unit is global state a native draw must disown** (which is also why the
-    3DS-3 flat probe and the 3DS-4 textured probe had gone missing in a foggy level).
-  - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md), [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md)
-  - [x] **3DS-3d — the per-draw uniforms, with a pixel proof that reads like arithmetic. DONE (iter 123).**
-    `tgfx_c3d_apply_native_draw` now uploads every uniform the PICA program declares — uv scale + half-texel bias
-    (`0.5/pw`, derived from `us = w/pw`), the quantizer (both axes non-zero), the reflect-map axes
-    (`0.25·scale·65536`, pre-multiplied because the shader has no second constant), the ambient + 4 light pairs,
-    and the fog `fm/fo` — from values FROZEN with the plan at record time. The fog got the decision the PC leg
-    never needed: **mode 1** puts the factor in the shade alpha, **mode 2** (draws whose output alpha uses the
-    shade — foliage, the shade-alpha blends) puts it in the appended stage's CONSTANT alpha via a per-draw
-    average (`c3d_nat_fog_alpha`). Also fixed here: the fog stage was folding `C3D_S_CENV`, i.e. mixing toward
-    ENV instead of the fog colour — it has its own operand rank now. Probe mode 4 measures both modes in ONE
-    frame with `fm = 0` (so the factor cannot depend on z/w) and ENV deliberately RED: **108,544 top-screen px,
-    every one with g = b = 128 exactly**, split 80,594 px `(128,128,128)` / 26,838 px `(255,128,128)` — the two
-    predicted mixes, with 1,112 border px between them. A factor of 0 → black, 255 → white, CENV → `(128,0,0)`:
-    each failure class is one number from the pass.
-  - → detail: [3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md](findings/3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md), [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md), [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md)
+  - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md), [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md), [3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md](findings/3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md)
 - [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
   full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
   - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
