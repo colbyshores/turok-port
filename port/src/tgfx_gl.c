@@ -1681,9 +1681,79 @@ static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, co
     }
 }
 
+/* ★ S11 automap: the map is drawn with the gspL3DEX line microcode (`gSPLine3D`, map.c:784/823/901
+ * …), which the RDP rasterises as a SCREEN-SPACE segment of width (1.5 + wd/2) N64 pixels. So the
+ * reference image comes from the interpreter's own expansion, gfx_sp_line3d
+ * (port/fast3d/gfx_pc.cpp:2221-2262): each segment becomes a quad whose corners are the two PROJECTED
+ * endpoints offset perpendicular to the segment, in screen-pixel space, by half its width. The
+ * expansion cannot happen at the emit site — the map's MVP is only live at the marker replay — so it
+ * happens here with the same formula, and the quad is submitted in NDC with an identity MVP (x/y/z
+ * already divided by w). The map clears G_ZBUFFER (depth test off), so the depth interpolation order
+ * (clip vs NDC) is unobservable here.
+ * `wd` is 0 at every Turok call site, so the width is the constant 1.5 N64 px, scaled with the viewport
+ * height exactly like the reference ((1.5 + wd/2) * 0.5 * height/240).
+ * Returns the number of vertices written (a multiple of 3), 0 = nothing to draw. */
+static TGfxVtxDyn *s_lnv; static int s_lncap;
+static int expand_lines_ndc(const TGfxVtxDyn *v, int nv, const float *mp)
+{
+    const float vw = (s_vp[2] > 0) ? (float) s_vp[2] : 320.0f;
+    const float vh = (s_vp[3] > 0) ? (float) s_vp[3] : 240.0f;
+    const float hw = vw * 0.5f, hh = vh * 0.5f;
+    const float half_px = 1.5f * 0.5f * (vh / 240.0f);
+    int i, n = 0;
+
+    if (((nv / 2) * 6) > s_lncap) {
+        const int nc = (nv / 2) * 6 + 64;
+        TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_lnv, (size_t) nc * sizeof(*nd));
+        if (!nd) return 0;
+        s_lnv = nd; s_lncap = nc;
+    }
+    for (i = 0; i + 1 < nv; i += 2) {
+        const TGfxVtxDyn *ea = &v[i], *eb = &v[i + 1];
+        float ax, ay, az, aw, bx, by, bz, bw, dx, dy, len, nx, ny;
+        TGfxVtxDyn *q = &s_lnv[n];
+        static const float sgn[4] = { 1.0f, -1.0f, 1.0f, -1.0f };
+        static const int   tri[6] = { 0, 1, 2, 1, 3, 2 };   /* the reference's two triangles */
+        int k;
+
+        ax = ea->x*mp[0] + ea->y*mp[4] + ea->z*mp[8]  + mp[12];
+        ay = ea->x*mp[1] + ea->y*mp[5] + ea->z*mp[9]  + mp[13];
+        az = ea->x*mp[2] + ea->y*mp[6] + ea->z*mp[10] + mp[14];
+        aw = ea->x*mp[3] + ea->y*mp[7] + ea->z*mp[11] + mp[15];
+        bx = eb->x*mp[0] + eb->y*mp[4] + eb->z*mp[8]  + mp[12];
+        by = eb->x*mp[1] + eb->y*mp[5] + eb->z*mp[9]  + mp[13];
+        bz = eb->x*mp[2] + eb->y*mp[6] + eb->z*mp[10] + mp[14];
+        bw = eb->x*mp[3] + eb->y*mp[7] + eb->z*mp[11] + mp[15];
+        if (aw <= 0.0f || bw <= 0.0f) continue;       /* behind the eye (gfx_sp_line3d) */
+        ax /= aw; ay /= aw; az /= aw;
+        bx /= bw; by /= bw; bz /= bw;
+
+        dx = (bx - ax) * hw; dy = (by - ay) * hh;
+        len = sqrtf(dx * dx + dy * dy);
+        if (len < 1e-6f) continue;                    /* degenerate segment */
+        nx = (-dy / len) * half_px / hw;
+        ny = ( dx / len) * half_px / hh;
+
+        for (k = 0; k < 4; k++) {
+            const TGfxVtxDyn *src = (k < 2) ? ea : eb;
+            const float px = (k < 2) ? ax : bx, py = (k < 2) ? ay : by, pz = (k < 2) ? az : bz;
+            q[k] = *src;
+            q[k].x = px + sgn[k] * nx;
+            q[k].y = py + sgn[k] * ny;
+            q[k].z = pz;
+        }
+        /* fan the quad out as a triangle LIST (never append a 4-vertex polygon and let a
+         * GL_TRIANGLES draw read it — see tgfx_clip_fan_indices' note). */
+        for (k = 0; k < 6; k++) s_lnv[n + k] = q[tri[k]];
+        n += 6;
+    }
+    return n;
+}
+
 void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                        const float *mp, int prim)
 {
+    int lines = 0;
     if (!s_inited) tgfx_init();
     if (!s_prog || v == NULL || nv < 3) return;
     if (mat) tgfx_bind_material(mat);
@@ -1696,6 +1766,20 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     if (s_u_texScale >= 0)
         glUniform2f(s_u_texScale, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
     upload_uv_uniforms(mat, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
+    if (prim == TGFX_PRIM_LINES) {
+        /* S11: expand the segments to screen-space quads here, then submit them in NDC under an
+         * identity MVP (the same device the CPU near-clip path uses for its clip-space vertices).
+         * Culling is disabled because a segment's quad has no meaningful facing — the interpreter
+         * clears G_CULL_BOTH around its own line quads for the same reason (gfx_pc.cpp:2254). */
+        lines = expand_lines_ndc(v, nv, mp);
+        if (lines < 3) return;
+        v = s_lnv; nv = lines;
+        glDisable(GL_CULL_FACE);
+        if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
+        if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+        if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);
+        upload_uv_uniforms(NULL, 1.0f, 1.0f);
+    }
     {
         GLint prev_vao = 0, prev_abuf = 0, box[4];
         GLboolean prev_sc;

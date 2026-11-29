@@ -10,6 +10,9 @@
 #include "scaling.h"
 #include "regtype.h"
 #include "cartdir.h"
+#ifdef PLATFORM_PORT
+#include "turok_gfx.h"       /* GBI-free HAL (S11: native automap lines) */
+#endif
 
 
 
@@ -49,6 +52,33 @@ Vtx	cmp_vtxs[2][8];					// compass
 Mtx	mtx_map;
 
 u16	Connections[MAX_MAP_VTXS+MAX_MAP_VTXS] ;
+
+#ifdef PLATFORM_PORT
+/* ★ S11 automap (native): the map draws with the gspL3DEX line microcode. The native path accumulates
+ * the SAME endpoints (one Vtx pair per segment) and stages them as ONE dynamic draw per MATRIX SCOPE
+ * — the map uses two, `mMap` for the region/player/enemy lines and `mIdent` for the compass — which
+ * is replayed at a NOOP marker so it lands at its DL position with the interpreter's live MVP (the
+ * same transport the sky fan and the particles use; see turok_gfx.h). Segment expansion to a
+ * screen-space quad happens in the backend, mirroring the interpreter's own gfx_sp_line3d. */
+#define	MAP_NATIVE_MAX_VTX		(2*MAX_MAP_VTXS + 4*MAX_VISIBLE_ENEMIES + 32)
+static TGfxVtxDyn	s_mapNativeV[MAP_NATIVE_MAX_VTX];
+static int			s_mapNativeN;
+static int			s_mapNativeOn;
+
+/* The four emit sites below each become ONE macro call, so the GBI emit and its native
+ * accumulation can never drift apart: the native arm appends the same endpoints, the GBI arm
+ * is the untouched gSPVertex/gSPLine3D. On an N64 build both macros are the plain emits. */
+#define	MAP_VTX(ppDLP, pbase, n, v0) \
+	do { if (!s_mapNativeOn) { gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0)); } } while (0)
+#define	MAP_LINE(ppDLP, pbase, a, b) \
+	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } \
+	     else { gSPLine3D((*ppDLP)++, (a), (b), 0); } } while (0)
+#define	MAP_LINE_IDX(ppDLP, pbase, a, b) MAP_LINE(ppDLP, pbase, a, b)
+#else
+#define	MAP_VTX(ppDLP, pbase, n, v0)     gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0))
+#define	MAP_LINE(ppDLP, pbase, a, b)     gSPLine3D((*ppDLP)++, (a), (b), 0)
+#define	MAP_LINE_IDX(ppDLP, pbase, a, b) gSPLine3D((*ppDLP)++, (a), (b), 0)
+#endif
 
 
 
@@ -432,6 +462,58 @@ BOOL ClipLine2D(CVector3 vCorners[], CVector3 *pvA, CVector3 *pvB)
 #define CLIP_TOP		(1 << 1)
 #define CLIP_RIGHT	(1 << 2)
 #define CLIP_BOTTOM	(1 << 3)
+#ifdef PLATFORM_PORT
+/* S11: append one N64 Vtx's endpoint (object-space x/z, per-vertex shade incl. the opacity in
+ * cn[3]) to the pending native batch. */
+static void MapNativeVert(Vtx *v)
+{
+	if (s_mapNativeN >= MAP_NATIVE_MAX_VTX)
+		return;
+	s_mapNativeV[s_mapNativeN].x = (float) v->v.ob[0];
+	s_mapNativeV[s_mapNativeN].y = (float) v->v.ob[1];
+	s_mapNativeV[s_mapNativeN].z = (float) v->v.ob[2];
+	s_mapNativeV[s_mapNativeN].u = 0.0f;
+	s_mapNativeV[s_mapNativeN].v = 0.0f;
+	s_mapNativeV[s_mapNativeN].rgba[0] = v->v.cn[0];
+	s_mapNativeV[s_mapNativeN].rgba[1] = v->v.cn[1];
+	s_mapNativeV[s_mapNativeN].rgba[2] = v->v.cn[2];
+	s_mapNativeV[s_mapNativeN].rgba[3] = v->v.cn[3];
+	s_mapNativeN++;
+}
+
+/* Stage this matrix scope's segments and emit the marker that replays them (in place of the
+ * gSPVertex/gSPLine3D emits, which the caller suppresses under the same flag). Un-textured,
+ * alpha-blended, no depth test — the state the map's own DL head sets up. */
+static void MapNativeFlush(Gfx **ppDLP)
+{
+	TGfxMaterial	mat;
+	uint32_t		idx;
+
+	if (s_mapNativeN >= 2)
+	{
+		/* G_CC_SHADE (the map's gDPSetCombineMode, CEngineApp__DrawMap): the numeric mode id from
+		 * geometry.h is used directly because the map emits its DL state directly and so the
+		 * geometry.c cache (current_combine_mode) says nothing about it. */
+		mat.key.combine = (uint16_t) G_CC_SHADE__G_CC_SHADE;
+		/* G_RM_AA_XLU_LINE: alpha-blended with NO depth test / NO depth write (the map clears
+		 * G_ZBUFFER); the per-vertex cn[3] opacity is the source alpha. */
+		mat.key.render  = (uint16_t) TGFX_RM_XLU_SURF_NODEPTH;
+		mat.key.flags   = 0;
+		mat.tex         = TGFX_NULL;
+		mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
+		mat.env[0] = mat.env[1] = mat.env[2] = mat.env[3] = 255;
+		mat.prim_lod    = 0;
+		mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
+		mat.tex_q_s     = 1.0f; mat.tex_q_t     = 1.0f;
+
+		idx = tgfx_native_stage_dyn(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES);
+		if (idx != 0)
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	}
+	s_mapNativeN = 0;
+}
+#endif
+
 void DoDrawMap(Gfx **ppDLP)
 {
 #if ENABLE_MAP
@@ -477,6 +559,11 @@ void DoDrawMap(Gfx **ppDLP)
 	CUnindexedSet			usRegionAttributes;
 	CROMRegionSet			*regionSets, *pRegionSet;
 	void						*pbRegionAttributes;
+
+#ifdef PLATFORM_PORT
+	s_mapNativeOn = tgfx_native_seam(TGFX_SEAM_S11) && tgfx_native_draw_supported();
+	s_mapNativeN  = 0;
+#endif
 
 	pApp = GetApp();
 
@@ -767,9 +854,7 @@ map_finished_adding_vertices:
 	while (nRemainingVertices > 1)
 	{
 		nLoad = min(VERTEX_CACHE_SIZE, nRemainingVertices);
-		gSPVertex((*ppDLP)++,
-      			 RSP_ADDRESS(&vtxs[cVertex]),
-      			 nLoad, 0);
+		MAP_VTX(ppDLP, &vtxs[cVertex], nLoad, 0);
 
 //rmonPrintf("loaded %d, from %d\n", nLoad, cVertex) ;
 
@@ -781,9 +866,7 @@ map_finished_adding_vertices:
 			ASSERT(Connections[i]-cVertex < nLoad) ;
 
 //rmonPrintf("connecting %d to %d\n", Connections[i]-cVertex, Connections[i+1]-cVertex) ;
-			gSPLine3D((*ppDLP)++,
-						 Connections[i]-cVertex, Connections[i+1]-cVertex,
-						 0);
+			MAP_LINE_IDX(ppDLP, &vtxs[cVertex], Connections[i]-cVertex, Connections[i+1]-cVertex);
 
  			i += 2 ;
 		}
@@ -817,15 +900,9 @@ map_finished_adding_vertices:
 	vtxs[1].v.cn[3] = opacity ;
 	vtxs[2].v.cn[3] = opacity ;
 
-	gSPVertex((*ppDLP)++,
-     			 RSP_ADDRESS(vtxs),
-     			 3, 0);
-	gSPLine3D((*ppDLP)++,
-				 0, 1,
-				 0);
-	gSPLine3D((*ppDLP)++,
-				 0, 2,
-				 0);
+	MAP_VTX(ppDLP, vtxs, 3, 0);
+	MAP_LINE(ppDLP, vtxs, 0, 1);
+	MAP_LINE(ppDLP, vtxs, 0, 2);
 
 
 	// draw animated instances
@@ -895,15 +972,9 @@ map_finished_adding_vertices:
 			vtxs[(cVertex*3)+1].v.cn[3] = opacity * GetApp()->m_MapAlpha ;
 			vtxs[(cVertex*3)+2].v.cn[3] = opacity * GetApp()->m_MapAlpha ;
 
-			gSPVertex((*ppDLP)++,
-		   			 RSP_ADDRESS(&vtxs[cVertex*3]),
-		   			 3, 0);
-			gSPLine3D((*ppDLP)++,
-						 0, 1,
-						 0);
-			gSPLine3D((*ppDLP)++,
-						 0, 2,
-						 0);
+			MAP_VTX(ppDLP, &vtxs[cVertex*3], 3, 0);
+			MAP_LINE(ppDLP, &vtxs[cVertex*3], 0, 1);
+			MAP_LINE(ppDLP, &vtxs[cVertex*3], 0, 2);
 
 			cVertex++ ;
 			if (cVertex == MAX_VISIBLE_ENEMIES)
@@ -919,6 +990,11 @@ map_finished_adding_vertices:
 	CMtxF__Scale(mfNorth, .5, .5, 1);
 	CMtxF__PostMultTranslate(mfNorth, SCREEN_WD/2, 32, 0);
 
+#ifdef PLATFORM_PORT
+	/* the matrix scope changes here: replay the mMap batch (region edges + player + enemy
+	 * markers) while mMap is still the live modelview */
+	MapNativeFlush(ppDLP);
+#endif
 	CMtxF__ToMtx(mfNorth, mIdent[even_odd]);
 	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mIdent[even_odd]),
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -953,28 +1029,19 @@ map_finished_adding_vertices:
 	vtxs[6].v.cn[3] = opacity ;
 	vtxs[7].v.cn[3] = opacity ;
 
-	gSPVertex((*ppDLP)++,
-     			 RSP_ADDRESS(vtxs),
-     			 8, 0);
-	gSPLine3D((*ppDLP)++,
-				 0, 1,
-				 0);
-	gSPLine3D((*ppDLP)++,
-				 1, 2,
-				 0);
-	gSPLine3D((*ppDLP)++,
-				 1, 3,
-				 0);
+	MAP_VTX(ppDLP, vtxs, 8, 0);
+	MAP_LINE(ppDLP, vtxs, 0, 1);
+	MAP_LINE(ppDLP, vtxs, 1, 2);
+	MAP_LINE(ppDLP, vtxs, 1, 3);
 
-	gSPLine3D((*ppDLP)++,
-				 4, 5,
-				 0);
-	gSPLine3D((*ppDLP)++,
-				 5, 6,
-				 0);
-	gSPLine3D((*ppDLP)++,
-				 6, 7,
-				 0);
+	MAP_LINE(ppDLP, vtxs, 4, 5);
+	MAP_LINE(ppDLP, vtxs, 5, 6);
+	MAP_LINE(ppDLP, vtxs, 6, 7);
+
+#ifdef PLATFORM_PORT
+	/* end of the mIdent (compass) scope */
+	MapNativeFlush(ppDLP);
+#endif
 
 
 

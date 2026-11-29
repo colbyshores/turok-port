@@ -558,7 +558,7 @@
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
-- [ ] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `tgfx_draw_lines` (thin quads on 3DS).
+- [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`). See [findings/s11-automap-line-seam.md](findings/s11-automap-line-seam.md). The 3DS C3D consumer needs the same expansion when its native draw lands (it has none yet, so `TGFX_PRIM_LINES` is inert there).
 - [ ] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
 - [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
 

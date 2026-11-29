@@ -489,7 +489,11 @@ void     tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int prim);
 
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
-typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS } TGfxPrim;
+/* TGFX_PRIM_LINES (S11): an EVEN-length list of independent SEGMENTS (v[0]-v[1], v[2]-v[3], …),
+ * positions in the same space as the other dynamic prims. The backend expands each segment into a
+ * screen-space quad, mirroring the interpreter's own gspL3DEX expansion (gfx_sp_line3d) so the
+ * native automap matches the GBI reference — see tgfx_draw_dyn_mvp. */
+typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS, TGFX_PRIM_LINES } TGfxPrim;
 TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */
 void        tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim /* TGfxPrim */);
 void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);

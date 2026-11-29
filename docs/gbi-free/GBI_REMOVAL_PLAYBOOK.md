@@ -998,3 +998,28 @@ pixels. A seam whose subject is invisible cannot be falsified by a pixel diff; d
 subject owns a known pixel before calling it verified (same trap as the near-clip's first pass and the
 S7 shadow's "nearly invisible under fog" note). See
 [findings/s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md).
+
+### Iter 43 — S11 the automap is a LINE seam; expand where the MVP is live
+`DoDrawMap` (`map.c`) is `gspL3DEX` (`gSPVertex`+`gSPLine3D`, `wd==0`), not the 2D sprite system — so
+S11 came before S10. It needed **no new transport**: the segments stage through
+`tgfx_native_stage_dyn()` under a new appended `TGFX_PRIM_LINES` and replay at the marker like the S6
+sky fan. Three things carry forward:
+1. **Expand screen-space primitives in the CONSUMER.** A `gSPLine3D` is defined *after* projection, so
+   its quad cannot be built while the DL is being emitted (the map's MVP is only live at the marker
+   replay). `expand_lines_ndc()` in `tgfx_draw_dyn_mvp` mirrors the interpreter's own `gfx_sp_line3d`
+   formula exactly — endpoints projected, `w<=0` rejected, perpendicular offset in screen-pixel space by
+   `(1.5+wd/2)/2 * height/240`, submitted in NDC under an **identity** MVP, culling disabled (a segment
+   has no facing). Same reasoning applies to points and sprite prims.
+2. **The map has TWO matrix scopes** (`mMap` for regions/player/enemies, `mIdent` for the compass) →
+   **flush once per scope**, immediately before the scope-changing `gSPMatrix`, or the first batch
+   replays under the compass matrix. Any engine that switches modelview mid-DL has this shape.
+3. **One macro per emit site** (`MAP_VTX`/`MAP_LINE`) so the GBI emit and the native accumulation
+   cannot drift, and the N64/`!PLATFORM_PORT` build expands to the plain emits.
+Result: `map` `mae 22.08 → 0.82` with `--mask s11`; the 2 % residual is outline-shaped (largest
+components are 141x197 boxes holding ~1000 px = sparse map outlines), i.e. per-pixel line-coverage
+flips between two transform paths on a 2D axis-aligned view — the vault's
+`an-axis-aligned-test-camera-turns-subpixel-coverage-flips-into-lines.md` class, a harness artefact
+not a defect. Two traps: an **uninitialised `static` seam flag** builds green and yields a
+byte-identical A/B (byte-identical is a red flag, never a pass — `TUROK_NATIVE_DYNLOG` showing zero
+draws named it), and `DYNLOG` is capped at 40 lines so its head is "the first events", never the state
+at the captured frame. Detail: [findings/s11-automap-line-seam.md](findings/s11-automap-line-seam.md).
