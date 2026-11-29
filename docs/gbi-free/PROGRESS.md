@@ -335,7 +335,22 @@
 - [x] S12 Sun/lens flare (`CSun__ReadZDepth` in sun.c, `COnScreen__DrawSun`, `COnScreen__DrawLensFlare`): native Z-read replacement per spec §4.7 (CPU ray preferred).
   - **DONE (iter 107), both targets by construction.** The 2-D half (`COnScreen__DrawSun`, `COnScreen__DrawLensFlare`) was
   - → detail: [s12-native-z-read-is-a-region-graph-ray.md](findings/s12-native-z-read-is-a-region-graph-ray.md)
-- [ ] S13 Screen effects (`CEngineApp__RenderTint`, blur/scope RT paths): `tgfx_fullscreen_tint`, `tgfx_rt_*`.
+- [x] S13 Screen effects (`CEngineApp__RenderTint`, blur/scope RT paths): `tgfx_fullscreen_tint`, `tgfx_rt_*`.
+  - **DONE (iter 109), both targets by construction — and it was ONE fill, not a screen-effects system.**
+    `CEngineApp__RenderTint` (`tengine.c:2007`) is a single `gDPScisFillRectangle(0,0,SCREEN_WD,SCREEN_HT)`
+    of the PRIM colour under `G_RM_CLD_SURF` + `G_CC_PRIMITIVE`; the warp fade, colour flash, sun glare and
+    QA hook all funnel through it. **`tgfx_rt_create`/`_bind`/`_texture` have ZERO callers in
+    `src/PR/tengine/`** — Turok has no render-to-texture path on either platform, so the RT skeleton stays
+    empty deliberately (building it would be inventing a consumer). No new transport either: the tint is
+    `TGFX_PRIM_QUADS_NDC` + `TGFX_CC_PRIMITIVE` + `TGFX_RM_PASS_CLD_SURF_2D` + the NOOP marker, all from
+    S10 — ~25 lines in `tgfx_common.c` (`tgfx_native_stage_tint`) + 8 at the call site, staged (not
+    immediate: the tint is emitted during the DL BUILD phase and must replay at its marker) and spanning
+    NDC `-1..1` rather than the 4:3 pillarbox, because the interpreter broadens a full-screen fill to the
+    whole widescreen output. **`--mask s13 --only tint` = mae 0.00 / max_delta 0.00 / diff_pct 0.0000 %
+    (byte-identical)**, with `TUROK_NATIVE_DYNLOG` proving the native record (`cc=25 rm=26 nv=4`) is what
+    drew; full `--mask all` 16/16 PASS, worst mae 1.14, bad_pct ≤ 0.0010 %. Being in `tgfx_common.c`, the
+    record is backend-neutral — Phase 3DS inherits the tint through its own `tgfx_draw_dyn_mvp`.
+  - → detail: [s13-the-tint-is-one-primitive-fill-and-needed-no-new-transport.md](findings/s13-the-tint-is-one-primitive-fill-and-needed-no-new-transport.md)
 ## Phase 3DS — port the native path to the 3DS (Citro3D) ← THE ACTUAL DELIVERABLE
 
 > Everything above is the **PC (OpenGL/EGL) native path**. The 3DS build still runs the OLD Fast3D

@@ -2010,6 +2010,23 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	if (!Color[3])
 		return;
 
+#ifdef PLATFORM_PORT
+	/* ★ S13, native: the reference draw below is ONE whole-viewport PRIMITIVE fill under
+	 * G_RM_CLD_SURF (alpha blend, depth off). Stage it as a screen-space quad and leave a marker
+	 * so it replays HERE, in DL order — after the world it fades and, like the GBI fill, still
+	 * under the HUD that DrawGAME emits next. Fall through to the GBI draw when the seam is off
+	 * or the stage pool is full, so this is a clean A/B against the interpreter. */
+	if (g_turok_native & TGFX_SEAM_S13)
+	{
+		uint32_t idx = tgfx_native_stage_tint(Color);
+		if (idx != 0)
+		{
+			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			return;
+		}
+	}
+#endif
+
 	gDPPipeSync(pThis->m_pDLP++);
 
 	gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);

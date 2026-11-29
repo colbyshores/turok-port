@@ -2488,3 +2488,48 @@ Two traps, both paid for here:
    is missed) and stops at 4096 units (`SUN_RAY_MAX_DIST`). Both degrade to "not occluded", i.e. to the
    old behaviour — so a missed occluder can only ever reproduce the previous build, never invent a
    black sun.
+
+## Rule: size a seam by its CALL GRAPH, not by its checklist name
+
+S13 was written down as "screen effects (`CEngineApp__RenderTint`, blur/scope RT paths):
+`tgfx_fullscreen_tint`, `tgfx_rt_*`". Measured, it was **one fill**. `CEngineApp__RenderTint`
+(`src/PR/tengine/tengine.c:2007`) is a single `gDPScisFillRectangle(0,0,SCREEN_WD,SCREEN_HT)` of the
+PRIM colour under `G_RM_CLD_SURF` + `G_CC_PRIMITIVE`; the warp fade, the colour flash, the sun glare
+and the QA hook all funnel through it. And `tgfx_rt_create` / `tgfx_rt_bind` / `tgfx_rt_texture` have
+**zero callers** in `src/PR/tengine/` — Turok has no render-to-texture path at all, on N64 or here.
+Three quarters of the checklist item was phantom API.
+
+So the first move on any seam is a consumer census:
+
+```
+grep -rn "tgfx_rt_" src/PR/tengine/     # who calls it?  (nobody)
+grep -rn "CEngineApp__RenderTint" src/  # who funnels through it?  (four effects, one function)
+```
+
+A HAL symbol with no call site is not debt and not a TODO — it is a *skeleton that must stay empty*
+until a consumer exists, and building it now would be inventing one. Say so in the finding so the
+next reader does not "finish" it for the checkbox.
+
+Two properties of the tint that generalize:
+
+1. **It needed no new transport.** `TGFX_PRIM_QUADS_NDC` (S10), `TGFX_CC_PRIMITIVE`,
+   `TGFX_RM_PASS_CLD_SURF_2D` and the NOOP marker seam already existed; the whole seam is ~25 lines
+   in `port/src/tgfx_common.c` plus 8 at the call site. **Before designing a transport, check whether
+   an existing `prim`/`combine`/`render` triple already expresses the draw** — every effect in this
+   game has been expressible so far (sky fan, particles, swoosh, HUD quads, map lines, tint).
+2. **A fullscreen effect must NOT be pillarboxed.** Every other 2-D native draw goes through
+   `tgfx_hud_ndc`, which applies the widescreen pillarbox so it lands where its `gSPTextureRectangle`
+   twin does. The reference *broadens a full-screen fill to the whole output*
+   (`gfx_dp_fill_rectangle`), so the native tint spans NDC `-1..1` instead. Getting this backwards
+   leaves un-tinted bars on a widescreen frame — invisible in a 320×240 capture set, obvious on a
+   monitor. When a seam is "full screen", ask which of the two the reference actually covers.
+3. **Stage it, never draw it immediately.** `CEngineApp__RenderTint` runs in the DL BUILD phase, so an
+   immediate draw would paint under the world it is meant to fade. The pre-existing
+   `tgfx_fullscreen_tint()` in `tgfx_gl.c` (immediate) is exactly the wrong instrument and stays
+   unused — the same ordering argument that `tgfx_native_stage` exists for.
+
+**Verification note.** `--mask s13 --only tint` is `mae 0.00 / max_delta 0.00 / diff_pct 0.0000 %`
+— byte-identical, the first seam in this phase to close *exactly*. That number is only evidence once
+a path witness shows the native record is what drew: `TUROK_NATIVE_DYNLOG=1` prints `cc=25 rm=26
+nv=4` (`TGFX_CC_PRIMITIVE` / `TGFX_RM_PASS_CLD_SURF_2D` — the pair's only consumer in the tree).
+Full `--mask all` re-run after the change: 16/16 PASS, worst `mae` 1.14, `bad_pct ≤ 0.0010 %`.

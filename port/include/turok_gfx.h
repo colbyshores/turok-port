@@ -551,6 +551,13 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
 void     tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int prim);
 
+/* ★ S13 — the fullscreen tint (`CEngineApp__RenderTint`, tengine.c). Builds and stages the ONE
+ * record the tint needs (a whole-viewport PRIMITIVE quad, alpha-blended, depth off) and returns
+ * its 1-based stage index (0 = not staged); the CALLER emits the marker next to the DL, exactly
+ * like every other staged consumer. Rides tgfx_native_stage_dyn, so no backend work is added:
+ * the QUADS_NDC replay already renders screen-space verts under an identity MVP. */
+uint32_t tgfx_native_stage_tint(const uint8_t rgba[4]);
+
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
 /* TGFX_PRIM_LINES (S11): an EVEN-length list of independent SEGMENTS (v[0]-v[1], v[2]-v[3], …),
  * positions in the same space as the other dynamic prims. The backend expands each segment into a

@@ -761,6 +761,45 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     return idx;
 }
 
+/* ★★ S13 — the fullscreen tint. `CEngineApp__RenderTint` emits
+ * `gDPScisFillRectangle(0,0,SCREEN_WD,SCREEN_HT)` under G_CC_PRIMITIVE + G_RM_CLD_SURF
+ * (tengine.c:2007): one whole-viewport fill of the PRIM colour, SRC_ALPHA/1-SRC_ALPHA, depth off.
+ * The native equivalent is a single NDC quad spanning the WHOLE viewport — deliberately NOT the
+ * 4:3 pillarbox that `tgfx_hud_ndc` would give a 2-D draw, because the interpreter BROADENS a
+ * full-screen fill to the whole widescreen output (gfx_pc.cpp gfx_dp_fill_rectangle), so the
+ * reference tint covers the letterbox/pillarbox area too and the two arms must agree there.
+ * STAGED, not immediate: the tint is emitted from the DL BUILD phase, mid-frame, so it must replay
+ * at its marker — calling a draw now would paint it under the world it is supposed to fade. */
+uint32_t tgfx_native_stage_tint(const uint8_t rgba[4])
+{
+    TGfxVtxDyn   v[4];
+    TGfxMaterial mat;
+    int          i;
+    if (rgba == NULL) return 0;
+    /* ul, ll, ur, lr — the TRIANGLE_STRIP order tgfx_draw_dyn_mvp's QUADS_NDC branch expects. */
+    for (i = 0; i < 4; i++) {
+        v[i].x = (i == 0 || i == 1) ? -1.0f : 1.0f;
+        v[i].y = (i == 0 || i == 2) ? -1.0f : 1.0f;
+        v[i].z = 0.0f;
+        v[i].u = 0.0f; v[i].v = 0.0f;
+        v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
+    }
+    memset(&mat, 0, sizeof mat);
+    mat.key.combine = (uint16_t) TGFX_CC_PRIMITIVE;    /* G_CC_PRIMITIVE: rgb AND alpha = PRIM   */
+    mat.key.render  = (uint16_t) TGFX_RM_PASS_CLD_SURF_2D;  /* blend on, depth off (the 2-D pair) */
+    mat.key.flags   = 0u;                              /* no texture, no clamp, no texgen       */
+    mat.tex         = TGFX_NULL;
+    mat.tex1        = TGFX_NULL;
+    memcpy(mat.prim, rgba, 4);
+    mat.env[0] = mat.env[1] = mat.env[2] = mat.env[3] = 255;
+    mat.prim_lod    = 0;
+    mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
+    /* MUST be initialised even though QUADS_NDC never quantises: upload_uv_uniforms() reads
+     * tex_q_* unconditionally for the bound material (see the same note in on16_stage_uv). */
+    mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
+    return tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+}
+
 /* TEMP diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
  * bisected out of a frame with plain captures (no rebuild per probe). */
 static int s_rng0 = -1, s_rng1 = 1 << 30;
