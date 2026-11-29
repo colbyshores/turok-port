@@ -124,6 +124,20 @@
     **Implication for THIS item:** w6000 is no longer the worst scene, so the combiner/depth residual is now
     w0's band (~4.8 `mae`) + w2000's mid-frame band (~3.6), i.e. iter 24's far-geometry bleed-through
     hypothesis is the leading explanation again, now measured on a clip-correct frame.
+  - **iter 26 — DEPTH IS MEASURED NOW, AND THE GROUND'S DEPTH IS EXACT (iter 24 refuted).** New standing
+    instrument: `TUROK_CAPTURE_DEPTH=<path>` dumps the shared EGL FBO's **depth buffer** (`gfx_egl.cpp`
+    `gfx_egl_save_depth`, hooked at the *last depth-only clear* of the frame in `gfx_opengl.cpp:1266` — an
+    end-of-frame dump holds only the viewmodel, 2.8 % coverage, because Turok z-clears mid-frame for the gun),
+    compared in world units by `tools/depth_diff.py`. w0/frame 120/640x480/`mask s1,s2`: **over the whole
+    near/mid ground band (x0..320 y290..360, 100 % coverage both arms) `max |Δd| = 0.000000`** — the
+    near-plane-straddling ground lands the *same* depth as the interpreter's `GL_DEPTH_CLAMP` path, so
+    PD-revision 3's clip is not the band's cause and the band is **not** far-geometry bleed-through. **100 %
+    of the remaining depth disagreement is 1.12 % of pixels confined to `x128..476 y0..278` — the sky band**,
+    i.e. S6/`tex-edge` territory, not the world pass. The instrument is provably inert (colour A/B unchanged:
+    w0 `mae 4.81`, w2000 `3.63`). **So the w0/w2000 residual on the ground is SHADING on identically-owned
+    pixels** (TRILERP/`MM16RGBA` detail + the fog fold) — measurable now without the visibility confound.
+    Next: S6 sky, then the TRILERP detail residual. See
+    [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md).
   - **iter 24 — the band's blue over-tint is FAR-GEOMETRY BLEED-THROUGH, not a fog-factor error
     (two new instruments; one faithful seam landed).** Built (a) a non-destructive **draw-ID buffer**
     (`TUROK_NATIVE_IDBUF=1`: each native draw paints its mesh index as colour with depth-write forced,

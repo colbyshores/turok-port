@@ -296,3 +296,27 @@ int gfx_egl_save_png(const char *path) {
     fprintf(stderr, "gfx_egl: wrote %s (%dx%d)\n", path, s_w, s_h);
     return 0;
 }
+
+/* GBI-free A/B instrument: dump the depth buffer. Deliberately a *host-side* readback rather than a
+ * shader override, so the measurement cannot perturb what it measures: both arms (Fast3D and the
+ * native path) render into this one FBO, so one reader gives a like-for-like depth comparison. */
+int gfx_egl_save_depth(const char *path) {
+    if (!s_fbo || s_w <= 0 || s_h <= 0) return -1;
+    glFinish();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, s_fbo);
+    glReadBuffer(GL_NONE);
+    float *d = (float *)malloc((size_t)s_w * s_h * sizeof(float));
+    if (!d) return -1;
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, s_w, s_h, GL_DEPTH_COMPONENT, GL_FLOAT, d);
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(d); return -1; }
+    int32_t hdr[2] = { s_w, s_h };
+    fwrite("TDPT", 1, 4, f);
+    fwrite(hdr, sizeof hdr, 1, f);
+    fwrite(d, sizeof(float), (size_t)s_w * s_h, f);
+    fclose(f);
+    free(d);
+    fprintf(stderr, "gfx_egl: wrote depth %s (%dx%d)\n", path, s_w, s_h);
+    return 0;
+}

@@ -11,6 +11,7 @@
 #include "gfx_osmesa.h"
 #elif defined(GFX_USE_EGL)
 #include <EGL/egl.h>
+#include "gfx_egl.h"   /* gfx_egl_save_depth: the GBI-free A/B depth instrument */
 #else
 #include <SDL.h>
 #endif
@@ -1137,6 +1138,14 @@ static void gfx_opengl_init(void) {
 static void gfx_opengl_on_resize(void) {
 }
 
+/* GBI-free A/B depth instrument (TUROK_CAPTURE_DEPTH=<path>). The captured frame's depth buffer
+ * at END of frame is NOT the world's: Turok clears the z-buffer mid-frame right before the
+ * first-person weapon (CEngineApp__ClearZBuffer, routed to clear_framebuffer(false,true) by
+ * gfx_pc.cpp's gfx_dp_fill_rectangle), so an end-of-frame readback contains ~2.8 % of the
+ * pixels — the viewmodel only. The world's depth therefore has to be taken at that FIRST
+ * depth-only clear of the frame, before it executes. Both A/B arms (Fast3D and the native
+ * path) render into this one FBO, so the reader is arm-agnostic by construction. */
+
 static void gfx_opengl_start_frame(void) {
     frame_count++;
 }
@@ -1252,6 +1261,16 @@ bool gfx_opengl_start_draw_to_framebuffer(int fb_id, float noise_scale) {
 }
 
 void gfx_opengl_clear_framebuffer(bool clear_color, bool clear_depth) {
+    /* Dump on EVERY depth-only clear of the frame, not just the first: the frame opens with a
+     * colour+depth clear and a depth-only clear at the head of the next display list, so the
+     * FIRST depth-only clear still has an empty depth buffer. The mid-frame weapon z-clear is
+     * the LAST one, so the file left behind after the capture frame is the world's depth. */
+    if (clear_depth && !clear_color) {
+#if defined(GFX_USE_EGL)
+        const char *dp = getenv("TUROK_CAPTURE_DEPTH");
+        if (dp && *dp) gfx_egl_save_depth(dp);
+#endif
+    }
     glDisable(GL_SCISSOR_TEST);
     
     GLbitfield mask = 0;

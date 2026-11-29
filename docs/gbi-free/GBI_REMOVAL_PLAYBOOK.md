@@ -655,3 +655,38 @@ buffer. And remember the second trap found here: the first version of the self-t
 in a TU without `<math.h>` — implicitly declared as `int f()`, so it returned garbage and
 *manufactured* a confident wrong measurement (`np=3` for a case that clips to a quad). Details:
 [findings/near-clip-quad-fan-triangle-list-alignment.md](findings/near-clip-quad-fan-triangle-list-alignment.md).
+
+### ★ Measure depth before you blame it: a host-side depth readback, and the "obvious" depth bug that wasn't (iter 26)
+
+Two iterations (23, 24) reasoned about the w0 residual through *colour* and concluded the native path let
+far geometry bleed through the near ground — plausible, because the fog-factor pairing and the draw-ID
+attribution both pointed at far draws. Building the depth oracle took ~one iteration and **refuted it
+outright**: over the whole ground band the two arms' depth buffers are identical to `max |Δd| = 0.000000`.
+
+How to build it (cheap, arm-agnostic, non-perturbing — prefer this over a shader depth-visualisation):
+
+* `glReadPixels(GL_DEPTH_COMPONENT, GL_FLOAT)` of the **same FBO the colour capture reads** (EGL path:
+  `port/fast3d/gfx_egl.cpp gfx_egl_save_depth`), written as `"TDPT"` + `int32 w,h` + `float32[h*w]`
+  rows bottom-up. Both arms render into that one FBO, so one reader is like-for-like by construction.
+* Compare in **world units** ("the native ground is 40 units further"), not raw window depth: for this
+  port `z = near/(1-d)`, `near = 4`. `tools/depth_diff.py` prints coverage split (`only A` / `only B` —
+  a *coverage* bug and a *wrong-depth* bug are different failures), block maps of `mean |Δz|`, and PPM
+  distance maps.
+* **★ Sample at the right point in the frame.** Turok clears the z-buffer mid-frame just before the
+  first-person weapon (`gfx_pc.cpp:2882`), so an end-of-frame readback contains **2.8 % of the pixels**.
+  Hook the dump at a depth-only clear (`clear_depth && !clear_color`) and dump on *every* one — the frame
+  opens with a depth-only clear at the head of each later display list (`gfx_pc.cpp:3699`), so "first"
+  is empty and "last" is the world. (That the file ends up as world depth is itself proof the port's
+  weapon z-clear really runs on PC.)
+* Gate on a real threshold ladder, not one number: 23.9 % of pixels differ by >1 ULP of a 24-bit depth
+  buffer at distance (harmless far-plane quantisation), 1.12 % by >1e-4, 0.09 % by >1e-3. Only the last
+  two classes are findings.
+
+Result to carry forward: the residual on identically-owned pixels is **shading** (TRILERP/`MM16RGBA`
+detail + the fog fold), and **100 % of the remaining depth disagreement is confined to the sky band**
+(`x128..476 y0..278`) — i.e. the next seam is S6, not more S2 depth work. Generalisable: when a
+GBI-removal residual *could* be visibility, spend one iteration on a depth oracle before any reasoning
+about which draw owns what; and never trust a "first clear of the frame" hook on an engine that clears
+depth more than once per frame.
+
+Finding: [findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md](findings/depth-buffer-ab-instrument-and-ground-depth-refutation.md)

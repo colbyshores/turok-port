@@ -43,6 +43,10 @@ extern int gfx_glreadpixels_png(const char *path, int w, int h);
 
 extern struct GfxWindowManagerAPI TUROK_WM;        /* gfx_3ds / gfx_sdl2 / gfx_egl / gfx_osmesa */
 extern struct GfxRenderingAPI     TUROK_RAPI;      /* gfx_citro3d_api / gfx_opengl.cpp */
+/* declared here (not just defined below) so the capture hook in turokGfxEndFrame sees a real
+ * prototype: an implicit-int declaration would work, but a future signature change must not
+ * silently mis-ABI the capture path. */
+int turokGfxSavePng(const char *path);
 /* gfx_framebuffers_enabled is declared in gfx_api.h (bool) */
 
 static int s_inited = 0;
