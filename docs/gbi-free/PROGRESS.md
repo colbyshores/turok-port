@@ -90,6 +90,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T133341Z.md`
 > sha256 of the pre-compaction file: `f5f1cbd79dcda156972d27990d08ecbc007e12a404a03768f62f20e84680ed5d`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T134114Z.md`
+> sha256 of the pre-compaction file: `b47fbae3a6d8b02b4a56c47ec96532f4f957d8f6a76cacd2e70dbefb4b2487a4`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -161,14 +167,6 @@
   - → detail: [s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md)
 - [x] P2 acceptance: full 3D scene parity with HUD still on Fast3D;  - **CLOSED (iter 99):** the `fx_mode` half is measured on all three named modes and the last one now
     passes — `fxtotrans` 1.31 mae / 1.0667 % bad → **0.92 / 0.0000 %**, full suite **14/14 PASS**
-    (`docs/gbi-free/ab/AB-REPORT.md`).  - **NOTE (iter 94) — the parity half is now measured by the full-mask suite (11/11 PASS incl. the HUD
-    scenes); the `fx_mode` half CANNOT be probed with a `TUROK_KILLALL` death and that is now measured, not
-    guessed: the death draws (28 swooshes / 984 verts per frame by frame 375, and all of them native under
-    `TUROK_NATIVE=all`) but lands on ZERO pixels (kill vs no-kill, camera static, = `MAE 0`) because the
-    subject is outside the player's real cull frustum, and the `geometry.c:756` `fx_mode` census reports
-    **0 sections at every warp (0,1000…8000)** — an ordinary health→0 death never enters melt/freeze/glare/
-    to-color. Needs a fire/instant-death kill or a portal in frame. See
-    findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md.
   - → detail: [p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md](findings/p1-closed-and-a-kill-all-death-scene-cannot-probe-fx-mode.md), [p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md), [s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md)
 
   - **NOTE (iter 65) — the interpreter's X aspect adjust is now mirrored on the native CPU projection, and it
@@ -274,7 +272,7 @@
     gate), `bad_pct 0.5804 %` (**outside** the 0.5 % gate), `max_delta 120`. The gate population is not S8:
     1032 of 1783 differing px (58 %) are **five ~20x31 blobs evenly spaced 65.7 px apart on the vertical
     centre line**, absent (not recoloured) in the native arm, and their producer is `COnScreen__DrawParticleLensFlares`
-  - → detail: [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md) … (+1 more in findings/)
+  - → detail: [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
