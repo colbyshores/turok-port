@@ -3155,3 +3155,18 @@ predicted 3:1 region split says the mip selector explains *part* of the interior
 none of the band's; the band is now exonerated from the entire sampling class (wrap, cull, viewport, plan, mip)
 and the next hypothesis there is the magnification path itself (half-texel bias in padded UV space), with the
 band-restricted mae as its ready-made verdict metric.
+
+## 3DS-6 — describe the residual with mean/sd/exact-fraction, not a line fit (iter 137)
+
+The near band's residual is **the same image plus an additive lift**: contrast unchanged (luma sd 14.5 → 14.4)
+while the mean rises +6.1/+4.5/+6.2 (R/G/B), 20 % of pixels bit-identical with the rest lifted +1..+14. A
+least-squares fit over that region reports `nat = 0.743*ref + 15.88`, and over the interior (68–71 %
+bit-identical, range ≈ ±7 levels) it reports *either* `0.976*ref + 1.76` or `0.89*ref + 8` depending on which
+pixels you feed it. Both decompositions are ill-conditioned and reading one as "the native is 11 % fogged"
+would be inventing a measurement. **Report mean, sd and exact-equality fraction per region; treat a slope as
+meaningful only when the region's value range is wide compared with the residual sd.** The three numbers also
+discriminate classes cheaply: a resampling/geometry difference moves sd, a shift/blur moves neither mean nor
+sd coherently across channels, and an additive term leaves sd alone while moving all three channel means by
+similar amounts. Corollary for shared helpers: an AABB stored "for the near-plane straddle test" was dead for
+three iterations because the C3D arm never called `tgfx_mesh_near_state()` while the GL arm did — **the helper
+existing is not evidence that it is consumed**, so grep the consumer side whenever a sibling backend adopts it.

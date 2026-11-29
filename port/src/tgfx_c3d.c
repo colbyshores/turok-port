@@ -2250,6 +2250,8 @@ static int       s_wrap_nr;
  * An arm that changes a GPU state without a number attached cannot be told apart from an arm that did
  * not run at all (the 3DS-6 instrument rule). */
 static int       s_cull_nr;
+/* ★ 3DS-6 (iter 137) — the near-plane leg (see tgfx_draw_mesh_mvp): draws dropped / counted. */
+static int       s_near_skip, s_near_strad;
 /* ★ 3DS-6 (iter 135) — how many staged plans this frame ask for a MIP-CHAIN sample (NO_MIP clear,
  * i.e. an MM16RGBA section). The population is the whole question: the native sampler cannot express a
  * level-0-vs-mip-level difference for a texture that owns no chain, so if this number is 0 the residual
@@ -2258,7 +2260,11 @@ static int       s_cull_nr;
 static int       s_mip_nr;
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
-void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0; }
+void tgfx_c3d_native_frame_reset(void)
+{
+    s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
+    s_near_skip = 0; s_near_strad = 0;
+}
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
  * is what the queued cmd carries — the array is the backend's, so the cmd only has to name an entry. */
@@ -2598,6 +2604,12 @@ static void c3d_census_report(void)
     plat3dsBootLog(line);
     snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
     plat3dsBootLog(line);
+    /* iter 137: the near-plane leg — `skipped` are draws this arm now refuses to submit (wholly
+     * behind the eye), `straddle` those it still submits unclipped. A scene whose skipped count is 0
+     * on this line is a scene where the change cannot move a pixel (the behavioural-neutrality check). */
+    snprintf(line, sizeof line, "[tgfx3ds] natnear f=%d skipped=%d straddle=%d of %d native draws",
+             f, s_near_skip, s_near_strad, s_cen.draws + s_near_skip);
+    plat3dsBootLog(line);
     /* iter 135: the mip population (see s_mip_nr). */
     snprintf(line, sizeof line,
              "[tgfx3ds] natmipc f=%d mip=%d of %d native draws chains=%d uploads %d tex slots linFreeKB=%u",
@@ -2643,6 +2655,30 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     me = &s_meshes[idx];
     ni = me->ni;
     if (ni <= 0 || !me->idx || !me->verts) return;
+    /* ★ 3DS-6 (iter 137) — THE NEAR-PLANE LEG THE OTHER NATIVE ARM ALREADY CONSUMES.
+     * tgfx_gl's native draw classifies the mesh against the interpreter's eye plane and DROPS
+     * `TGFX_NEAR_BEHIND` outright (tgfx_gl.c:2479-2483); this backend stored the same per-mesh AABB
+     * "for the near-plane straddle test" (C3dMesh.mn/mx) and never called it, so a section wholly
+     * behind the eye was expanded and submitted every frame. The measured size of that class is not
+     * a corner case: `findings/pd-revision-3-native-near-clip.md` §census has warp 6000 at
+     * **35/126 draws fully behind** (and 12/126 straddling), warp 2000 at 0 behind / 1 straddle.
+     *
+     * BEHIND is EXACT, not conservative: every one of the 8 AABB corners fails z + w*(1+GB) >= 0, and
+     * the predicate is linear over the convex hull, so every triangle inside it is entirely outside
+     * the near plane and cannot produce a visible fragment. Dropping it is therefore a pure draw cut,
+     * and it is the same predicate (tgfx_mesh_near_state -> tgfx_clip_near_tri, tgfx_common.c) the GL
+     * arm takes — one implementation, two consumers.
+     *
+     * STRADDLE is only COUNTED here. Cutting those triangles on the CPU needs clip-space vertices
+     * with interpolated uv/colour (the GL arm's ClipVtx path), which is a different attribute layout
+     * from this program's object-space s16 + per-draw mvp, so that leg stays handed over rather than
+     * half-implemented; the count makes "this scene has straddlers" a logged fact for the next reader.
+     * No behaviour changes on the shipped configuration unless a mesh really is wholly behind. */
+    switch (tgfx_mesh_near_state(m, mp)) {
+        case TGFX_NEAR_BEHIND:   s_near_skip++;  return;
+        case TGFX_NEAR_STRADDLE: s_near_strad++; break;
+        default: break;
+    }
     if (ni > s_exp_cap) {
         float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
         if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: expansion alloc FAILED"); return; }
