@@ -252,6 +252,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T192151Z.md`
 > sha256 of the pre-compaction file: `fae7539051721cb74433f5f16c04dad5706506dee033bb408d0a6a1dd8379e1d`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T195254Z.md`
+> sha256 of the pre-compaction file: `c00ab448745509ee7fc33f1216bf7cd888d45c985c0f722d2e902d9bd6789b1e`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -489,21 +495,7 @@
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md)
   - iter 127: fixed a real defect and KILLED the fog theory with a measurement. `replayRange` opened with
     `sCurFogOn = false`, a claim about hardware that was not true: nothing disarmed the PICA fog unit, so a
-  - iter 128: **the geometry is exonerated — measured, not argued.** New `nativedrawprobe 5`
-    (`gfx_citro3d_native_requeue_world`) re-submits every world native draw of the frame with a flat
-    `REPLACE` fill, reusing each draw's own `sVbo` span + `mp` + viewport, so *only the material plan*
-    changes: the panel comes out **80.3 % flat green vs the Fast3D arm's 80.9 % world coverage** ⇒ vertices,
-    composed `mvp`, viewport, buffer and stream order all reach the rasterizer. The single-draw variant of
-    the same probe covers 0.06 % (one section is a 59-px sliver) — measure the population, not a sample of
-    one. Also new: a per-draw plan read-out (`[tgfx3ds] natdraw mat=… cc=… nst=… blend=… dep=… at=… fog=…
-    tex=…`), which shows `cc=12 TRILERP_MODULATERGB` / `cc=13 LIGHTED_TEXTURE_NONE` resolving to 3 stages,
-    no unsupported selector, no over-budget, texture resolved — a plan that *should* paint and does not.
-    ⇒ the defect is in what the plan **programs** (TEV chain / uniform block / the never-programmed
-    `C3D_DepthMap`), not in what it decides. Next unit: mode 6 = the world's own draws + the world's own
-    plan state with stage 0 forced to `REPLACE(RED)`. ★ The two leftover iter-126 TEMPs in
-    `c3d_mat_plan_build` (`depth_test = 0`, `cull = GPU_CULL_NONE`) must be restored before any parity
-    number is believed. → detail: [3ds6-the-geometry-was-never-the-problem.md](findings/3ds6-the-geometry-was-never-the-problem.md)
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-geometry-was-never-the-problem.md](findings/3ds6-the-geometry-was-never-the-problem.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
