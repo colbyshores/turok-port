@@ -132,6 +132,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T142416Z.md`
 > sha256 of the pre-compaction file: `ca2079795f4f5f84c55c23919c4618ac6cea6e6d00e1c58a9d7cf7bf3d44f872`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T152304Z.md`
+> sha256 of the pre-compaction file: `a73fcc0070fa0b387c866bf391566e80ba63703c0200c8bdb41dcf14efa25308`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -317,51 +323,7 @@
   - → detail: [s14-the-front-end-never-reached-mode-title.md](findings/s14-the-front-end-never-reached-mode-title.md)
 - [x] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
   - **CLOSED (iter 108), PC leg.** `pause` **0.88 / 0.0000 %** and `map` **1.08 / 0.0000 %** (were 0.3633 %
-    and 0.5690 %); full 16-scene suite PASS, 14/16 at `0.0000 %`, worst `mae` 1.14. The residual was NOT
-    the staged draw's render mode (iter 106/107's hypothesis) — it was `mat.key.flags` **never initialised**
-    in `on16_stage_uv` (`onscrn.c:3577`): iter 106 replaced the field's only assignment (CLAMP) with a
-    `NO_MIP`-refutation comment, leaving `flags |= TEX_POINT` / `|= TEX1` OR-ing into stack garbage, so 4 of
-    the 9 staged blocks took the TEXGEN uv path (uv from the vertex normal → one texel, alpha 0 → the block
-    draws as the background). Isolated by a new lever that dumps the *precombined texel block* and compares
-    it to the reference's pixel for the same rect — texture bytes were right, state was garbage. Menu text
-    is now per-texel exact (all 9 quads `mism=0 worst=0`); `title`'s large font is 0 px above the 10/255
-    visible threshold (peak 6/255 = reference fixed-point vs GL float bilinear).
   - → detail: [p4-the-residual-was-an-uninitialised-material-key-flags.md](findings/p4-the-residual-was-an-uninitialised-material-key-flags.md), [p4-residual-is-one-consumer-the-staged-hud-block.md](findings/p4-residual-is-one-consumer-the-staged-hud-block.md), [p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md](findings/p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md)
-  - **NOT MET (iter 106), and the committed evidence is stale.** A from-scratch build of HEAD (`9f8e962`,
-    `rm -rf` out dir) A/Bs at **`map` 0.5596 %** visible coverage (gate 0.5 %) and **`pause` 0.3633 %**, where
-    `docs/gbi-free/ab/AB-REPORT.md` records `0.0000 %` for both — that report was generated from the 06:46
-    binary, three commits ago (that binary still measures `map` 0.32 / `0.0000 %`, so it is staleness, not
-    load noise: same-arm captures are byte-identical and two fresh builds agree to the digit).
-  - The residual is **entirely the S10 2-D seam**: `--mask s1,s2` = `0.0000 %` on both scenes, `--mask s10`
-    reproduces the whole `bad_pct`. Shape: `mae` tiny (0.19/0.25) with a few high-contrast px (max 189/179)
-    scattered frame-wide = one 2-D consumer, not a surface tint. World seams are at parity.
-  - **`pause` no longer A/Bs the font at all**: `TUROK_NATIVE_FONT=0` vs `=2` gives `AE 0` because the frame
-    emits 9 texrects, all RGBA16 blocks, **zero glyphs** (`TUROK_GBI_TEXRECT=90`) — the S14 retrace fix moved
-    the menu text off frame 90. So the iter-104 "staged glyph is pixel-exact" proof compared an arm with
-    itself; the small-font staging currently has no live A/B (only `title`'s large font moves, 13932 px).
-  - Refuted this turn (recorded in-source at the `mat.key.flags` line): `TGFX_MF_NO_MIP` on the staged 2-D
-    material makes `title` glyph parity **worse** (AE 13932/max 6 -> 17999/max 10); forcing the 2-D sampler
-    point/bilinear leaves the coverage at 1116/1353 px. Not the filter.
-  - → detail: [p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md](findings/p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md), [iter106-fresh-build-3scenes.md](ab/iter106-fresh-build-3scenes.md)
-  - NEXT: (1) re-establish a live small-font A/B (later `pause` frame or HUD digits on `w0`), (2) attribute
-    the 1116 px by consumer via `TUROK_NATIVE_HUDLOG` + single-consumer arms, (3) bisect the four rendering
-    commits (TEX1, glyph default, sched retrace) with `--mask s10` against the 06:46 binary.
-  - **ATTRIBUTED (iter 107) — one consumer owns the whole residual.** A new per-consumer arm,
-    `TUROK_NATIVE_BLOCK=0` ([onscrn.c](../../src/PR/tengine/onscrn.c) `:252`, consumed `:4026`), leaves only
-    the `C16BitGraphic` blocks on the GBI draw: `pause` **0.3633 -> 0.0000 %** (max 189 -> 18.00) and `map`
-    **0.5596 -> 0.0000 %** (max 179 -> 17.68). Those are `AB-REPORT.md`'s 06:46 numbers exactly, so the
-    staged **block** draw is the whole regression; glyphs, box fills, the world, the retrace and the front-end
-    camera work contribute nothing at these frames. Census (`TUROK_GBI_TEXRECT=90`): the 9 reference draws are
-    **1:1** point-sampled RGBA16 copies (source `wh=32x22`, `32x20`, `16x20`, `16x11` into equal rects),
-    **`cyc=1`** — so not magnification, not mip, not filter; and a ±1 px roll *raises* the difference
-    (1116 -> 6724/7285 px), so not placement. Also corrects iter 106's read: `TUROK_NATIVE_FONT` is inert in
-    `pause` because the menu text there is drawn as these blocks, not as glyphs.
-  - NEXT (iter 108): the block stager's material is hand-derived (`TGFX_CC_MODULATERGBA` /
-    `TGFX_RM_PASS_XLU_SURF_2D`, onscrn.c:3604-3605) while the reference is `cyc=1`; copy the key from
-    `current_combine_mode`/`current_render_mode` like `onbox_stage` (onscrn.c:3760-3761) and re-run
-    `--only pause,map` with `TUROK_NATIVE_BLOCK=1`. Fallback: bisect `tgfx_gl.c`'s iters 102-105 second-unit
-    shader with the block staging kept on.
-  - → detail: [p4-residual-is-one-consumer-the-staged-hud-block.md](findings/p4-residual-is-one-consumer-the-staged-hud-block.md)
 
 ## Phase 5 — Effects long tail, then delete Fast3D from game path (S12, S13)
 - [ ] S12 Sun/lens flare (`CSun__ReadZDepth` in sun.c, `COnScreen__DrawSun`, `COnScreen__DrawLensFlare`): native Z-read replacement per spec §4.7 (CPU ray preferred).
