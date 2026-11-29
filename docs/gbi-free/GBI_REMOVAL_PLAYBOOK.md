@@ -3201,3 +3201,48 @@ mean RGB, luma sd, exact-equal %, in-region `mae`):
 
 Related: [findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md](../findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md)
 §5–§6 (the reproduction command, the corrected table, and the DC/zero-mean split).
+
+## 3DS-6 — condition the residual on the reference's own value; a contrast loss reads as a DC lift inside one flat rect (iter 139)
+
+Retires the *second* half of iter 137/138. Both kept the word **"additive"**: "the same image plus an additive
+lift, contrast unchanged". The means were right; the inference was not. Run the residual table conditioned on
+the **reference's own luma** (shipped as `tools/ppm_ab.py --by-luma`, per 25-level bucket: `n`, both arms' mean,
+signed `B-A`, residual sd) on the same two artifacts and the residual is a **slope through zero**:
+
+| A luma | n | resid `B-A` |
+|---|---|---|
+| 0–24 | 642 | +5.70 |
+| 25–49 | 19 752 | +8.18 |
+| 50–74 | 56 539 | +0.64 |
+| 75–99 | 18 468 | −3.77 |
+| 100–124 | 491 | −24.89 |
+| 125+ | 108 | −44.19 |
+
+* **An additive term cannot do that.** A per-draw or per-pass additive constant is luma-blind: the same `+k` in
+  every bucket, never a sign change. A **mix toward a constant** `C` (`(1-f)·A + f·C`) is a decreasing residual
+  that crosses zero at `A = C` and is **exactly zero where the pixel already sits at `C`** — so it is invisible
+  on flat content. Measured concordantly: whole-frame luma sd **14.63 → 12.94 (−11.6 %)**, bottom-40-row band
+  −13.3 %, rest of frame −3.9 %, and a flat sky patch `111,112,240,256` that is **89.7 % bit-identical at
+  `mae 0.15`** (residual `+0.03 ± 0.72`). The residual's magnitude tracks the reference's **local contrast**, not
+  its coverage, depth or region — so it is a filtering/blend-law class, never geometry.
+* **"sd unchanged" was a property of one rect, and the rect was flat.** The iter-137 band's own sd moved 14.5 →
+  14.4 because that band is mostly a flat gradient; a percentage contrast loss on flat content is a DC shift.
+  Same lesson iter 138 drew for `eq %`, one statistic further along: **check that the region can express the
+  quantity before reading its statistic.**
+* **Then the band got a name.** The frame's 599 px above luma 100 split into a bottom-left cell pair that is
+  **bit-identical** (the 2-D HUD, seam S10 — not native) and bottom-right + right-edge cells that are **23–32 %
+  darker** (3-D, native). Two populations in the same band, only one native ⇒ the mass is the **viewmodel pass**,
+  which is also the one pass Turok draws after the mid-frame depth clear. A residual that is 0 % on the HUD and
+  −30 % on the model next to it is not a fog factor.
+* **Grep the publisher before writing the fix.** The blend law looked wrong (both native arms assign
+  `SRC_ALPHA/ONE_MINUS_SRC_ALPHA` once, outside the `switch (render_mode)`, and `G_MODULATE_EXT` is not in the
+  material key) — but `grep -rn G_MODULATE_EXT src/PR/tengine` finds **no publisher**, only the reader at
+  `port/fast3d/gfx_pc.cpp:1981`, so `use_modulate` is permanently false and alpha-over is correct for every
+  blended mode Turok emits. **A flag with no publisher is a dead branch, not a bug**; the same grep also refuted
+  the per-vertex lighting (the PICA block is term-for-term `gfx_sp_vertex`). Two candidates retired for the price
+  of one file read is the cheapest form of this rule.
+
+Survivors, and they are decidable by one census line rather than another frame statistic: the viewmodel's
+combiner **constant fold** (`const_collide` resolves **first-wins** at `port/src/tgfx_c3d.c:1228-1231`, while the
+reference takes **vertex 0's** constant by `SHADER_INPUT` at `port/fast3d/gfx_citro3d.cpp:2272-2286` — where the
+two disagree, the arms mix toward different colours), and a second unrepeated pass over the same surface.
