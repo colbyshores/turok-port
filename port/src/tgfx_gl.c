@@ -1285,6 +1285,55 @@ static void boxlog_draw(int i, const TGfxMaterial *mat, const float *mp)
     }
 }
 
+/* ★ Per-mesh draw log (TUROK_NATIVE_MESHLOG="8,224"): one line per native draw of the listed
+ * mesh INDICES (0-based; the handle is index+1) with the frame, the draw ordinal within the frame,
+ * the APPLIED depth state and the transformed AABB. Written for the inter-seam questions a pixel
+ * diff cannot answer — e.g. "does enabling seam X change another seam's draw at all, and how?"
+ * (findings/s7-shadow-seam-breaks-under-native-world.md). Unlike ALPHALOG it filters, so it does
+ * not hit the 4000-line cap while still showing every frame. */
+static int meshlog_wanted(int i)
+{
+    static char s_list[256]; static int s_on = -1;
+    char buf[256], *p;
+    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_MESHLOG");
+                    s_on = 0; if (v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; } }
+    if (!s_on) return 0;
+    snprintf(buf, sizeof buf, "%s", s_list);
+    for (p = strtok(buf, ","); p; p = strtok(NULL, ","))
+        if (atoi(p) == i || atoi(p) < 0) return 1;   /* <0 = "all meshes" (census mode) */
+    return 0;
+}
+static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
+{
+    static unsigned s_draw;
+    if (!meshlog_wanted(i) || !mp) return;
+    {
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, wmin = 1e30f, zw1 = -1e30f;
+        for (int c = 0; c < 8; c++) {
+            const float p[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
+                                 (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
+                                 (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
+            const float x = p[0]*mp[0] + p[1]*mp[4] + p[2]*mp[8]  + mp[12];
+            const float y = p[0]*mp[1] + p[1]*mp[5] + p[2]*mp[9]  + mp[13];
+            const float z = p[0]*mp[2] + p[1]*mp[6] + p[2]*mp[10] + mp[14];
+            const float w = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
+            if (w < wmin) wmin = w;
+            if (w > 1e-6f) { const float nx = x / w, ny = y / w;
+                if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+                if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+                if (z / w > zw1) zw1 = z / w; }
+        }
+        fprintf(stderr, "[mesh] d=%u mesh=%d hash=%016llx vbo=%u ni=%d nv=%d cc=%u rm=%u tex=%u"
+                        " depth=%d,%d,%d,%d zm=%d ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zwmax=%.6f\n",
+                s_draw++, i, (unsigned long long) s_meshes[i].hash,
+                (unsigned) s_meshes[i].vbo, (int) s_meshes[i].index_count, s_meshes[i].nverts,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->tex : 0u,
+                s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
+                (double) x0, (double) x1, (double) y0, (double) y1, (double) wmin, (double) zw1);
+    }
+}
+
 /* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF=1). Paint every native draw with its MESH
  * HANDLE encoded in the colour, with blending disabled and depth writes forced on, so a captured
  * frame is a "who drew this pixel" map. It answers the question the pixel diff cannot: when a
@@ -1530,6 +1579,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
      * then overridden by the reference's own answer (ZMODE/Z_BUFFER are not expressible there). */
     apply_depth_state();
     alphalog_draw(i, mat, mp);          /* after bind: reports THIS material's applied state */
+    meshlog_draw(i, mat, mp);           /* filtered per-mesh/per-draw trace, with the depth state */
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }

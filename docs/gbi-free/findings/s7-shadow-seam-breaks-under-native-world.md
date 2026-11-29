@@ -3,7 +3,7 @@ title: "S7 shadows are only parity-correct with the world on the GBI path — un
 type: finding
 status: active
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 source: ralph
 confidence: medium
 project: turok
@@ -104,3 +104,64 @@ block `mae` 47..71 whose right edge is a vertical line at `x≈321`, everything 
 - Until then, the S7 bit must not be included in a "world is native" mask: `s1,s2` (with 1.14) is
   the honest world-parity configuration, and the P1 acceptance row stays unticked for this reason
   (in addition to `sun` = S12).
+
+## 2026-11-30 (iter 45) — the "replayed a SECTION's record" mechanism is REFUTED; the SKIPMESH/IDBUF attribution was an INDEX-SHIFT artifact
+
+Three instruments were built/used this turn; two of the claims above do not survive them. The
+observation (S7 raises w8000 from `mae 1.14` to `6.99`) stands — the *inference* changes
+(vault: `30-architecture/patterns/retract-the-inference-not-the-observation.md`).
+
+### 1. NEW: the index-correspondence instrument says there is NO stage/tag desync
+`TUROK_NATIVE_INDEXLOG=1` (`port/src/tgfx_common.c`, in `tgfx_native_replay` + `tgfx_native_end_frame`)
+checks the exact invariant the "record mismatch" theory needs: every replay must arrive with
+`idx == n` in strict 1..N order, exactly once per frame, and `replayed == staged`. **It prints
+nothing for either arm** at w8000 (`--mask s1,s2` and `--mask s1,s2,s7`), i.e. the stage list and
+the tag stream are in lock-step. So "the marker emitted by `CGeometry__DrawShadow` replayed a
+SECTION's staged record" is not the mechanism. This is also structurally expected: both stage+tag
+pairs are adjacent in the emit code (`geometry.c:1495-1498` sections, `geometry.c:1690-1698`
+shadows), so a positional index cannot drift between them.
+
+### 2. NEW: `TUROK_NATIVE_MESHLOG` — mesh/texture HANDLES are NOT comparable across arms
+`TUROK_NATIVE_MESHLOG="<indices>|-1"` (`port/src/tgfx_gl.c`, `meshlog_draw`; prints per draw:
+frame-ordinal, mesh index, content hash, VBO id, `ni/nv`, cc/rm/tex, the **applied depth state**,
+the projected AABB and `zw`). Finding: **enabling S7 shifts the mesh numbering by +1**, because
+`turokNativeShadowMesh()` creates its quad lazily on the first shadow frame and the slot allocator
+(`tgfx_mesh_create`) hands out the lowest free index — so every mesh created afterwards moves up
+one, and the texture table shifts with it. The wedge section is
+`hash=5da11f44d3407af6, ni=27, nv=7` and is
+**mesh 223 / tex 61 (`--mask s1,s2`) vs mesh 224 / tex 62 (`--mask s1,s2,s7`)**.
+
+Consequences (both measured):
+- The iter-44 note's "slot 224 is a 9-tri world section, so the tag replayed a section" compared
+  arm-A's numbering with arm-B's numbering. `224` in the S7 arm *is* the same content as `223` in
+  the world-only arm.
+- `SKIPMESH=224` returning `mae` to exactly `1.14` therefore does **not** identify a
+  mis-drawn draw: it removes the geometry that is the last writer over the wedge region. A
+  `SKIPMESH` probe is only comparable within the arm it was read from (`SHADOWLOG`-style handle
+  printing in the SAME run/frame as the probe, as the iter-44 note already warns).
+- Rule for later turns: **never compare a handle between two `TUROK_NATIVE` arms.** Key by content
+  hash (`meshlog` prints it) or by texture checksum (`TUROK_GBI_TEXCEN`/`TUROK_TEX_CENSUS`).
+
+### 3. The wedge draw is IDENTICAL in both arms — so the defect is inter-draw state or coverage
+For `hash=5da11f44…` the two arms' draw records are field-for-field identical (material
+`cc=13 rm=10`, depth `test/update/compare/src=1,1,1,0 zm=0` = `GL_LESS` + depth write, same
+`wmin ≈ 2918`, same `zwmax ≈ 0.9999`, same projected AABB sliver at `ndc x ≈ -0.98`). Its AABB is a
+sliver at the left edge in BOTH arms, so this draw cannot by itself paint a 34 k-px wedge — yet
+`TUROK_NATIVE_RANGE=300,305` in the S7 arm (which replays **only this one record**) leaves the
+wedge colour at `(200,200)`. Two readings are compatible with that: the record's *submitted
+geometry* differs (VBO/slot aliasing), or the pixels are simply **uncovered** — the `(184,152,96)`
+value is exactly `fogCol` from the alphacensus, and a *fogged surface* would show texture, not the
+flat fog colour. The reference at that pixel is ground `(112,91,57)`, and `(0,0)` in the same frame
+is `(69,52,33)` (world, not clear), so it is not the frame clear either.
+
+Refuted by measurement this turn: "the near-clip path is the cause" —
+`TUROK_NATIVE_NEARCLIP=0` makes w8000 **worse** (`mae 6.99 → 8.05`), the same direction iter 27
+recorded.
+
+### 4. Next step (precise)
+Dump, for ONE frame and BOTH arms, the ordered list `(record idx, mesh hash, tex handle, bound GL
+texture id)` from `tgfx_native_replay`/`tgfx_bind_material`, and diff the two sequences by hash —
+that separates "a different draw order covers the region" from "the same draw submits different
+geometry". Cheapest companion check: `tgfx_draw_dyn_mvp` does not publish `u_idc`, so an
+`IDBUF` capture can attribute a *dynamic* draw's pixels to the previous mesh draw — which is the
+other candidate explanation for "224 owns the wedge" in the ID pass.

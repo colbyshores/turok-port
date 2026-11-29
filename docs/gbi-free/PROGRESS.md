@@ -377,6 +377,11 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
+  - NOTE (iter 45): the S7 leg of the "two remaining items" below is **narrowed to one draw** — the marker
+    protocol itself is now measured in lock-step (`TUROK_NATIVE_INDEXLOG`), and the whole w8000 regression is
+    slot 224 (handle 225), one fully-fogged 9-tri section whose depth visibility flips. `s1,s2` remains the
+    honest world-parity mask (`w8000 mae 1.14`). See
+    [findings/s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md).
   - **★ iter 44 — fresh full-set measurement; box STAYS UNTICKED, for a newly-found reason.** Ran
     `tools/golden_ab.sh --mask s1,s2,s3,s5,s6,s7` (one binary, both arms, EGL 640×480, frame 120): **w0 `mae
     1.23`, w0-nohud `1.27`, w2000 `1.65`, w6000 `0.67`, tint `0.46`, fx6000 `0.51` — all in the imperceptible
@@ -540,6 +545,38 @@
     `s1,s2,s7` and fix the correspondence (likely: stage at TAG-EMIT time, or key the tag by instance as PD
     does). Until then S7 must not be included in a "world is native" mask. See
     [findings/s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md).
+  - **★ iter 45 — the index-desync hypothesis above is REFUTED by measurement; the regression is ONE staged
+    draw.** New instrument `TUROK_NATIVE_INDEXLOG=1` (`port/src/tgfx_common.c`, `tgfx_native_replay` + the
+    reset in `tgfx_native_end_frame`) flags any replay whose index != its position and prints the mesh on
+    both sides of it: **zero violations across 126 frames at w8000 in `s1,s2,s7`** — tags and records stay in
+    lock-step. And `TUROK_NATIVE_SKIPMESH=224` on the `s1,s2,s7` arm makes the frame **pixel-identical to
+    `s1,s2`** (`MAE 0 (0)`), so all `mae 7.07` / `max_delta 69` come from **slot 224 (handle 225)**, a
+    9-triangle world section (`cc=13 rm=10 fl=0x7 tex=62 32x32`) that is **fully fogged** there
+    (`fogA≈255`; its colour IS the fog colour `184,152,96`) — i.e. a depth/render-state visibility flip on
+    one draw, not a bookkeeping bug. **Namespace trap that caused the contradiction above:** `ALPHALOG`,
+    `IDBUF` and `SKIPMESH` all use the backend **slot** `i = handle-1`
+    (`port/src/tgfx_gl.c:1522`/`mesh_skipped(i)`), while `ONLYMESH` compares the **handle**
+    (`port/src/tgfx_common.c:703`); the `IDBUF` header comment wrongly says "handle". Read probe numbers as
+    `slot = handle-1` and never compare slot numbers across arms (the lazily-created shadow mesh shifts the
+    slot table). **Still open:** the per-draw *state* dump (slot + `glDepthMask`/`glDepthFunc`/`GL_BLEND`/
+    `s_opaque`/`s_zmode` actually applied) diffed across the two arms for the slot-224 occurrence that owns
+    the band; leading hypothesis is a leaked depth mask/func — `apply_depth_state()` in
+    `port/src/tgfx_gl.c` returns early while `s_depth_test == 0` **without restoring either**. S7 still must
+    stay out of a "world is native" mask. See
+    [findings/s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md).
+  - **iter 45b — the offending SECTION's own draw is IDENTICAL in both arms; blame moves to the shadow.**
+    New `TUROK_NATIVE_MESHLOG="<slots>|-1"` (`port/src/tgfx_gl.c` `meshlog_draw`, next to `alphalog_draw`):
+    per draw it prints slot, **content hash**, VBO id, `ni/nv`, `cc/rm/tex`, the **applied depth state**,
+    the projected AABB and `zwmax`. Keyed by hash (never by slot — the shadow mesh shifts the slot table),
+    the wedge section `hash=5da11f44d3407af6 ni=27 nv=7` logs `cc=13 rm=10`, `depth=1,1,1,0 zm=0`,
+    `wmin≈2918`, `zwmax≈0.9999`, same left-edge AABB sliver in BOTH arms → the "leaked depth mask/func on
+    this draw" lead from iter 45 is **refuted**, and a 9-tri far sliver cannot paint 34 k px anyway; the only
+    remaining inter-arm difference is the **native shadow record** that immediately precedes it
+    (`cc=34 rm=23/24`, 2 tris, `tex=4` 16×16). Next: `MESHLOG` the shadow record itself (slot from
+    `SHADOWLOG`, its MP, and the depth mask/func/blend left bound after its GL block), and check that
+    `tgfx_draw_dyn_mvp` does not publish `u_idc` (an `IDBUF` capture can then attribute a dynamic draw to the
+    previous mesh draw). `s1,s2` stays the honest world-parity mask (`w8000 mae 1.14`). See the finding's
+    "2026-11-30 second pass" section.
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
   - PARTIAL (iter 41) — **the `fx_mode` half is verified (with a substitute instrument); the box is NOT ticked.** The
     native material was publishing the section's CART prim/env, so every fx draw (melt / freeze /

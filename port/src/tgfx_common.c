@@ -629,6 +629,21 @@ int tgfx_frameclear_selftest(void)
     return fails ? 1 : 0;
 }
 
+/* ★ Seam-correspondence instrument (TUROK_NATIVE_INDEXLOG=1). The S2 marker protocol is only
+ * sound while the stage-list index carried by a tag and the position the record was staged at
+ * stay in lock-step: every replay must arrive in strict 1..N order, exactly once. A violation
+ * means one call site staged a record the interpreter never reaches, or reached one twice —
+ * exactly the class that made S7 replay a SECTION's record where the shadow's tag sat
+ * (findings/s7-shadow-seam-breaks-under-native-world.md). Reports the first violation per
+ * frame together with the mesh handles on both sides of it.
+ * (vault: 30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md — Seam 1.) */
+static uint32_t s_rep_count;      /* replays observed this frame (cleared in end_frame)      */
+static uint32_t s_rep_bad_idx;    /* first out-of-order/invalid idx this frame (0 = none)     */
+static uint32_t s_rep_bad_exp;    /* the position that got the wrong idx                     */
+static uint32_t s_rep_bad_exp_mesh, s_rep_bad_got_mesh;
+static int      s_idxlog = -1;
+static unsigned s_idxlog_frame;
+
 void tgfx_native_end_frame(void)
 {
     if (s_nearlog > 0 && s_nearcount.total) {
@@ -643,6 +658,19 @@ void tgfx_native_end_frame(void)
         if (s_bl) { static int s_f = 0; if ((s_f++ % 20) == 0)
             fprintf(stderr, "[natcount] frame %d staged=%u\n", s_f, s_native_count); }
     }
+    if (s_idxlog > 0 && (s_rep_bad_idx || s_rep_count != s_native_count)) {
+        fprintf(stderr, "[idxlog] f=%u staged=%u replayed=%u%s%s",
+                s_idxlog_frame, s_native_count, s_rep_count,
+                s_rep_bad_idx ? " first_bad=" : "",
+                s_rep_bad_idx ? "" : " (count mismatch only)");
+        if (s_rep_bad_idx)
+            fprintf(stderr, "%u pos=%u got_mesh=%u want_mesh=%u",
+                    s_rep_bad_idx, s_rep_bad_exp, s_rep_bad_got_mesh, s_rep_bad_exp_mesh);
+        fprintf(stderr, "\n");
+    }
+    s_idxlog_frame++;
+    s_rep_count = 0; s_rep_bad_idx = 0; s_rep_bad_exp = 0;
+    s_rep_bad_exp_mesh = s_rep_bad_got_mesh = 0;
     s_native_count = 0;
     s_dynn = 0;                 /* the dynamic vertex pool rewinds with the staging list */
     /* S4: the recorded frame-clear intent covers exactly the frame just replayed (both eyes on
@@ -740,6 +768,18 @@ static void rng_parse(void)
 
 void tgfx_native_replay(uint32_t idx, const float *mp)
 {
+    if (s_idxlog < 0) s_idxlog = getenv("TUROK_NATIVE_INDEXLOG") ? 1 : 0;
+    if (s_idxlog) {
+        s_rep_count++;
+        if (s_rep_bad_idx == 0 && idx != s_rep_count) {
+            s_rep_bad_idx = idx;
+            s_rep_bad_exp = s_rep_count;
+            s_rep_bad_exp_mesh = (s_rep_bad_exp >= 1 && s_rep_bad_exp <= s_native_count)
+                                 ? s_native_draws[s_rep_bad_exp - 1].mesh : 0xffffffffu;
+            s_rep_bad_got_mesh = (idx >= 1 && idx <= s_native_count)
+                                 ? s_native_draws[idx - 1].mesh : 0xffffffffu;
+        }
+    }
     if (idx == 0 || idx > s_native_count) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;

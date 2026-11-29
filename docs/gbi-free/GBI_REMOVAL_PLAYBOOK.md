@@ -1084,8 +1084,39 @@ w6000. Measured in the mask it will actually ship in — `--mask s1,s2,s7` — w
    interpreter vertex cache". Re-emitting it before the tag left `mae` at 6.99 — a one-line, one-build test
    that would otherwise have been a plausible-looking commit. Detail:
    [findings/s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md).
+5. **Measure the protocol before blaming the protocol (iter 45).** The stage-index/tag-position
+   "desync" that the note above proposed as the working hypothesis is **false**: `TUROK_NATIVE_INDEXLOG=1`
+   (new, `port/src/tgfx_common.c`) reports `idx == position` for every replay of every frame. The whole
+   regression is **one staged record**: `TUROK_NATIVE_SKIPMESH=224` on `s1,s2,s7` makes the arm
+   pixel-identical to `s1,s2`, i.e. slot 224 = a 9-tri, fully-fogged (`fogA≈255`) world section whose depth
+   visibility flips once a native shadow is drawn earlier in the frame.
+6. **The two probe namespaces are off by one — this is what made the previous note self-contradictory.**
+   `TUROK_NATIVE_ALPHALOG`, `TUROK_NATIVE_IDBUF` and `TUROK_NATIVE_SKIPMESH` index the backend's **slot**
+   (`i = handle-1`, `port/src/tgfx_gl.c:1522`); `TUROK_NATIVE_ONLYMESH` compares the **handle**
+   (`port/src/tgfx_common.c:703`). Never compare slot numbers across arms either — allocating the lazy shadow
+   mesh shifts every later slot. Detail:
+   [findings/s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md).
+   Next: per-draw applied-state dump (`glDepthMask`/`glDepthFunc`/`GL_BLEND`/`s_opaque`/`s_zmode`) across the
+   two arms for the slot-224 occurrence that owns the band; `apply_depth_state()` in `port/src/tgfx_gl.c`
+   early-returns while `s_depth_test == 0` **without restoring** mask/func, a live leak candidate.
 
 **Gate note (P1 acceptance):** the world mask now reads w0 1.23 / w0-nohud 1.27 / w2000 1.65 / w6000 0.67 /
 tint 0.46 / fx6000 0.51 — all imperceptible — with `w8000` 7.28 the only failure. Keep `mae <= 2` as the gate;
 `max_delta` is 87..138 even on passing scenes (isolated AA edge pixels), so a small `max_delta` threshold is
 unreachable for the same structural reason `diff_pct` is.
+
+### S7 (shadows) — under a native world the regression is one draw, and probe handles are arm-local
+Two instruments and one trap, all from iter 45. `TUROK_NATIVE_INDEXLOG=1`
+(`port/src/tgfx_common.c`) validates the Seam-1 invariant directly — every replay must arrive `idx == n`
+in strict 1..N order, once per frame, `replayed == staged` — and it is **silent** for both arms, so the
+"the shadow's tag replayed a section's record" theory was wrong. `TUROK_NATIVE_MESHLOG="<slots>|-1"`
+(`port/src/tgfx_gl.c`) prints per draw the slot, **content hash**, VBO id, `ni/nv`, `cc/rm/tex`, the
+**applied depth state**, projected AABB and `zwmax`; it shows (a) enabling a seam that creates a mesh
+lazily **shifts the whole mesh/texture slot table**, so `SKIPMESH`/`IDBUF`/`ALPHALOG` slot numbers are
+only valid inside the arm they were read from — key by content hash instead — and (b) the offending
+section's draw is field-for-field identical in both arms (same material, same depth state, same sliver
+AABB), which kills the "leaked depth mask made that section fail its test" hypothesis and puts the blame
+on the shadow record that precedes it. Lesson: when two arms disagree on a *draw that logs identically*,
+stop instrumenting that draw and instrument its **neighbour** — and never compare handles/slots across
+arms. Notes: `findings/s7-under-native-world-is-one-staged-record.md`,
+`findings/s7-shadow-seam-breaks-under-native-world.md`.
