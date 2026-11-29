@@ -102,6 +102,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T134516Z.md`
 > sha256 of the pre-compaction file: `52253e09443137a1103b11d64cf9ab470af0e501f07e68eb2255cd839bf6982b`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T135002Z.md`
+> sha256 of the pre-compaction file: `d1eb0849b1f95a2a3aff17122108c058e017e989ef15f181e23193a35f7c6d3c`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -273,25 +279,7 @@
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
 - [x] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
   - **CLOSED (iter 101), PC leg.** Both S8 oracle scenes re-measured on one binary: `particles` **1.13 /
-    0.0000 %** and `pflame` **0.05 / 0.0010 %** (`--mask all`, both PASS). Ownership re-confirmed by seam
-    ablation: `pflame` `all` = `max_delta 41.88` / `0.0010 %` vs `all-minus-s8` = **2.00 / 0.0000 %** (S8
-    owns the residual); `particles` is byte-identical either way (still S8-vacuous, iter 98). The residual is
-    **the reference collapsing state, not the seam**: Fast3D packs no PRIM/ENV per vertex
-    (`gfx_pc.cpp:2150-2266`) and reads them at flush, so `gbiwatch` shows `#2 flush tris=68 … prim=eff7e88c`
-    (one PRIM + one ENV for 34 sprites) while the native arm's `[dyn] f=64` lines carry a distinct `env=` per
-    particle. Reproducing that would port an interpreter inaccuracy — recorded as a justified divergence; the
-    real lever is Phase-6 batching (34 draws → 1 for one torch). **3DS leg BLOCKED (hardware)**, for two
-    in-tree-verifiable reasons: the mask is env-only (`tgfx_common.c:63-97`, no 3DS source) and the whole dyn
-    transport is a C3D stub (`tgfx_c3d.c:371-377`, used by S8/S9/S10/S11) — so the shipped 3DS particle path
-    is still Fast3D, which already carries the PICA Bug-C workaround the `3DS_PARTICLE_OPACITY_TODO` cases need.
-  - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md)
-  - PARTIAL (iter 75): **the oracle scene now exists and the seam is no longer vacuous.** Added
-    `particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5` to the `SCENES` table (particles at `zw ≈ 0.95` in
-    frustum, vs `0.99989` in every pre-existing scene) and measured `--mask all`: `mae 1.48` (inside the 2.0
-    gate), `bad_pct 0.5804 %` (**outside** the 0.5 % gate), `max_delta 120`. The gate population is not S8:
-    1032 of 1783 differing px (58 %) are **five ~20x31 blobs evenly spaced 65.7 px apart on the vertical
-    centre line**, absent (not recoloured) in the native arm, and their producer is `COnScreen__DrawParticleLensFlares`
-  - → detail: [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md) … (+1 more in findings/)
+  - → detail: [p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md](findings/p3-pflame-residual-is-the-interpreter-collapsing-per-sprite-prim-and-env.md), [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md) … (+1 more in findings/)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
