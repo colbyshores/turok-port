@@ -139,7 +139,18 @@ change one line of code.
       `port/fast3d/gfx_citro3d.cpp` is PD-derived, so it is already partly this.)
   - **Cite `../perfect_dark/...:line` (or the §44.x entry) for every idea you borrow**, and state
     where Turok's F3DEX 1.x NoN / Banjo-derived Fast3D diverges from PD's microcode so the borrow
-    is not blind. Reuse ideas: Citro3D backend pieces, TEV preset mechanism, state dedup, texture
+    is not blind.
+  - **PD's C3D renderer is WORK IN PROGRESS — very far along, but NOT finished.** It is a live
+    effort with its own TODOs and unsettled mechanisms, so treat it as a **SHAPE reference** (*how*
+    each step is done: which C3D calls, in what order, with which traps) and **not as an authority
+    to copy**. Its code may change under you and parts of it are still experimental. Where PD's
+    approach and **Turok's own measurements** disagree, Turok's measurements win — the PC leg
+    already established Turok-specific semantics (the material key, the combiner/`cn` rules, the
+    `G_FOG` gating, the near-plane straddle census). The durable part of PD's contribution is its
+    **vault findings and patterns** (the traps and the reasoning); the code is the shape. Verify
+    every borrowed mechanism on Turok before you depend on it, and if PD's code looks wrong for
+    Turok, that is a Turok-local divergence — not an error in their note (see the vault policy
+    above). Reuse ideas: Citro3D backend pieces, TEV preset mechanism, state dedup, texture
     upload/swizzle, linear memory, fog LUT, stereo replay, and the parity/profiling workflow.
 - `../gdx-3ds` — the F-Zero X 3DS port, which **already removed the Fast3D interpreter** and
   ships a native PICA200 renderer. This is the closest prior art to what this branch is doing.

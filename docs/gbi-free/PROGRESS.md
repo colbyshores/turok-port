@@ -362,8 +362,19 @@
 > **0**, and `tgfx_draw_mesh` / `tgfx_bind_material` / the texture upload / the PICA vertex shaders are
 > all `TODO(S3DS)`. The S-seams above are the *seam inventory*; this section is the port that turns
 > them into a real 3DS renderer. **Until this section is done, a real 3DS still renders via Fast3D
-> and the GBI is not removed.** PD has a finished C3D native renderer to crib from:
-> `../perfect_dark/port/src/pdgfx_c3d.cpp` (610 KB) + `port/include/pdgfx*.h`.
+> and the GBI is not removed.**
+>
+> **The reference is a WORK IN PROGRESS.** `../perfect_dark`'s C3D native renderer
+> (`port/src/pdgfx_c3d.cpp`, 610 KB + `port/include/pdgfx*.h`) is **very very far along, but NOT
+> finished** — it is a live, in-flight effort with its own TODOs and unsettled mechanisms. Use it as
+> a **SHAPE reference** — *how* each step is done, which C3D calls to use, the order of operations,
+> the traps — and not as an authority to copy: (a) its code may change under you, (b) parts of it
+> are still experimental, and (c) it solves **PD's** microcode (F3DEX2), not Turok's (F3DEX 1.x
+> NoN + Banjo Fast3D). Where PD's approach and Turok's own measurements disagree, **Turok's
+> measurements win** — the PC leg already established Turok-specific semantics (the material key,
+> the combiner/`cn` rules, the `G_FOG` gating, the near-plane straddle census). The **durable**
+> part of PD's contribution is its vault findings and patterns (the traps and the reasoning); the
+> code is the shape.
 
 - [ ] **★ 3DS-0 — open the gate: make the native path reachable on the 3DS.** The marker/replay seam is compiled only for PC (`#ifdef PLATFORM_PORT` around the `case G_NOOP` handler in `port/fast3d/gfx_pc.cpp`), so on 3DS the interpreter never emits a native marker. Bring the 3DS build to the same seam, and make `TUROK_NATIVE` work on 3DS so the native path is **A/B-able against Fast3D on the device** (the same `TUROK_NATIVE=0` vs `<mask>` comparison the PC leg uses, via `tools/golden_ab.sh`-style capture or the boot log).
 - [ ] **3DS-1 — PICA vertex shader programs, one per material.** The native path needs a real PICA shader per material (vertex position/texcoord/colour, fog, lighting) instead of the PC GL shader. Reference: PD's shader construction in `../perfect_dark/port/src/pdgfx_c3d.cpp`; gdx-3ds' `port/3ds/gfx/` shaders. Vault: `30-architecture/patterns/author-gl-shaders-against-the-tev-budget-so-they-port.md` (write the shader against the TEXENV budget you actually have).
