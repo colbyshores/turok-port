@@ -74,6 +74,13 @@ MAN="$OUT_DIR/MANIFEST.md"
 
 # scene table: name | capture_frame | max_frames | extra env (space-separated K=V, may be empty)
 # frames chosen so a) the level is fully loaded, b) the feature is on screen, c) the state is settled.
+#
+# `fx6000` is the SEAM-OWNERSHIP scene for S9 (FX swooshes, src/PR/tengine/fx.c CFxSystem__DrawSwoosh):
+# at warp 6000 the Campaigner's hand ribbon rasterises from ~frame 170 and owns ~0.22% of the frame at
+# 190 (verified with TUROK_NATIVE_FXTINT=1, which flattens the ribbon to magenta — the dynamic-draw
+# analogue of TUROK_NATIVE_IDBUF). Without a scene where a seam's geometry actually lands on pixels,
+# its A/B is VACUOUS: an arm that draws nothing is also byte-identical to the reference (vault
+# 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md).
 SCENES="
 w0|120|200|TUROK_WARP=0
 w0-nohud|120|200|TUROK_WARP=0 TUROK_HUD=0
@@ -84,6 +91,7 @@ pause|90|150|TUROK_WARP=0 TUROK_FAKEINPUT=9
 map|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=10
 sun|60|120|TUROK_WARP=0 TUROK_QA_SUN=1 TUROK_QA_PITCH=1.0
 tint|60|120|TUROK_WARP=0 TUROK_QA_TINT=255,0,0,128
+fx6000|190|210|TUROK_WARP=6000
 "
 
 # is $1 in the comma list $ONLY?  (empty ONLY = all)

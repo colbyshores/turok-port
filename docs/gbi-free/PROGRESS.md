@@ -553,7 +553,31 @@
     win is still ahead; (c) P3's particle-capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md`. 3DS unaffected by
     construction (`tgfx_c3d.c` reports `supported()==0` → the GBI quad); PC `GFX=egl` build green, 3DS `make -f
     Makefile.3ds` links. See [findings/s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md).
-- [ ] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
+- [x] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
+  - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
+    the same S2 dynamic marker as S8. `CFxSystem__DrawSwoosh` (`src/PR/tengine/fx.c:1028`, native arm at `:1049`) now hands
+    the ribbon to a new `FxSwooshNative` (`fx.c:905`) which stages one `TGFX_PRIM_TRIS` list via
+    `tgfx_native_stage_dyn` and emits the `gDPNoOpTag` marker **instead of** the whole per-edge `gSPVertex`/`gSP2Triangles`
+    loop; the GBI loop below is untouched and is the fallback. **The one structural novelty:** a swoosh is the first seam
+    whose GBI form carries **N matrices in one draw** — each rung is loaded under its OWN edge matrix
+    (`gSPMatrix(&pEdge2->m_mMatrix, G_MTX_LOAD)` inside the loop, `fx.c:1081`) and `gfx_sp_vertex`
+    (`port/fast3d/gfx_pc.cpp:1487-1502`) bakes that transform into the vertex cache AT LOAD TIME. A native draw has a
+    single MVP, so the per-edge matrix is applied on the CPU in WORLD space (`CMtxF__FromMtx` + `CMtxF__VectorMult`,
+    the same `Mtx` the DL would have loaded) and the ribbon is submitted under `mtx_identity` as the modelview — which
+    makes the marker's live `MP == P` (gfx_pc: `MP = MV * P`) and therefore world-in/clip-out, exactly the device the
+    S6 sky fan uses. Material copies the engine's own `current_combine_mode`/`current_render_mode` (`G_CC_SHADE` /
+    `G_RM_AA_ZB_XLU_SURF`, set 30 lines earlier by `CFxSystem__Draw`), texture OFF, `flags = 0` (unlit, unfogged,
+    two-sided). **★ MEASURED, not asserted:** `TUROK_NATIVE_FXTINT=1` (new seam-ownership probe, the dynamic-draw
+    analogue of `TUROK_NATIVE_IDBUF`) flattens the staged ribbon to magenta, which showed the boss-hand ribbon owns
+    ~0.22% of the frame at warp 6000 frame 190 (and 0 after ~frame 205 — the swing ends). At that frame, ref vs native
+    = **`AE 1` px, `max_delta 0.95`, `mae ≈ 0.00`** (one AA edge pixel); the `w0`/`w2000` A/B stays `AE 0` because no
+    golden scene stages a swoosh at all. New golden/AB scene **`fx6000|190|210|TUROK_WARP=6000`** (`tools/golden_capture.sh`)
+    so this seam can never again be "verified" by a vacuous arm. `TUROK_NATIVE_FXLOG=1` prints per-frame
+    `native/gbi/verts` counts. **Still open:** (a) the row's **water** — there is no dedicated water renderer (CLAUDE.md:
+    water is translucent level geometry / transparent instances), so it is S2/S8 work, not S9; (b) batching (one staged
+    record per ribbon, one per swoosh — same CPU-win gap as S8); (c) the 3DS consumer, gated on
+    `tgfx_native_draw_supported()` (`tgfx_c3d.c` still reports 0, so the GBI loop runs there and nothing changed).
+    See [findings/s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md).
 - [ ] P3 acceptance: particle capture parity incl. `docs/3DS_PARTICLE_OPACITY_TODO.md` cases.
 
 ## Phase 4 — 2D & map (S10, S11, S14)

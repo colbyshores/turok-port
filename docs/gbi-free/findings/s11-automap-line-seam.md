@@ -66,7 +66,7 @@ components, the three largest being `141x197`, `112x197`, `130x88` bboxes with o
 pixels — i.e. **sparse outlines** (the map's region borders and the compass), plus 26 components one
 pixel wide and 19 one pixel high. Nothing is a filled blob. That is the signature of the same edge
 whose *coverage* the two arms rasterise on opposite sides — the class written up in the vault as
-`an-axis-aligned-test-camera-turns-subpixel-coverage-flips-into-lines.md` ("report a region's bbox
+`30-architecture/patterns/an-axis-aligned-test-camera-turns-subpixel-coverage-flips-into-lines.md` ("report a region's bbox
 and aspect, not just its pixel count; a run one pixel wide on a screen axis is edge coverage until
 proven otherwise"). The map is a **2D ortho** overlay whose lines are largely axis-aligned, which is
 exactly the degenerate pose that pattern warns a pixel A/B will over-report.
@@ -85,9 +85,9 @@ harness artefact, not a rendering defect.
    failed to match). The declaration and every *use* had landed, so the build was green and the only
    symptom was "identical to the reference". **Byte-identical A/B is a red flag, never a pass:**
    `TUROK_NATIVE_DYNLOG=1` printing zero dynamic draws is what named it in one command (vault:
-   `a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`).
+   `30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`).
 2. **`DYNLOG` is capped (40 lines per run).** Its first lines showed `shadeA=0..0` (map closed, early
    frames) and I briefly concluded the map's alpha was zero at capture time — it was a *truncated
    sample*, not the captured frame (vault:
-   `a-capped-diagnostic-print-is-not-the-event-count.md`). Read a capped log's *head* as
+   `30-architecture/patterns/a-capped-diagnostic-print-is-not-the-event-count.md`). Read a capped log's *head* as
    "the first N events", never as "the state at the frame I care about".

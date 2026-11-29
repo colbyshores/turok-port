@@ -1023,3 +1023,37 @@ not a defect. Two traps: an **uninitialised `static` seam flag** builds green an
 byte-identical A/B (byte-identical is a red flag, never a pass — `TUROK_NATIVE_DYNLOG` showing zero
 draws named it), and `DYNLOG` is capped at 40 lines so its head is "the first events", never the state
 at the captured frame. Detail: [findings/s11-automap-line-seam.md](findings/s11-automap-line-seam.md).
+
+### Iter 43 — S9 swooshes: the first seam whose GBI draw carries N matrices (ledger row 43; the
+preceding heading is off by one — it is ledger row 42)
+`CFxSystem__DrawSwoosh` (`fx.c:1028`) is the whole FX content — the S9 row's "water" has no renderer of its
+own (water is translucent level geometry, i.e. S2/S8), so the row is this function. It rode the S2 dynamic
+marker like S8, but with one genuinely new structure: **each rung of the ribbon is loaded under its OWN edge
+matrix** (`gSPMatrix(&pEdge2->m_mMatrix, G_MTX_LOAD)` inside the per-edge loop, `fx.c:1081`) and
+`gfx_sp_vertex` (`port/fast3d/gfx_pc.cpp:1487-1502`) bakes whichever matrix was current into the vertex cache
+*at load time*. So "one draw, one MVP" — true for S2 sections and S6's sky fan — is false here.
+Three things carry forward:
+1. **Resolve N-matrices-per-draw by moving WHERE the matrix is applied, not the transport.** Apply each
+   rung's matrix on the CPU in world space (`CMtxF__FromMtx` + `CMtxF__VectorMult`, the same `Mtx` the DL
+   would have loaded) and submit the ribbon under `mtx_identity` as the modelview. The marker's live
+   `MP = MV * P` then equals the projection alone = world-in / clip-out — the same device the S6 sky fan
+   already relies on, so marker replay and the S3/S5 ordering free ride are unchanged. Any seam built from
+   independently transformed pieces (ribbons, trails, per-segment decals) has this shape.
+2. **A dynamic seam has NO draw-ID coverage, so "byte-identical A/B" is vacuous until you prove ownership.**
+   `TUROK_NATIVE_IDBUF` paints a fixed colour per *mesh* id, and staged dynamic draws never enter
+   `draw_mesh_mvp` (`tgfx_dyn_draw`, `port/src/tgfx_gl.c:1825`) — so there is nothing to attribute. Added
+   `TUROK_NATIVE_FXTINT=1`, which flattens the staged verts to magenta (the combiner is `G_CC_SHADE`, i.e.
+   the vertex colour *is* the output colour). That probe is what located the frame where the boss-hand ribbon
+   actually owns pixels: **0.22 % of the frame at warp 6000 frame 190, 0 px from ~205** — the swing ends, so
+   the obvious capture frames are all empty and every earlier A/B would have "passed" against a seam that
+   drew nothing. Generalizes to S8's still-open ownership item and to S12/S13.
+3. **Give the seam a golden/AB scene that owns pixels.** `tools/golden_capture.sh` gained
+   `fx6000|190|210|TUROK_WARP=6000`; `golden_ab.sh` reads that table, so the coverage is automatic and the
+   `w0`/`w2000` arms stay `AE 0` (no golden scene stages a swoosh at all). Measured there: **`AE 1` px,
+   `max_delta 0.95`, `mae ≈ 0.00`** — one AA edge pixel. The `w0` default-path capture is still the exact
+   golden signature `e187e8a2…`, i.e. the GBI path is untouched.
+Also: copy the reference triangulation **verbatim** (`(i, N+i, N+i+1)` and `(i, N+i+1, i+1)` per side, plus
+the `SWOOSH_CLOSE_EDGES` pair) — winding is load-bearing, the same lesson as the iter-25 fan and iter-42
+quad. Still open on the row: batching (one staged record per ribbon) and the 3DS consumer, which stays gated
+on `tgfx_native_draw_supported()` (`tgfx_c3d.c` reports 0, so the GBI loop runs there unchanged).
+Detail: [findings/s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md).

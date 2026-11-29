@@ -798,6 +798,218 @@ BOOL CFxSystem__UpdateSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh)
 
 
 
+#ifdef PLATFORM_PORT
+/*****************************************************************************
+*
+*	GBI-free S9 — NATIVE SWOOSH RIBBON
+*
+*	A swoosh is a ribbon: every edge is a constant 2-vertex rung (all 30 CSwooshInfo
+*	tables set m_NoOfEdgeVertices == 2), placed in WORLD space by that edge's OWN matrix,
+*	and consecutive rungs are joined with triangles. The GBI form loads each rung under its
+*	edge's `gSPMatrix(G_MTX_LOAD)` and gfx_sp_vertex bakes that per-edge transform into the
+*	vertex cache AT LOAD TIME — so one draw carries two (and in general N) matrices.
+*
+*	A native draw has a single MVP, so the per-edge matrix is applied HERE (CPU, in world
+*	space: `CMtxF__VectorMult` on the same Mtx the DL would have loaded) and the ribbon is
+*	submitted under an IDENTITY modelview. That makes the marker's live MP equal to the
+*	projection P alone (`gfx_pc.cpp`: MP = MV * P), i.e. world-space in = clip-space out.
+*	This is the same device the S6 sky fan uses (its modelview is `mtx_identity`,
+*	scene.c `gSPMatrix(&mtx_identity, G_MTX_MODELVIEW|LOAD)`), so the marker transport and
+*	the S3/S5 ordering free ride are unchanged. See findings/s9-fx-swoosh-native-seam.md.
+*
+*	Material: `CFxSystem__Draw` sets the state immediately before the swooshes
+*	(G_CC_SHADE / G_RM_AA_ZB_XLU_SURF via CGeometry__Set*Mode, texture OFF, fog+lighting
+*	cleared, two-sided) — so like S2's sections, the material copies the engine's own
+*	`current_combine_mode`/`current_render_mode` and never re-decides them.
+*****************************************************************************/
+#define FX_SWOOSH_STAGE_MAX	2048		/* staged triangle verts (a whole ribbon, usually ~dozens) */
+#define FX_SWOOSH_MAX_RUNG	64			/* guard: every real swoosh rung is 2 verts */
+
+static TGfxVtxDyn	s_fxSwooshStage[FX_SWOOSH_STAGE_MAX] ;
+static INT32		s_fxSwooshN ;
+static INT32		s_fxSwooshStatVerts ;
+
+/* Seam-ownership probe — the dynamic-draw counterpart of TUROK_NATIVE_IDBUF (tgfx_gl.c:1288).
+ * Painting a staged ribbon a flat colour is how a capture proves the native draw OWNS pixels;
+ * without it an all-black/empty arm and a correct arm are indistinguishable in an A/B. */
+static int FxSwooshTint(void)
+{
+	static int s_t = -1 ;
+	if (s_t < 0)
+		s_t = getenv("TUROK_NATIVE_FXTINT") ? 1 : 0 ;
+	return s_t ;
+}
+
+static void FxSwooshFlush(Gfx **ppDLP, TGfxMaterial *pmat)
+{
+	if (s_fxSwooshN >= 3)
+	{
+		UINT32 idx = tgfx_native_stage_dyn(s_fxSwooshStage, s_fxSwooshN, pmat, TGFX_PRIM_TRIS) ;
+		if (idx != 0)
+		{
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu)) ;
+			s_fxSwooshStatVerts += s_fxSwooshN ;
+		}
+	}
+	s_fxSwooshN = 0 ;
+}
+
+/* One rung: transform the edge's local vertices into world space with THAT edge's matrix and
+ * copy them to the staging format. Texture is off, so uv carries nothing (the shader never
+ * samples when the material has TGFX_NULL). */
+static void FxSwooshRung(TGfxVtxDyn *pd, const Vtx *pv, INT32 n, CSwooshEdge *pEdge)
+{
+	CMtxF	mf ;
+	INT32	i ;
+
+	CMtxF__FromMtx(mf, pEdge->m_mMatrix) ;
+	for (i = 0 ; i < n ; i++)
+	{
+		CVector3	in, out ;
+
+		in.x = (FLOAT) pv[i].v.ob[0] ;
+		in.y = (FLOAT) pv[i].v.ob[1] ;
+		in.z = (FLOAT) pv[i].v.ob[2] ;
+		CMtxF__VectorMult(mf, &in, &out) ;
+
+		pd[i].x = out.x ;
+		pd[i].y = out.y ;
+		pd[i].z = out.z ;
+		pd[i].u = 0.0f ;
+		pd[i].v = 0.0f ;
+		pd[i].rgba[0] = pv[i].v.cn[0] ;
+		pd[i].rgba[1] = pv[i].v.cn[1] ;
+		pd[i].rgba[2] = pv[i].v.cn[2] ;
+		pd[i].rgba[3] = pv[i].v.cn[3] ;
+		/* TUROK_NATIVE_FXTINT=1: the swoosh combiner is G_CC_SHADE, i.e. the output colour IS the
+		 * vertex colour, so tinting the verts is how a capture proves this native draw OWNS pixels
+		 * ("the A/B is byte-identical" is ambiguous on its own — an arm that draws nothing looks
+		 * identical too: vault
+		 * 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md). */
+		if (FxSwooshTint()) { pd[i].rgba[0] = 255 ; pd[i].rgba[1] = 0 ; pd[i].rgba[2] = 255 ; pd[i].rgba[3] = 255 ; }
+	}
+}
+
+/* Append one triangle, references INTO the per-pair rung table. Vertices are duplicated per
+ * triangle on purpose: it keeps the absolute-index bookkeeping out of the emitter, and the
+ * whole ribbon is staged once per frame anyway. */
+static void FxSwooshTri(const TGfxVtxDyn *rung, INT32 a, INT32 b, INT32 c)
+{
+	s_fxSwooshStage[s_fxSwooshN++] = rung[a] ;
+	s_fxSwooshStage[s_fxSwooshN++] = rung[b] ;
+	s_fxSwooshStage[s_fxSwooshN++] = rung[c] ;
+}
+
+/* Returns TRUE when the whole ribbon was staged+emitted natively (the caller then skips the
+ * GBI emit entirely); FALSE only when this path declined BEFORE touching the DL. */
+static BOOL FxSwooshNative(CSwoosh *pSwoosh, Gfx **ppDLP,
+							CSwooshEdge *pEdge1, CSwooshEdge *pEdge2,
+							INT32 NoOfVertices, INT32 NoOfSides)
+{
+	TGfxMaterial	mat ;
+	Vtx				v1[FX_SWOOSH_MAX_RUNG], v2[FX_SWOOSH_MAX_RUNG] ;
+	TGfxVtxDyn		rung[2 * FX_SWOOSH_MAX_RUNG] ;
+	INT32			i, perPair ;
+
+	if (NoOfVertices < 1 || NoOfVertices > FX_SWOOSH_MAX_RUNG)
+		return FALSE ;
+
+	/* Upper bound on the verts one rung pair can stage: 2 triangles per side, plus the optional
+	 * close-edge pair, each triangle 3 verts. */
+	perPair = 6 * (NoOfSides + 1) ;
+	if (perPair > FX_SWOOSH_STAGE_MAX)
+		return FALSE ;
+
+	s_fxSwooshN = 0 ;
+	s_fxSwooshStatVerts = 0 ;
+
+	/* One matrix scope for the whole ribbon. Identity modelview => the marker's live
+	 * MP == the projection P (gfx_pc.cpp: MP = MV * P), so world-space verts land correctly. */
+	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mtx_identity),
+			  G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
+
+	/* The engine's own modes (set by CFxSystem__Draw right before the swooshes) — copied, never
+	 * re-decided, exactly like turokMaterialFromSection does for sections. flags 0 = untextured,
+	 * unlit, unfogged, two-sided. */
+	mat.key.combine = (UINT16) current_combine_mode ;
+	mat.key.render  = (UINT16) current_render_mode ;
+	mat.key.flags   = 0 ;
+	mat.tex         = TGFX_NULL ;
+	mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255 ;
+	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255 ;
+	mat.prim_lod    = 0 ;
+	mat.tex_scale_s = mat.tex_scale_t = 1.0f ;
+	mat.tex_q_s     = mat.tex_q_t     = 1.0f ;
+
+	while ((pEdge1) && (pEdge2) && (pEdge1->m_LifeTime > 0) && (pEdge2->m_LifeTime > 0))
+	{
+		/* Both rungs of this pair go into local scratch (the pool CSwoosh__SetupEdgeVertices
+		 * normally writes into exists only to feed the GBI DL — the native path does not use it). */
+		CSwoosh__SetupEdgeVertices(pSwoosh, pEdge1, v1) ;
+		CSwoosh__SetupEdgeVertices(pSwoosh, pEdge2, v2) ;
+
+		if (s_fxSwooshN + perPair > FX_SWOOSH_STAGE_MAX)
+			FxSwooshFlush(ppDLP, &mat) ;
+
+		FxSwooshRung(&rung[0], v1, NoOfVertices, pEdge1) ;
+		FxSwooshRung(&rung[NoOfVertices], v2, NoOfVertices, pEdge2) ;
+
+		/* The reference's triangulation, verbatim: for i in [0,NoOfSides) it draws
+		 * (i, N+i, N+i+1) and (i, N+i+1, i+1) — keeping the winding matters. */
+		for (i = 0 ; i < NoOfSides ; i++)
+		{
+			FxSwooshTri(rung, i, NoOfVertices + i, NoOfVertices + i + 1) ;
+			FxSwooshTri(rung, i, NoOfVertices + i + 1, i + 1) ;
+		}
+		if (pSwoosh->m_pInfo->m_Flags & SWOOSH_CLOSE_EDGES)
+		{
+			FxSwooshTri(rung, NoOfSides, NoOfVertices + NoOfSides, NoOfVertices) ;
+			FxSwooshTri(rung, NoOfSides, NoOfVertices, 0) ;
+		}
+
+		pEdge1 = pEdge2 ;
+		pEdge2 = (CSwooshEdge *) pEdge2->m_Node.m_pPrev ;
+	}
+
+	FxSwooshFlush(ppDLP, &mat) ;
+	return TRUE ;
+}
+
+/* GBI-free S9 census (TUROK_NATIVE_FXLOG=1): how many swooshes/ribbons took the native path
+ * vs stayed on the GBI DL, one summary line per frame. A byte-identical A/B is NOT a proof a
+ * seam drew anything — an empty arm looks identical too (vault
+ * 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md),
+ * so this counter is how a run shows whether the seam was even exercised. */
+static void FxSwooshTally(BOOL native, INT32 verts)
+{
+	/* The engine headers `#define abs(n)` collide with <stdio.h>, so the port idiom is an
+	 * explicit extern here rather than an include (see geometry.c's other census hooks). */
+	extern int fprintf(void*, const char*, ...) ;
+	extern void *stderr ;
+	static int s_on = -1 ;
+	static long s_native = 0, s_gbi = 0, s_verts = 0, s_frame = -1 ;
+
+	if (s_on < 0)
+	{
+		const char *v = getenv("TUROK_NATIVE_FXLOG") ;
+		s_on = v ? 1 : 0 ;
+	}
+	if (!s_on)
+		return ;
+
+	if (game_frame_number != s_frame)
+	{
+		if (s_frame >= 0 && (s_native || s_gbi))
+			fprintf(stderr, "[fx] frame=%ld native=%ld gbi=%ld verts=%ld\n",
+					(long) s_frame, s_native, s_gbi, s_verts) ;
+		s_frame = game_frame_number ;
+		s_native = s_gbi = s_verts = 0 ;
+	}
+	if (native) { s_native++ ; s_verts += verts ; }
+	else        { s_gbi++ ; }
+}
+#endif /* PLATFORM_PORT */
+
 /*****************************************************************************
 *
 *	Function:		CFxSystem__DrawSwoosh()
@@ -832,6 +1044,18 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 		// Every edge has the same number of vertices, and sides.
 		NoOfVertices = pSwoosh->m_pInfo->m_NoOfEdgeVertices ;
 		NoOfSides = NoOfVertices - 1 ;
+
+#ifdef PLATFORM_PORT
+		/* GBI-free S9: stage the whole ribbon as one native TRIS draw under an identity
+		 * modelview (see FxSwooshNative). When it declines, the untouched GBI emit below runs. */
+		if ((g_turok_native & TGFX_SEAM_S9) && tgfx_native_draw_supported() &&
+			 FxSwooshNative(pSwoosh, ppDLP, pEdge1, pEdge2, NoOfVertices, NoOfSides))
+		{
+			FxSwooshTally(TRUE, s_fxSwooshStatVerts) ;
+			return ;
+		}
+		FxSwooshTally(FALSE, 0) ;
+#endif
 
 		// Add 1st edge matrix to display list
 	  	gSPMatrix((*ppDLP)++,
