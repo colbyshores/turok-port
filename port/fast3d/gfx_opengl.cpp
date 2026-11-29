@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <map>
 #include <unordered_map>
@@ -892,10 +893,112 @@ static void gfx_opengl_set_use_alpha(bool use_alpha, bool modulate) {
     }
 }
 
+/* ★★★ GBI-ARM PIXEL WATCH — the *reference* (Fast3D) arm's half of the depth-tie question.
+ *
+ * WHY. Every attribution instrument in the tree observes the NATIVE draw: `pixwatch_draw('
+ * M'|'D', …)` fires inside `tgfx_draw_mesh_mvp`/`tgfx_draw_dyn_mvp`, so under
+ * `TUROK_NATIVE=0` (the GBI arm) it is silent. That made the reference's answer to "which draw
+ * painted this pixel, at what depth" an INFERENCE from the final PNG while the native answer was
+ * an OBSERVATION — an asymmetry that produced three consecutive refuted hypotheses (iter 63
+ * depth-tie, iter 64 pre-projection, iter 65 aspect; see findings/p1-aspect-x-parity.md §Lessons
+ * 3). This closes the asymmetry: the GL backend of the interpreter is the only code that runs
+ * for the Fast3D arm and never for the native arm, so a probe here watches exactly one arm.
+ *
+ * WHAT IT LOGS, per flush, only for the watched frame and only when the watched pixel's colour or
+ * depth CHANGED: the flush ordinal, the batch's triangle count, the GL viewport, and — for each
+ * triangle of the batch whose screen-space coverage contains the pixel — the barycentrically
+ * interpolated NDC z GL is about to use (perspective-correct: Σλ·z/w over Σλ·1/w). That last
+ * number is the datum the native pre-projection is compared against, so the tie can be decided by
+ * measurement instead of by argument.
+ *
+ * COST: gated by env var AND by frame number, ~5.8k readbacks + bbox tests for the one frame.
+ * Never armed in a normal run. Same shape as pixwatch_draw (port/src/tgfx_gl.c:1556). */
+extern "C" unsigned tgfx_native_frame_no(void);   /* HAL frame ordinal — advances on BOTH arms */
+static int gbw_on = -1, gbw_x, gbw_y, gbw_frame = 200, gbw_w = 640, gbw_h = 480, gbw_n;
+static void gbw_init(void)
+{
+    const char *v;
+    if (gbw_on >= 0) return;
+    gbw_on = 0;
+    v = getenv("TUROK_GBI_WATCH");
+    if (!v || !v[0]) return;
+    if (sscanf(v, "%d,%d", &gbw_x, &gbw_y) != 2) return;
+    if ((v = getenv("TUROK_GBI_WATCH_FRAME")) && *v) gbw_frame = atoi(v);
+    if ((v = getenv("TUROK_GBI_WATCH_SIZE")) && *v) sscanf(v, "%dx%d", &gbw_w, &gbw_h);
+    gbw_on = 1;
+    fprintf(stderr, "[gbiwatch] armed px=(%d,%d) frame=%d size=%dx%d\n",
+            gbw_x, gbw_y, gbw_frame, gbw_w, gbw_h);
+}
+
+static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
+{
+    static unsigned char lastpx[4];
+    static float lastdz = -2.0f;
+    static int have;
+    unsigned char px[4] = { 0, 0, 0, 0 };
+    float dz = -1.0f;
+    GLint vp[4] = { 0, 0, 0, 0 };
+    if (gbw_on < 0) gbw_init();
+    if (!gbw_on) return;
+    if ((int) tgfx_native_frame_no() != gbw_frame) return;
+    if (gbw_x < 0 || gbw_y < 0 || gbw_x >= gbw_w || gbw_y >= gbw_h) return;
+
+    glReadPixels(gbw_x, gbw_h - 1 - gbw_y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &dz);
+    glReadPixels(gbw_x, gbw_h - 1 - gbw_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    const int same = have && px[0] == lastpx[0] && px[1] == lastpx[1] && px[2] == lastpx[2]
+        && px[3] == lastpx[3] && dz == lastdz;
+    memcpy(lastpx, px, 4);
+    lastdz = dz;
+    have = 1;
+    if (same) return;
+
+    glGetIntegerv(GL_VIEWPORT, vp);
+    /* the pixel in GL window space (bottom-up, half-pixel centre) */
+    const double sx = gbw_x + 0.5, sy = (gbw_h - 1 - gbw_y) + 0.5;
+    char hits[256]; hits[0] = 0;
+    int nhit = 0, hit_any = 0;
+    for (size_t t = 0; t < ntris && nhit < 4; t++) {
+        const float *a = &v[(3 * t + 0) * stride];
+        const float *b = &v[(3 * t + 1) * stride];
+        const float *c = &v[(3 * t + 2) * stride];
+        double wx[3], wy[3], zow[3], iow[3];
+        const float *q[3] = { a, b, c };
+        int ok = 1;
+        for (int k = 0; k < 3; k++) {
+            const double w = q[k][3] != 0.f ? q[k][3] : 1.0;
+            wx[k] = vp[0] + (q[k][0] / w * 0.5 + 0.5) * vp[2];
+            wy[k] = vp[1] + (q[k][1] / w * 0.5 + 0.5) * vp[3];
+            zow[k] = q[k][2] / w;
+            iow[k] = 1.0 / w;
+            if (q[k][2] == 0.f && q[k][3] == 0.f) ok = 0;   /* degenerate/frameless */
+        }
+        if (!ok) continue;
+        const double d = (wy[1] - wy[2]) * (wx[0] - wx[2]) + (wx[2] - wx[1]) * (wy[0] - wy[2]);
+        if (d == 0.0) continue;
+        const double l0 = ((wy[1] - wy[2]) * (sx - wx[2]) + (wx[2] - wx[1]) * (sy - wy[2])) / d;
+        const double l1 = ((wy[2] - wy[0]) * (sx - wx[2]) + (wx[0] - wx[2]) * (sy - wy[2])) / d;
+        const double l2 = 1.0 - l0 - l1;
+        /* a 1e-3 tolerance: the batch holds the SAME projected floats the rasteriser uses, so a
+         * pixel the hardware covered is covered here; the slack only keeps edges visible. */
+        if (l0 < -1e-3 || l1 < -1e-3 || l2 < -1e-3) continue;
+        const double zi = (l0 * zow[0] + l1 * zow[1] + l2 * zow[2]) / (l0 * iow[0] + l1 * iow[1] + l2 * iow[2]);
+        hit_any = 1;
+        nhit += snprintf(hits + strlen(hits), sizeof hits - strlen(hits),
+                         " t%zu[z=%.9f z24=%u l=%.4f/%.4f/%.4f]", t, zi, (unsigned)(zi * 16777215.0f),
+                         l0, l1, l2);
+    }
+    fprintf(stderr, "[gbiwatch] #%d flush tris=%zu vp=%d,%d %dx%d cover=%d%s depth=%.9f -> (%u,%u,%u,%u)\n",
+            gbw_n++, ntris, vp[0], vp[1], vp[2], vp[3], hit_any, hits, dz, px[0], px[1], px[2], px[3]);
+}
+
 static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {
     // printf("flushing %d tris\n", buf_vbo_num_tris);
     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * buf_vbo_len, buf_vbo, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, 3 * buf_vbo_num_tris);
+    if (buf_vbo_num_tris) {
+        const size_t stride = buf_vbo_len / (3 * buf_vbo_num_tris);
+        if (stride >= 4) gfx_opengl_gbiwatch(buf_vbo, stride, buf_vbo_num_tris);
+    }
 }
 
 typedef void (APIENTRY *DEBUGPROC)(GLenum source,

@@ -5,7 +5,8 @@
   pixel" hypothesis, which was the named next probe of iter 64, is **refuted by measurement**
 - date: 2026-11-29 (iter 65)
 - seams: S2 (mesh/mat draw) + S6/S8 (dynamic draws), `port/src/tgfx_gl.c`, `port/fast3d/gfx_pc.cpp`
-- continues [p1-depth-parity-preprojection.md](p1-depth-parity-preprojection.md)
+- continues [findings/p1-depth-parity-preprojection.md](p1-depth-parity-preprojection.md) (iter 64), which in turn
+  continues [findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](p1-map-residual-is-a-depth-tie-not-a-shade-defect.md) (iter 63)
 
 ## What landed (no lever needed — it is not a behaviour toggle, it is parity)
 
@@ -76,5 +77,6 @@ cost a turn that a two-sided watch would have answered directly.
    contains. Predicted 1-ULP effects need a measurement that can see 1 ULP (a raw bit compare of the two
    paths' clip x), not an inference from "float maths is inexact".
 3. **When three successive single-sided probes refute their own hypothesis, the harness is the problem.**
-   The pattern here (iter 63 depth, iter 64 pre-projection, iter 65 aspect) is one side of a two-sided
-   question measured three ways. Instrument the *other* arm.
+   The shape of this investigation — `findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md`
+   (iter 63, depth), `findings/p1-depth-parity-preprojection.md` (iter 64, pre-projection) and this note
+   (iter 65, aspect) — is one side of a two-sided question measured three ways. Instrument the *other* arm.

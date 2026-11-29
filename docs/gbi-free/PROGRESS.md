@@ -111,6 +111,23 @@
     `tgfx_draw_mesh_mvp`/`tgfx_draw_dyn_mvp`, so the reference arm is inferred from the PNG, not observed).
   - → detail: [p1-aspect-x-parity.md](findings/p1-aspect-x-parity.md)
 
+  - **NOTE (iter 66) — the two-sided instrument iter 65 named has landed, and its first reading refutes
+    the depth-tie MECHANISM while confirming all of iter 63's observations.** `TUROK_GBI_WATCH="x,y"`
+    (`port/fast3d/gfx_opengl.cpp` `gfx_opengl_draw_triangles`) watches the *reference* arm — the GL
+    backend of the interpreter is the only code that runs for Fast3D and never for the native path —
+    logging per flush, when the pixel changes, the covering triangles' perspective-correct interpolated
+    NDC `z` plus the pixel's colour/depth before/after. At `320,300` frame 200 both arms walk the SAME
+    three depths (`1.0` → `0.9957258` → `0.9954249`, six digits) and the third draw PAINTS IN BOTH: the
+    owner does not lose a depth test, it paints `(112,96,68)` (reference) vs `(62,52,36)` (native). So
+    the `map` residual at this pixel is the owner's **shade/texel sample**, not a winner flip — and the
+    channel ratios (0.554/0.542/0.529) rule out a uniform scalar multiply, pointing at a different
+    texel/mip or a combiner term the native preset folds differently on `cc=6`
+    (`G_CC_ROB_SELFILLUM_TEXTURE__G_CC_PASS2`). `map` aggregate unchanged (mae 0.92 / 0.9775%): an
+    observation landed, not a rendering change. **Next: publish `cc`/`rm`/`fl`/texture-hash at
+    `port/fast3d/gfx_pc.cpp:474`** so the GBI watch names the owner in the native probe's vocabulary and
+    the two third-paint rows can be diffed field-for-field.
+  - → detail: [gbi-arm-pixel-watch-owner-colour-differs.md](findings/gbi-arm-pixel-watch-owner-colour-differs.md)
+
 
   - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
     left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,
