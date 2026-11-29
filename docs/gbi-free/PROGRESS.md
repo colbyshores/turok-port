@@ -448,7 +448,28 @@
   - → detail: [3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md](findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md)
 - [x] **3DS-3 — `C3D_BufInfo` + the draw.** (DONE iter 115, with one documented deviation.) The draw executes IN
   STREAM ORDER and lands on the top screen at a derived, pixel-exact place. Deviation: it does **not** install a
-  - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
+  - [x] **3DS-3c — the material travels with the cmd. DONE (iter 122).** `tgfx_draw_mesh_mvp` now RECORDS (de-index
+    → queue with a retained `C3dMatPlan` + material copy), and `replayRange` applies plan/TEV/blend/depth/folded
+    constant at replay time. Probe mode 3 measures the real path: full-panel `REPLACE(PRIM)` quad =
+    **108,544 / 109,312 px exactly rgb(64,128,255)**. Three defects found by it — the Fast3D normalisation mirror
+    zeroed slot `d` (every plan was `REPLACE(0)`, latent since 3DS-2), the stages past the plan's last are the
+    chain's output, and **the PICA fog unit is global state a native draw must disown** (which is also why the
+    3DS-3 flat probe and the 3DS-4 textured probe had gone missing in a foggy level).
+  - → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md), [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md)
+  - [x] **3DS-3d — the per-draw uniforms, with a pixel proof that reads like arithmetic. DONE (iter 123).**
+    `tgfx_c3d_apply_native_draw` now uploads every uniform the PICA program declares — uv scale + half-texel bias
+    (`0.5/pw`, derived from `us = w/pw`), the quantizer (both axes non-zero), the reflect-map axes
+    (`0.25·scale·65536`, pre-multiplied because the shader has no second constant), the ambient + 4 light pairs,
+    and the fog `fm/fo` — from values FROZEN with the plan at record time. The fog got the decision the PC leg
+    never needed: **mode 1** puts the factor in the shade alpha, **mode 2** (draws whose output alpha uses the
+    shade — foliage, the shade-alpha blends) puts it in the appended stage's CONSTANT alpha via a per-draw
+    average (`c3d_nat_fog_alpha`). Also fixed here: the fog stage was folding `C3D_S_CENV`, i.e. mixing toward
+    ENV instead of the fog colour — it has its own operand rank now. Probe mode 4 measures both modes in ONE
+    frame with `fm = 0` (so the factor cannot depend on z/w) and ENV deliberately RED: **108,544 top-screen px,
+    every one with g = b = 128 exactly**, split 80,594 px `(128,128,128)` / 26,838 px `(255,128,128)` — the two
+    predicted mixes, with 1,112 border px between them. A factor of 0 → black, 255 → white, CENV → `(128,0,0)`:
+    each failure class is one number from the pass.
+  - → detail: [3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md](findings/3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md), [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md), [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md)
 - [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
   full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
   - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
@@ -1082,3 +1103,105 @@ interleaves.
 - **NEXT:** 3DS-3c — `NatDraw` carries the `C3dMatPlan` + the (now real) texture ids, so `replayRange` applies
   TEV/blend/depth from the material and `tgfx_draw_mesh_mvp` records instead of drawing; the mip decision above is
   part of that step because that is where a per-cmd sampler becomes expressible.
+
+### Iter 122 — 3DS-3c: the material now travels with the cmd (and the fog unit is not ours)
+
+The transport half of 3DS-3c. `tgfx_draw_mesh_mvp` stops drawing and starts RECORDING: it de-indexes the
+retained `TGfxVtxN64` mesh into the shared streaming VBO's 10-float layout and queues the draw with a
+1-based index into a per-frame retained-material table. `c3d_native_stage_mat` freezes a `C3dMatPlan` at
+record time (the plan needs the live interpreter state — cycle type, depth, fog — which is only valid
+then) and copies the `TGfxMaterial` (the caller's struct is stack-scoped, and the folded PRIM/ENV constant
+must be the one this draw was staged with). `tgfx_c3d_apply_native_draw` applies both at REPLAY time,
+which is forced twice over: `gfx_citro3d` is record/replay, and it replays the frame per eye with its own
+transform. `c3d_native_draw_mesh` (the 3DS-3a direct-draw entry, which swapped the global AttrInfo/BufInfo
+mid-frame) is deleted — one native draw path, one attribute layout.
+
+**The measurement (probe mode 3, the real path with a derivable output):**
+
+```
+turok.cfg: nativedrawprobe 3    material = TGFX_CC_PRIMITIVE → REPLACE(PRIM), prim (64,128,255,255)
+top screen 109,312 px → exact rgb(64,128,255) = 108,544 px   (remainder = window frame + edge scale)
+```
+
+**Three defects found by that probe, in the order they were exposed:**
+
+1. **`c3d_plan_build`'s Fast3D normalisation mirror zeroed slot `d`.** `(a-b)*c+d` with `a==b` or `c==0`
+   reduces to `d`, so `gfx_pc.cpp:677-686` zeroes a, b, c and KEEPS d; the mirror also zeroed d → every
+   plan was `REPLACE(0)` = black. `a==b` is the common case (`G_CC_PRIMITIVE`, `G_CC_SHADE`,
+   `G_CC_DECALRGBA`), so the whole planner had been producing black since 3DS-2 and nothing had drawn
+   through it to say so. Caught as a number (`cval=00000000 rc=8 ac=8`) rather than a picture.
+2. **The stages past the plan's last one are the chain's output.** A 1-stage plan depends on stages 1..5
+   already being pass-through, which they are not after a Fast3D draw. The native apply now writes
+   `REPLACE(PREVIOUS)` for `[nstages..5)` whenever its shadow says the GPU may hold something else.
+   Measured no pixel change on its own; kept because the plan is the authority for its own draw, and the
+   hw selftest still reports `dedup_rewrites=0` on a repeated apply.
+3. **★ The PICA fog unit is global state a native draw must disown.** `C3D_FogGasMode(GPU_FOG, …)` is left
+   armed by the last Fast3D draw that used the f24 FogLut (`fogclamp` fallback) and the fragment unit
+   applies it BY DEPTH to whatever draws next — so the probe's mid-depth quad came out warp 2000's fog
+   colour `(80,80,64)` uniformly, and **the same cause had silently killed the 3DS-3 flat probe and the
+   3DS-4 textured probe in this foggy level** (both had been verified in a non-fogged one). Fixed once in
+   `replayRange`'s native branch: disable the unit, mark the Fast3D fog shadow dirty so the next fogged
+   Fast3D draw re-arms it. Confirmation that it is a rule and not a workaround: **the textured probe came
+   back with it — all four quadrants, 13,832 px each.**
+
+Plus the cross-arm shadow rule: the Fast3D dedup (`sStValid`/`sTevPrg`) and the native dedup
+(`s_st`/`s_applied_env`) describe the same register file, so `applyCmdState` now drops the native shadow.
+Reported honestly: the A/B was identical (108,544 px either way), because the probe's material never
+shares a stage signature with the world's last draw; it stands on the state model (the breaking
+interleaving is native-A / Fast3D-B / native-A), and a future hw-selftest case could assert it.
+
+- → detail: [3ds3c-the-material-travels-with-the-cmd.md](findings/3ds3c-the-material-travels-with-the-cmd.md)
+- Build: 3DS green, PC green (both changed TUs are `PLATFORM_3DS`-only; the header change is an additive
+  `#define`), emu BOOT_OK on probe 0 / 1 / 2 / 3.
+- **Not closed:** 3DS-3d (uv scale/bias/quantize, texgen, lights, fog uniforms, scissored viewport) is the
+  gate on `tgfx_native_draw_supported() == 1`; 3DS-6 still has no native pixels to compare.
+- **NEXT:** 3DS-3d — upload the per-draw uv/texgen/light/fog uniforms the GL arm already publishes, then
+  flip `tgfx_native_draw_supported()` to 1 and run the 3DS-6 iteration arm (mae + bad_pct, not diff_pct).
+
+### Iter 123 — 3DS-3d: the uniforms land, and the fog probe reads like arithmetic
+
+The last transport the world arm was missing. `tgfx_draw_mesh_mvp` was already recording, but the PICA program
+was being fed a zeroed uniform block, so its four `ifu` gates were all off and a wrong uniform was invisible.
+Now `port/src/tgfx_c3d.c:1780` builds all four groups at REPLAY time from values frozen with the plan:
+
+1. **uv** — scale `mat.tex_scale × us/vs`, and the half-texel bias as **`0.5/pw`** (not `0.5/w × us`: with
+   `us = w/pw` they are the same number, and the padded form needs no second correction). The quantizer keeps
+   Fast3D's both-axes rule (`port/src/tgfx_c3d.c:1817`).
+2. **texgen** — `0.25·tex_scale·65536·us` plus the live lookat axes (`:1829`). The `65536` is the interpreter's
+   reflect-unit scale and the `0.25` its `(dot+1)/4`; the PICA shader has no second constant, so the product is
+   pre-multiplied rather than split.
+3. **lights** — ambient then 4 (dir coefficient, colour) pairs (`:1838`), coeffs raw / colours `0..255`, matching
+   the program's own `dot(n/127, coeff)`. `tgfx_native_set_lights`/`set_lookat` stopped being stubs (`:2357`,
+   `:2385`) and, like the material, are snapshotted at record time — replay happens in another pass.
+4. **fog** — the one real decision. **Mode 1**: the factor rides `PRIMARY.a`, `fog_en = 1`. **Mode 2** (the draw's
+   output alpha already uses the shade — foliage `texel.a·shade.a`, the shade-alpha blends): the factor rides the
+   appended stage's **constant** alpha, `fog_en = 0`, computed per draw by `c3d_nat_fog_alpha` (`:1723`) as the
+   mono-transform average of `c3d_fog_factor(z/w)` over ≤32 sampled vertices. That is the same split the Fast3D
+   route documents; here it had to be written because a TEV constant is per draw.
+
+**A latent wrong-colour bug fell out of it:** the appended fog stage's constant was folding `C3D_S_CENV`, i.e.
+mixing toward the ENV colour instead of the fog colour, for every fogged draw since 3DS-2. It has its own operand
+rank now (`:923`, `:1097`, `:1262`) and the colour/fm/fo are frozen in the plan.
+
+**The proof is one frame, two arms, and an arithmetic prediction** (probe mode 4, `:2220`, `fm = 0` so the factor
+cannot depend on the depth derivation):
+
+| arm | material | prediction | measured |
+|---|---|---|---|
+| A | `PRIMITIVE` + fog, prim black, **ENV red** | mix(black, white, 128/255) | 80,594 px `(128,128,128)` |
+| B | `SHADE` + fog (alpha uses shade ⇒ mode 2), cn red | mix(red, white, 128/255) | 26,838 px `(255,128,128)` |
+
+108,544 of 109,312 top-screen px, **every one of them with g = b = 128 exactly**, plus 1,112 border px between
+the two. ENV is red on purpose: with white ENV a stage still folding `CENV` would have passed the check — which is
+exactly the class of false pass this iteration was written to avoid. Arm B's quarter comes from a half-scale `mp`,
+not a smaller mesh, because `TGfxVtxN64` positions are integers.
+
+- → detail: [3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md](findings/3ds3d-the-four-uniforms-and-a-two-arm-pixel-proof.md)
+- Build: 3DS green; emu `BOOT_OK` on probe 4, and probe 3 still returns 108,544 px `rgb(64,128,255)` afterwards.
+  PC untouched by construction (`port/src/tgfx_c3d.c` is not in the PC build; no shared header changed).
+- **Not closed:** the scissored viewport (3DS-3e) — `tgfx_draw_mesh_mvp` still passes the full-panel default
+  (`port/src/tgfx_c3d.c:1902`); `tgfx_native_draw_supported()` still 0, because that one query also gates S6/S8/
+  S10/S11 and those transports do not exist on this backend yet — flipping it would erase the sky, the particles
+  and the HUD. Mode 2's factor is per draw (flat), by design.
+- **NEXT:** a per-path capability query (world arm only) so the 3DS can enable the native world without enabling
+  the still-stubbed 2-D/particle/sky/automap transports; then 3DS-6 (mae + bad_pct).

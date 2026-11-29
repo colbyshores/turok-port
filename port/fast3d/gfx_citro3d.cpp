@@ -60,6 +60,17 @@ extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nat
                                                    // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
 extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
                                                    // probe as a native cmd (drawn by replayRange, in stream order)
+extern "C" void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm); // port/src/tgfx_c3d.c — 3DS-3c: apply a retained
+                                                   // native MATERIAL (TEV/blend/depth from its own C3dMatPlan + the folded PRIM/ENV
+                                                   // constant), bind its texture, and upload the vertex uniforms for this cmd.
+extern "C" void tgfx_c3d_native_frame_reset(void);  // port/src/tgfx_c3d.c — drop the frame's retained native materials
+extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
+// ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
+// keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
+// write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
+// Fast3D arm had left in stage 0 (uniform (80,80,64), the world's last constant) instead of its own
+// prim(64,128,255). So: applyCmdState drops the native shadow (below), and the native apply path drops
+// this one (already, via cmdStateInvalidate() after every native cmd).
 extern "C" void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *tfm); // port/src/tgfx_c3d.c — bind the native program + its
                                                    // vertex uniforms for the native cmd being replayed.
                                                    // `tfm` = THIS pass's eye transform (the same matrix
@@ -344,10 +355,15 @@ static int sCmdCount = 0;
 // at REPLAY time in tgfx_c3d.c c3d_native_mvp, so the transform contract has exactly one definition.
 // `flags` bit0 = the 3DS-3 probe (flat-fill TEV), `color` = its ABGR8 fill.
 enum { NATF_PROBE_REPLACE = 0x1,    // keep in sync with TGFX3DS_NATF_PROBE_REPLACE (port/include/turok_gfx.h)
-       NATF_PROBE_TEXTURE = 0x2 };  // TGFX3DS_NATF_PROBE_TEXTURE: sample a texture instead of a fill (3DS-4)
+       NATF_PROBE_TEXTURE = 0x2,    // TGFX3DS_NATF_PROBE_TEXTURE: sample a texture instead of a fill (3DS-4)
+       NATF_WORLD         = 0x4 };  // TGFX3DS_NATF_WORLD: a real draw — its material is `matIdx`, not a probe tag (3DS-3c)
 // `tex` is the C3D_Tex behind the HAL handle (opaque here: only tgfx_c3d.c dereferences it), `us`/`vs`
 // are the padded-dimension uv scale the vertex stage applies. Non-textured cmds leave tex NULL.
-typedef struct { float mp[16]; uint32_t color; uint32_t flags; const void *tex; float us, vs; } NatDraw;
+// ★ `matIdx` (3DS-3c) is opaque too: 1+index into tgfx_c3d.c's per-frame retained-material array, 0 = a
+// probe. The backend never interprets it — it hands it straight back at replay time — so the plan type
+// (C3dMatPlan) stays private to the file that owns it, and the queued cmd stays a POD a memset describes.
+typedef struct { float mp[16]; uint32_t color; uint32_t flags; const void *tex; float us, vs;
+                 int matIdx; } NatDraw;
 #define MAX_NAT_DRAWS 256
 static NatDraw sNatDraws[MAX_NAT_DRAWS];
 static int sNatDrawCount = 0;
@@ -2564,6 +2580,9 @@ static uint32_t     sTevConst[6] = {0};
 static inline void  cmdStateInvalidate(void) { sStValid = false; sTevPrg = (void*)0; }
 
 static void applyCmdState(const DrawCmd *cmd) {
+    // ★ 3DS-3c: this arm is about to program shared PICA state, so the native material shadow is stale
+    // (see the note beside the extern above). One store; the native side re-applies on its next draw.
+    tgfx_mat_invalidate();
     // depth — mirror the OpenGL backend's ZMODE logic:
     //   no compare           → ALWAYS
     //   DEC (decal) / INTER  → LEQUAL  (DEC also gets a near-bias below)
@@ -2870,7 +2889,7 @@ static C3D_Mtx sMonoTf;
 // path is DrawArrays like every other draw in this backend — the caller expands.
 extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
                                       uint32_t color, uint32_t flags, const void *tex, float us, float vs,
-                                      int vpX, int vpY, int vpW, int vpH) {
+                                      int vpX, int vpY, int vpW, int vpH, int matIdx) {
     DrawCmd *c; NatDraw *nd;
     if (!v || !mp || nverts <= 0) return 0;
     if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) return 0;
@@ -2880,6 +2899,7 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
     nd = &sNatDraws[sNatDrawCount];
     memcpy(nd->mp, mp, 16 * sizeof(float));
     nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
+    nd->matIdx = matIdx;
     c = &sCmds[sCmdCount++];
     memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
     c->vboOffset = sVboIdx;
@@ -2981,9 +3001,27 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
             const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
             applyViewport(cmd);
-            if (nd->flags & NATF_PROBE_TEXTURE) nativeProbeTexState((const C3D_Tex *) nd->tex);
-            else if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
-            tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
+            /* ★ 3DS-3c finding — THE HARDWARE FOG UNIT IS GLOBAL STATE A NATIVE DRAW MUST DISOWN.
+             * `C3D_FogGasMode(GPU_FOG, …)` is left armed by the last Fast3D draw that used the f24 FogLut
+             * (the `fogclamp` fallback), and it is applied by the FRAGMENT unit to whatever is drawn next —
+             * including a native quad. Measured: the 3DS-3c probe's REPLACE(prim 64,128,255) quad rendered
+             * as the level's own (80,80,64) fog colour, and the 3DS-3 flat probe (magenta) went missing the
+             * same way in a foggy level, because both sit at mid-depth. The native arm does fog in the TEV
+             * stage (3DS-3d), never in the FogLut, so it turns the unit OFF and marks the Fast3D shadow
+             * dirty — the next Fast3D fogged draw then re-arms it rather than assuming it is still on. */
+            if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
+            /* ★ 3DS-3c: a WORLD cmd carries its material (TEV stages, blend/depth/cull/alpha-test and
+             * the folded PRIM/ENV constant) instead of the probe's flat fill. Applying it HERE rather
+             * than at record time is forced by the backend being record/replay — and by the second eye,
+             * which replays the same cmd with its own transform. The probe tags stay for the device
+             * instruments that answer narrower questions (3DS-3/3DS-4). */
+            if (nd->flags & NATF_WORLD) {
+                tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf);
+            } else {
+                if (nd->flags & NATF_PROBE_TEXTURE) nativeProbeTexState((const C3D_Tex *) nd->tex);
+                else if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
+                tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
+            }
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
              * native cmd must put it back or every later Fast3D draw in the stream would run the
@@ -3409,6 +3447,7 @@ static void gfx_citro3d_start_frame(void) {
     sVboIdx = 0;
     sCmdCount = 0;
     sNatDrawCount = 0;
+    tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
     sVboOverflow = false;
     sBakeThisFrame = 0; // reset per-frame new-bake budget (BAKE_PERFRAME)
     memset(sFbCopiedInStream, 0, sizeof(sFbCopiedInStream)); // cheap; unconditional so toggling effects OFF

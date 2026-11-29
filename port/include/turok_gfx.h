@@ -466,6 +466,11 @@ int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a st
  * order + channel order land right". Only the GPU can answer that; the CPU-side round-trip self-test
  * (tgfx_c3d_tex_selftest) proves the permutation is a bijection but not that PICA agrees with it. */
 #define TGFX3DS_NATF_PROBE_TEXTURE 0x2u
+/* ★ GBI-free 3DS-3c — a REAL draw, not a probe: the cmd carries an index into the backend's per-frame
+ * retained-material table (`tgfx_c3d_apply_native_draw`), so TEV/blend/depth/cull/alpha and the folded
+ * PRIM/ENV constant come from the material's own plan. The probe flags above stay for the device
+ * instruments that answer narrower questions; this one is the world path. */
+#define TGFX3DS_NATF_WORLD 0x4u
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */
