@@ -377,6 +377,17 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
+  - **★ iter 44 — fresh full-set measurement; box STAYS UNTICKED, for a newly-found reason.** Ran
+    `tools/golden_ab.sh --mask s1,s2,s3,s5,s6,s7` (one binary, both arms, EGL 640×480, frame 120): **w0 `mae
+    1.23`, w0-nohud `1.27`, w2000 `1.65`, w6000 `0.67`, tint `0.46`, fx6000 `0.51` — all in the imperceptible
+    band**; `w8000` `7.28` (i.e. **FAIL**). Bisected: `s1,s2` w8000 = `1.14`, `+s6` = `1.50` (fine), `+s7` =
+    **`6.99`** → the world pass is done, but the **S7 shadow seam breaks underneath a native world** (see the
+    S7 row + [findings/s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md)).
+    So the remaining P1 work is now exactly two items: (1) the S7-under-native-world record-index desync, and
+    (2) `sun` = S12 (Phase 5). **Threshold used (recorded per the item's own instruction): `mae <= 2` = the
+    gate, `max_delta` secondary** — note `max_delta` is 87..138 on scenes that pass the `mae` gate (single AA
+    edge pixels), so a `max_delta <= 32` gate is unreachable for the same structural reason `diff_pct` is;
+    `mae` alone is the gate. Artifact of the run: `docs/gbi-free/ab/AB-REPORT.md`.
   - NOTE (iter 38): the **PC A/B leg is ready and is the only leg measurable here** — `tools/golden_ab.sh
     --mask <seam>` reports `diff_pct`/`max_delta`/`mae` per scene from the same binary. The **3DS PROF leg is
     BLOCKED on hardware** (no device in this loop; Mandarine does not model ARM11 cost — see
@@ -512,6 +523,23 @@
   `ZMODE_DEC` → `glPolygonOffset(-2,-2)`, already reproduced from the published depth state); the 3DS
   consumer stays gated on `tgfx_native_draw_supported() == 1` (still 0 in `tgfx_c3d.c`). See
   [findings/s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md).
+  - **★ iter 44 — RE-OPENED: the acceptance above was measured in the WRONG MASK (`--mask s7` alone, i.e. the
+    world still on the GBI path), and in the mask S7 will ship in it is NOT parity-correct.** `--mask s1,s2,s7`
+    at warp 8000: `mae 1.14 → 6.99`, `max_delta 28 → 84`, `diff_pct 82.83 %` — while `--mask s7` alone is
+    still byte-identical (`mae 0.00`, 0 px). The added error is one connected wedge (`x` 121..321, `y` 0..323,
+    ~33.9 k px) filled with the **fog colour** `(184,152,96)`; `TUROK_NATIVE_IDBUF` attributes it to mesh slot
+    224 and `TUROK_NATIVE_ALPHALOG` identifies that slot as a **9-tri world section** (`cc=13 rm=10 tex=62`),
+    not the shadow record (`cc=34`, 16×16 tex) — i.e. **the tag emitted by `CGeometry__DrawShadow` replayed a
+    SECTION's staged record**, so the stage-list index and the tag position are not in lock-step once the
+    sections are also staging. Refuted by measurement: (a) the native shadow draw itself (`s7` alone = 0 px,
+    `ONLYMESH=<shadow>` = 0 px); (b) "the dropped shadow `gSPVertex` desyncs the vertex cache" — re-emitting
+    `gSPVertex(shadow_vtxs,4,0)` before the tag left `mae 6.99` unchanged (reverted); (c) a `SKIPMESH=15` probe
+    that seemed to exonerate the shadow draw was INVALID — mesh handles are creation-order dependent and the
+    lazily-created shadow mesh is handle ~224 at frame 120, not 15. **Still open:** dump every
+    `tgfx_native_stage*()` index+mesh and every `tgfx_native_replay(idx,mesh)` at w8000 for `s1,s2` vs
+    `s1,s2,s7` and fix the correspondence (likely: stage at TAG-EMIT time, or key the tag by instance as PD
+    does). Until then S7 must not be included in a "world is native" mask. See
+    [findings/s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
   - PARTIAL (iter 41) — **the `fx_mode` half is verified (with a substitute instrument); the box is NOT ticked.** The
     native material was publishing the section's CART prim/env, so every fx draw (melt / freeze /

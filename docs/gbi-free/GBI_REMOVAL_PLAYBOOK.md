@@ -1057,3 +1057,35 @@ the `SWOOSH_CLOSE_EDGES` pair) — winding is load-bearing, the same lesson as t
 quad. Still open on the row: batching (one staged record per ribbon) and the 3DS consumer, which stays gated
 on `tgfx_native_draw_supported()` (`tgfx_c3d.c` reports 0, so the GBI loop runs there unchanged).
 Detail: [findings/s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md).
+
+### ★ iter 44 — a seam measured ALONE is not a seam measured IN THE MASK (S7 breaks under a native world)
+
+S7 (shadows) had a clean acceptance row: `--mask s7` alone vs `TUROK_NATIVE=0` = 33 px at 640×480, 0 px at
+w6000. Measured in the mask it will actually ship in — `--mask s1,s2,s7` — warp 8000 goes from `mae 1.14` to
+**`6.99`** (`max_delta` 84) while `--mask s7` alone is still **byte-identical**. Three transferable points:
+
+1. **A single-seam arm is a *different experiment* from the shipping mask, and it is the weaker one.** With the
+   world on the GBI path there is exactly one staging call site per frame region; once S2 stages ~500 section
+   records per frame, an S7 tag whose index was computed at a *different call site* (`CGeometry__DrawShadow`
+   stages before the caller emits) can point at a section record instead. The failure mode only exists in the
+   combination — which is the combination that ships. **Rule: every seam's acceptance arm is `s1,s2,<seam>`,
+   never `<seam>` alone;** keep the alone arm only as a regression tripwire for "this seam broke itself".
+2. **Attribute the pixel to a RECORD, not to a seam.** `TUROK_NATIVE_IDBUF` gave mesh slot 224, and
+   `TUROK_NATIVE_ALPHALOG` (per-draw: `cc/rm/flags/tex/texA/prim/env/fogCol`) identified slot 224 as a 9-tri
+   *world section* — not the 2-tri, `cc=34`, 16×16-tex shadow. That single comparison converted "shadows are
+   wrong" into "the shadow's tag replayed a section", which is a completely different bug with a completely
+   different fix. A pixel diff alone can never do that.
+3. **Do not let a debug handle outlive the run that printed it.** A `TUROK_NATIVE_SKIPMESH=15` probe appeared
+   to prove the shadow draw was innocent; mesh handles are **creation-order dependent** and the shadow mesh is
+   created lazily on the first shadow frame (after the resident world meshes), so its handle is ~224 at frame
+   120 and 15 only in an earlier, less-populated frame. Read the handle from `TUROK_NATIVE_SHADOWLOG=1` **in
+   the same run and frame** as the probe you are interpreting.
+4. Also refuted by measurement (rather than argument): "dropping the shadow `gSPVertex` desyncs the
+   interpreter vertex cache". Re-emitting it before the tag left `mae` at 6.99 — a one-line, one-build test
+   that would otherwise have been a plausible-looking commit. Detail:
+   [findings/s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md).
+
+**Gate note (P1 acceptance):** the world mask now reads w0 1.23 / w0-nohud 1.27 / w2000 1.65 / w6000 0.67 /
+tint 0.46 / fx6000 0.51 — all imperceptible — with `w8000` 7.28 the only failure. Keep `mae <= 2` as the gate;
+`max_delta` is 87..138 even on passing scenes (isolated AA edge pixels), so a small `max_delta` threshold is
+unreachable for the same structural reason `diff_pct` is.
