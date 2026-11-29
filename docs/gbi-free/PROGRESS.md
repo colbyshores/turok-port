@@ -24,6 +24,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T095629Z.md`
 > sha256 of the pre-compaction file: `2fcd8d53ba1773d50ca318228896dcaf6b2cd43d150a185c62e53e8eb6926b54`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T112938Z.md`
+> sha256 of the pre-compaction file: `4a1a5019f8ca891e1181e7ccb214d6257e7505cc794971d0c94f7f8b8290bc27`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -78,7 +84,7 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
-  - → detail: [p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md), [s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md), [s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md), [all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md) … (+7 more in findings/)
+  - → detail: [p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md), [s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md), [s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md), [all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
@@ -180,86 +186,7 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - iter 81 — **staged blocks drew OPAQUE (wrong combiner); fixed.** `on16_stage` published
-    `TGFX_CC_MODULATERGB`, which is `G_CC_MODULATEI` (`gbi.h:480-485`) → alpha row `0,0,0,SHADE` → A =
-    SHADE.a = **1.0** on the white-shaded 2-D verts. Reference is `G_CC_16RGBA_4A` (`TEXEL1.a*ENV.a`).
-    Appended port-only combine id **35** `TGFX_CC_MODULATERGBA` (append-only, the 1:1 table + its
-    `_Static_assert`s preserved). Native-vs-native arm diff: `pause` 3.826→**2.590** mae / 8.016→**4.131 %**
-    bad; `w0` 0.626→0.428 / 1.495→0.855 %. Verified `13 staged blocks → 13 replays, all `cc=35`` (not a
-    double draw). **Refuted the queued `G_TF_POINT` theory by measurement** (forcing nearest: block mean
-    Δ 43.5 → 57.5, gate 4.92 % → 5.54 %) — the latch/flag/`TUROK_NATIVE_HUDPOINT` A/B stay for the glyph
-    path, default stays bilinear. Residual is now uniform per-block value error (~40–60/255) with shapes
-    matching 1:1; next: dump the precombined texels and solve `R = a·T + (1−a)·B` against a
-    background-only arm, then the `rm=25` blend pairing.
-  - iter 82 — **two hypotheses closed by measurement; NO behaviour change (net zero source delta).**
-    (a) *UV centre bias*: the reference skips Fast3D's `+0.5`-texel correction for a texrect
-    (`if (!is_rect)`, `gfx_pc.cpp:2131-2145`), so the staged quad was suspected of sampling half a texel
-    away — **already zeroed downstream** by the `TGFX_PRIM_QUADS_NDC` branch of `tgfx_draw_dyn_mvp`
-    (`port/src/tgfx_gl.c:2417`). Forcing/removing it gives **byte-identical PNGs** (md5 equal), so the
-    flag + A/B lever I added were reverted.
-    (b) *Sampler filter*: nearest and bilinear give the **same gate to 4 decimals**
-    (`mae=2.50 bad_pct=5.1338`) — at the HUD's 2× magnification with corner-exact UVs every sample lands
-    on a texel centre, so the two filters are identical here.
-    ★ **Retraction:** iter 81's `pause 2.590 / 4.131 %` and its `43.5→57.5` block census do **not**
-    reproduce (current: `2.50 / 5.13 %`, i.e. `bad_pct` moved the *wrong* way); iter-81's own §2 already
-    warned those numbers came from a stale `/tmp` PNG set. The **mechanism** it fixed
-    (`MODULATERGB`=`MODULATEI` ⇒ alpha from SHADE ⇒ opaque blocks) is a real defect and stays fixed.
-    ★ **New evidence:** the reference's block row is flat **in pairs** (2× magnification) while the native
-    is flat in **no** pairs and runs 50–100 too high in blue (`ref (57,57,65)` vs `native (57,57,113)`).
-    A correct sampler cannot vary per output pixel while magnifying a flat texel run 2:1 ⇒ the next probe
-    is the **precombined texel content / UV span** (`on16_tex`'s RGBA16+I4 decode, `onscrn.c:3079-3117`),
-    not the sampler. Also: `TUROK_NATIVE_HUDLOG=1` on the real scene row
-    (`TUROK_WARP=0 TUROK_FAKEINPUT=9`, frame 90 — the table lives in `tools/golden_capture.sh`) shows
-    **9 staged blocks/frame**, so the staged path is live and the residual is real.
-  - iter 83 — **retraction + one narrowed lead; NO behaviour change (comment correction only).**
-    (a) *RETRACTED: the sampler lever is live.* iter 82's "nearest and bilinear give the same gate to 4
-    decimals" was a collapsed arm. Re-measured on a byte-deterministic harness (each arm md5'd twice,
-    identical): bilinear `mae 2.50 / bad_pct 7.8190 %`, nearest `2.47 / 7.6520 %`, **arms differ over
-    6.20 % of the frame** (`mae 1.11`). The arithmetic in the playbook was right; its premise (corner-exact
-    UVs ⇒ bilinear weights `1,0`) was wrong — a 32-texel block over 64 px samples at `i/2 + 0.25`.
-    (b) *The structure now localizes the fault to ONE channel.* With nearest on, the native pairs and
-    **R and G match the reference to the LSB** (`ref (41,41,49)(41,41,49)…(57,57,65)(57,57,65)` vs native
-    `(41,41,156)(41,41,156)…(57,57,165)(57,57,165)`); **only blue is wrong** (~90 off, non-monotonic). So
-    rect, UV span and texel index are cleared, and so is the RGBA16 unpack (the precombine and Fast3D's
-    `import_texture_rgba16` are the same arithmetic) — the residual is blue-only: the low source byte
-    (`img[k*2+1]` bits 5..1) or the folded alpha, not the filter.
-    (c) *Instrument defect found:* the stored `golden/pause.png` no longer reproduces (`mae 3.72 /
-    13.97 %` vs a fresh reference, while two fresh references are identical) — the golden set predates
-    ~10 committed Fast3D-side iterations. The gate is unaffected (`golden_ab.sh` re-captures its
-    reference every run), but the stored goldens are not usable as an oracle until regenerated.
-    Default stays `s_on16_tex_point = 0` (nearest is better frame-wide, worse on the block band — 0.03 mae
-    is not a basis to flip a default); the declaration comment was corrected to say so.
-    **Next: dump `s_on16_pix` inside `on16_tex` for one staged block vs a hand decode of the same source
-    bytes — if they agree, the residual is alpha/blend; if not, the `s_on16_pix` write is the seam.**
-  - iter 84 — **SOLVED, no instrument needed: blue was OUR shift, and the sampler default flips.**
-    (a) *The fix.* The `on16_tex` precombine decoded blue as `(lo>>2)&0x1f`; in 5/5/5/1 the low byte's
-    bits 7..6 are G's low two bits, so blue is bits 5..1 — `(lo>>1)&0x1f`, the shift Fast3D's own importer
-    uses (`gfx_pc.cpp:988`). Reconstructing the source word from iter 83's three published reference pixels
-    is enough to prove it: `0x294C/0x318E/0x39D0` decode to blue **156/24/165** under `>>2` — exactly the
-    measured native arm — and to **49/57/66** under `>>1`, exactly the reference. `>>2` also lets G's bit 0
-    become blue's bit 4, which is why the error was non-monotonic (+107/−33/+100). One-character fix
-    (`onscrn.c:3111`), native-path only.
-    (b) *Gate.* `pause` **mae 2.50 / bad_pct 7.8190 % FAIL → mae 0.88 / bad_pct 0.0127 % PASS**; `w0`
-    1.29/0.2676 → **1.21/0.1895**; `map` 1.03/1.1383 → **0.90/0.9756** (i.e. back to its long-standing
-    world-geometry residual — the iters-83/84 wobble on `map` was the HUD decode moving under a gate whose
-    failing population is world geometry, not HUD).
-    (c) *Default flip.* `s_on16_tex_point` 0 → **1**. The filter A/B was only a wash because a point filter
-    shows a per-texel channel error faithfully and bilinear blurs it: with blue correct, **nearest passes at
-    0.0127 % vs bilinear 0.5615 % (~44x)**. The latch is now modelled (`Init16BitDraw` sets 1 mirroring its
-    `G_TF_POINT`, `InitFontDraw` sets 0 mirroring its `G_TF_BILERP`) instead of being written only by the
-    font path, and `on16_force_point()` became **tri-state** — the old `latch || force` OR meant the env
-    lever could only ever force POINT, so after the flip bilinear would have been unmeasurable (a lever
-    that collapses the way iter 82's did).
-    ★ **Retracted by this:** iter 81's "G_TF_POINT is worse (43.5→57.5, 4.92→5.54 %)" and iter 83's band
-    numbers (407.88 vs 403.87) are artifacts of the broken blue channel — do not cite them about the filter.
-    (d) *Adversarial debt paid:* the iter-83 citation to a nonexistent `gfx_gl.cpp` corrected to
-    `gfx_opengl.cpp:774-789`, the filter read to `gfx_pc.cpp:2033-2039`, and `G_TF_POINT` to `onscrn.c:3229`;
-    every `file:line` in the note re-resolved (0 bad).
-    (e) *Verification.* PC build green; 3DS target builds and boots to the game loop (`BOOT_OK`); the
-    bilinear arm stays selectable (`TUROK_NATIVE_HUDPOINT=0` reproduces `1.48 / 0.5615 %`). Also repaired the
-    emu gate itself: the iters-68..83 `LAUNCH_FAIL` streak was leaked Xvfb servers filling the tool's fixed
-    320-339 display range, not the game.
-  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md), [s10-the-sampler-is-live-the-pair-structure-proves-it-and-blue-is-the-wrong-channel.md](findings/s10-the-sampler-is-live-the-pair-structure-proves-it-and-blue-is-the-wrong-channel.md), [s10-blue-is-a-shift-not-a-byte-point-is-now-default.md](findings/s10-blue-is-a-shift-not-a-byte-point-is-now-default.md)
+  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md) … (+2 more in findings/)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
