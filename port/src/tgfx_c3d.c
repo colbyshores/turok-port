@@ -350,6 +350,11 @@ void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
 void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (void)nv; (void)width_px; }
+/* S6/S8: the C3D native draw lands with the rest of the C3D consumer; tgfx_native_draw_supported()
+ * is 0 here, so a caller never stages one (Turok's sky stays on Fast3D on 3DS). */
+void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                       const float *mp, int prim)
+{ (void)v; (void)nv; (void)mat; (void)mp; (void)prim; }
 
 /* ============================ 2D ============================ */
 void tgfx_2d_begin(int w, int h) { (void)w; (void)h; }

@@ -1576,6 +1576,48 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     }
 }
 
+/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn() and replayed by
+ * the interpreter at its NOOP marker, so it lands at its DL position with the LIVE MVP (same
+ * contract as tgfx_draw_mesh_mvp — see the ordering note in turok_gfx.h). The sky fan is the
+ * first user: 12 world-space triangles, modelview identity, per-vertex shade carrying the
+ * authored opacity in cn[3]. Everything below mirrors the static path (material bind, per-DRAW
+ * depth state, context hand-back) minus the near-clip/IBO half, which a dynamic fan cannot use. */
+void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                       const float *mp, int prim)
+{
+    if (!s_inited) tgfx_init();
+    if (!s_prog || v == NULL || nv < 3) return;
+    if (mat) tgfx_bind_material(mat);
+    apply_depth_state();
+    if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
+    if (s_u_idc >= 0) glUniform4f(s_u_idc, 0.0f, 0.0f, 0.0f, 0.0f);
+    if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
+    upload_material_uniforms(mat);
+    if (s_u_texScale >= 0)
+        glUniform2f(s_u_texScale, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
+    upload_uv_uniforms(mat, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
+    {
+        GLint prev_vao = 0, prev_abuf = 0, box[4];
+        GLboolean prev_sc;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abuf);
+        glGetIntegerv(GL_SCISSOR_BOX, box);
+        prev_sc = glIsEnabled(GL_SCISSOR_TEST);
+        if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
+        if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
+        else glDisable(GL_SCISSOR_TEST);
+        glBindVertexArray(s_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, s_dyn_vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxDyn)), v, GL_STREAM_DRAW);
+        attribs_dyn();
+        glDrawArrays(prim == TGFX_PRIM_STRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0, nv);
+        glScissor(box[0], box[1], box[2], box[3]);
+        if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+        glBindVertexArray((GLuint) prev_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
+    }
+}
+
 /* ============================ dynamic geometry ============================ */
 static TGfxVtxDyn *s_dyn; static int s_dyn_n, s_dyn_cap;
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) {

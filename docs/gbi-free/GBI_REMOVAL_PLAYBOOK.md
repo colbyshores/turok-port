@@ -823,3 +823,17 @@ morph geometry is on screen in those scenes), so this is a correctness fix await
 parity win. ★ Transferable: **any load-time mesh bake is invalid for a section with an in-place vertex
 writer** — find the writer and gate by its own predicate, instead of hoping the snapshot is fresh. Finding:
 [findings/morph-sections-are-not-static-meshes.md](findings/morph-sections-are-not-static-meshes.md).
+
+### S6 / S8 — dynamic (per-frame) geometry: stage COPIES, replay at the marker
+`CScene__DrawSky` (`src/PR/tengine/scene.c:3895`) rebuilds its fan every frame from the frustum
+corners and emits `gSPVertex(3)`+`gSP1Triangle` per side (`scene.c:4246`), so its vertices are
+scratch owned by the build pass and cannot ride S1's content-hashed static mesh. The seam added
+`tgfx_native_stage_dyn()` / `tgfx_draw_dyn_mvp()` (header + `port/src/tgfx_common.c` transport +
+`port/src/tgfx_gl.c` consumer + `port/src/tgfx_c3d.c` stub): copy the float vertices into a
+per-frame pool, stage `{material, prim, slice}`, emit the SAME `gDPNoOpTag` marker where the
+`gSPVertex`/`gSP1Triangle` pair would have gone, and let the interpreter replay it with its live
+MP. The pool rewinds in `tgfx_native_end_frame()` with the static list (PD failure-catalogue #7).
+★ Never call the immediate `tgfx_dyn_draw()` from a mid-DL build site — it submits before the
+interpreter's clear and before any MVP (the adversarial ordering inversion, 5x `mae`).
+Inert until the scene.c sky consumption lands. See
+[findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).

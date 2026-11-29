@@ -469,6 +469,18 @@ enum { TGFX_NEAR_IN = 0, TGFX_NEAR_STRADDLE = 1, TGFX_NEAR_BEHIND = 2 };
 extern const unsigned char g_turok_cc_selectors[TGFX_CC_COUNT][16];
 void     tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp);
 
+/* ★ S6/S8 — the DYNAMIC sibling of tgfx_native_stage(). A world-space triangle fan that changes
+ * every frame (Turok's sky fan, and later particles/fx) cannot ride a content-hashed static
+ * mesh, so it is staged as COPIES of float vertices in a per-frame pool and replayed at its
+ * NOOP marker with the interpreter's LIVE MVP — the same ordering + transform contract as S2
+ * (a draw issued from the DL BUILD phase has no MVP yet; see tgfx_native_stage).
+ * Positions are WORLD space (the sky's modelview is the identity `mtx_identity`), colours are
+ * the per-vertex shade (TGfxVtxDyn.rgba == N64 vtx cn), and `prim` is a TGfxPrim. */
+uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, int prim);
+/* Backend half of the above (called from tgfx_native_replay). */
+void     tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                           const float *mp, int prim);
+
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
 typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS } TGfxPrim;
 TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */

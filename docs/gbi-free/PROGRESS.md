@@ -341,6 +341,26 @@
   - PARTIAL (iter 5): the world-terrain modelview base mirrors into the HAL. `n64mtx_to_float` in both backends was **wrong** (naive `w/65536` over 16 words); an N64 `Mtx` packs the first 8 words integer / last 8 fraction (2×16-bit per word) — now decoded char-for-char like `gfx_sp_matrix`. `tgfx_set_projection_n64mtx()` added; `romstruc.c:2522` (`CGameStaticInstance__Draw` orientation `G_MTX_LOAD`) mirrors `m_mOrientation` under S3. **Still open:** actor `CGameObjectInstance__Draw` (romstruc.c:8905) + `DoDraw` node `MUL`/`PUSH`/`POP` mirroring. See [findings/game-fed-transform-seam.md](findings/game-fed-transform-seam.md).
 - [ ] S5 Scene orchestration (`CScene__Draw`, DrawEnvironment/DrawInstances/DrawTransparentInstances/DrawSelf/PreDrawSelf, `CSimplePool__Draw`): keep ordering, call HAL; make opaque/transparent split explicit.
 - [ ] S6 Sky (`CScene__DrawSky`): preset `SKY` material, depth-test off.
+  - PARTIAL (iter 35): **the dynamic-draw TRANSPORT landed; the scene.c consumption is next.**
+    Turok's sky rebuilds its fan every frame (`src/PR/tengine/scene.c:3895`, the corner smash at
+    `:4145-4245`, `gSPVertex(3)`+`gSP1Triangle` per side at `:4246-4251`), so its vertices are
+    build-pass scratch and cannot ride S1's content-hashed static mesh — and it cannot be drawn
+    from the build pass either (the frame's clear fill-rect and the MVP both happen later, the
+    iter-4 ordering fact). Added the dynamic arm of the S2 protocol:
+    `tgfx_native_stage_dyn(v, nv, mat, prim)` + `tgfx_draw_dyn_mvp(...)`
+    (`port/include/turok_gfx.h`; transport `port/src/tgfx_common.c` — copies into a per-frame pool
+    that rewinds in `tgfx_native_end_frame()` WITH the static list, PD failure-catalogue #7;
+    GL consumer `port/src/tgfx_gl.c`; C3D stub `port/src/tgfx_c3d.c`, `supported()==0` so the 3DS
+    keeps Fast3D's sky). `tgfx_native_replay` branches on `record->dyn`; the static path is
+    unchanged (`tgfx_native_stage` only zeroes the new fields). **Inert by construction** — no
+    caller stages a dynamic draw yet, so both A/B arms render the identical frame (no `mae` claim
+    is made); the call A/B must move when the sky consumption lands. PC `GFX=egl`
+    `tools/build_port.sh` green. **Still open:** the `CScene__DrawSky` consumption (collect the
+    emitted triangles into `TGfxVtxDyn`, build the SKY material from
+    `current_combine_mode`/`current_render_mode` + `g_turok_native_tex`, emit the NOOP marker after
+    the loop in place of the per-side `gSPVertex`/`gSP1Triangle`), then the A/B on w2000/w0 where
+    the residual is the sky band (iter 26: 100 % of the remaining depth disagreement is
+    `x128..476 y0..278`). See [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).
 - [ ] S7 Shadows (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL` (depth bias).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
 

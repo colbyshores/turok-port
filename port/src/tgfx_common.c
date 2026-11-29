@@ -477,11 +477,20 @@ int tgfx_owner_selftest(void)
  * copied by value so the record is self-contained; tgfx_native_replay() just consults it and
  * calls the backend. Kept in the shared TU so both backends (and the interpreter, which calls
  * the replay) agree on the one list. */
-typedef struct { TGfxMesh mesh; TGfxMaterial mat; } TGfxNativeDraw;
+typedef struct {
+    TGfxMesh mesh;      /* static section mesh (S1/S2), or TGFX_NULL for a dynamic draw (S6/S8) */
+    TGfxMaterial mat;
+    const TGfxVtxDyn *dyn;   /* per-frame pool copy; NULL = use `mesh` */
+    int ndyn, prim;
+} TGfxNativeDraw;
 
 #define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
 static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
 static uint32_t       s_native_count;
+
+/* Vertex pool for the dynamic staged draws. Owned by the staging list, so it rewinds with it
+ * (end-of-frame, after both stereo eyes replay — the same PD failure-catalogue #7 rule). */
+static TGfxVtxDyn   *s_dynpool; static int s_dynn, s_dyncap;
 
 /* Rewind the staging list AFTER the frame has been submitted/replayed — NOT at start-of-frame.
  * PD failure-catalogue #7 / pdgfx.h:630-638: the game stages the list BEFORE the interpreter
@@ -635,6 +644,7 @@ void tgfx_native_end_frame(void)
             fprintf(stderr, "[natcount] frame %d staged=%u\n", s_f, s_native_count); }
     }
     s_native_count = 0;
+    s_dynn = 0;                 /* the dynamic vertex pool rewinds with the staging list */
     /* S4: the recorded frame-clear intent covers exactly the frame just replayed (both eyes on
      * 3DS). Dropping it here — not at start-of-frame — is the same rule as the staging rewind
      * (PD failure-catalogue #7): the build of the NEXT frame happens before its present. */
@@ -685,7 +695,35 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
     s_native_draws[s_native_count].mesh = m;
     s_native_draws[s_native_count].mat  = *mat;
+    s_native_draws[s_native_count].dyn  = NULL;
+    s_native_draws[s_native_count].ndyn = 0;
+    s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     return ++s_native_count;   /* 1-based so 0 can mean "no draw" */
+}
+
+/* S6/S8: stage a per-frame dynamic draw (sky fan today, particles/fx later). The vertices are
+ * COPIED into the frame pool, so a caller may keep reusing its own scratch buffer while the
+ * rest of the display list is built. Returns idx+1 like tgfx_native_stage (0 = failed). */
+uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, int prim)
+{
+    uint32_t idx;
+    if (v == NULL || mat == NULL || nv < 3) return 0;
+    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (s_dynn + nv > s_dyncap) {
+        int nc = (s_dynn + nv) * 2;
+        TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_dynpool, (size_t) nc * sizeof(*nd));
+        if (nd == NULL) return 0;
+        s_dynpool = nd; s_dyncap = nc;
+    }
+    memcpy(&s_dynpool[s_dynn], v, (size_t) nv * sizeof(TGfxVtxDyn));
+    s_native_draws[s_native_count].mesh = TGFX_NULL;
+    s_native_draws[s_native_count].mat  = *mat;
+    s_native_draws[s_native_count].dyn  = &s_dynpool[s_dynn];
+    s_native_draws[s_native_count].ndyn = nv;
+    s_native_draws[s_native_count].prim = prim;
+    s_dynn += nv;
+    idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
+    return idx;
 }
 
 /* TEMP diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
@@ -722,6 +760,11 @@ void tgfx_native_replay(uint32_t idx, const float *mp)
             default:                 s_nearcount.behind++;   break;
         }
         s_nearcount.total++;
+    }
+    if (s_native_draws[idx - 1].dyn != NULL) {
+        tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
+                          &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
+        return;
     }
     tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
 }
