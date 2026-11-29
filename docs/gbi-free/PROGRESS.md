@@ -150,6 +150,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T154809Z.md`
 > sha256 of the pre-compaction file: `67a10677d3db34ff55770eb21a4af974530105e4b6c45914f26f516e89d1e5b6`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T155739Z.md`
+> sha256 of the pre-compaction file: `5e066e92ae00d6af5ad0f3a1d30b83dbd6041e4bb868b6bd859ae501c2122a0c`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -367,36 +373,7 @@
 
 - [x] **★ 3DS-0 — open the gate: make the native path reachable on the 3DS.** (DONE iter 109.)
   - Original requirement, kept verbatim for the record: *"The marker/replay seam is compiled only for PC
-    (`#ifdef PLATFORM_PORT` around the `case G_NOOP` handler in `port/fast3d/gfx_pc.cpp`), so on 3DS the
-    interpreter never emits a native marker. Bring the 3DS build to the same seam, and make `TUROK_NATIVE` work on
-    3DS so the native path is A/B-able against Fast3D on the device (the same `TUROK_NATIVE=0` vs `<mask>`
-    comparison the PC leg uses, via `tools/golden_ab.sh`-style capture or the boot log)."*
-  - **The box's premise was wrong and it mattered:** the marker/replay seam is NOT `#ifdef PLATFORM_PORT`-only —
-    `Makefile.3ds:62` defines `-DPLATFORM_PORT=1 -DPLATFORM_3DS=1`, so `PLATFORM_PORT` means "any host" and the
-    S2 marker + `tgfx_native_replay` transport already compile into the 3DS binary (the real PC-only form in this
-    tree is `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)`). The gate that actually kept 3DS native dead was
-    (a) the **mask transport** — `getenv("TUROK_NATIVE")` only, and the 3DS has no env vars (the same class as the
-    audio-bank `getenv("TUROK_ROM")` failure; it is also exactly what iter 101 recorded as this leg's BLOCKED
-    reason) — and (b) the **capability query** `tgfx_native_draw_supported()` (0 on C3D), which is 3DS-1..3 work,
-    not 3DS-0.
-  - **Landed:** one parser, two transports (`tgfx_common.c` `mask_parse`): `TUROK_NATIVE` when set, **else** the new
-    `turok.cfg` key `native <mask>` (`config.c`, string key parsed before the numeric path, emitted by
-    `turokConfigSave`, accessor `turokCfgNativeMask()`). **Env wins**, so `tools/golden_ab.sh`'s per-arm launch is
-    unaffected and the PC leg is byte-unchanged. `tgfx_native_set` also announces the mask on the device trace
-    channel with `draw_supported=`, so the gate's state is a boot.log line, not an assumption. Plus a device
-    instrument (`tgfx_c3d.c tgfx_mesh_create`) for the one seam that already executes on ARM (S1's mesh build at
-    cart-decompress time): first create logs `nv`/`ni`/linear bytes.
-  - **Measured on device** (Mandarine, warp 2000, `debug 1`, `native s1`):
-    `[tgfx] native mask = 0x00000001 draw_supported=0 (3DS-0 gate)` and
-    `[tgfx3ds] seam live: mesh #1 nv=9 ni=24 linear=1KB total=1KB`, `VERDICT: BOOT_OK` — world still Fast3D-rendered
-    because the capability query is 0 (the required fail-safe).
-  - **Hazard, stated:** `native s1` on device now builds + `linearAlloc`s the mesh table with no consumer, and the
-    linear heap is the tightest FCRAM slice. Key defaults `"0"` and is not in the options menu, so only a hand-edited
-    cfg reaches it — but **do not arm `native all` on a device until 3DS-3 draws**. 3DS-3 should first measure the
-    live/peak linear cost at warp 2000 (the instrument's `total` is cumulative, not live).
-  - **Not closed by this:** 3DS-6 (parity) has nothing to A/B yet since both arms render via Fast3D; 3DS-1..4 unchanged.
-  - Finding: [findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md](findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md)
-    (vault: `10-projects/turok/findings/gbi-free-3ds0-the-gate-was-the-mask-transport-not-the-seam.md`).
+  - → detail: [3ds0-the-gate-was-the-mask-transport-not-the-seam.md](findings/3ds0-the-gate-was-the-mask-transport-not-the-seam.md), [gbi-free-3ds0-the-gate-was-the-mask-transport-not-the-seam.md](findings/gbi-free-3ds0-the-gate-was-the-mask-transport-not-the-seam.md)
 - [ ] **3DS-1 — PICA vertex shader programs, one per material.** The native path needs a real PICA shader per material (vertex position/texcoord/colour, fog, lighting) instead of the PC GL shader. Reference: PD's shader construction in `../perfect_dark/port/src/pdgfx_c3d.cpp`; gdx-3ds' `port/3ds/gfx/` shaders. Vault: `30-architecture/patterns/author-gl-shaders-against-the-tev-budget-so-they-port.md` (write the shader against the TEXENV budget you actually have).
 - [ ] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
 - [ ] **3DS-3 — `C3D_BufInfo` + the draw.** Submit the native mesh with a `C3D_BufInfo` (attributes + index buffer) and `C3D_DrawArrays`. Vault hazards: `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent.md` (a BufInfo edited after its first draw is never re-sent), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic.md` (command-buffer overflow panics silently — size the buffer), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite.md` (the GPU reads the VBO lazily — do not overwrite a buffer mid-frame).
