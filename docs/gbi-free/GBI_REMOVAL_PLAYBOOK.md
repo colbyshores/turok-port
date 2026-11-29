@@ -564,3 +564,37 @@ ordering / colours without a GPU), and a per-backend executor that is inert unti
 mid-frame clear, so a quad inherits alpha test/TEV/cull —
 `30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md`). Details:
 [findings/s4-frame-clear-intent.md](findings/s4-frame-clear-intent.md).
+
+### Reading the residual: block maps, scene-env parity, and what a skip-probe can prove (iter 23)
+
+**Do not pick the next seam from the whole-frame `mae`.** Render the *signed* difference
+(`ref - native`) and read it as a block map: at w0 the remaining S2 error is two populations with
+opposite character — a broad patch ~30 levels *brighter and bluer* (toward the fog colour) with no
+edge structure (a state/alpha defect), and the left cliff where the means agree to 0.5 LSB but the
+native `sd` is 26.9 vs the reference's 23.3 (a texture-detail/minification defect). w2000's worst
+band is the same y≈320-400 strip. Averaging those into one `mae` is how two iterations ended up
+aimed at the fog and at the wide untextured `cc=19` lit-solid family — both **refuted by
+measurement**: `fog 0` on *both* arms raised the region `mae` (9.98 → 10.73) and left the native
+still `+6.2` brighter; and `SKIPMESH` on the four biggest staged draws (meshes 9/1/2/8) moved the
+whole-frame `mae` by ≤0.02 with the hot region unchanged at 9.9821, so they never covered it.
+
+Two harness rules that generalize to any GBI-removal ralph:
+
+1. **A per-draw probe must reproduce the A/B scene's env exactly** (`w0` = `TUROK_WARP=0
+   TUROK_MAX_FRAMES=200 TUROK_CAPTURE_FRAME=120`). A probe run missing `TUROK_WARP` boots the
+   attract path — a different scene, ~21 staged draws instead of the level's set — and reports
+   `mae ≈ 53` against the stored golden, which is indistinguishable from "the world stopped
+   drawing". Assert the probe reproduces the baseline scalar before trusting anything derived
+   from it, and treat the scene table in `tools/golden_capture.sh` as the one source of env truth
+   (grab it with the same `sed` extraction `tools/golden_ab.sh` uses rather than retyping it).
+2. **A skip-probe can only prove COVERAGE.** Deleting a draw always leaves a hole, so "mae got
+   worse" is the expected result for any draw with area and says nothing about its correctness
+   (mesh 7 is the example: skip ⇒ 5.20 → 13.61). An isolator must *substitute* the other path,
+   and its "select nothing" case must be verified to equal the pure-GBI frame at `mae = 0`; that
+   self-check is what tells you the fall-through actually works.
+
+Also noted: `TUROK_NATIVE_BOXLOG`'s NDC rect is not yet usable as a *screen* rect — its `y` never
+goes negative over a frame the world fills, and mesh 7's logged box (13% x 18% of the frame)
+cannot explain the `mae` swing its removal causes. Emit clip-space `w` and the pixel rect, or fix
+the mapping, before attributing a screen region to a mesh. Details:
+[findings/residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md).

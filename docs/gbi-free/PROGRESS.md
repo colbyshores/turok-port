@@ -91,6 +91,29 @@
     `GFX=egl` build green. See [findings/tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md).
   - **★ A/B INSPECTION (2026-11-29 00:15, fresh EGL build, `mask=s1,s2`, w0/frame120):** the native path DOES draw the world now (sky + water/fog + rock geometry + Fast3D weapon), so the ~99.7% diff is NOT "nothing renders". The dominant error is a **large translucent blue overlay covering roughly the upper-left 60% of the frame** — big wedge-shaped shards over the sky, consistent with a wrong transform / degenerate or mis-projected polygon (the sky's radial rays, S6, or a bad projection) rather than subtle shading. SECONDARY: per-mask check — `mask=0`, `mask=s1` and `mask=s2` are byte-identical to each other (31982 colours, mean brightness 0.2076), i.e. the draw is correctly gated on the S2 seam; only `mask=s1,s2` (and `all`) differ (8407 colours, mean 0.2928). Note the `ab/png/` images in the repo are STALE (from the 23:50 run, before the iter-12 fog/texcoord unit-chain fix) — re-run with `--keep` before judging a frame. Work the overlay artifact first: it dominates the pixel diff and is a transform/projection bug, not a combiner bug.
   - NOTE: `tools/golden_ab.sh` reuses the scene table from `tools/golden_capture.sh`; the A/B frames must be captured with the SAME build config as the goldens (GFX=egl) or the diff is meaningless.
+  - **iter 23 — RESIDUAL LOCALIZED BY MAP (no code change; the item's premise re-based on fresh
+    numbers).** Fresh baseline on the current tree (`--mask s1,s2 --no-build`): w0 `mae 5.20 /
+    max_delta 103 / diff_pct 86.84`, w2000 `mae 4.83 / 55 / 94.35`. A signed block map
+    (`ref-native`, 80x80 blocks) shows **two different error populations**: (a) w0 has one broad
+    region x≈160-280 y≈330-390 where the native frame is **uniformly 16-42 levels brighter and
+    bluer** (toward the fog colour) over whole 16x16 dumps with no edge structure — a state/alpha
+    defect; (b) the w0 **left cliff** has `mae 7-13` with **signed Δ ≈ -1** and `sd` 26.9 vs the
+    reference's 23.3 (mean parity, wrong contrast) — a texture-detail/LOD defect, not a tint.
+    w2000's worst band is the same y≈320-400 strip, native brighter by 13-16. **Refuted, with a
+    controlled A/B:** the residual is **not fog** — re-running BOTH arms with `fog 0` *raised* the
+    region `mae` (9.98 → 10.73) and left native `+6.2` brighter than ref. **Also refuted:** the
+    wide untextured `cc=19` lit-solid family — `SKIPMESH` on meshes 9/1/2/8 (the four biggest
+    staged draws, 87/54/44/40 tris) moved the whole-frame `mae` by ≤0.02 and left the hot region
+    at exactly 9.9821, so they do not cover it. **★ Harness fact that cost 10 min:** a per-draw
+    probe MUST carry the scene env (`TUROK_WARP=0`, `TUROK_MAX_FRAMES=200`,
+    `TUROK_CAPTURE_FRAME=120` for `w0`) — without `TUROK_WARP` the binary renders the attract path
+    and every probe reads `mae ≈ 53`, which looks exactly like "the world stopped drawing". Also:
+    a `SKIPMESH` probe can only prove COVERAGE (it always leaves a hole), so its sign must not be
+    read as culpability; and `BOXLOG`'s NDC rect is not yet a trustworthy screen rect (its `y` is
+    never negative on a frame the world fills). Next: a **non-destructive** per-draw isolator
+    (self-check: "select nothing" must reproduce `TUROK_NATIVE=0` at `mae=0`), then split the two
+    w0 populations — the uniform-brighter patch as an alpha/state defect, the left cliff as
+    sampling. See [findings/residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md).
   - **iter 22 — TEXTURE SAMPLER PARITY landed (one real gap in this item closed).** `tgfx_tex_create`
     (`port/src/tgfx_gl.c`) uploaded world textures as a single level with `GL_LINEAR` min
     filtering, while the GBI reference uploads mipmaps and samples `GL_LINEAR_MIPMAP_LINEAR`
