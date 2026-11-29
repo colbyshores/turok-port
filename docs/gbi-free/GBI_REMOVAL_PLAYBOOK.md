@@ -1476,3 +1476,33 @@ watched pixel, so "the reference's pixel is D-1's colour" is inferred from the P
 Build the GBI-arm pixel watch in `gfx_sp_tri1` (draw ordinal + covering triangle + interpolated z/w)
 before the next hypothesis.
 Finding: [findings/p1-aspect-x-parity.md](findings/p1-aspect-x-parity.md)
+
+### iter 67 — the two-sided watch now reports the owner's MATERIAL, and it names a different texture
+
+Iter 66 built the GBI-arm pixel watch (`gfx_opengl_gbiwatch`, `port/fast3d/gfx_opengl.cpp:933`) so the
+reference's answer to "which draw painted this pixel, at what depth" would be an observation instead of an
+inference. It closed the depth half of the asymmetry and left the material half open: the watch could name
+the covering triangle but not what it was drawn with, so "the owner paints `112,96,68` vs `62,52,36`" could
+only be compared as three numbers.
+
+This iteration publishes the flush's material identity at the one call site every Fast3D arm passes through
+(`gfx_rapi->draw_triangles`, `port/fast3d/gfx_pc.cpp:517`; publish block at `:489`, globals at `:330`): the
+combiner's `shader_id0`, raw `rdp.combine_mode`, `rdp.other_mode_l`, `rsp.geometry_mode`, `rdp.prim_color`,
+`rdp.env_color`, and the drawn tile's source bytes/dims/fmt — ten stores per flush on the normal path, with
+the tile content hash computed only inside the armed probe. The result localises the `map` residual (`mae
+0.92`, `bad_pct 0.9775%`, the last visible-coverage failure) to **one draw's material** rather than "world
+shading": at `(320,300)`/frame 200 the first two paints agree in colour in both arms (`74,90,123`, then
+`39,41,39`), the third paint writes the **same depth** (`z24 4275317502`) in both, and its **texture
+differs** — the reference binds a 16x16 IA16 tile (`fmt=0401`, hash `28d0168b`, `prim=ffffff96`) while the
+native mesh `101` binds a 32x32 tile (hash `f071b3a8f0682d74`, `q=0.03125`). A *different texel* also
+explains the non-uniform channel ratio iter 66 could not attribute.
+
+**Rules to carry forward:** (1) when two arms disagree at one pixel, publish the **material** at the flush,
+not only the geometry — depth parity had been established four times and the missing half was "what was this
+triangle drawn with"; (2) **do not assume the two arms' field names mean the same thing** — the native `fl=`
+is `mat->key.flags` while the reference's `geo=` is a GBI geometry mode, and `cc`/`rm` are preset ids on one
+side and `shader_id0`/`other_mode_l` on the other; label provenance in the print and state in the finding
+which fields are actually comparable (`prim`/`env`/texture identity here); (3) **a probe that is not
+frame-gated cannot be aligned with a frame-gated one** — `MESHLOG`'s draw ordinal is cumulative across the
+run, which is why it could not answer the one question it was reached for.
+Finding: [findings/p1-third-paint-binds-a-different-texture.md](findings/p1-third-paint-binds-a-different-texture.md)

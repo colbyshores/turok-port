@@ -72,6 +72,16 @@
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
   - → detail: [p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md), [s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md), [s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md), [all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md) … (+11 more in findings/)
+  - NOTE (iter 67): `map` is the last visible-coverage failure (`mae 0.92`, `bad_pct 0.9775%`), and it is now
+    localised to **one draw's material** instead of "world shading". Added the flush-side material publish
+    (`port/fast3d/gfx_pc.cpp:489`, globals `port/fast3d/gfx_pc.cpp:330`) and printed it from the reference pixel
+    watch (`port/fast3d/gfx_opengl.cpp:1010`), so both arms now report what the owner triangle was drawn with.
+    At `(320,300)` the first two paints agree in colour in both arms (`74,90,123` then `39,41,39`), the third
+    paint writes the **same depth** (`z24 4275317502`) in both, and its **texture differs**: the reference binds a
+    16x16 IA16 tile (`fmt=0401`, hash `28d0168b`) with `prim=ffffff96`, the native mesh `101` binds a 32x32 tile
+    (hash `f071b3a8f0682d74`, `q=0.03125`). A different texel also explains iter 66's non-uniform channel ratio.
+    Open: native `prim`/`env` are not yet printed (not comparable), and whether native mesh `101` groups several
+    per-section materials. → detail: [p1-third-paint-binds-a-different-texture.md](findings/p1-third-paint-binds-a-different-texture.md)
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

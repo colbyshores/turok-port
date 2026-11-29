@@ -989,6 +989,31 @@ static void gfx_opengl_gbiwatch(const float *v, size_t stride, size_t ntris)
     }
     fprintf(stderr, "[gbiwatch] #%d flush tris=%zu vp=%d,%d %dx%d cover=%d%s depth=%.9f -> (%u,%u,%u,%u)\n",
             gbw_n++, ntris, vp[0], vp[1], vp[2], vp[3], hit_any, hits, dz, px[0], px[1], px[2], px[3]);
+    if (hit_any) {
+        /* ... and WHAT this batch was drawn with, in the native probe's vocabulary
+         * (`[mesh] ... cc= rm= tex=`), so an owner row can be diffed field-for-field instead of
+         * by eye. Published by gfx_flush (port/fast3d/gfx_pc.cpp); the texture hash is FNV-1a
+         * over the drawn tile's loaded source bytes, capped at 4 KiB, computed ONLY here. */
+        extern unsigned long long g_gbiflush_cc, g_gbiflush_cm;
+        extern unsigned int g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env;
+        extern unsigned int g_gbiflush_texbytes, g_gbiflush_texdims, g_gbiflush_texfmt;
+        extern unsigned long g_gbiflush_texaddr;
+        unsigned th = 2166136261u;
+        const unsigned char *tb = (const unsigned char *) (uintptr_t) g_gbiflush_texaddr;
+        unsigned tn = g_gbiflush_texbytes > 4096u ? 4096u : g_gbiflush_texbytes;
+        for (unsigned i = 0; tb && i < tn; i++) { th ^= tb[i]; th *= 16777619u; }
+        /* NOTE on vocabulary: `geo` is the GBI geometry mode (rsp.geometry_mode) — the reference's
+         * own bitfield. The native probe's `fl=` is `mat->key.flags`, a DIFFERENT encoding, so the
+         * two are NOT comparable; `cc`/`rm` are the same asymmetry (native prints the preset ids
+         * from MatKey, this prints the combiner's shader_id0 and other_mode_l). Only `prim`/`env`
+         * (RGBA8) and the texture identity are directly comparable fields. */
+        fprintf(stderr, "[gbiwatch]   mat cc=%016llx cm=%016llx rm=%08x geo=%08x prim=%08x env=%08x"
+                " tex=%08x %ux%u fmt=%04x bytes=%u\n",
+                (unsigned long long) g_gbiflush_cc, (unsigned long long) g_gbiflush_cm,
+                g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env,
+                th, (unsigned) (g_gbiflush_texdims >> 16), (unsigned) (g_gbiflush_texdims & 0xffffu),
+                g_gbiflush_texfmt, g_gbiflush_texbytes);
+    }
 }
 
 static void gfx_opengl_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size_t buf_vbo_num_tris) {

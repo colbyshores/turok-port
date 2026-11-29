@@ -324,6 +324,21 @@ static constexpr float clampf(const float x, const float min, const float max) {
 
 size_t g_turok_tris = 0;   /* PORT: per-frame triangle count probe (turok_gfx.c reads+resets) */
 
+/* GBI-free probe furniture — the flush's material identity, read only by the GBI-arm pixel watch
+ * in port/fast3d/gfx_opengl.cpp (see the publish site in gfx_flush). Zero cost when unarmed. */
+extern "C" {
+    unsigned long long g_gbiflush_cc;      /* active combiner's shader_id0 (the gfx_cc decode) */
+    unsigned long long g_gbiflush_cm;      /* rdp.combine_mode, the GBI truth */
+    unsigned int g_gbiflush_rm;            /* rdp.other_mode_l (the low half carries the render mode) */
+    unsigned int g_gbiflush_fl;            /* rsp.geometry_mode */
+    unsigned int g_gbiflush_prim;          /* rdp.prim_color as RGBA8 */
+    unsigned int g_gbiflush_env;           /* rdp.env_color as RGBA8 */
+    unsigned long g_gbiflush_texaddr;      /* drawn tile's loaded source bytes (host pointer) */
+    unsigned int g_gbiflush_texbytes;      /* ... and their length, so the probe can hash them */
+    unsigned int g_gbiflush_texdims;       /* width << 16 | height, in texels */
+    unsigned int g_gbiflush_texfmt;        /* fmt << 8 | siz */
+}
+
 #ifdef PLATFORM_PORT
 /* TUROK_FOGLOG: per-batch fog-factor range (see gfx_flush). The interpreter's own factor, so the
  * native path's shader v_fog can be compared against it on the same geometry/MVP. */
@@ -471,6 +486,34 @@ static void gfx_flush(void) {
             }
         }
 #endif
+        /* ★ GBI-FREE PROBE FURNITURE: publish THIS flush's material identity so a backend-side
+         * probe speaks the same vocabulary as the native one (`[mesh] ... cc= rm= tex=`,
+         * port/src/tgfx_gl.c). The GBI-arm pixel watch (port/fast3d/gfx_opengl.cpp
+         * gfx_opengl_gbiwatch) could name the covering triangle and its interpolated z but not
+         * WHAT that triangle was drawn with, so "the owner paints a different colour" could not be
+         * compared field-for-field with the native probe's row. Six stores per flush; the
+         * expensive part (hashing the source bytes) happens only inside the armed probe.
+         * See findings/gbi-arm-pixel-watch-owner-colour-differs.md §next-instrument. */
+        {
+            const int ft = rdp.first_tile_index;
+            const int tmem = rdp.texture_tile[ft].tmem;
+            const struct LoadedTexture *lt = &rdp.loaded_texture[tmem];
+            uint64_t id0 = 0;
+            if (prev_combiner != color_combiner_pool.end())
+                id0 = prev_combiner->second.shader_id0;
+            g_gbiflush_cc = id0;
+            g_gbiflush_cm = rdp.combine_mode;
+            g_gbiflush_rm = rdp.other_mode_l;
+            g_gbiflush_fl = (unsigned) rsp.geometry_mode;
+            g_gbiflush_prim = ((unsigned) rdp.prim_color.r << 24) | ((unsigned) rdp.prim_color.g << 16)
+                            | ((unsigned) rdp.prim_color.b << 8) | (unsigned) rdp.prim_color.a;
+            g_gbiflush_env = ((unsigned) rdp.env_color.r << 24) | ((unsigned) rdp.env_color.g << 16)
+                           | ((unsigned) rdp.env_color.b << 8) | (unsigned) rdp.env_color.a;
+            g_gbiflush_texaddr = (unsigned long) (uintptr_t) lt->addr;
+            g_gbiflush_texbytes = lt->size_bytes;
+            g_gbiflush_texdims = ((unsigned) rdp.texture_tile[ft].width << 16) | (unsigned) rdp.texture_tile[ft].height;
+            g_gbiflush_texfmt = ((unsigned) rdp.texture_tile[ft].fmt << 8) | (unsigned) rdp.texture_tile[ft].siz;
+        }
         gfx_rapi->draw_triangles(buf_vbo, buf_vbo_len, buf_vbo_num_tris);
         buf_vbo_len = 0;
         buf_vbo_num_tris = 0;
