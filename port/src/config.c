@@ -158,6 +158,15 @@ int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS
                                         all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
                                         the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
                                         plan (the control arm for "per-draw is wrong"). */
+int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3DS-6 (iter 143) STAGE ABLATION.
+                                        Neutralises the (n-1)-th TEV stage of every native plan to a pass-through
+                                        (REPLACE(PREVIOUS) on both pipes — the same neutralisation the chain's tail
+                                        already uses, tgfx_c3d.c c3d_mat_apply), so one boot isolates which stage
+                                        OWNS a pixel residual instead of arguing from combiner algebra. 0 = off
+                                        (shipped default, byte-identical frame); 1..6 = that stage's output is
+                                        its own input, everything else unchanged. Compare the frame against the
+                                        reference arm with tools/ppm_ab.py: a stage that owns the residual moves
+                                        `mae` / `bad_pct` when neutralised, a stage that does not leaves them put. */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -448,6 +457,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
+        else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -525,6 +535,7 @@ void turokConfigSave(void)
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
     fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
     fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
+    fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

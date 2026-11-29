@@ -1732,11 +1732,33 @@ static uint32_t c3d_stage_const(const C3dMatPlan *p, int idx, const TGfxMaterial
 static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
 {
     int i, any_stage = 0;
+    /* ★ 3DS-6 (iter 143) — STAGE ABLATION. `nativestagepass n` (1..6) replaces the (n-1)-th stage of the
+     * chain with its own input (REPLACE(PREVIOUS) on both pipes — the SAME neutralisation the tail
+     * pass-through below uses), so "which stage owns this residual" becomes one boot per stage instead of
+     * combiner algebra. The override is applied to a COPY of the stage, so the plan, the census and every
+     * other arm are untouched; only what is written to the TEV changes. Stage 0's PREVIOUS is the TEV's
+     * own seed (the texture), which is exactly what a pass-through of the first stage should yield. */
+    extern int g_cfg_nativestagepass;
+    const int spass = g_cfg_nativestagepass;
     for (i = 0; i < 6; i++) {
         if (i >= p->nstages) break;
         {   const C3dTevStage *s = &p->st[i];
+            C3dTevStage sv;
             uint32_t sig[5];
-            const uint32_t cval = c3d_stage_const(p, i, m);
+            uint32_t cval;
+            int neutralised = (spass > 0 && spass <= 6 && i == spass - 1);
+            if (neutralised) {
+                sv = *s;
+                sv.rgb_func = sv.a_func = GPU_REPLACE;
+                sv.rgb_src[0] = sv.rgb_src[1] = sv.rgb_src[2] = GPU_PREVIOUS;
+                sv.a_src[0]   = sv.a_src[1]   = sv.a_src[2]   = GPU_PREVIOUS;
+                sv.rgb_op[0] = sv.rgb_op[1] = sv.rgb_op[2] = GPU_TEVOP_RGB_SRC_COLOR;
+                sv.a_op[0]   = sv.a_op[1]   = sv.a_op[2]   = GPU_TEVOP_A_SRC_ALPHA;
+                sv.rgb_const = sv.a_const = C3D_S_UNSUP;   /* a pass-through reads no constant */
+                s = &sv;
+            }
+            cval = neutralised ? 0xFFFFFFFFu : c3d_stage_const(p, i, m);
+
             /* Signature of the stage's EFFECTIVE state (funcs, sources, ops, constant rank). */
             sig[0] = (uint32_t) (s->rgb_func | (s->a_func << 8));
             sig[1] = (uint32_t) (s->rgb_src[0] | (s->rgb_src[1] << 8) | (s->rgb_src[2] << 16));

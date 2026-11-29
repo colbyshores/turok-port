@@ -1811,3 +1811,46 @@ question by removing the hypothesis.
 - **NEXT:** read `flags=`/`t1=` on the five owners; `TEX1` set ⇒ bind `C3D_TexBind(1, …)` per draw when the plan
   says `TEX1` (the iter-130/135 pattern: resolve into `C3dMatPlan`, re-assert before the bind) and score `mae`
   plus the rect-restricted `mae` (`--region 0,280,48,344`). If `TEX1` is clear on all five, the LOD term is next.
+
+### Iter 143 — 3DS-6: no single stage owns the band (stage ablation), and unit 1 is unbound *and* unused
+
+**Box NOT ticked** (`mae 6.0475`, unchanged). Two things closed: iter 142's §5 hypothesis (an unbound second
+tile behind the mix) is **refuted from the flags**, and the "one stage is adding the wrong term" family is
+**retired by ablation** rather than by more algebra.
+
+* **§5 refuted, no boot needed beyond the one iter 142 already scheduled.** The `vmd` census line
+  (`tgfx_c3d.c:2998-3009`) prints `flags=`/`t1=`; read out of the device boot log for the five owning materials
+  (mats 10, 11, 22 `flags=00000005`; 34, 35 `flags=00001007`) **bit 13 (`TGFX_MF_TEX1`) is clear on all five**,
+  so `have_tex1=0` and `TEXEL1` maps to `GPU_TEXTURE0` (iter 129's rule, `:1220`). The `t1=` handles printed
+  beside them are stale struct contents, not a live tile. And the arithmetic is **inert anyway**: `cc=12` is
+  `G_CC_TRILERP__G_CC_MODULATERGB2` (`geometry.c:655`), cycle 0 = `TEXEL1,TEXEL0,LOD_FRACTION,TEXEL0`; with one
+  unit both `a` and `b` are `GPU_TEXTURE0` and `b==d` makes it `INTERPOLATE` (`:1195-1199`) ⇒ `mix(t0,t0,c)=t0`
+  for any coefficient. (`G_CCMUX_LOD_FRACTION` landing in `c3d_plan_stage`'s `default:`/shade branch is real but
+  unreachable on the shipped path — noted so it is not chased again.)
+* **New lever — `turok.cfg nativestagepass <0..6>`** (`config.c:161,460,538`; applied at `tgfx_c3d.c:1735-1770`):
+  neutralises the (n−1)-th TEV stage to `REPLACE(PREVIOUS)` on both pipes (the chain's tail neutralisation), on a
+  **copy** of the stage — the plan and every census are untouched, so it cannot perturb another arm.
+* **Measured — three device boots, same frame** (`warp 2000`, `capture_frame 300`, all `BOOT_OK`), vs
+  `/tmp/iter130_A.ppm` (Fast3D reference) with `tools/ppm_ab.py`; band `0,280,400,344` (reference mean
+  `75.4/73.0/52.4`, **sd 17.1**):
+
+  | arm | stage neutralised | `mae` | `bad_pct` | band mae | band mean RGB | band **sd** |
+  |---|---|---|---|---|---|---|
+  | `sp0` shipped | — | **6.0475** | 27.39 % | 8.17 | 75.5/72.9/52.6 | **15.4** |
+  | `sp1` | 0 = TRILERP cycle | 19.7585 | 65.52 % | 26.57 | 43.4/43.2/34.6 | 25.1 |
+  | `sp2` | 1 = TEXEL0×SHADE | 7.3345 | 36.07 % | 8.51 | 75.6/73.5/54.4 | 14.8 |
+  | `sp3` | 2 = appended FOG | 14.1942 | 55.74 % | 18.58 | 75.7/72.9/50.8 | 26.9 |
+
+  `sp0`'s PPM is `cmp`-identical to `/tmp/iter142_B.ppm` ⇒ the lever's default is byte-neutral and the capture
+  is still frame-locked deterministic.
+* **Two results.** (1) **Every** neutralisation is worse than shipped ⇒ the residual is a *deficit across the
+  chain*, not one stage adding a bad term. (2) The band's **mean already agrees to ±0.2 luma while its sd is
+  15.4 vs 17.1** — the residual's form on this band is **10 % of the contrast**, which is why every mean-fitted
+  hypothesis so far (iter 139 intercept, 140 fog factor, 141 mix constant) described the cells but no lever moved
+  the band. Per-stage sensitivity is lopsided: cycle 0 owns most of the image (→19.76), fog next (→14.19),
+  cycle 1 barely (→7.33).
+
+- → detail: [findings/3ds6-no-single-stage-owns-the-band-and-unit-1-is-unbound-but-unused.md](findings/3ds6-no-single-stage-owns-the-band-and-unit-1-is-unbound-but-unused.md)
+- Build: 3DS green (`build_3ds/turok.3dsx`), PC green (`/tmp/turok_ralph`).
+- **NEXT (named, one boot):** the band's sd deficit with the mean already right is a *filter* signature — run
+  `nativemip 1` on this same frame and score the band's **sd** as well as `mae` (iter 136 measured `mae` only).

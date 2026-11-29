@@ -3309,3 +3309,25 @@ band's *dark* half, and the bright cells the previous iteration named are not fo
   0.77·C` reproduces `(TEXEL1−TEXEL0)·LOD + TEXEL0` with `LOD = 0.77` — and the backend maps `C3D_S_TEX1 →
   GPU_TEXTURE1` when a material declares a second tile while its only bind is `C3D_TexBind(0, …)`. Do the algebra
   first: it costs nothing and it can name the missing input before the next boot is spent on an instrument.
+* **When a flag can answer a hypothesis, read the flag before fitting the arithmetic.** Iter 142's surviving
+  hypothesis was "the mix's coefficient is a *second texture unit* this backend never binds". One `grep` of the
+  census field it had already added (`flags=`, printed by the same line, from the same boot) settled it: bit 13
+  (`TGFX_MF_TEX1`) is **clear on all five owning materials**, so `TEXEL1 → GPU_TEXTURE0` and the stage evaluates
+  `mix(t0, t0, c) = t0` **for any coefficient** — the hole is real in code but *unreachable* on the shipped path.
+  Two lessons: (i) an instrument that prints *identity* fields (flags, handles) turns a next-iteration boot into
+  a grep — add them when you add the counter, not after; (ii) an algebra fit can be exactly right and still point
+  at a term that is inert, so check reachability (is the flag ever set? does the backend ever bind that unit?)
+  before designing a fix around it.
+* **A stage-ablation lever settles "which stage is wrong" in one boot per stage — and "all worse" is a real
+  answer.** `nativestagepass n` rewrites stage n−1 to `REPLACE(PREVIOUS)` on a *copy* of the stage (the plan and
+  every census stay untouched, so the lever cannot perturb another arm; the default arm must be `cmp`-identical
+  to the previous capture). Neutralising cycle 0 / cycle 1 / the fog stage on the same frame gave `mae`
+  6.05 → 19.76 / 7.33 / 14.19: **no stage's removal improves parity**, which retires the whole "one stage adds a
+  wrong term" family (a bad term, removed, would *reduce* the error) and reframes the residual as a deficit
+  distributed across the chain.
+* **Score the band's standard deviation next to its mean — a mean that agrees can hide a contrast deficit.**
+  The band's means matched the reference to ±0.2 luma while `sd` was **15.4 vs 17.1** (90 % of the reference's
+  contrast). Every mean-fitted mechanism of the preceding iterations (a per-draw intercept, a fog factor, a mix
+  constant) described the *cells* and moved no *band*, exactly as a mean-blind metric would predict. Any residual
+  whose mean is already right and whose sd is low is a **filter/sampling** question, not a shading one — and that
+  is the column to add to every future 3DS parity table.
