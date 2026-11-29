@@ -1860,3 +1860,30 @@ the pair you analyse, and check its timestamp against the binary you just built.
   identically every turn, read the harness — a verify step that cannot pass is worse than no verify step**
   (vault: `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`).
   Same turn, the gate came back `BOOT_OK` ("reached game loop") on the modified tree.
+
+## Iter 85 — a material "match" must be decoded, not read off a log label
+
+* **The reference's watch line's `cc=` is Fast3D's `shader_id0`, not a `G_SETCOMBINE` word.** Reading the
+  emitter (`gfx_pc.cpp:371-396`) settles it: `cc`/`cm`/`rm` are `shader_id0` / `rdp.combine_mode` /
+  `rdp.other_mode_l`. Only the latter two are GBI quantities; decoding the first against `gbi.h` tokens
+  produces nonsense (and nearly sent this iteration chasing a phantom combiner mismatch). **Before comparing
+  an arm's logged material to a GBI word, read the emitter to learn what the field actually is.**
+* **Decode the render-mode and combine words — they are 4 lines of arithmetic and they close a whole family.**
+  `rdp.combine_mode` unpacks with `gfx_pc.cpp:2719`/`2722-2728` into four selectors; `other_mode_l` is the
+  64-bit `G_RM_*` composition's `(cycle1<<16)|cycle2`. On this iteration that turned "probably the same
+  material" into `G_CC_ROB_SELFILLUM_TEXTURE + G_CC_PASS2` and `G_RM_FOG_SHADE_A|G_RM_AA_ZB_OPA_INTER2`,
+  bit-exact on both arms — which immediately killed the "missing additive pass" theory *for that pixel*
+  (the covering pass writes depth; additive modes do not).
+* **Two arms reporting the same texture *format/size* is not the same texture.** The cheap proof is a
+  checksum census on both sides with the same recurrence: `[texcensus] … sum=12c097f2` (native,
+  `TUROK_TEX_CENSUS`) present in `[gbitex] w=32 h=32 sum=12c097f2` (reference, `TUROK_GBI_TEXCEN`) proved the
+  CI4→RGBA32 decode identical without writing an instrument. Reuse the existing census pair before building
+  a texture differ.
+* **A lever that changes nothing is a measurement, not a dud.** `TUROK_NATIVE_MINFILTER_OFF=1` producing
+  *byte-identical* gate numbers (0.90 / 0.9756) proves the minified path is never exercised in that scene —
+  which is the only reason all the mip/LOD hypotheses could be retired in one run. Record the negative result;
+  it is what stops the next session re-testing mips.
+* **A log cap is a false negative waiting to happen.** `[gbiuv]` prints at most 4000 vertices for the whole
+  run (`gfx_pc.cpp:2155`), so a frame-200 dump silently does not exist; the per-vertex UV comparison this
+  iteration needed could not be made because of it. When a probe's output "looks wrong/empty", check its cap
+  before the code it instruments.

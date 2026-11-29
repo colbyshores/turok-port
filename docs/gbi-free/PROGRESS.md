@@ -284,3 +284,32 @@
   - DONE (iter 5): [findings/gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md) — 14-row table with `file:line` + verdict. Key divergences: gdx-3ds is F3DEX2 via libultraship, Turok is F3DEX 1.x NoN via Banjo …
   - → detail: [gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md)
 - [ ] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.
+
+### iter 85 — P1 `map` residual: material signature proved identical, four levers measured, texture bytes proved identical
+
+- Finding: [findings/p1-map-residual-texture-identical-sampling-levers.md](findings/p1-map-residual-texture-identical-sampling-levers.md)
+- **What closed.** At the worst `map` pixel (320,178) the two arms now agree on *every encodable material
+  property*: the reference's `cm=001ff1fffef93fff` decodes (`gfx_pc.cpp:2719`, `2722-2728`) to
+  `(0,0,0,TEXEL0)/(TEXEL0,0,PRIMITIVE,0)` + `G_CC_PASS2` — i.e. exactly `G_CC_ROB_SELFILLUM_TEXTURE`
+  (`src/PR/tengine/geometry.h:124-126`), the same combiner the native arm names as `cc=6`; and its
+  `rm=c8112478` is *bit-exactly* `G_RM_FOG_SHADE_A | G_RM_AA_ZB_OPA_INTER2` = native `rm=8`. Same prim,
+  same depth to 5 decimals, same fog fields, both `cyc=1`. The mesh's texture is byte-identical in both
+  arms (`sum=12c097f2` from `[texcensus]` and `[gbitex]`), and frames 199-202 show no stale-frame effect.
+  `rgb = TEXEL0` alone, so shade cannot enter. **⇒ the residual is the sampled texel, i.e. the UV/fetch,
+  not shading/fog/depth/order/palette-decode/mip.**
+- **Four levers in one A/B (native arm):** `MINFILTER_OFF` → *byte-identical* gate (0.90/0.9756) ⇒ the
+  minified path is never exercised here, which is why every mip hypothesis was untestable; `UVBIAS=0` →
+  3.62/1.2142 (bias is correct and load-bearing); `QUANT=0` → 0.93/0.9775 (quantiser already optimal);
+  `TGFX_NOFOG=1` → 17.21/42.58 (fog live).
+- **Retraction of my own first reading:** the reference's `cc=` field is Fast3D's `shader_id0`
+  (`gfx_pc.cpp:371-396`), not a `G_SETCOMBINE` word — the comparable field is `cm`.
+- **Next (P1):** lift/scope the `[gbiuv]` print cap (`gfx_pc.cpp:2155`, 4000 verts for the whole run) and
+  compare per-vertex `(u,v)` for `M101` against `TUROK_NATIVE_MESHLOG`'s native span
+  (`uv=-0.50..0.31,-0.50..0.24`); then a painted-texel probe in both arms. Also one line to print
+  `rdp.texture_tile[tile].palette` (`gfx_pc.cpp:1199-1200`) — the only unrefuted texture-side difference.
+- **Full-mask baseline regenerated** (`--mask all`, so `AB-REPORT.md` is consistent again after the lever
+  runs): passing = `w0` 1.21/0.1895, `w0-nohud` 1.24/0.1895, `w2000` 0.97/0.0055, `w8000` 1.14/0.0010,
+  `pause` 0.88/0.0127, `tint` 0.60/0.0202, `fx6000` 0.48/0.3773; failing = `sun` 2.09/2.5277, `map`
+  0.90/0.9756, `particles` 1.49/0.5804, `w6000` 0.66/0.5413. `particles` and `w6000` are marginal and in the
+  same self-illuminated world-surface family, so one cause should move all three.
+- No box ticked; no source changed this iteration (measurement only). Build untouched/green.
