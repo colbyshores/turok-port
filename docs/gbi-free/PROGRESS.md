@@ -273,6 +273,30 @@
     1032 of 1783 differing px (58 %) are **five ~20x31 blobs evenly spaced 65.7 px apart on the vertical
     centre line**, absent (not recoloured) in the native arm, and their producer is `COnScreen__DrawParticleLensFlares`
   - → detail: [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)
+  - PARTIAL (iter 100): **the two named candidate mechanisms for the last `pflame` residual are both refuted
+    at the pixel level, and the residual is now attributed to the seam's draw BATCHING.** `pflame`
+    (`--mask all`, frame 64) is `mae 0.05` / `bad_pct 0.0010 %` / `max_delta 60` — PASS with room — but 22 px
+    differ by >7/255 in two clusters inside the billboard (`354,242` is the worst: ref (131,133,125) vs native
+    (77,86,65)). Two-sided probe at that pixel: **identical `ccid=29`, `rm`, `prim=eff7e88c`, `env=f848e8ff`,
+    32x32 fmt=0200, `sc=8192,8192`, `U=0..1024` on both arms** → the ENV-staging hypothesis and the texcoord
+    *scale* half of the other are falsified (`src/PR/tengine/particle.c:2885` emits `SetEnvColor(m_BlackColor)`
+    only for CI4_IA and `:3015-3021` stages exactly that). The one structural difference left is that the
+    reference flushes the whole batch as ONE 68-tri draw while the seam stages **one dyn draw per particle**
+    (`particle.c:3026`, 34 of them), each with a different `prim` — and splitting a `PRIM`-varying alpha batch
+    composites differently where sprites overlap. **Instrument gap:** the pixel watch reports `cover`/
+    `uvfetch` for mesh (`M<n>`) draws only, so a `D-1` dyn draw cannot be interrogated — the remaining
+    mirror-wrap half of the hypothesis is unmeasurable until the watch covers dyn draws. So the box stays
+    PARTIAL for a *tooling* reason, not a shading one.
+  - The second half of this box (`docs/3DS_PARTICLE_OPACITY_TODO.md` cases) transfers to the native 3DS
+    backend as a **requirement, not a test**: the PICA200 quirk fixed in `gfx_citro3d.cpp` (redundant per-draw
+    `C3D_AlphaBlend`/`C3D_DepthTest` writes flipping alpha==0 fragments opaque) is a property of the register
+    writes, and the native list reaches the same calls from `apply_render_state`
+    (`port/src/tgfx_gl.c:1464`, driving `key.render`; blend/depth are NOT in the material flags —
+    `port/include/turok_gfx.h:197-233` documents `TGFX_MF_DEPTH_TEST`/`_WRITE` as reserved/unconsumed).
+    `port/src/tgfx_c3d.c:332` is still the `TODO(S3DS)` stub, so **whoever writes `tgfx_bind_material` must
+    reproduce BOTH 3DS workarounds**: per-draw state dedup AND the zero-coverage `GREATER 0` alpha test on
+    non-modulate alpha-blended draws, or the torch-flame opacity bug returns on hardware.
+  - → detail: [p3-pflame-residual-material-fields-match-and-the-watch-cannot-see-dyn-draws.md](findings/p3-pflame-residual-material-fields-match-and-the-watch-cannot-see-dyn-draws.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.

@@ -2256,3 +2256,43 @@ covering, traceless" is a *discard*, and there are only two discard rules; namin
 version passed every scene in the suite and failed only the one that forces an `fx_mode`. Track the emission
 (two assignments at the two `gDPSetAlphaCompare` sites, sticky like the real word, because the threshold emit
 sits inside a `SetRenderMode` cache-hit `if`), and the divergence disappears without touching normal play.
+
+## Iter 100 — an instrument that only sees one transport cannot close the residual it found (S8/pflame)
+
+`pflame` is at `mae 0.05` / `bad_pct 0.0010 %` — 40x inside the mae gate — yet 22 pixels differ by more than
+7/255 inside the billboard, and the earlier note had left two named candidate mechanisms for them. Probing the
+worst pixel from both sides in the same binary killed both in one run: the reference's owner draw and the
+native owner draw report an identical combine id, an identical render id, identical `prim` and `env`, the same
+32x32 `fmt=0200` texture, and the same `sc=8192,8192` texcoord scale. That is the cheap verdict a two-sided
+probe buys — and note *which* half it killed: the ENV operand was the code-plausible hypothesis (the staging in
+`particle.c` special-cases `TEXTURE_FORMAT_CI4_IA` and only that format emits `gDPSetEnvColor`), and the bytes
+said the two arms agree, so the hypothesis was falsified without a build.
+
+What the probe also exposed is the limit of the probe. The native seam stages **one dyn draw per particle**
+(`particle.c:3026`, 34 draws for this one torch frame) where the interpreter flushes the batch as one 68-tri
+draw, and every S8 pixel is therefore owned by a `D-1` row — and the pixel watch prints `cover` / `uvfetch`
+for mesh (`M<n>`) draws only. A dyn row prints `uv=0.00..0.00` because the probe reads the mesh stage arrays.
+So the one mechanism left standing (the mirror wrap) is **unmeasurable with the current instrument**, and the
+honest status of the residual is "tooling", not "shading".
+
+**Rule — before naming a residual's cause, check that the probe can speak about the draw that owns the pixel.**
+The watch here was built for the world/HUD mesh path and silently reports nothing meaningful for the seam's
+own dyn transport, which is the transport every particle, billboard and eventually every staged draw uses. A
+`0.00..0.00` UV range in a probe line is a *tell* for "wrong array", not a measurement of the UVs. Extend the
+probe to dyn draws before spending another iteration narrowing an S8 pixel.
+
+**Rule — a per-object staging seam changes COMPOSITING, not just submission count.** Splitting a batch whose
+`PRIM` varies per element into N sequential alpha-blended draws is not the same composite as one batch with N
+triangles: the accumulated blend at overlaps is what the residual shows (ref brighter at six of seven sampled
+pixels). That is a property of the seam worth stating out loud, because the same split is also the reason the
+closing lever is a *perf* one — batch consecutive particles that share a `prim` — and it is why this class of
+residual should not be chased with per-pixel shading work.
+
+**Transferable to 3DS — the PICA workaround travels with the render mode.** Blend and depth ride
+`key.render` (`tgfx_gl.c:1464` → `apply_render_state`), not the material flags
+(`turok_gfx.h:197-233` documents `TGFX_MF_DEPTH_TEST`/`_WRITE` as reserved and unconsumed). Since the
+hardware quirk fixed in `gfx_citro3d.cpp` is about *redundant* `C3D_AlphaBlend`/`C3D_DepthTest` writes rather
+than their values, a native 3DS backend that issues the same state per draw inherits the bug: `tgfx_bind_material`
+must carry the state dedup **and** the zero-coverage `GREATER 0` alpha test on non-modulate alpha-blended
+draws, exactly as the interpreter backend now does. Record the workaround next to the `TODO(S3DS)` stub
+(`tgfx_c3d.c:332`) or it will be rediscovered on hardware as "the torch flame goes opaque again".
