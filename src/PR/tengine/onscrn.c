@@ -285,6 +285,7 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *prim, const int *env);
 static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h);
 static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h, float u1);
+static int on16_stage_texrect(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h);
 #endif
 
 static void *pNumbers[10]=
@@ -2818,7 +2819,7 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
 	if (on16_native_on() && on16_font_on())
 	{
 		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 16, s_on16_prim, s_on16_env);
-		if (on16_stage(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
+		if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
 			return;
 	}
 #endif
@@ -2877,7 +2878,7 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 	if (on16_native_on() && on16_font_on())
 	{
 		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 8, s_on16_prim, s_on16_env);
-		if (on16_stage(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
+		if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
 			return;
 	}
 #endif
@@ -3485,6 +3486,24 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
 {
 	return on16_stage_uv(ppDLP, tex, x, y, w, h, 1.0f);
+}
+
+/* The staged twin of a texrect whose destination the GBI path builds from `(int)(pos * 4)` —
+ * i.e. every `gSPTextureRectangle` emitter in this file (the font at :2845, the small font at
+ * :2903). The DL is in 10.2 pixels, so the reference SNAPS its rect to a quarter pixel before the
+ * RDP ever sees it; staging the raw float would put the quad up to a quarter pixel away from where
+ * the interpreter put the rect — which is exactly the distance at which a bilinear sample of a
+ * glyph edge straddles two texels instead of landing on one texel centre. Quantise the same way
+ * the texrect does and stage THAT rect, so both arms place the quad identically. */
+static int on16_stage_texrect(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
+{
+	int x0 = (int) (x * (1 << 2));
+	int x1 = (int) ((x + w) * (1 << 2));
+	int y0 = (int) (y * (1 << 2));
+	int y1 = (int) ((y + h) * (1 << 2));
+
+	return on16_stage_uv(ppDLP, tex, x0 * 0.25f, y0 * 0.25f,
+	                     (x1 - x0) * 0.25f, (y1 - y0) * 0.25f, 1.0f);
 }
 
 /* ================================ S10 — solid 2-D fills ================================

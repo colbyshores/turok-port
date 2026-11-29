@@ -227,6 +227,19 @@
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
   - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md) … (+1 more in findings/)
+  - NOTE (iter 96) — **the staged-glyph residual is the PRECOMBINE, not the placement.** Added
+    `on16_stage_texrect()` (`onscrn.c:3498`) so the stager snaps its rect with the DL's `(int)(pos*4)`
+    10.2 quantisation exactly as every texrect emitter does (`:2839`, `:2894`); `pause` metrics did NOT
+    move (`mae 0.93` / `bad_pct 0.2428 %` / `max_delta 111.38`), which kills the placement hypothesis; the
+    snap is kept as faithful-by-construction. The colour math is bit-exact too (`nibble*17` == `nibble/15`,
+    the lerp == the combine's `(ENV-PRIM)*TEXEL1+PRIM`), so what is left is arithmetic-as-filter: the
+    reference computes `bilinear(ramp)*bilinear(cov)` from two tiles while one precombined texture can only
+    give `bilinear(ramp*cov)` — equal at a texel centre, divergent at the fractional pen positions text
+    actually uses. Proof: the thresholded difference is five `20x32` glyph OUTLINES with clean interiors,
+    every staged glyph quad is `16x16` (no minification), and bright glyph pixels agree to 0.3 LSB.
+    **An I4xI4 two-tile combine cannot be made exact by a single-texture precombine**; the exact route is a
+    two-texture-unit preset in BOTH backends (next S10 step). `TUROK_NATIVE_FONT` stays default-off.
+  - → detail: [s10-glyph-residual-is-the-precombine-not-the-placement.md](findings/s10-glyph-residual-is-the-precombine-not-the-placement.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)

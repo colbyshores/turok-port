@@ -2128,3 +2128,33 @@ Also this turn: `on16_stage_uv` had dropped `mat.tex_q_s/tex_q_t = 0`. `mat` is 
 struct and `upload_uv_uniforms` reads those fields unconditionally (`port/src/tgfx_gl.c:1349`), so the
 `TGFX_PRIM_QUADS_NDC` branch "not needing" them did not make leaving them unset safe. A new consumer that
 stops using a material field is not licence to stop initialising it.
+
+## iter 96 — "the fold is wrong" and "the fold cannot be right" are different verdicts
+
+The opt-in staged-glyph seam from iter 95 (mae 0.93 / bad_pct 0.2428 % vs 0.73 / 0.0000 % on `pause`) had
+three named candidate causes. Two died by measurement, and the survivor is structural:
+
+- **Placement — killed.** The texrect DL is 10.2 pixels; every emitter in `onscrn.c` snaps its rect with
+  `(int)(pos * 4)` before the RDP sees it, so the stager (raw float) *could* have been up to a quarter pixel
+  off. Added `on16_stage_texrect()` doing the same snap: **the metrics did not move by a single recorded
+  digit** (0.93 / 0.2428 % / 111.38), so the quad was already on the reference's rect. Keep the snap anyway —
+  faithful by construction beats faithful by luck — but it is not the residual.
+- **Colour math — killed.** `nibble * 17` *is* `nibble / 15`, and the lerp is bit-exact against
+  `(ENV - PRIM) * TEXEL1 + PRIM`; the frame scan shows bright glyph pixels agreeing to 0.3 LSB, so no
+  constant is wrong.
+- **The precombine as a filter — this is it.** The reference samples two tiles *separately* with bilinear and
+  multiplies (`bilinear(ramp) · bilinear(cov)`); one precombined texture can only give
+  `bilinear(ramp · cov)`. Equal at a texel centre, divergent at the fractional pen positions text actually
+  uses — a few LSB through a glyph body and a large delta where a coverage step meets the fraction. The
+  signature proves it: the thresholded difference is **five 20x32 glyph *outlines*** with clean interiors.
+
+**Rule:** before writing another "fix the fold" patch, ask whether the representation can express the
+reference at all. An I4×I4 two-tile combine folds into one texture only by deleting one of the two
+interpolations, so the only exact route is a two-texture-unit preset in both backends — and until that
+exists, the seam's default stays where the GBI is, not where the gate is.
+
+**Process rule (cost a baseline this turn):** a shared build directory can hold a *previous commit's*
+binary, and `golden_ab.sh --no-build` will happily A/B it. The first comparison of this turn reported
+mae 0.96 / bad 0.2777 % / max_delta 79 — a better-looking baseline that no longer existed — and rebuilding
+reproduced the recorded 0.93 / 0.2428 % / 111.38 exactly. Re-establish the baseline by building before
+comparing, even when the tree is clean.
