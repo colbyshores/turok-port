@@ -276,7 +276,11 @@ void tgfx_mul_n64mtx(const void *mtx);
 /* ---------- lighting / fog ---------- */
 typedef struct { int8_t dir[3]; uint8_t col[3]; } TGfxLight;
 void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]);  /* n <= 7 */
-void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo);           /* gSPFogPosition-equivalent mult/offset */
+void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo);  /* gSPFogPosition-equivalent mult/offset */
+/* The interpreter's live `G_FOG` geometry-mode bit (the gate Fast3D applies to every vertex's fog
+ * factor). Published at the S2 marker: the native path must fog exactly the draws the interpreter
+ * fogs, and the section's material flag alone is not sufficient (Turok clears G_FOG for 2D/UI). */
+void tgfx_set_geom_fog(int on);
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;

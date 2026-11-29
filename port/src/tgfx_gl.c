@@ -51,7 +51,7 @@ static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
-              s_u_lod, s_u_primlod;
+              s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis;
 static int    s_inited;
 /* GBI-free S2 — the two ALPHA-COVERAGE rules, both decoded from other_mode_l by Fast3D but
  * NOT expressible as a render-mode id, so they are tracked separately from the key:
@@ -204,6 +204,14 @@ static GLuint build_program(void) {
         "uniform float u_lod;\n"
         "uniform float u_primlod;\n"
         "uniform int u_cc[16];\n"
+        /* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF): when .a > 0.5 every fragment of this
+         * draw is painted with its own mesh-id colour instead of shading, so a captured frame tells
+         * you WHICH draw owns each pixel. Non-destructive (a diagnostic mode, never the default). */
+        "uniform vec4 u_idc;\n"
+        /* TEMP diagnostic (TUROK_TGFX_FOGVIS=1): paint this backend's own fog factor as greyscale,
+         * the native counterpart of the GBI-side TUROK_GBI_FOGVIS, so the two factors can be
+         * diffed pixel-for-pixel. */
+        "uniform int u_fogvis;\n"
         "out vec4 fragColor;\n"
         "#define WRAP(x, low, high) mod((x)-(low), (high)-(low)) + (low)\n"
         /* rgb selector -> vec3 (G_CCMUX_*: 0 COMBINED,1 TEXEL0,2 TEXEL1,3 PRIM,4 SHADE,5 ENV,
@@ -247,6 +255,8 @@ static GLuint build_program(void) {
         "  return vec4(r, a);\n"
         "}\n"
         "void main(){\n"
+        "  if (u_idc.a > 0.5) { fragColor = vec4(u_idc.rgb, 1.0); return; }\n"
+        "  if (u_fogvis == 1) { fragColor = vec4(vec3(v_fog), 1.0); return; }\n"
         "  vec4 t0 = (u_useTex == 1) ? texture(u_tex, v_uv) : vec4(1.0);\n"
         "  vec4 t1 = t0;\n"   /* no second tile: TEXEL1 approximates TEXEL0 (TRILERP collapses) */
         "  vec4 c0 = cc_cycle(ivec4(u_cc[0],u_cc[1],u_cc[2],u_cc[3]), ivec4(u_cc[4],u_cc[5],u_cc[6],u_cc[7]), t0,t1,u_prim,u_env,v_color,vec4(0.0));\n"
@@ -319,6 +329,8 @@ void tgfx_init(void) {
         s_u_amask    = glGetUniformLocation(s_prog, "u_amask");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
+        s_u_idc      = glGetUniformLocation(s_prog, "u_idc");
+        s_u_fogvis   = glGetUniformLocation(s_prog, "u_fogvis");
     }
     s_lit_n = 0;
     s_lit_amb[0] = s_lit_amb[1] = s_lit_amb[2] = 0.0f;
@@ -501,6 +513,20 @@ void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) {
      * path; dynamic per-vertex lights land with S2's LIT material variants. */
     (void)l; (void)n; (void)ambient;
 }
+/* GBI-free combiner fidelity: the interpreter's live G_FOG bit (see turok_gfx.h). 1 while the
+ * display list has fog enabled, 0 for the 2D/UI/sky passes that clear it. */
+static int s_geom_fog = 1;
+void tgfx_set_geom_fog(int on)
+{
+    on = on ? 1 : 0;
+    if (on == s_geom_fog) return;
+    s_geom_fog = on;
+    /* The material key does not carry the interpreter's geometry mode, so a section that differs
+     * ONLY in G_FOG would be de-duped away and inherit the previous section's u_useFog. Drop the
+     * shadow; the next draw re-uploads the effective state. */
+    s_bound_valid = 0;
+}
+
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
     /* s_fog_rgba is a float[4]; copy COMPONENT-WISE. A memcpy(s_fog_rgba, rgba, 4) only writes
      * the first float's bytes (r,g,b,a reinterpreted as an IEEE float -> a huge/negative number)
@@ -865,7 +891,25 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
         if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
         if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
     }
-    int fog = (m && (m->key.flags & TGFX_MF_FOG)) ? 1 : 0;
+    {   /* TEMP diagnostic: TUROK_TGFX_FOGVIS=1 -> fragment output is this backend's fog factor. */
+        static int s_on = -1;
+        if (s_on < 0) s_on = getenv("TUROK_TGFX_FOGVIS") ? 1 : 0;
+        if (s_u_fogvis >= 0) glUniform1i(s_u_fogvis, s_on);
+    }
+    /* Fog is applied exactly where the interpreter applies it: the section's material says
+     * "no shade-alpha fog fold" (TGFX_MF_FOG) AND the display list has G_FOG set right now. Fast3D
+     * computes per-vertex fog ONLY under `rsp.geometry_mode & G_FOG` (gfx_pc.cpp:1622); with the bit
+     * clear it writes `rdp.fog_color.a` instead, which Turok leaves at 0, i.e. no fog at all.
+     * Measured (w0/frame120, mask s1,s2, EGL): painting both paths' fog factor greyscale shows the
+     * GBI factor is 0 over the whole near/mid ground band while the ungated native path mixed
+     * 0.10-0.28 of the fog colour in - the band's blue over-tint. */
+    int fog = (m && (m->key.flags & TGFX_MF_FOG) && s_geom_fog) ? 1 : 0;
+    {   /* TUROK_NATIVE_FOGGATE=0 restores the ungated behaviour (A/B the fix). */
+        static int s_gate = -1;
+        if (s_gate < 0) { const char *v = getenv("TUROK_NATIVE_FOGGATE");
+                          s_gate = (v && v[0] == '0') ? 0 : 1; }
+        if (!s_gate) fog = (m && (m->key.flags & TGFX_MF_FOG)) ? 1 : 0;
+    }
     {   /* TEMP diagnostic: TUROK_TGFX_NOFOG=1 disables fog on the native path to separate a
          * transform bug from a fog-factor bug (both show as a uniform fog-coloured frame). */
         static int s_nofog = -1;
@@ -878,7 +922,13 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     if (fog) {
         /* Fast3D: d->fog = clamp(z/w * fog_mul + fog_offset, 0, 255) with the RAW G_MOVEMEM values
          * (fog_mul = 128000/(max-min), fog_offset = (500-min)*256/(max-min)); the shader mirrors this. */
-        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, (float) s_fog_mul);
+        /* TEMP diagnostic (TUROK_TGFX_FOGSCALE=k): scale the native fog multiplier only, to measure
+         * the RATIO between the native and the GBI fog factor when the two paths disagree on a
+         * distance-gradient surface (a 2x error and a 1.05x error mean different bugs). */
+        static float s_fogscale = -1.0f;
+        if (s_fogscale < 0.0f) { const char *v = getenv("TUROK_TGFX_FOGSCALE");
+                                s_fogscale = v ? (float) atof(v) : 1.0f; if (s_fogscale <= 0.0f) s_fogscale = 1.0f; }
+        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, (float) s_fog_mul * s_fogscale);
         if (s_u_fogOff >= 0) glUniform1f(s_u_fogOff, (float) s_fog_off);
         if (s_u_fogColor >= 0) glUniform4f(s_u_fogColor, s_fog_rgba[0] / 255.0f, s_fog_rgba[1] / 255.0f, s_fog_rgba[2] / 255.0f, 1.0f);
     }
@@ -972,13 +1022,48 @@ static void boxlog_draw(int i, const TGfxMaterial *mat, const float *mp)
             if (ny < y0) y0 = ny; if (ny > y1) y1 = ny; }
     }
     if (s_on) {
+        /* ★ FOG PARITY: Turok's fog is `clamp(z/w * fog_mul + fog_offset, 0, 255)` and its
+         * (mul, off) are ~(25600, -25344), i.e. `mul*(z/w - 0.99)`. The factor is therefore a
+         * HYPER-SENSITIVE function of z/w near 1 (Δz/w of 1e-3 = 25 fog units = 10 %), so a
+         * sub-percent difference in the decoded projection/modelview shows up as a big colour
+         * shift on a distance-gradient surface. Print the mesh's own factor range next to the
+         * NDC box so it can be compared with TUROK_FOGLOG's interpreter-side range. */
+        float f0 = 1e9f, f1 = -1e9f, zw0 = 1e9f, zw1 = -1e9f;
+        if (mp && s_meshes[i].verts) {
+            for (int k = 0; k < s_meshes[i].nverts; k++) {
+                const TGfxVtxN64 *v = &s_meshes[i].verts[k];
+                const float pz = (float)v->x*mp[2] + (float)v->y*mp[6] + (float)v->z*mp[10] + mp[14];
+                const float pw = (float)v->x*mp[3] + (float)v->y*mp[7] + (float)v->z*mp[11] + mp[15];
+                if (pw <= 1e-6f) continue;
+                const float zw = pz / pw;
+                const float f  = zw * (float)s_fog_mul + (float)s_fog_off;
+                if (zw < zw0) zw0 = zw; if (zw > zw1) zw1 = zw;
+                if (f  < f0)  f0  = f;  if (f  > f1)  f1  = f;
+            }
+        }
         s_n++;
-        fprintf(stderr, "[box] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f\n",
+        fprintf(stderr, "[box] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zw=(%.6f..%.6f) fog=(%.1f..%.1f)\n",
                 i, (int)s_meshes[i].index_count / 3,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
                 mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
-                (double)x0, (double)x1, (double)y0, (double)y1, (double)wmin);
+                (double)x0, (double)x1, (double)y0, (double)y1, (double)wmin,
+                (double)zw0, (double)zw1, (double)f0, (double)f1);
     }
+}
+
+/* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF=1). Paint every native draw with its MESH
+ * HANDLE encoded in the colour, with blending disabled and depth writes forced on, so a captured
+ * frame is a "who drew this pixel" map. It answers the question the pixel diff cannot: when a
+ * region of the native frame is wrong, which draw owns it? Pair it with TUROK_NATIVE_BOXLOG=1,
+ * which prints that handle's material (cc/rm/flags/tex) — the two together localise a fidelity
+ * defect to one material without ablation (and without the hole an ablation always leaves).
+ * Encoding: R = handle & 0xff, G = handle >> 8, B = 160 (a constant, so an un-attributable pixel
+ * reads as background and not as handle 0). */
+static int idbuf_on(void)
+{
+    static int s_on = -1;
+    if (s_on < 0) s_on = getenv("TUROK_NATIVE_IDBUF") ? 1 : 0;
+    return s_on;
 }
 
 /* TEMP diagnostic: TUROK_NATIVE_SKIPMESH="68,1,2" skips draws of those mesh handles so a single
@@ -1177,6 +1262,18 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
+    if (idbuf_on()) {
+        /* the ID pass must be a painter's algorithm: no blending (it would mix the codes) and
+         * depth WRITES on, so the frontmost surface is what the capture reads. */
+        glDisable(GL_BLEND);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        if (s_u_idc >= 0)
+            glUniform4f(s_u_idc, (float)(i & 0xff) / 255.0f, (float)((i >> 8) & 0xff) / 255.0f,
+                        160.0f / 255.0f, 1.0f);
+    } else if (s_u_idc >= 0) {
+        glUniform4f(s_u_idc, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);

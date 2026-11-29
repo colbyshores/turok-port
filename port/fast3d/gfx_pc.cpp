@@ -1198,6 +1198,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
+extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 #endif
@@ -3121,6 +3122,14 @@ static void gfx_run_dl(Gfx* cmd) {
                      * mask s1,s2, GFX=egl): mae 11.82 -> 5.67, max_delta 123 -> 103, diff_pct 92.77 -> 88.07;
                      * w2000 mae 13.35 -> 4.98, max_delta 194 -> 58. */
                     gfx_flush();
+                    /* GBI-free combiner fidelity: the interpreter decides whether a VERTEX carries a
+                     * fog factor at all - `if (rsp.geometry_mode & G_FOG) d->fog = clamp(z/w*mul+off)
+                     * else d->fog = rdp.fog_color.a` (gfx_pc.cpp:1622-1647). Turok emits G_FOG per
+                     * SECTION (geometry.c:1216-1224, set iff !MATERIAL_SHADE_ALPHA) and clears it
+                     * wholesale for 2D/sky/UI passes (scene.c:3982, fx.c:1296, pause.c:1628), so the
+                     * section's material flag is NOT the whole story - the live geometry_mode is.
+                     * Publish it so the native path can gate its own fog on the same bit. */
+                    tgfx_set_geom_fog((rsp.geometry_mode & G_FOG) ? 1 : 0);
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */

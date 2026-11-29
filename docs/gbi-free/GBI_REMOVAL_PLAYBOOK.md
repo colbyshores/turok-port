@@ -598,3 +598,40 @@ goes negative over a frame the world fills, and mesh 7's logged box (13% x 18% o
 cannot explain the `mae` swing its removal causes. Emit clip-space `w` and the pixel rect, or fix
 the mapping, before attributing a screen region to a mesh. Details:
 [findings/residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md).
+
+### Attribute pixels to draws, and never measure a factor from the colour
+
+The single most useful pair of instruments on this project is **a draw-ID buffer** and **a paired
+factor map**, and both exist to kill a class of wrong conclusion: *inferring a per-pixel quantity
+from the final colour*. On w0 the "fog factor is ~2.7x too large on the mid-distance ground" was
+derived by dividing observed colour deltas by a base colour — it read as a solid, repeatable
+measurement and it was wrong. Painting the fog factor itself, on each side of the seam, from the
+same live MVP, printed the truth in one capture: the ground plane that owns 75 % of the band is at
+**4.8/255**, the interpreter is at **0.0**, and the 21 % band average comes from **~22 % of the band
+held by five small far draws at fog 171-245 that the reference does not show there at all**. The
+"fog error" was far geometry surviving a depth test.
+
+Rules that fall out of it:
+
+1. **A colour delta is a product of many terms; measure the term.** Bake a debug output into both
+   shader paths (this project: `TUROK_GBI_FOGVIS` / `TUROK_TGFX_FOGVIS`, and `TUROK_NATIVE_IDBUF`
+   for ownership) and diff *those* images. Two env-gated lines in each fragment shader bought back
+   an iteration that a colour-ratio estimate had already spent.
+2. **Attribute before you fix.** The draw-ID buffer is the non-destructive isolator a skip-probe
+   cannot be: it forces depth-write and disables blending, so one capture says who owns every pixel,
+   and the printed mesh index matches `BOXLOG`'s `mesh=`, resolving straight to `cc/rm/fl/tex`.
+3. **Beware a "fix" that only makes the symptom's *signature* go away.** `NOFOG` collapsed the blue
+   tint — because it un-fogged the intruding far draws, not because the ground was over-fogged — and
+   it tripled whole-frame error (`mae 5.20 → 13.84`). A local improvement with a global regression is
+   the signature of removing a symptom rather than a cause.
+4. **A gate that measures inert is still a result.** `tgfx_set_geom_fog()` (publish the interpreter's
+   live `G_FOG` bit at the marker, require it for native fog) changed no pixel on w0/w2000, which
+   *refutes* "we fog draws the interpreter does not" for the world pass and localises the item to
+   depth + texture detail. Land it anyway: it is the interpreter's own rule, and the 2D/UI passes do
+   clear `G_FOG` (`scene.c:3982`, `fx.c:1296`, `pause.c:1628`).
+5. **Check the handle/index convention before an "inert" verdict.** `TUROK_NATIVE_ONLYMESH` compares
+   the mesh *handle* while `BOXLOG` prints the array *index* (= handle−1), so `ONLYMESH=7` isolates
+   `mesh=6`. A probe that silently selects the wrong draw reports "no effect" and looks like a
+   refutation. This cost an iteration.
+
+Details: [findings/draw-id-attribution-and-fog-factor-maps.md](findings/draw-id-attribution-and-fog-factor-maps.md).

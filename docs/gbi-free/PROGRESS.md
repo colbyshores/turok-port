@@ -114,6 +114,29 @@
     (self-check: "select nothing" must reproduce `TUROK_NATIVE=0` at `mae=0`), then split the two
     w0 populations — the uniform-brighter patch as an alpha/state defect, the left cliff as
     sampling. See [findings/residual-localization-per-draw-probes.md](findings/residual-localization-per-draw-probes.md).
+  - **iter 24 — the band's blue over-tint is FAR-GEOMETRY BLEED-THROUGH, not a fog-factor error
+    (two new instruments; one faithful seam landed).** Built (a) a non-destructive **draw-ID buffer**
+    (`TUROK_NATIVE_IDBUF=1`: each native draw paints its mesh index as colour with depth-write forced,
+    so one capture attributes every pixel to a draw — the isolator iter 23 asked for, without the
+    "SKIPMESH leaves a hole" flaw) and (b) a **paired fog-factor map** (`TUROK_GBI_FOGVIS` /
+    `TUROK_TGFX_FOGVIS` paint each side's own fog factor as greyscale from the same live MVP). w0/frame
+    120/640x480/`--mask s1,s2`: the hot band (y304-352, x0-290) is owned **75 % by mesh 7** (18 tris,
+    `cc=12 rm=9 fl=5`, a near-plane-straddling ground plane, `wmin=-153.8`) whose own fog is **4.8/255**,
+    and **~22 % by five small far draws at fog 171-245**. The interpreter's factor over that same band
+    is **0.0 everywhere** — it does not show those far draws at all (its ground occludes them). So
+    (i) native applies fog to exactly the pixels Fast3D fogs on the ground, and (ii) the tint is
+    near-fully-fogged geometry surviving a depth test it should fail. `TUROK_TGFX_NOFOG` "fixing" the
+    tint is a side effect (it un-fogs those far draws) and costs the rest of the frame (`mae 5.20 →
+    13.84`). **Landed seam:** `tgfx_set_geom_fog()` — the interpreter's live `G_FOG` geometry-mode bit
+    is published at the S2 marker (`gfx_pc.cpp`, `rsp.geometry_mode & G_FOG`, the exact gate Fast3D
+    applies at `:1622`) and the native fog now requires it, so a 2D/UI pass that clears `G_FOG`
+    (`scene.c:3982`, `fx.c:1296`, `pause.c:1628`) cannot inherit a material's fog. Measured **inert on
+    w0/w2000** (the sections do set `G_FOG`; A/B `TUROK_NATIVE_FOGGATE=0` byte-identical) — kept as the
+    faithful rule, not as a fix. Gate: w0 `mae 5.47`, w2000 `4.80` (unchanged), full suite recorded in
+    `ab/AB-REPORT.md`. Next: the **depth** question for the near-plane-straddling ground (its clipped
+    depth must match the interpreter's `GL_DEPTH_CLAMP` path) — then the TRILERP/`MM16RGBA` detail
+    residual (`mae 9.85` fog-free), which is only measurable once the ground owns its own pixels. See
+    [findings/draw-id-attribution-and-fog-factor-maps.md](findings/draw-id-attribution-and-fog-factor-maps.md).
   - **iter 22 — TEXTURE SAMPLER PARITY landed (one real gap in this item closed).** `tgfx_tex_create`
     (`port/src/tgfx_gl.c`) uploaded world textures as a single level with `GL_LINEAR` min
     filtering, while the GBI reference uploads mipmaps and samples `GL_LINEAR_MIPMAP_LINEAR`

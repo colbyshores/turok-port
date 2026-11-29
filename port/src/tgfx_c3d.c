@@ -164,6 +164,10 @@ void tgfx_set_projection_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(
 /* ============================ lighting / fog ============================ */
 void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (void)l; (void)n; (void)ambient; }
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) { (void)rgba; (void)fm; (void)fo; }
+/* The interpreter's live G_FOG bit (see turok_gfx.h). The Citro3D backend is still on the GBI path
+ * for world draws, so there is nothing to gate yet; defined here so the shared seam links on 3DS the
+ * moment gfx_pc.cpp publishes it. */
+void tgfx_set_geom_fog(int on) { (void)on; }
 
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {

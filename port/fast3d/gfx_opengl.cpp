@@ -241,6 +241,18 @@ static void append_formula(char* buf, size_t* len, uint8_t c[2][4], bool do_sing
     }
 }
 
+/* TEMP diagnostic (TUROK_GBI_FOGVIS=1): emit the GBI's own per-fragment fog factor as greyscale
+ * so it can be diffed pixel-for-pixel against the native path's factor (TUROK_TGFX_FOGVIS).
+ * Turok's fog is clamp(z/w*mul+off,0,255)/255 with mul~25600, off~-25344, i.e. mul*(z/w-0.99),
+ * so the factor is hyper-sensitive to z/w and a visual diff tells an offset apart from a scale
+ * error immediately. Diagnostic only - remove before Phase 5. */
+static int gbi_fogvis_enabled(void)
+{
+    static int s_on = -1;
+    if (s_on < 0) s_on = getenv("TUROK_GBI_FOGVIS") ? 1 : 0;
+    return s_on;
+}
+
 static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shader_id0, uint32_t shader_id1) {
 #ifdef PLATFORM_PORT
     { static int _ns = 0; ++_ns;
@@ -537,7 +549,14 @@ static struct ShaderProgram* gfx_opengl_create_and_load_new_shader(uint64_t shad
         append_line(fs_buf, &fs_len, "    texel.rgb = mix(texel.rgb, new_texel, vGrayscaleColor.a);");
     }
 
-    if (cc_features.opt_alpha) {
+    /* TEMP diagnostic (TUROK_GBI_FOGVIS=1): paint the GBI's own per-fragment fog factor as
+     * greyscale so it can be diffed pixel-for-pixel against the native path's factor
+     * (TUROK_TGFX_FOGVIS). Turok's fog is clamp(z/w*mul+off,0,255)/255 with mul~25600,
+     * off~-25344, so the factor is hyper-sensitive to z/w; a visual diff tells an offset
+     * apart from a scale error immediately. Diagnostic only - remove before Phase 5. */
+    if (cc_features.opt_fog && gbi_fogvis_enabled()) {
+        append_line(fs_buf, &fs_len, "    OUTPUT_COLOR = vec4(vec3(vFog.a), 1.0);");
+    } else if (cc_features.opt_alpha) {
         if (cc_features.opt_alpha_threshold) {
             append_line(fs_buf, &fs_len, "    if (texel.a < 8.0 / 256.0) discard;");
         }
