@@ -1335,10 +1335,72 @@ static void c3d_plan_fog(C3dMatPlan *p, int mode)
     if (p->nstages > 6) p->over_budget = 1;
 }
 
+/* ★★★ 3DS-6 (iter 140) — WHERE THE FOG GOES: the reference mixes the fog into the TEXEL, before the
+ * combiner, and this planner appended it AFTER the combiner. Fast3D does
+ * `texel = mix(texel, vFog.rgb, vFog.a)` on the sampled texel0 and then feeds that value to the combiner
+ * as its TEXEL0 input (port/fast3d/gfx_opengl.cpp:533-537), for both cycles; its own cycle-0 output is
+ * still `COMBINED`/PREVIOUS. So for any combiner that post-multiplies the texel (every LIGHTED_TEXTURE /
+ * TRILERP_MODULATERGB / MODULATE variant — TEXEL0*SHADE), the two arms differ by
+ *     native - reference = f · C · (1 - shade)
+ * i.e. the native over-mixes toward the fog colour by exactly the factor the combiner would have
+ * attenuated it with. That is a mix toward a constant whose magnitude depends on the shade — the exact
+ * shape measured in findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md §2 (a lift on
+ * the dark/mid band, zero on the flat self-illum sky, which is the one combiner class where both agree).
+ *
+ * Expressing the reference on PICA: the fog becomes stage 0,
+ *     INTERPOLATE(fog colour, TEXEL0, factor)  -> out = (C - t)·f + t = mix(t, C, f)
+ * with alpha REPLACE(TEXEL0.a) (the mix must not touch alpha), and every LATER stage's TEXEL0 source reads
+ * PREVIOUS instead — because on PICA the fogged texel is what the chain now holds. That is a pure
+ * re-expression of the reference, not a new decision: it is the same stage, the same factor channel and
+ * the same constant, only placed where the reference places it.
+ *
+ * KNOWN LIMIT, written down rather than half-solved: a plan whose SECOND cycle re-reads TEXEL0 after the
+ * first cycle also consumed it would get the FIRST CYCLE's output there (PREVIOUS is the immediately
+ * preceding stage), not the fogged texel the reference would give it. Every combiner Turok publishes
+ * reaches its second cycle through COMBINED/PREVIOUS (the `_PASS2` / MODULATE families), so this does not
+ * arise in the measured frame; the census counts the draws it is applied to so a future combiner cannot
+ * silently rely on it. Levered off by default (`turok.cfg nativefogpre`), because the reference-shaped
+ * hypothesis has to be an arm before it is a default. */
+static void c3d_plan_fog_first(C3dMatPlan *p)
+{
+    C3dTevStage fog;
+    int i, k, at = -1;
+    if (p->fog_stage < 0 || p->fog_stage >= p->nstages) return;
+    /* WHERE, exactly: immediately after the first combiner stage that READS the texel. Not before it —
+     * that was this function's first form and it REGRESSED the frame (mae 6.05 -> 9.37): a stage that
+     * reads TEXEL0 *and* TEXEL1 together (TRILERP / MULTIBIT's texel lerp, which cc=12 is built on)
+     * would have had its TEXEL0 operand rewritten to PREVIOUS and lost the second texture entirely. The
+     * fog belongs to the texel the combine actually uses, so it goes after the stage that produced it. */
+    for (i = 0; i < p->fog_stage && at < 0; i++) {
+        for (k = 0; k < 3; k++) {
+            if (p->st[i].rgb_src[k] == GPU_TEXTURE0 || p->st[i].a_src[k] == GPU_TEXTURE0) { at = i; break; }
+        }
+    }
+    if (at < 0) return;                        /* no stage reads a texel: leave the stage where it is */
+    fog = p->st[p->fog_stage];
+    for (i = p->fog_stage; i < p->nstages - 1; i++) p->st[i] = p->st[i + 1];
+    p->nstages--;
+    for (i = p->nstages; i > at + 1; i--) p->st[i] = p->st[i - 1];
+    fog.rgb_src[1] = GPU_PREVIOUS;             /* b = the value the texel stage produced (was PREVIOUS) */
+    fog.a_src[0]   = GPU_PREVIOUS;             /* the mix leaves alpha alone: alpha = the texel stage's */
+    p->st[at + 1] = fog;
+    p->nstages++;
+    p->fog_stage = at + 1;
+    /* Every stage AFTER the fog now reads the fogged value where it used to read the raw texel. */
+    for (i = at + 2; i < p->nstages; i++) {
+        for (k = 0; k < 3; k++) {
+            if (p->st[i].rgb_src[k] == GPU_TEXTURE0) p->st[i].rgb_src[k] = GPU_PREVIOUS;
+            if (p->st[i].a_src[k]   == GPU_TEXTURE0) p->st[i].a_src[k]   = GPU_PREVIOUS;
+        }
+    }
+}
+
 /* Full plan for a material. `sel` = the 16 raw selectors (g_turok_cc_selectors[combine]).
- * `fog_mode`: 0 = no fog stage, 1 = per-vertex factor, 2 = per-draw factor (see c3d_plan_fog). */
+ * `fog_mode`: 0 = no fog stage, 1 = per-vertex factor, 2 = per-draw factor (see c3d_plan_fog).
+ * `fog_pre`: place the fog stage before the combiner (see c3d_plan_fog_first). */
 static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], int two_cyc,
-                          int dp_test, int dp_write, int dp_cmp, int fog_mode, C3dMatPlan *p)
+                          int dp_test, int dp_write, int dp_cmp, int fog_mode, int fog_pre,
+                          C3dMatPlan *p)
 {
     int cyc, i, ncyc = two_cyc ? 2 : 1;
     /* ★ The material's own second-tile flag, resolved ONCE (see c3d_plan_stage). */
@@ -1436,6 +1498,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
                      || (c3d_plan_alpha_consumed(p) && c3d_sel_alpha_uses_shade(sel, ncyc))))
         fog_mode = 2;
     c3d_plan_fog(p, fog_mode);
+    if (fog_pre) c3d_plan_fog_first(p);
     if (p->nstages > 6) p->over_budget = 1;
     /* ★ 3DS-6 (iter 130) — the wrap pair, resolved here for the same reason as everything else in this
      * plan: replay must not read live material state (see the C3dMatPlan.wrap_s comment). */
@@ -1799,7 +1862,7 @@ void tgfx_bind_material(const TGfxMaterial *m)
     if (m->key.combine >= TGFX_CC_COUNT) return;
     c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
                    s_dp_test, s_dp_write, s_dp_cmp,
-                   c3d_mat_wants_fog(m) ? 1 : 0, &p);
+                   c3d_mat_wants_fog(m) ? 1 : 0, 0, &p);
     c3d_mat_apply(&p, m);
 }
 
@@ -1822,7 +1885,7 @@ void tgfx_c3d_mat_selftest(void)
             memset(&m, 0, sizeof m);
             m.key.combine = (uint16_t) comb;
             m.key.render = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
-            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, &p);
+            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, &p);
             if (p.nstages > maxst) maxst = p.nstages;
             if (p.over_budget) over++;
             if (p.unsupported) ncoll++;
@@ -1859,7 +1922,7 @@ void tgfx_c3d_mat_selftest(void)
                  * alpha is SPOKEN FOR depends on whether the material consumes its alpha at all, so an
                  * opaque-only sweep cannot reach the branch it is meant to protect. */
                 m.key.render  = (uint16_t) rmx;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, 0, &p);
                 if (p.fog == 0) continue;
                 nfog++;
                 if (p.nstages > fmax) fmax = p.nstages;
@@ -1929,7 +1992,7 @@ void tgfx_c3d_hw_selftest(void)
                 memset(&m, 0, sizeof m);
                 m.key.combine = (uint16_t) comb;
                 m.key.render  = (uint16_t) rm;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, &p);
                 if (!p.blend) continue;
                 nblend++;
                 if (p.at_en) ncut++;
@@ -1946,7 +2009,7 @@ void tgfx_c3d_hw_selftest(void)
         memset(&m, 0, sizeof m);
         m.key.combine = TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2;   /* id 0: the species/particle combine */
         m.key.render  = TGFX_RM_XLU_SURF;
-        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, &p);
+        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, 0, &p);
         tgfx_mat_invalidate();
         c3d_mat_apply(&p, &m);                    /* first apply: fills the shadow */
         w0 = s_wr_tev + s_wr_state;
@@ -2267,13 +2330,17 @@ static int       s_nfog_pv, s_nfog_pd, s_nfog_off;   /* NOT s_fog_*: those are t
                                                         * offset/shadow (tgfx_set_fog) — a duplicate
                                                         * tentative `static int` name silently shares the
                                                         * object in C, which zeroed the fog offset. */
+/* ★ 3DS-6 (iter 140) — how many staged plans place the fog stage BEFORE the combiner (the
+ * reference's position, see c3d_plan_fog_first). Levered by `turok.cfg nativefogpre`; printed beside
+ * `pervertex`/`perdraw` so "the arm moved no pixel" can be told from "the arm was never taken". */
+static int       s_nfog_pre;
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
 void tgfx_c3d_native_frame_reset(void)
 {
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_near_skip = 0; s_near_strad = 0;
-    s_nfog_pv = s_nfog_pd = s_nfog_off = 0;
+    s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
 }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
@@ -2291,11 +2358,13 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
          * patch at mae 0.15) while the band's local gradient energy is HALF the reference's. A per-DRAW
          * fog factor is exactly that operator: one average per section replaces the gradient. Making the
          * fog stage switchable turns that from a hypothesis into an arm. */
-        extern int g_cfg_nativefog;
+        extern int g_cfg_nativefog, g_cfg_nativefogpre;
         int fm = c3d_mat_wants_fog(m) ? 1 : 0;
         if (g_cfg_nativefog >= 0) fm = g_cfg_nativefog;
+        /* ★ 3DS-6 (iter 140): the reference mixes the fog into the TEXEL, this planner appended it after
+         * the combiner (see c3d_plan_fog_first). `nativefogpre 1` is the reference-shaped arm. */
         c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
-                       s_dp_test, s_dp_write, s_dp_cmp, fm, &p);
+                       s_dp_test, s_dp_write, s_dp_cmp, fm, g_cfg_nativefogpre ? 1 : 0, &p);
     }
     /* 3DS-3d: the per-draw factor, only for the plan that needs it (mode 2). */
     if (p.fog == 2) p.fog_alpha = c3d_nat_fog_alpha(v, n, mp);
@@ -2304,6 +2373,7 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     e->mat  = *m;
     s_nat_mat_count++;
     if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
+    if (p.fog && p.fog_stage > 0) s_nfog_pre++;   /* moved off the appended end (nativefogpre) */
     /* ★ 3DS-6 (iter 130) — NAME the first world materials that ask for a non-repeat wrap. This is the
      * falsifiable half of the change: if NO world material carries CLAMP/MIRROR then the wrap rule can
      * move no pixel, and that has to be an observation in the boot log rather than an inference from
@@ -2638,8 +2708,9 @@ static void c3d_census_report(void)
     plat3dsBootLog(line);
     /* iter 139: the fog-channel population (see s_nfog_pv/s_nfog_pd). `pd` is the population the
      * per-draw-average hypothesis needs to be non-empty. */
-    snprintf(line, sizeof line, "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d of %d native draws",
-             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_cen.draws);
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d of %d native draws",
+             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are
@@ -2746,11 +2817,22 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
               static int s_blog;
               if (s_blog < 8) {
                   char bl[224];
+                  /* ★ 3DS-6 (iter 140) — the fog stage's CONSTANT and the gate's two live bits, on the
+                   * owner line itself. iter 139 §5 asked "what does the fog mix toward?" and "is the gate
+                   * the interpreter's?": both are one field each, so neither needs its own boot. The
+                   * colour is the frozen plan value (the same WORD `c3d_stage_const` folds into the stage
+                   * constant); `fg`/`fd` are the interpreter's G_FOG / use-fog bits recorded at this very
+                   * draw, which is what `c3d_mat_wants_fog` ORs. */
                   snprintf(bl, sizeof bl,
-                           "[tgfx3ds] bandd #%d mat=%d cc=%u nst=%d fog=%d blend=%d %d/%d at=%d/%d "
+                           "[tgfx3ds] bandd #%d mat=%d cc=%u nst=%d fog=%d fsi=%d fc=%02x%02x%02x "
+                           "fg=%d fd=%d blend=%d %d/%d at=%d/%d "
                            "dep=%d/%d ny=%.2f..%.2f nx=%.2f..%.2f verts=%d",
                            s_blog, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                            s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
+                           s_nat_mats[mi - 1].plan.fog_stage,
+                           s_nat_mats[mi - 1].plan.fog_rgba[0], s_nat_mats[mi - 1].plan.fog_rgba[1],
+                           s_nat_mats[mi - 1].plan.fog_rgba[2],
+                           s_fog_geom, s_fog_draw,
                            s_nat_mats[mi - 1].plan.blend, s_nat_mats[mi - 1].plan.blend_src,
                            s_nat_mats[mi - 1].plan.blend_dst, s_nat_mats[mi - 1].plan.at_en,
                            s_nat_mats[mi - 1].plan.at_ref, s_nat_mats[mi - 1].plan.depth_test,

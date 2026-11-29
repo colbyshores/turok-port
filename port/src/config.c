@@ -136,6 +136,16 @@ int   g_cfg_nativemip    = 0;        /* turok.cfg `nativemip <0|1>` — 3DS-6 A/
                                         and a per-draw LOD range (plan.mip ? full chain : level 0 only). Costs ~33 % of
                                         the linear heap per world texture, which is why it is a knob and why the
                                         upload census prints linFreeKB beside the chain count. */
+int   g_cfg_nativefogpre = 0;       /* turok.cfg `nativefogpre <0|1>` — 3DS-6 (iter 140) A/B for WHERE the
+                                        native arm's fog stage sits in the TEV chain. 0 = shipped (appended after
+                                        the combiner stages); 1 = stage 0, mixing the fog into the sampled TEXEL
+                                        before every combiner stage, with the later stages' TEXEL0 sources reading
+                                        PREVIOUS — which is where the reference puts it: Fast3D does
+                                        `texel = mix(texel, vFog, vFog.a)` and then feeds that to the combiner
+                                        (port/fast3d/gfx_opengl.cpp:533-537). The two differ by f*C*(1-shade) on
+                                        every combiner that post-multiplies the texel, i.e. exactly the
+                                        contrast-loss shape measured in
+                                        findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md. */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -437,6 +447,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
+        else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -513,6 +524,7 @@ void turokConfigSave(void)
     fprintf(f, "natcull %d\n",             g_cfg_natcull);
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
     fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
+    fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);
