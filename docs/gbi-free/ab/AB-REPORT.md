@@ -7,6 +7,6 @@
 
 | scene | mae | bad_pct (>10/255) | max_delta | diff_pct | verdict |
 |---|---|---|---|---|---|
-| map | 0.93 | 0.9775% | 102.00 | 50.7021% | FAIL |
+| map | 0.92 | 0.9775% | 102.00 | 50.6917% | FAIL |
 
-generated: 2026-11-29T07:09:08Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
+generated: 2026-11-29T07:29:43Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only

@@ -644,6 +644,13 @@ static uint32_t s_rep_bad_exp_mesh, s_rep_bad_got_mesh;
 static int      s_idxlog = -1;
 static unsigned s_idxlog_frame;
 
+/* ★ Frame ordinal for the PIXEL-WATCH probe (port/src/tgfx_gl.c pixwatch_draw). This is the
+ * only place in the HAL that is guaranteed to run exactly once per replayed frame, so it is
+ * where the frame number comes from: indexlog_frame already counts replays-completed frames and
+ * is monotonic from 0. A probe that wants "the draw that painted pixel p of frame N" has to be
+ * able to name the frame; without it every readback in the run would have to be logged. */
+unsigned tgfx_native_frame_no(void) { return s_idxlog_frame; }
+
 void tgfx_native_end_frame(void)
 {
     if (s_nearlog > 0 && s_nearcount.total) {

@@ -292,6 +292,24 @@
   (depth bias). Landed as a **constant-draw** seam — the quad (`shadow_vtxs`), the texture (`shadow_texture`
   - → detail: [s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md)
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
+  - **NOTE (iter 63) — the `map` residual (the remaining P1 visible-coverage failure) is ATTRIBUTED to a
+    depth-tie winner flip, not to shading, and the shading lead above is retracted.** Measured on one binary
+    (EGL 640x480, warp 0 + fakeinput 10, frame 200): `ONLYMESH=999999` (every mesh draw back on the GBI path)
+    is **byte-identical to the reference**, so the *entire* residual comes from mesh records — and
+    `ONLYMESH=101` (the handle iter 61 named) is also `mae 0.00`, i.e. that draw is at parity alone and only
+    wrong in company. New instrument `TUROK_NATIVE_WATCH="x,y"` (+ `_WATCH_FRAME`/`_WATCH_SIZE`;
+    `port/src/tgfx_gl.c`, frame ordinal from `tgfx_native_frame_no()` in `port/src/tgfx_common.c`) reads one
+    pixel's colour **and depth** after every draw and logs the draw that changed either, which named the
+    winner directly: the reference pixel (320,300)=(112,96,68) is authored by a **dynamic** draw
+    (`cc=33 rm=13 tex=21`, 64x64) sitting at *exactly* the same depth (`0.995425` to six digits) as the
+    world's second pass (`M101`, `cc=6`), which wins natively. Identical records in identical order in both
+    arms ⇒ the free variable is how each path *computes* that depth (interpreter: CPU `ob·MP[:,c]` at
+    `port/fast3d/gfx_pc.cpp:1494-1497`; native: GL evaluates the MVP with its own rounding) — a tie decided
+    by ULPs. Also corrects iter 61's decode: `cc=6` is `G_CC_ROB_SELFILLUM_TEXTURE__G_CC_PASS2`
+    (`geometry.h:160`), a *textured* pass, not `G_CC_SHADE`. Convergent fix (next): project in C with the
+    interpreter's exact expression and submit pre-projected `(x,y,z,w)` with an identity MVP (bit-identical
+    depth; the C3D backend already transforms on the CPU). See
+    [findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md).
   - PARTIAL (iter 41) — **the `fx_mode` half is verified (with a substitute instrument); the box is NOT ticked.** The
     native material was publishing the section's CART prim/env, so every fx draw (melt / freeze /
     regenerate-appearance / glare / portal) mixed toward the wrong constant — the combine ids were right, the colours

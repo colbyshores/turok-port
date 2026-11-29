@@ -1532,6 +1532,101 @@ static int idbuf_on(void)
     return s_on;
 }
 
+/* ★ PIXEL-WATCH probe (TUROK_NATIVE_WATCH="x,y" [+ _WATCH_FRAME=N, default 200, and
+ * _WATCH_SIZE=WxH]): after EVERY draw of ONE frame, read one pixel back and log the draw that
+ * CHANGED it — kind (M = staged mesh, D = dynamic), handle, cc/rm/tex, and the before/after RGBA.
+ *
+ * WHY IT EXISTS. The three existing attribution instruments all report *some* projection of the
+ * frame and each has a blind spot the other cannot cover:
+ *   - IDBUF paints the whole frame with handle ids, but it forces depth-writes ON and blending
+ *     OFF, so a draw that runs with the depth test DISABLED (or depth-write off) is hidden behind
+ *     the frontmost depth winner and never shows up as the owner;
+ *   - SKIPMESH/ONLYMESH (handle ablations) identify a *set* of draws but leave a hole, and a
+ *     handle comparison is invalid across arms (mesh handles are creation-order dependent — see
+ *     findings/s7-shadow-seam-breaks-under-native-world.md §45);
+ *   - MESHLOG/BOXLOG print a draw's material and projected AABB, which bounds what it *can* cover
+ *     but not what it *did*.
+ * This probe answers the only question that settles a residual: WHICH DRAW WROTE THIS PIXEL, in
+ * draw order, with nothing projected. It is 1 glReadPixels per draw (a pipeline sync) so it is
+ * gated by env var AND by frame number — never enabled in a normal run.
+ * Cost when armed: ~5.8k readbacks for the watched frame, i.e. seconds, not minutes. */
+static int watch_on = -1, watch_x, watch_y, watch_frame = 200, watch_w = 640, watch_h = 480;
+static int watch_nlog;
+static float watch_lastz = -2.0f;   /* last published depth at the watch pixel */
+static int watch_zdirty;           /* an intervening draw moved the depth value */
+static void pixwatch_init(void)
+{
+    const char *v;
+    if (watch_on >= 0) return;
+    watch_on = 0;
+    v = getenv("TUROK_NATIVE_WATCH");
+    if (!v || !v[0]) return;
+    if (sscanf(v, "%d,%d", &watch_x, &watch_y) != 2) return;
+    if ((v = getenv("TUROK_NATIVE_WATCH_FRAME")) && *v) watch_frame = atoi(v);
+    if ((v = getenv("TUROK_NATIVE_WATCH_SIZE")) && *v) sscanf(v, "%dx%d", &watch_w, &watch_h);
+    watch_on = 1;
+    fprintf(stderr, "[watch] armed px=(%d,%d) frame=%d size=%dx%d\n",
+            watch_x, watch_y, watch_frame, watch_w, watch_h);
+}
+static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
+{
+    static unsigned char last[4];
+    static int have;
+    unsigned char px[4] = { 0, 0, 0, 0 };
+    extern unsigned tgfx_native_frame_no(void);
+    if (watch_on < 0) pixwatch_init();
+    if (!watch_on) return;
+    if ((int) tgfx_native_frame_no() != watch_frame) return;
+    if (watch_x < 0 || watch_y < 0 || watch_x >= watch_w || watch_y >= watch_h) return;
+    {   /* depth as well as colour: a draw that leaves the colour alone but moves the depth is
+         * exactly the case the handle-ablation probes cannot see (a nearer surface turning a later
+         * blended draw from visible into depth-rejected). */
+        float dz = -1.0f;
+        glReadPixels(watch_x, watch_h - 1 - watch_y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &dz);
+        if (dz != watch_lastz) { watch_lastz = dz; watch_zdirty = 1; }
+    }
+    glReadPixels(watch_x, watch_h - 1 - watch_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    if (have && px[0] == last[0] && px[1] == last[1] && px[2] == last[2] && px[3] == last[3]
+        && !watch_zdirty && kind != 'D')
+        return;
+    { int zd = watch_zdirty; watch_zdirty = 0;
+    {   /* the material's texture, as the native table resolves it RIGHT NOW (a record's tex is a
+         * handle captured at STAGE time and resolved at REPLAY time, so this is the number that
+         * decides whether the sample is the texture the record meant). */
+        unsigned long long thash = 0; int tw = 0, th = 0;
+        int ti = (mat && mat->tex != TGFX_NULL) ? (int) mat->tex - 1 : -1;
+        if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+            thash = (unsigned long long) s_textures[ti].hash; tw = s_textures[ti].w; th = s_textures[ti].h;
+        }
+        /* UV + texscale of the drawn mesh: a huge UV span over a 10px quad is the mipminification
+         * signature (coarse mip = flat colour), which is what a missing/different texture also
+         * looks like - so both are reported on one line. */
+        float s0 = 0, s1 = 0, t0 = 0, t1 = 0;
+        if (kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].verts && s_meshes[id - 1].indices) {
+            const GlMesh *g = &s_meshes[id - 1];
+            int first = 1;
+            for (int k = 0; k < g->index_count; k++) {
+                const TGfxVtxN64 *q = &g->verts[g->indices[k]];
+                float u = q->s * mat->tex_scale_s, v = q->t * mat->tex_scale_t;
+                if (first) { s0 = s1 = u; t0 = t1 = v; first = 0; }
+                if (u < s0) s0 = u; if (u > s1) s1 = u;
+                if (v < t0) t0 = v; if (v > t1) t1 = v;
+            }
+        }
+        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f%s) %s -> (%u,%u,%u,%u)\n",
+                watch_nlog++, kind, id,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
+                tw, th, thash,
+                mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f,
+                mat ? mat->tex_q_s : 0.0f, mat ? mat->tex_q_t : 0.0f,
+                s0, s1, t0, t1, watch_lastz, zd ? "*z" : "",
+                have ? "was" : "init", px[0], px[1], px[2], px[3]);
+    }
+    }
+    memcpy(last, px, 4); have = 1;
+}
+
 /* TEMP diagnostic: TUROK_NATIVE_SKIPMESH="68,1,2" skips draws of those mesh handles so a single
  * culprit section can be isolated out of a full frame with plain captures. */
 static int mesh_list_has(const char *list, int i)
@@ -1867,6 +1962,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }
+    pixwatch_draw('M', i, mat);
 }
 
 /* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn() and replayed by
@@ -2064,6 +2160,7 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }
+    pixwatch_draw('D', -1, mat);
 }
 
 /* ============================ dynamic geometry ============================ */

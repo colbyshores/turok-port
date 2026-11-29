@@ -1397,3 +1397,25 @@ direction across a draw's whole footprint. Compute the mean of the differing pix
 brighter/darker split before reading pixel colours — it costs one script and it separates the classes
 that a screenshot cannot.
 Finding: [findings/s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md)
+
+**★ THE PIXEL-WATCH PROBE, and the class it exists to catch (iter 63).** When a residual's covering draw
+is at **parity alone but wrong in company** (`ONLYMESH=<handle>` byte-identical to the reference, `all`
+wrong), the defect is in *ordering or image-space winning*, not in shading — and the three handle/box
+instruments cannot see it: `IDBUF` forces depth-writes on and blending off (shows who *covers*, not who
+*won*), `SKIPMESH`/`ONLYMESH` move both arms of a tie together, `MESHLOG`/`BOXLOG` bound what a draw
+*can* cover but not why it lost. The instrument that answers it is `TUROK_NATIVE_WATCH="x,y"`
+(+ `_WATCH_FRAME`, `_WATCH_SIZE`; `port/src/tgfx_gl.c`, frame ordinal from `tgfx_native_frame_no()` in
+`port/src/tgfx_common.c`): after **every** draw of one frame, read one pixel's colour **and depth** and
+log the draw that changed either, with its `cc`/`rm`/flags/`tex` (dims + content hash resolved at *replay*
+time), `tex_scale`, mesh UV span and the texture-scale sanity number. Two measured payoffs: (1) it
+falsified a "per-draw lighting" attribution in one run (`ONLYMESH=101` is `mae 0.00`; `cc=6` is
+`G_CC_ROB_SELFILLUM_TEXTURE__G_CC_PASS2`, `geometry.h:160`, not `G_CC_SHADE`); (2) it showed the `map`
+residual's dark band is a **dynamic** draw (`cc=33 rm=13 tex=21`, 64x64) authoring the reference pixel at
+*exactly* the same depth (`0.995425`) as the world's second pass — it wins in the interpreter and loses
+natively, because the interpreter projects on the CPU (`port/fast3d/gfx_pc.cpp:1494-1497`, a fixed
+`ob·MP[:,c]` float expression) while the native path hands GL the MVP and lets GL evaluate the same
+product with its own rounding. **Two draws at the same printed depth are a tie; a tie between a
+CPU-projected and a GL-projected path is decided by ULPs, and no combiner/blend/LOD work can move it.**
+The convergent fix is to project in C with the interpreter's exact expression and submit pre-projected
+`(x,y,z,w)` with an identity MVP (bit-identical depth, and the C3D backend already works that way).
+Finding: [findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md)
