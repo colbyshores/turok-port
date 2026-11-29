@@ -126,6 +126,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T140640Z.md`
 > sha256 of the pre-compaction file: `a2e6264461813ca2ca9149e250562f30f962e9d89bbfc53edfc524e861c53440`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T142416Z.md`
+> sha256 of the pre-compaction file: `ca2079795f4f5f84c55c23919c4618ac6cea6e6d00e1c58a9d7cf7bf3d44f872`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -308,23 +314,6 @@
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
 - [x] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
   - **DONE (iter 106) as predicted — no S14-specific transport was needed** (`DrawTITLE` is a legal-screen-style
-    2D composite + a `CPause__Draw` overlay, i.e. S4 tiles + S10 sprites/font). What S14 *did* cost was two
-    GAME-side bugs that kept the front-end from existing at all, both in shared code (they fix Fast3D too):
-    (1) `CCamera__Update` early-returned whenever `m_pPlayer` was NULL, and the intro camera code is exactly what
-    ends each front-end stage (`introcam.c CCamera__Code_INTRO_ZOOM_TO_LOGO` sets `MODE_TITLE`) — so the boot
-    froze mid-intro at warp 32003 and `MODE_TITLE` was never entered. Narrowed to skip only when there is no
-    player *and* the camera is not cinematic.
-    (2) The scheduler's `OS_SC_RETRACE_MSG` was never delivered in the port: the retrace handler
-    (`tengine.c:3829`) ran **once per process** (measured: 1 retrace in 1700 frames) because `scSendCommand`
-    bypasses the scheduler thread that posts it. That handler owns `m_ModeTime += frame_increment` and every
-    mode's one-shot setup, so `CPause__Construct` never ran for `MODE_TITLE` (`m_Pause.m_Mode` stayed
-    `PAUSE_NULL`) and `CPause__Draw` had nothing to draw. `sched.c scSendCommand` now posts the retrace to every
-    scheduler client on each presented `OS_SC_LAST_TASK`, matching `__scHandleRetrace` (sched.c:464).
-  - **`title` scene: PASS `mae 0.27`, `bad_pct 0.0000%`** (full 16-scene `--mask all` sweep re-run on the same
-    binary: 16/16 PASS, worst `mae 1.14` — the retrace delivery changed no gameplay scene).
-  - ★ The scene was **falsifiable, not vacuous**: font-colour pixels in the menu region 0 → **287**, and the
-    title menu box/menu items are visible over the logo. Before fix (2) this scene would have PASSed while
-    exercising only S4+S5 (the logo), because both arms drew no menu.
   - → detail: [s14-the-front-end-never-reached-mode-title.md](findings/s14-the-front-end-never-reached-mode-title.md)
 - [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
 
