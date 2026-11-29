@@ -134,6 +134,26 @@
     staged copy, then check `tgfx_gl`'s `cc=33` MODULATERGB for any `shadeA`/`cn[3]`→RGB leak (at
     warp 0 `nearColor == farColor == 255`, so a correct MODULATERGB cannot tint the fan at all).
     See [findings/s6-sky-residual-shape-is-depth-proportional-radial.md](findings/s6-sky-residual-shape-is-depth-proportional-radial.md).
+  - NOTE (iter 54): **the residual is NOT fog — measured and falsified, with the trap documented so it is
+    not re-opened.** iter 53's shape ("radial about the shared centre vertex, scaled by `1/w`, zero at the
+    centre") is *by construction* the shape of a per-vertex distance-fog factor, and Turok's fog really does
+    ramp across this fan (`zw=0.991987..0.996879`, i.e. `fog = 25600·zw − 25344` spans 51→176, smallest at
+    the centre vertex). It is never applied on either arm: the sky's native material is `fl=00000000`
+    (built at `src/PR/tengine/scene.c:4386` with "G_FOG cleared" at `:4004`), so `u_useFog=0`
+    (`port/src/tgfx_gl.c:1224`); and `TUROK_GBI_FOGVIS=1` shows the *reference* sky is content (channels
+    unequal ⇒ no fog factor) while `TUROK_TGFX_FOGVIS=1` shows a clean grey factor on the native side ⇒
+    `opt_fog` is false there too. Flipping fog only hurts: `TUROK_TGFX_NOFOG=1` → mae **14.65** (the fogged
+    ground band is destroyed, the sky is untouched) and a `TUROK_TGFX_FOGSCALE` sweep is a STEP, not a
+    gradient (0.80/0.90/0.95 → 14.65 = fog fully zeroed; 1.00 → 4.00; 1.05/1.10/1.20 → 24.38/24.56/26.60 =
+    fully saturated) because Turok's fog `off` is large and negative. Also measured: `TUROK_NATIVE_QUANT=7`
+    (UV quantization ON) costs mae 4.00 → **7.65**, so our quantized UV path is NOT the function Fast3D
+    applies (`U=(int16)(tc*scaling>>16)` at `port/fast3d/gfx_pc.cpp:1524` then `/32`, `/2^shifts`,
+    `-=uls/4`, `+0.5`, `/texW` at `:2044-2066` — we mirror only `/32/texW` + the half-texel bias); the
+    shader comment claiming "Default 7 = the faithful path" was stale (the code default is 0) and was
+    corrected. **Next instrument:** put the 24 fan vertices' `tc` and `cn[0..2]` *values* on the record
+    (extend `[dyn]`, `port/src/tgfx_gl.c:1896`) and diff them against the `Vtx` records the GBI arm consumes
+    (`src/PR/tengine/scene.c:4360`), plus close the `shifts`/`uls` gap in the UV path.
+    See [findings/s6-sky-residual-is-not-fog.md](findings/s6-sky-residual-is-not-fog.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

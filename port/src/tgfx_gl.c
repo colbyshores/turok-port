@@ -197,8 +197,14 @@ static GLuint build_program(void) {
         "uniform vec3 u_lcoeff[8];\n"
         "uniform vec3 u_lcol[8];\n"
         /* TUROK_NATIVE_QUANT bitmask: 1 = int shade truncation, 2 = uint8 fog truncation,
-         * 4 = 1/32-texel UV truncation (CPU sets u_texQ=0). Default 7 = the faithful path;
-         * 0 recovers the pre-quantization float behaviour. A/B lever only. */
+         * 4 = 1/32-texel UV truncation (CPU sets u_texQ=0).
+         * ★ The compiled default is 0 (OFF — see quant_mask()), NOT 7 as this comment used to claim.
+         * That is measured, not an oversight: on the S6 sky (the most quantization-sensitive surface
+         * in the game — a 64x64 texture magnified over the whole frame) `TUROK_NATIVE_QUANT=7` costs
+         * mae 4.00 -> 7.65 vs 0, even though Fast3D *does* quantize per vertex
+         * (port/fast3d/gfx_pc.cpp:1524). So our quantized path is not the same function Fast3D
+         * applies — it does not mirror the tile `shifts`/`uls` terms at gfx_pc.cpp:2044-2066. A/B lever;
+         * see docs/gbi-free/findings/s6-sky-residual-is-not-fog.md. */
         "uniform int u_qlit;\n"
         "uniform int u_qfog;\n"
         "out vec2 v_uv;\n"

@@ -1225,3 +1225,23 @@ attribute the two arms carry differently (`cn[3]` = the authored `TOP_OPAC`/`BOT
 shade-alpha leak into RGB). Finding:
 [`findings/s6-sky-residual-shape-is-depth-proportional-radial.md`](findings/s6-sky-residual-shape-is-depth-proportional-radial.md);
 vault pattern applied: `30-architecture/patterns/retract-the-inference-not-the-observation.md`.
+
+### iter 54 — the sky residual is NOT fog (and a stale default misled the lever) (S6)
+
+Before building the per-vertex dump iter 53 asked for, follow the *shape* it described to its most
+literal candidate: "radial about the shared centre vertex, scaled by `1/w`, zero at the centre" is
+exactly the signature of a **per-vertex distance-fog factor**, and on this fan Turok's fog really does
+ramp (`zw = 0.991987..0.996879`, so `fog = 25600·zw − 25344` spans 51→176). It is a trap: **neither arm
+fogs the sky**. The native material is `fl = 00000000` (`src/PR/tengine/scene.c:4386`, with `G_FOG`
+cleared at `:4004`) so `u_useFog = 0` (`port/src/tgfx_gl.c:1224`), and `TUROK_GBI_FOGVIS=1` shows the
+reference sky as *content* (channels unequal ⇒ no fog factor) while `TUROK_TGFX_FOGVIS=1` shows a clean
+grey factor natively. Removing fog natively costs mae 4.00 → 14.65 (it is the *ground* that is correctly
+fogged), and `TUROK_TGFX_FOGSCALE` is a **step, not a gradient** (any mul below ~0.96 zeroes fog to the
+same 14.65; 1.05 saturates to 24.38) because Turok's `fog_off` is large and negative — Turok's fog is
+effectively binary, so there is no "slightly wrong fog" regime to tune into. **Rule: a `1/w`-shaped
+residual on a distant backdrop is *not* evidence of fog — check `u_useFog`/`opt_fog`/`MF_FOG` and A/B the
+term before touching the fog math.** Second result: `TUROK_NATIVE_QUANT=7` (UV quantization ON) costs
+4.00 → 7.65, so our quantized UV path is *not* the function Fast3D applies (it omits the tile
+`shifts`/`uls` terms at `port/fast3d/gfx_pc.cpp:2044-2066`), and the shader comment claiming "Default 7 =
+the faithful path" was stale — the compiled default is 0 (corrected). Detail:
+[`findings/s6-sky-residual-is-not-fog.md`](findings/s6-sky-residual-is-not-fog.md).
