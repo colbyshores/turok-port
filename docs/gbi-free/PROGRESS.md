@@ -324,6 +324,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T221249Z.md`
 > sha256 of the pre-compaction file: `e0289a8aa071980908bb992721e531e6334524aa6c4e6813be320cb112f0ed88`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T222540Z.md`
+> sha256 of the pre-compaction file: `bd565df69464bed81bac364cd829949de82d24f4a025cc070cd3b821131646c1`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -560,34 +566,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
-    and `cc=13`); S7 (the shadow decal) removed is bit-identical, so the residual is not one draw's material error.
-  - **iter 135 — the mip chain drops the interior and leaves the band alone** (`nativemip 1`: whole-frame `mae`
-    6.0475 → 5.9146, interior −2.4 %, band −0.8 %; ships **off**, the 36 chains cost 511 KB of linear heap).
-  - **iter 137 — the residual's shape, and the near leg consumed.** `tgfx_draw_mesh_mvp` now consumes
-    `tgfx_mesh_near_state()` (`TGFX_NEAR_BEHIND` draws dropped; warp 2000 bit-identical with `skipped=0`, warp 6000
-    0–40 of 60–96 draws) — a fidelity/cost alignment that cannot move 3DS-6.
-  - **iter 138 — the region table is now a TOOL.** `tools/ppm_ab.py --region X0,Y0,X1,Y1` (half-open, repeatable)
-    prints mean RGB / luma sd / exact-equal % / in-region `mae`; it reproduces every mean RGB and the whole-frame
-    `mae 6.0475`, and retires §1's `eq %` column (undisclosed rule). Shape: the frame is +1.2/+1.0/+1.4 lifted
-    while `x<48` carries +6.3/+4.5/+6.1, and the interior's residual is zero-mean → treat as two mechanisms.
-  - → detail: [3ds6-the-edge-band-has-no-draw-owner.md](findings/3ds6-the-edge-band-has-no-draw-owner.md),
-    [3ds6-the-mip-chain-drops-the-interior-and-leaves-the-band.md](findings/3ds6-the-mip-chain-drops-the-interior-and-leaves-the-band.md),
-    [3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md](findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md)
-  - **iter 139 (the residual is a CONTRAST LOSS, and its band has a name).** `tools/ppm_ab.py --by-luma` conditions
-    the residual on the REFERENCE's own luma (per 25-level bucket: `n`, both means, signed `B-A`, residual sd).
-    That discriminator retires iter 137's "additive term": an additive constant is luma-blind and cannot cross
-    zero, and the measured residual does both. Whole-frame luma sd **14.63 → 12.94 (−11.6 %)**; the bottom-40-row
-    band −13.3 % against the rest of the frame's −3.9 %; the flat sky patch `111,112,240,256` is **89.7 %
-    bit-identical at mae 0.15**, residual `+0.03 ± 0.72` — so the residual vanishes exactly where there is no local
-    contrast, which is a mix toward a constant `C ≈ 55-60`, not a lift. The 599 bright px (luma > 100) split into
-    a **bit-identical** bottom-left cell pair (the 2-D HUD, S10) and **23–32 % darker** bottom-right + right-edge
-    cells — 3-D, native, i.e. the **viewmodel pass** owns the band's mass. Refuted in the writing: **no publisher**
-    of `G_MODULATE_EXT` exists in `tengine` (only the reader at `port/fast3d/gfx_pc.cpp:1981`), so alpha-over is
-    the correct law for every blended mode Turok emits; and the PICA lighting block is term-for-term faithful to
-    `gfx_sp_vertex`. Survivors: the viewmodel's combiner **constant fold** (`const_collide` resolves first-wins at
-    `port/src/tgfx_c3d.c:1228-1231` while the reference takes vertex 0's, by `SHADER_INPUT`) and a second,
-    unrepeated pass. **Box still NOT ticked** (`mae 6.05`).
-  - → detail: [3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md](findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+5 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
