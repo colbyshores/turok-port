@@ -3111,3 +3111,23 @@ energy (7.5 → 3.2): same structure, blurred and lifted ~11 %. Blur-plus-lift l
 lever (the unconsumed `TGFX_MF_NO_MIP` min-filter flag) instead of the next guess. Report the **band-restricted
 mae beside the total** (10.86 in / 5.31 out / 23.9 % of the error in 13.3 % of the area) so a sampling fix and a
 precision fix are distinguishable the moment either lands.
+
+**Rule: a lever with no population cannot be a cause — and "the correction moved nothing" has two very
+different meanings, which a count separates.** The handed-over hypothesis was "*the one unmodelled sampling
+lever is the min filter: `TGFX_MF_NO_MIP` is published by the world builder and never consumed by the 3DS
+arm*". Before writing the assert, count who asks: resolve the bit into the section plan next to the wrap
+(`replay must not read live material state`) and tally it per report window — `natmipc … mip=24 of 60` …
+`mip=1 of 60`, mean ≈ 13, ≈ 22 % of the frame's draws, all one surface class (`cc=12 flags=0x5`, the world's
+`MM16RGBA` sections). Then check the same file for the previous lever: `wrapc … nonrepeat=0 of 60` — iter 130's
+wrap rule was *correct and load-bearing in principle and had essentially no pixels to act on*, which is the
+population explanation for its inert A/B, not a defect in it. Two corollaries. (1) **Recording is a legitimate,
+shippable step and it must be labelled as such**: this backend allocates single-level textures
+(`C3D_TexInit`), so *both* arms already sample level 0 and obeying the bit is a `C3D_TexSetFilterMipmap` write
+against an object with no level 1 — the flag is now resolved into the plan and counted, and the capture is
+`cmp`-identical to the previous iteration's, which is how the neutrality is asserted. (2) **Decompose the
+metric along the axis the fix would move.** Re-measured on the same capture: whole frame `mae 6.0475`, bottom
+32 rows `10.4885`, interior rows `5.6613`. A mip fix that lands must drop the *interior* and leave the band
+alone (the band is maximally magnified ground, where the mip selector does not engage in either arm), so the
+prediction `interior 5.66 → ↓, band 10.49 → unchanged` is what turns the next A/B into evidence rather than a
+number that moved. Write the prediction down before the change; a residual with two signatures needs two
+verdicts.

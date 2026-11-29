@@ -1028,6 +1028,16 @@ typedef struct {
      * `4510566`; `port/fast3d/gfx_citro3d.cpp:2616-2633`). `zero_cov` records that this plan carries
      * the discard so `tgfx_c3d_hw_selftest` can assert it is on EVERY blended plan. */
     int zero_cov;
+    /* ★ 3DS-6 (iter 135) — THE LAST UNMODELLED SAMPLING LEVER, RECORDED BUT NOT YET ASSERTABLE.
+     * `TGFX_MF_NO_MIP` is the material's mirror of the reference's per-draw `rdp.tex_lod`
+     * (turok_gfx.h:229-236): the reference samples the MIP CHAIN for an MM16RGBA section and level 0
+     * for everything else (geometry.c:903-906 + gfx_pc.cpp:3200). This backend has never modelled it
+     * because it has never had a chain to sample: the upload is `C3D_TexInit` (single level,
+     * tgfx_c3d.c, c3d_tex_upload), so level 0 is the only level that EXISTS for either class of draw.
+     * Recording the bit is therefore the honest first step and NOT a behaviour change: consuming it
+     * (a `C3D_TexSetFilterMipmap` assert + a per-draw LOD range) is inert until the chain is built, and
+     * the tally this field feeds is what says whether building one can move a pixel at all. */
+    int mip;            /* 1 = the reference samples mips for this draw (NO_MIP clear) */
 } C3dMatPlan;
 
 /* One TEV stage from one N64 cycle: c[4] = {a,b,c,d} raw selectors, `alpha` picks the classifier.
@@ -1304,6 +1314,9 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
                             (m->key.flags & TGFX_MF_CLAMP_S)  ? 1 : 0);
     p->wrap_t = c3d_wrap_of((m->key.flags & TGFX_MF_MIRROR_T) ? 1 : 0,
                             (m->key.flags & TGFX_MF_CLAMP_T)  ? 1 : 0);
+    /* ★ 3DS-6 (iter 135) — the LOD bit, resolved here for the same reason as the wrap: replay must not
+     * read live material state. See the field comment for why this is recorded-only on this backend. */
+    p->mip = (m->key.flags & TGFX_MF_NO_MIP) ? 0 : 1;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
      * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
      * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
@@ -2108,9 +2121,15 @@ static int       s_wrap_nr;
  * An arm that changes a GPU state without a number attached cannot be told apart from an arm that did
  * not run at all (the 3DS-6 instrument rule). */
 static int       s_cull_nr;
+/* ★ 3DS-6 (iter 135) — how many staged plans this frame ask for a MIP-CHAIN sample (NO_MIP clear,
+ * i.e. an MM16RGBA section). The population is the whole question: the native sampler cannot express a
+ * level-0-vs-mip-level difference for a texture that owns no chain, so if this number is 0 the residual
+ * cannot be a mip disagreement and the next lever is elsewhere; if it is a large share of the draws then
+ * a chain is worth building. Printed by the per-frame census beside `wrapc`. */
+static int       s_mip_nr;
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
-void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; }
+void tgfx_c3d_native_frame_reset(void) { s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0; }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
  * is what the queued cmd carries — the array is the backend's, so the cmd only has to name an entry. */
@@ -2146,6 +2165,20 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
                      (unsigned) m->key.combine, g_cfg_natcull, p.cull);
             plat3dsBootLog(lb);
             s_cl++;
+        }
+    }
+    /* ★ 3DS-6 (iter 135) — the mip population, with a one-shot name for the first mip-asking draws so
+     * "which materials actually want a chain" is an observation and not an inference from geometry.c. */
+    if (p.mip) {
+        extern int g_cfg_debug;
+        static int s_ml;
+        s_mip_nr++;
+        if (g_cfg_debug && s_ml < 3) {
+            char lb[160];
+            snprintf(lb, sizeof lb, "[tgfx3ds] natmip cc=%u flags=%08x tex=%d (reference samples mips here)",
+                     (unsigned) m->key.combine, (unsigned) m->key.flags, (int) m->tex);
+            plat3dsBootLog(lb);
+            s_ml++;
         }
     }
     if (p.wrap_s != (int) GPU_REPEAT || p.wrap_t != (int) GPU_REPEAT) {
@@ -2421,6 +2454,9 @@ static void c3d_census_report(void)
      * need its own cadence, and the census already owns the "what did this frame actually contain" job. */
     plat3dsBootLog(line);
     snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
+    plat3dsBootLog(line);
+    /* iter 135: the mip population (see s_mip_nr). */
+    snprintf(line, sizeof line, "[tgfx3ds] natmipc f=%d mip=%d of %d native draws", f, s_mip_nr, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are

@@ -537,6 +537,18 @@
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 (RE-CLASSIFIED): the band has no draw owner** (26–45 of 60 draws/frame reach it across both
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+2 more in findings/)
+  - **iter 135 (POPULATION, not a pixel fix): 1–24 of 60 world draws/frame ask for the mip chain the native
+    sampler does not own.** `TGFX_MF_NO_MIP` (geometry.c:903-906, the reference's `rdp.tex_lod`) is now
+    resolved into `C3dMatPlan.mip` and *counted*, not obeyed — this backend allocates single-level textures
+    (`C3D_TexInit`), so both arms already sample level 0 and obeying the bit is inert until a chain exists.
+    Measured on device: `natmipc … mip=24 of 60` … `mip=1 of 60` (mean ≈13, ≈22 %), all one class
+    (`cc=12 flags=0x5` = the world's MM16RGBA sections). Capture is `cmp`-identical to iter 134's ⇒ the
+    recording is behaviour-neutral. The same line retires the wrap lever: `wrapc … nonrepeat=0 of 60` ⇒
+    ~0 draws ask for a non-repeat wrap, which is *why* iter 130's rule moved nothing. Residual unchanged
+    (`mae 6.0475`), re-decomposed band 10.4885 / interior 5.6613. Next: build the chain (`C3D_TexInitMipmap`
+    + box downsample + plan-time filter assert, the wrap pattern) with the prediction *interior drops, band
+    does not move*; the band's own lever is the magnification path (`uvx[0]` scale/bias in padded space).
+  - → detail: [3ds6-the-mip-population-is-a-quarter-of-the-frame.md](findings/3ds6-the-mip-population-is-a-quarter-of-the-frame.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
