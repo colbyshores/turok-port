@@ -293,6 +293,13 @@ int main(int argc, char **argv)
     setvbuf(stderr, NULL, _IONBF, 0);
     BL("main: start");
     { extern void turokConfigLoad(void); turokConfigLoad(); }   /* load turok.cfg before gfx/input init */
+#ifdef PLATFORM_3DS
+    /* GBI-free 3DS-5b: optional two-thread linear-heap churn BEFORE anything else allocates (and before
+     * the audio thread claims the syscore on an Old 3DS, or the side thread silently gets no contention).
+     * `turok.cfg linstress <seconds>`; off by default so a normal boot is unchanged. */
+    { extern int g_cfg_linstress; extern void tgfx_linheap_stress(int);
+      if (g_cfg_linstress > 0) tgfx_linheap_stress(g_cfg_linstress); }
+#endif
     turok_crash_capture_install();   /* always-on in release: catch a fatal fault -> turok_crash.log */
     turok_watchdog_start();          /* opt-in (TUROK_WATCHDOG=1): catch a freeze/spin */
     if (mf) g_max_frames = strtol(mf, NULL, 10);

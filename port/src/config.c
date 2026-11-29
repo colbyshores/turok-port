@@ -51,6 +51,12 @@ int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE 
                                         world path is wired into gfx_citro3d's command stream (3DS-3b). 0 = OFF
                                         (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
 int   g_cfg_bake         = 0;        /* 3DS facade texture baking: 0 = OFF (default — Turok's organic art rarely needs the PICA tiled-UV bake, cf. sm64-port; no worker, no hitch), 1 = on (async worker) */
+int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the link-time linearAlloc/linearMemAlign/
+                                        linearFree wrappers take the ONE heap lock (port/src/linheap_3ds.c). 0 = the control
+                                        arm for the linstress A/B: wrappers present, lock skipped (PD's PD_GPUHEAP_WRAP=0).
+                                        Locking is a no-op for a single thread, so 0 must still boot to the game loop. */
+int   g_cfg_linstress    = 0;        /* 3DS: >0 = run the two-thread linear-heap churn test for N seconds at boot
+                                        (port/src/linheap_3ds.c) and log a CLEAN/CORRUPT verdict. 0 = OFF (default). */
 float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled default. On-device tuning, real-HW only. */
 float g_cfg_stereo_w     = -1.0f;    /* 3DS stereo shear convergence term (compiled default 0.006); -1 = use compiled default. Raise = screen plane nearer. */
 float g_cfg_stereo_strength = 3.0f;  /* 3DS stereo POP multiplier: scales BOTH shear terms together (keeps the convergence plane fixed, just more/less depth). 3.0 (DEFAULT = the options-menu "3d depth max"); 1.0 = the compiled look. Lower it in the options menu if the 3D is too strong; real-HW only. turok.cfg `stereo_strength`. */
@@ -394,6 +400,8 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
+        else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
+        else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
         else if (!strcmp(key, "stereo_w"))          g_cfg_stereo_w     = (float)val;
         else if (!strcmp(key, "stereo_strength"))   g_cfg_stereo_strength = (float)val;
@@ -464,6 +472,8 @@ void turokConfigSave(void)
     fprintf(f, "bake %d\n",                g_cfg_bake);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
+    fprintf(f, "linlock %d\n",           g_cfg_linlock);
+    fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);
     fprintf(f, "stereo_w %.4f\n",          g_cfg_stereo_w);
     fprintf(f, "stereo_strength %.4f\n",   g_cfg_stereo_strength);

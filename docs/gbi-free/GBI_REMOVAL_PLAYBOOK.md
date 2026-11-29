@@ -2712,3 +2712,47 @@ symmetrical-looking change is the wrong one). Also: gate the upload on a seam th
 handle, not on "the create function was called" — on a cartridge-streaming port the loader decodes every world
 texture regardless of backend, so an ungated native uploader spends the device's linear heap on handles nothing
 samples.
+
+## Iter 118 — a heap that takes no lock needs the lock at the ALLOCATOR, and a stress arm is the only evidence a lock works
+
+The 3DS linear (GPU/FCRAM) heap — `linearAlloc` / `linearMemAlign` / `linearFree`, and every `C3D_Tex*`
+allocation built on them — keeps its free list in a red-black tree and **takes no lock of any kind**. This port
+had the concurrency before it had the lock: the vendored Fast3D facade-bake worker
+(`port/fast3d/gfx_citro3d.cpp:1216-1220`) frees a job's source block and re-`C3D_TexInit`s a pool slot while the
+main thread builds and frees native meshes and uploads its own textures. That is the same shape as the sibling
+port's crash dump (`dfsr=5`, PC in `rbtree_rotate <- linearFree`), inherited along with the worker.
+
+**Fix it where the property belongs.** Add a lock for the one call site you know about and the next caller
+bypasses it. So the lock is taken at **link time** — `-Wl,--wrap=linearAlloc,--wrap=linearMemAlign,--wrap=linearFree`
+(`Makefile.3ds:111`) — which redirects references from *every* input object, including `libcitro3d.a`. Verify it
+rather than assume it: `arm-none-eabi-objdump -d build_3ds/turok.elf --disassemble=C3D_TexInitWithParams` grepped
+for `bl` resolves to `__wrap_linearAlloc` ×2 + `__wrap_linearFree`, i.e. **library internals the port never edits
+are covered**, and `--disassemble=__wrap_linearAlloc` shows it calling the real `linearAlloc` plus the recursive
+lock (not itself). That one disassembly pair is the whole proof the wrap took; without it "we wrapped the symbol"
+is a claim about the Makefile, not about the binary.
+
+**No init step, on purpose.** `_LOCK_RECURSIVE_T`'s initializer is all-zero (`sys/lock.h`), so a static lock is
+live the moment the image loads — including for an allocation before `main`. An init function is precisely what
+went wrong in the sibling port's *second* instance (the lock was only initialised inside renderer init, so
+everything allocating earlier used an uninitialised lock). Prefer the form that has no ordering to get wrong.
+
+**A lock nobody has watched fail is a hope, so ship the falsification arm with it.** `turok.cfg linstress <s>` runs
+two threads (main + one side thread on a second core) churning two live 256 B–16 KB blocks each, tagging first and
+last word and verifying before the free, while `turok.cfg linlock 0` turns the wrappers into pure pass-throughs.
+Same build, same churn, only the lock differs: **lock → CLEAN** (37 k ops on each core, free space restored to the
+byte), **no lock → CRASH in under a second**, `unmapped Read32 @ 0` resolving to `get_parent` in libctru's
+`rbtree_internal.h` — the free-list tree — with free space already 6 MB low one second in. Note the two arms were
+run in that order; the failing arm is the one that validates the passing arm, and a CLEAN arm alone proves only
+that the test did not manage to collide.
+
+**And two accounting traps the passing arm fell into first.** Its first run reported `CORRUPT` while every churn
+line reported `corrupt=0` — the churn was clean and the *measurement* was wrong twice over. (1) **The first
+`linearSpaceFree()` of the process returns 0**: libctru's allocator reports nothing until a real allocation has
+initialised it, so a baseline taken at `main` reads `0 B` and every later sample looks like a 49 MB leak — force
+one `linearAlloc(64)`/`linearFree` first. (2) **`threadCreate` puts the new thread's stack on the linear heap**: a
+baseline taken before the side thread exists is ~16 KB short of a sample taken after `threadFree`, a "leak" that is
+the harness's own thread — take the baseline after creation and the final sample after `threadJoin` but before
+`threadFree`. Both are the same lesson the texture path taught one iteration earlier: when an instrument reports
+impossible numbers, doubt the instrument before the code it measures. (Also: read a worker's counter *inside* its
+loop, or the progress line prints `side=0` all run and the final total looks like "no contention" — a silent
+NO-CONTENTION verdict, which is the exact failure mode "absence must not read as zero" warns about.)
