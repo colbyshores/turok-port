@@ -2635,3 +2635,26 @@ bug in one of them, not two designs to reconcile. And take the inputs you actual
 test/write/compare in this engine have no material-key source at all (`TGFX_MF_DEPTH_*` has no setter
 anywhere), so building the depth path on those reserved bits would have produced a seam that silently
 never turns on — read the interpreter's published state instead.
+
+**A "derive the hardware LUT" item can be the wrong item, and the tree may already say so.** The fog
+box said to derive the PICA `C3D_FogLut` from the N64 `fm`/`fo`. But `docs/3DS_FOG_INVESTIGATION.md`
+had already measured why this port's Fast3D route abandoned the FogLut (its index is the f24 `1/w`,
+which bands at distance and drops on far geometry) and fogs in the TEV instead
+(`port/fast3d/gfx_citro3d.cpp`, the `perVertexFog`/`perDrawFog` split). A native path that "derived the
+LUT" would have re-introduced a defect the sibling route paid a whole session to remove — so read the
+item against the measurements before implementing it, and when they conflict, implement the
+measurement. What the native fog actually needs is small: record the colour, the RAW `fm`/`fo` and the
+interpreter's two live fog bits (they were `(void)` stubs, `port/src/tgfx_c3d.c:312`), then append one
+TEV `INTERPOLATE` stage whose factor is `clamp(zw*fm+fo,0,255)/255` computed in f32
+(`port/src/tgfx_c3d.c:690`). The interesting part is *which channel* carries that factor, and on PICA
+it is a two-case decision, not a free choice: the only per-vertex channel is `GPU_PRIMARY_COLOR` (the
+shade) and all three texture units are taken by this game, so a material whose output alpha already
+uses the shade must take the factor from a CONSTANT instead — i.e. per-DRAW draw, flat — or it loses its
+alpha. Test that condition, don't guess it: scan the ALPHA pipe for `G_ACMUX_SHADE`
+(`port/src/tgfx_c3d.c:675`). Measured on device: `fogged=72 maxstages=3 over_budget=0 perdraw=16
+pervertex=56`, i.e. the flat-fog compromise touches 22 % of fogged draws and the worst fogged combiner
+still uses only 3 of 6 stages. Two generalizable points: (1) every "derive the fixed-function LUT" task
+on this class of port deserves a re-read of the sibling measurement first; (2) when a per-vertex
+varying is scarce, the honest design is "one channel, plus a per-draw fallback for exactly the
+materials that consume that channel" — and the size of that fallback class is a number you can print
+before the first pixel.

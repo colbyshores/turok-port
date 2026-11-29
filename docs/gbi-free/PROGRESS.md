@@ -418,7 +418,9 @@
 - [x] gdx-3ds reuse table: read `../gdx-3ds/docs/NATIVE-RENDERER.md`, then table its native-renderer components (interp seam + adapters, combiner→TexEnv mapper, VBO/retained-list bake, dual-render verify harness, per-feature runtime levers) → reuse/adapt/skip + one line each. Note where F3DEX2/libultraship semantics diverge from Turok's F3DEX 1.x NoN / Banjo Fast3D.
   - DONE (iter 5): [findings/gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md) — 14-row table with `file:line` + verdict. Key divergences: gdx-3ds is F3DEX2 via libultraship, Turok is F3DEX 1.x NoN via Banjo …
   - → detail: [gdx3ds-reuse-table.md](findings/gdx3ds-reuse-table.md)
-- [ ] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.
+- [x] Fog: derive PICA `C3D_FogLut` from N64 fm/fo; reconcile with `docs/3DS_FOG_INVESTIGATION.md`.
+  - DONE (iter 113) — **the box's premise is corrected: do NOT derive a `C3D_FogLut`.** `docs/3DS_FOG_INVESTIGATION.md` measured the FogLut banding at distance (its index is the f24 `1/w`), which is why the Fast3D route here fogged in the TEV instead; the native path inherits that conclusion, so the fog is an APPENDED TEV INTERPOLATE stage with an f32 factor. Implemented as recorded state + plan: `port/src/tgfx_c3d.c:312` records colour/fm/fo/geom-bit/draw-bit (`tgfx_set_fog`/`tgfx_set_geom_fog`/`tgfx_set_draw_fog`, were no-ops), `port/src/tgfx_c3d.c:690` appends the stage (`c3d_plan_fog`), `port/src/tgfx_c3d.c:868` chooses the factor's channel (`c3d_mat_wants_fog` + the alpha-uses-shade rule at `port/src/tgfx_c3d.c:675`). Device measurement: `fogged=72 maxstages=3 over_budget=0 perdraw=16 pervertex=56 factor(zw=0)=0.000 factor(zw=0.5)=0.392 factor(zw=1e9)=1.000`. Still open: the native DRAW (3DS-3) must upload the fog constant, and per-draw factors need a mesh z-range (that is 3DS-3's `mvp` pass).
+  - → detail: [findings/native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md](findings/native-fog-is-a-tev-stage-in-2-channels-fits-3-of-6-stages.md)
 
 ### iter 85 — P1 `map` residual: material signature proved identical, four levers measured, texture bytes proved identical
 

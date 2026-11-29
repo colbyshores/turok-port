@@ -48,8 +48,12 @@ Read it as four separate claims:
    (rare; not seen in BK)"). bk never had it; Turok does, 14 times. Naming it means 3DS-6's
    parity measurement has a *predicted* residual to check rather than an unexplained one.
 3. **`need_literal=51`.** Literal `0`/`1` (`G_CCMUX_0`=31, `G_CCMUX_1`=6, `G_ACMUX_0`=7) can
-   ride the stage constant, or — the trick both the Fast3D route and Perfect Dark use — a
-   permanently-bound all-white texture on PICA unit 2 with a `ONE_MINUS` operand. At 3DS-2
+   ride the stage constant, or — the trick this tree's own Fast3D route already uses — a
+   permanently-bound all-white 8×8 texture on PICA unit 2 with a `ONE_MINUS` operand
+   (`port/fast3d/gfx_citro3d.cpp:547` `sWhiteTex`, uploaded at `port/fast3d/gfx_citro3d.cpp:3011`,
+   and chosen in `tevSrc` at `port/fast3d/gfx_citro3d.cpp:569`). The shape reference for the
+   material/TEV layer as a whole is Perfect Dark's material builder
+   (`../perfect_dark/port/src/pdgfx_c3d.cpp:1909` `pdgfxMaterialCreate`). At 3DS-2
    there is no texture upload yet (that is 3DS-4), so the plan records the requirement and
    leaves the choice to 3DS-4. This number is the reason to prefer the white-texture route
    there: it keeps the constant register free for the folded PRIM/ENV, which is the scarce

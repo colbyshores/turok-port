@@ -282,15 +282,57 @@ void tgfx_set_projection_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(
 
 /* ============================ lighting / fog ============================ */
 void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (void)l; (void)n; (void)ambient; }
-void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) { (void)rgba; (void)fm; (void)fo; }
-/* The interpreter's live G_FOG bit (see turok_gfx.h). The Citro3D backend is still on the GBI path
- * for world draws, so there is nothing to gate yet; defined here so the shared seam links on 3DS the
- * moment gfx_pc.cpp publishes it. */
-void tgfx_set_geom_fog(int on) { (void)on; }
-/* The interpreter's live blend-derived fog bit (see turok_gfx.h). Same reasoning as tgfx_set_geom_fog:
- * the C3D backend still renders world draws on the GBI path, so there is nothing to gate; defined so
- * gfx_pc.cpp's publication links on 3DS. */
-void tgfx_set_draw_fog(int on) { (void)on; }
+/* ==================== FOG (cross-cutting box): recorded + planned as a TEV stage ============
+ *
+ * Turok fogs per fragment from the RAW G_MOVEMEM values; the PC arm reproduces that in the fragment
+ * shader from the same two numbers (tgfx_gl.c, from the PC-leg S4/S10 work). On PICA the equivalent
+ * is an APPENDED TEV INTERPOLATE stage: out = lerp(PREVIOUS, fogColour, factor) — the mechanism the
+ * Fast3D route here already uses for every fogged draw (CLAUDE.md's perVertexFog/perDrawFog split,
+ * driven by the f24 FogLut banding failure documented in docs/3DS_FOG_INVESTIGATION.md). Two things
+ * this backend must therefore know, and did not record before now:
+ *
+ *   o the COLOUR + fm/fo  (tgfx_set_fog)            -> the stage's constant register + the factor,
+ *   o WHICH CHANNEL carries the factor              -> the weight operand of that stage.
+ *
+ * The factor has exactly one per-vertex channel on the PICA (GPU_PRIMARY_COLOR = the shade) and all
+ * three texture units are spoken for on this game (unit 2 is the combiner literal source), so the
+ * rule is the Fast3D route's, measured there, not a new decision:
+ *   - the material's output ALPHA does not depend on the shade  -> weight = PRIMARY.a (per-vertex),
+ *   - it does (foliage/decal `texel.a*shade.a`)                 -> weight = CONSTANT.a (per-DRAW),
+ *     with the draw's factor in the fog constant's alpha and the combiner's own alpha left intact.
+ * `s_fog_*` is recorded state, `c3d_plan_build(..., fog_mode)` is the decision, and the selftest
+ * below prints what both modes cost in stages — that is the number the 6-stage ceiling is judged
+ * against, and it is measured rather than assumed.
+ */
+static int     s_fog_valid;                 /* tgfx_set_fog has been called for this draw */
+static uint8_t s_fog_rgba[4];               /* the G_FOG colour */
+static int     s_fog_mul, s_fog_off;        /* RAW G_MOVEMEM fm/fo (int16, may be negative) */
+static int     s_fog_geom, s_fog_draw;      /* the interpreter's two live fog bits */
+
+void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo)
+{
+    if (rgba) memcpy(s_fog_rgba, rgba, 4);
+    s_fog_mul = fm; s_fog_off = fo;
+    s_fog_valid = 1;
+}
+/* The interpreter's live G_FOG bit (see turok_gfx.h). The Citro3D backend still renders world draws
+ * on the GBI path, so nothing is gated on it YET; it is recorded because the native draw (3DS-3)
+ * must fog from the interpreter's decision, exactly like depth above. */
+void tgfx_set_geom_fog(int on) { s_fog_geom = on ? 1 : 0; }
+/* The interpreter's live blend-derived fog bit (see turok_gfx.h). Same reasoning: recorded for the
+ * native draw, which must not fog a draw the interpreter decided is unfogged. */
+void tgfx_set_draw_fog(int on) { s_fog_draw = on ? 1 : 0; }
+
+/* The factor, in the reference's own units: clamp(z/w * fm + fo, 0, 255) / 255. Same expression the
+ * Fast3D path's per-vertex fog uses, kept here (not in the shader) so the per-DRAW path and the
+ * selftest score the SAME function the per-vertex path bakes into the shade. */
+static float c3d_fog_factor(float zw)
+{
+    float f = (float) s_fog_mul * zw + (float) s_fog_off;
+    if (f < 0.0f) f = 0.0f;
+    if (f > 255.0f) f = 255.0f;
+    return f * (1.0f / 255.0f);
+}
 /* 3DS-2: the interpreter's live cycle-type decision (rgba.cycle_type == 2) is an INPUT to the TEV
  * plan — a 1-cycle combiner must not emit its (dead) cycle-1 row as a real TEV stage. Recorded, not
  * a no-op, so the plan built at tgfx_bind_material reflects the same cycle count Fast3D uses. */
@@ -555,6 +597,8 @@ typedef struct {
 
 typedef struct {
     int          nstages, over_budget, unsupported;
+    int          fog;            /* 0 = none, 1 = per-vertex (PRIMARY.a), 2 = per-draw (CONSTANT.a) */
+    int          fog_stage;      /* index of the appended fog stage, -1 when fog == 0 */
     C3dTevStage  st[6];
     /* render-mode state, mirrored from tgfx_gl.c apply_render_state */
     int blend, blend_src, blend_dst, depth_test, depth_write, cull, at_en, at_ref;
@@ -624,13 +668,59 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha /
     if (alpha) s->a_func = func; else s->rgb_func = func;
 }
 
-/* Full plan for a material. `sel` = the 16 raw selectors (g_turok_cc_selectors[combine]). */
+/* Does the material's OUTPUT ALPHA depend on the SHADE (the interpolated per-vertex colour)? That is
+ * the one question that picks the fog factor's channel: if it does, PRIMARY.a is already spoken for
+ * and the factor must ride the fog constant's alpha (per-draw) instead. Scans the ALPHA pipe of every
+ * live cycle — the same `G_ACMUX_SHADE` the classifiers above map to C3D_S_PRIMARY. */
+static int c3d_sel_alpha_uses_shade(const unsigned char sel[16], int ncyc)
+{
+    int cyc, i;
+    for (cyc = 0; cyc < ncyc; cyc++)
+        for (i = 0; i < 4; i++)
+            if (sel[cyc * 8 + 4 + i] == G_ACMUX_SHADE) return 1;
+    return 0;
+}
+
+/* Append the fog stage (see the FOG block above). PICA INTERPOLATE(a,b,c) = (a-b)*c + b, so
+ *   a = the fog COLOUR (the stage constant), b = PREVIOUS, c = the factor.
+ * The factor's source is the whole decision: PRIMARY (op SRC_ALPHA) is per-vertex and free, while
+ * CONSTANT (op SRC_ALPHA) is per-draw but keeps a shade-alpha combiner's alpha intact — both read
+ * alpha, so the RGB function needs op[2] = SRC_ALPHA on whichever source carries it. The alpha pipe
+ * passes PREVIOUS through untouched: the fog must not change the material's alpha. */
+static void c3d_plan_fog(C3dMatPlan *p, int mode)
+{
+    C3dTevStage *s;
+    if (mode == 0 || p->nstages >= 6) return;
+    s = &p->st[p->nstages];
+    memset(s, 0, sizeof *s);
+    s->rgb_func = GPU_INTERPOLATE;
+    s->rgb_src[0] = GPU_CONSTANT;                                  /* the fog colour */
+    s->rgb_op[0]  = GPU_TEVOP_RGB_SRC_COLOR;
+    s->rgb_src[1] = GPU_PREVIOUS;
+    s->rgb_op[1]  = GPU_TEVOP_RGB_SRC_COLOR;
+    s->rgb_src[2] = (mode == 2) ? GPU_CONSTANT : GPU_PRIMARY_COLOR; /* the factor */
+    s->rgb_op[2]  = GPU_TEVOP_RGB_SRC_ALPHA;
+    s->rgb_const  = C3D_S_CENV;            /* rank carried for the dedup signature; the DRAW fills it */
+    s->a_func     = GPU_REPLACE;
+    s->a_src[0]   = GPU_PREVIOUS;
+    s->a_op[0]    = GPU_TEVOP_A_SRC_ALPHA;
+    s->a_src[1]   = GPU_PREVIOUS; s->a_src[2] = GPU_PREVIOUS;
+    s->a_op[1]    = GPU_TEVOP_A_SRC_ALPHA; s->a_op[2] = GPU_TEVOP_A_SRC_ALPHA;
+    s->a_const    = C3D_S_UNSUP;
+    p->fog_stage  = p->nstages++;
+    p->fog        = mode;
+    if (p->nstages > 6) p->over_budget = 1;
+}
+
+/* Full plan for a material. `sel` = the 16 raw selectors (g_turok_cc_selectors[combine]).
+ * `fog_mode`: 0 = no fog stage, 1 = per-vertex factor, 2 = per-draw factor (see c3d_plan_fog). */
 static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], int two_cyc,
-                          int dp_test, int dp_write, int dp_cmp, C3dMatPlan *p)
+                          int dp_test, int dp_write, int dp_cmp, int fog_mode, C3dMatPlan *p)
 {
     int cyc, i, ncyc = two_cyc ? 2 : 1;
 
     memset(p, 0, sizeof *p);
+    p->fog_stage = -1;
     for (cyc = 0; cyc < ncyc; cyc++) {
         C3dTevStage *s = &p->st[p->nstages++];
         unsigned char rgb[4], al[4];
@@ -645,6 +735,8 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
         c3d_plan_stage(s, al, 1);
         if (s->const_collide) p->unsupported++;
     }
+    if (fog_mode && p->nstages < 6 && c3d_sel_alpha_uses_shade(sel, ncyc)) fog_mode = 2;
+    c3d_plan_fog(p, fog_mode);
     if (p->nstages > 6) p->over_budget = 1;
 
     /* ---- render-mode state: a 1:1 mirror of the GL backend's ground truth (tgfx_gl.c:1228).
@@ -769,13 +861,25 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
     s_st.valid = 1;
 }
 
+/* Is this material fogged RIGHT NOW? The material key says the combiner is a fog-shade one; the
+ * interpreter's live geom/blend-derived bits say whether the RDP had fog on for this draw. Both are
+ * consulted exactly as the Fast3D path does it — a fog-shade combiner with fog disabled must render
+ * UNFOGGED, not fogged-to-the-fog-colour. */
+static int c3d_mat_wants_fog(const TGfxMaterial *m)
+{
+    if (!s_fog_valid) return 0;
+    if (!(m->key.flags & TGFX_MF_FOG)) return 0;
+    return (s_fog_geom || s_fog_draw) ? 1 : 0;
+}
+
 void tgfx_bind_material(const TGfxMaterial *m)
 {
     C3dMatPlan p;
     if (!m) return;
     if (m->key.combine >= TGFX_CC_COUNT) return;
     c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
-                   s_dp_test, s_dp_write, s_dp_cmp, &p);
+                   s_dp_test, s_dp_write, s_dp_cmp,
+                   c3d_mat_wants_fog(m) ? 1 : 0, &p);
     c3d_mat_apply(&p, m);
 }
 
@@ -798,7 +902,7 @@ void tgfx_c3d_mat_selftest(void)
             memset(&m, 0, sizeof m);
             m.key.combine = (uint16_t) comb;
             m.key.render = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
-            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, &p);
+            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, &p);
             if (p.nstages > maxst) maxst = p.nstages;
             if (p.over_budget) over++;
             if (p.unsupported) ncoll++;
@@ -815,6 +919,41 @@ void tgfx_c3d_mat_selftest(void)
                  "const_collide=%d need_literal=%d",
                  (int) TGFX_CC_COUNT, maxst, over, ncoll, nlit);
         plat3dsBootLog(line);
+    }
+    /* ★ FOG BOX INSTRUMENT — the same sweep WITH the fog stage appended, over the fog-shade render
+     * modes only (the only ones the fog stage can apply to). What this is allowed to claim, and
+     * nothing more: (a) does any fogged combiner exceed the 6 stages, (b) how many of them need the
+     * per-DRAW factor because their alpha depends on the shade, (c) does c3d_fog_factor() agree with
+     * the reference formula the Fast3D per-vertex path bakes. 3DS-2 left the fog path to 3DS-3/4 on
+     * the strength of "4 stages are free"; this is that number, stated. */
+    {   int fmax = 0, fover = 0, fdraw = 0, fperv = 0, nfog = 0;
+        for (comb = 0; comb < TGFX_CC_COUNT; comb++) {
+            for (two = 0; two <= 1; two++) {
+                TGfxMaterial m;
+                C3dMatPlan p;
+                memset(&m, 0, sizeof m);
+                m.key.combine = (uint16_t) comb;
+                m.key.render  = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, &p);
+                if (p.fog == 0) continue;
+                nfog++;
+                if (p.nstages > fmax) fmax = p.nstages;
+                if (p.over_budget) fover++;
+                if (p.fog == 2) fdraw++; else fperv++;
+            }
+        }
+        {   char line[224];
+            /* factor check: zw = 0 -> fo, zw = huge -> 255, and the mid case vs the formula. */
+            s_fog_valid = 1; s_fog_mul = 400; s_fog_off = -100;
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] fog plan: fogged=%d maxstages=%d over_budget=%d perdraw=%d "
+                     "pervertex=%d factor(zw=0)=%.3f factor(zw=0.5)=%.3f factor(zw=1e9)=%.3f",
+                     nfog, fmax, fover, fdraw, fperv,
+                     (double) c3d_fog_factor(0.0f), (double) c3d_fog_factor(0.5f),
+                     (double) c3d_fog_factor(1e9f));
+            plat3dsBootLog(line);
+            s_fog_valid = 0; s_fog_mul = 0; s_fog_off = 0;
+        }
     }
 }
 void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawArrays through the native shader */ }
