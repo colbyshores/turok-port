@@ -231,11 +231,33 @@ enum {
      * draw so the backend collapses the min filter to GL_LINEAR (level 0, bilinear) — the measured
      * exact twin of MIPMAP_DISABLED (findings/s1s2-map-residual-is-the-mip-path.md). */
     TGFX_MF_NO_MIP     = 1u << 12,
+    /* ★ SECOND TEXTURE UNIT (S10 glyph path, iter 103). The RDP has TWO texture tiles per draw and
+     * `G_CC_MULTIBIT_ALPHA` (onscrn.c's font combine) reads BOTH: rgb from `TEXEL1` (the `FontRamp`)
+     * and alpha from `TEXEL0.a` (the glyph). A single-texture CPU precombine cannot reproduce that
+     * exactly, because the reference samples the two I4 tiles SEPARATELY and multiplies the bilinear
+     * results (`bilinear(ramp) * bilinear(cov)`) while a precombine can only evaluate
+     * `bilinear(ramp * cov)`, which differs wherever the sample straddles two texels
+     * (findings/s10-glyph-residual-is-the-precombine-not-the-placement.md). With this bit set the
+     * material's `tex1` is bound to unit 1 and the shader's `TEXEL1` is a real sample instead of
+     * the `texel1 = texel0` approximation, so the combiner evaluates the reference's own two
+     * interpolations. Both tiles are sampled with the SAME uv (they always are: the RDP texrect
+     * drives both tiles from one s/t), so no second uv attribute or scale is needed.
+     * ★ STEP-3 CONSTRAINT (spec §3): a preset that a backend cannot express must still be modelled
+     * there in the same change. `tgfx_c3d.c`'s native-dynamic transport is a stub
+     * (`tgfx_native_draw_supported()` returns 0, `tgfx_draw_dyn_mvp` draws nothing), so nothing
+     * staging this flag can reach the 3DS today; when the C3D dyn path lands it must bind `tex1` to
+     * `GPU_TEXUNIT1` and widen its TEV combiner mapping for `TGFX_CC_MULTIBIT_ALPHA_PASS2` (the id
+     * this flag exists to serve) in the same change that fills that stub. */
+    TGFX_MF_TEX1       = 1u << 13,
 };
 
 typedef struct {
     TGfxMaterialKey key;
     TGfxTex  tex;
+    /* Second texture unit (`TGFX_MF_TEX1`): `TEXEL1` for the two-tile combiners. Sampled with the
+     * same uv/scale/quantizer as `tex` (the RDP texrect drives both tiles from one s/t), so it only
+     * needs its own binding + hash-registry entry. TGFX_NULL when unused. */
+    TGfxTex  tex1;
     uint8_t  prim[4], env[4];     /* gDPSetPrimColor / gDPSetEnvColor equivalents */
     uint8_t  prim_lod;            /* m_Effect, for TRILERP */
     float    tex_scale_s, tex_scale_t;   /* from multU/multV and texture dims */

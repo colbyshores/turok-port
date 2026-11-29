@@ -289,7 +289,15 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md)
+  - → detail: [s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md](findings/s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md), [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md](findings/s10-the-staged-glyph-is-measurably-worse-than-the-gbi-draw.md), [s10-glyph-residual-is-the-precombine-not-the-placement.md](findings/s10-glyph-residual-is-the-precombine-not-the-placement.md), **[s10-two-tile-glyph-refutes-the-precombine-filter-theory.md](findings/s10-two-tile-glyph-refutes-the-precombine-filter-theory.md)**
+  - **iter 103 — the glyph residual is NOT the fold.** The true TWO-TEXTURE-UNIT glyph now exists (`TGFX_MF_TEX1`
+    + `TGfxMaterial.tex1` + a real `TEXEL1` sample on unit 1, `TUROK_NATIVE_FONT=2`), and it reproduces the
+    one-texture precombine's frame to **0.07 LSB** (`pause` 0.93 vs 0.96 mae, 0 differing pixels >10/255 between
+    the two staged arms). That **refutes iter 96's inference** that `bilinear(ramp)*bilinear(cov)` vs
+    `bilinear(ramp*cov)` is the residual — the two are numerically indistinguishable here. The observation stands
+    (staged glyphs are ~0.2 mae worse than the GBI texrect, 0.73) but the mechanism is something COMMON to every
+    staged 2-D glyph quad; the difference image is still glyph-shaped with a handful of *bright* reference pixels
+    rendered ~0.67x darker. Next probes are named in the finding. Default stays `TUROK_NATIVE_FONT=0` (GBI draw).
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)

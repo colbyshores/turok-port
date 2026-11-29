@@ -274,7 +274,10 @@ static int on16_font_on(void)
 	static int s_v = -1;
 	if (s_v < 0) {
 		const char *e = getenv("TUROK_NATIVE_FONT");
-		s_v = (e && e[0] == '1') ? 1 : 0;
+		/* ★ 0 = the GBI draw (default), 1 = the single-texture precombine, 2 = the EXACT two-unit
+		 * glyph (iter 103). Two is the one that can be pixel-exact (see onfont_tex2); one exists as
+		 * the A/A control that showed the precombine's residual is the precombine's own arithmetic. */
+		s_v = (e && e[0] == '2') ? 2 : (e && e[0] == '1') ? 1 : 0;
 	}
 	return s_v;
 }
@@ -286,6 +289,10 @@ static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *p
 static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h);
 static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h, float u1);
 static int on16_stage_texrect(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h);
+/* ★ The two-unit glyph stager sets this immediately before on16_stage_uv and that function
+ * consumes + clears it, so the pending tile1 can never leak onto a later 2-D quad. */
+static TGfxTex s_on16_tex1 = TGFX_NULL;
+static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1);
 #endif
 
 static void *pNumbers[10]=
@@ -2818,9 +2825,27 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
 	 * anything refuses (cache full, seam off), fall through to the untouched GBI path. */
 	if (on16_native_on() && on16_font_on())
 	{
-		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 16, s_on16_prim, s_on16_env);
-		if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
-			return;
+		TGfxTex tnat;
+		/* `TUROK_NATIVE_FONT=2` = the EXACT two-unit glyph: TWO tiles, so the combiner performs the
+		 * reference's own two bilinear samples (findings/s10-glyph-residual-is-the-precombine-not-
+		 * the-placement.md). `=1` keeps the single-texture precombine as the A/A control. */
+		if (on16_font_on() == 2)
+		{
+			TGfxTex tnat1;
+			if (onfont_tex2(pTexture, FontRamp, 16, 16, &tnat, &tnat1))
+			{
+				s_on16_tex1 = tnat1;
+				if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
+					return;
+				s_on16_tex1 = TGFX_NULL;
+			}
+		}
+		else
+		{
+			tnat = onfont_tex(pTexture, FontRamp, 16, 16, s_on16_prim, s_on16_env);
+			if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 16.0f * YScale))
+				return;
+		}
 	}
 #endif
 	int	xstep ;
@@ -2877,9 +2902,24 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 	 * precombine is the same helper at (16,8) — tile 1 samples the same s/t for a 16x8 rect. */
 	if (on16_native_on() && on16_font_on())
 	{
-		TGfxTex tnat = onfont_tex(pTexture, FontRamp, 16, 8, s_on16_prim, s_on16_env);
-		if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
-			return;
+		TGfxTex tnat;
+		if (on16_font_on() == 2)
+		{
+			TGfxTex tnat1;
+			if (onfont_tex2(pTexture, FontRamp, 16, 8, &tnat, &tnat1))
+			{
+				s_on16_tex1 = tnat1;
+				if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
+					return;
+				s_on16_tex1 = TGFX_NULL;
+			}
+		}
+		else
+		{
+			tnat = onfont_tex(pTexture, FontRamp, 16, 8, s_on16_prim, s_on16_env);
+			if (on16_stage_texrect(ppDLP, tnat, XPos, YPos, 16.0f * XScale, 8.0f * YScale))
+				return;
+		}
 	}
 #endif
 	int	xstep ;
@@ -3319,6 +3359,16 @@ static TGfxTex	s_onfont_tex[ONSCRN_NATIVE_FONT_TEXES];
 static uint64_t	s_onfont_hash[ONSCRN_NATIVE_FONT_TEXES];
 static int			s_onfont_ntex;
 static uint8_t	s_onfont_pix[ONSCRN_NATIVE_FONT_MAXPIX * 4];
+/* ★ TWO-UNIT GLYPH CACHE (iter 103): the same glyph/ramp pair uploaded as TWO tiles, so the
+ * combiner evaluates the reference's own two bilinear samples instead of one product. Keyed on the
+ * BLOCK BYTES ONLY (unlike the precombine, whose key must carry the tint) because the tint rides the
+ * PRIM/ENV uniforms here — the pixel data no longer depends on it. Kept in SEPARATE arrays from the
+ * precombine cache so one can never answer for the other. */
+static TGfxTex	s_onfont2_tex0[ONSCRN_NATIVE_FONT_TEXES];
+static TGfxTex	s_onfont2_tex1[ONSCRN_NATIVE_FONT_TEXES];
+static uint64_t	s_onfont2_hash[ONSCRN_NATIVE_FONT_TEXES];
+static int			s_onfont2_ntex;
+static uint8_t	s_onfont2_pix[ONSCRN_NATIVE_FONT_MAXPIX * 4];
 
 static uint32_t onfont_nib(const uint8_t *blk, int i)
 {
@@ -3392,22 +3442,102 @@ static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *p
 	return t;
 }
 
+/* ============================ S10 — the EXACT two-tile glyph ============================
+ * The precombine above cannot be pixel-exact, and that is a property of the maths, not of the
+ * implementation: the RDP samples TILE0 and TILE1 SEPARATELY with bilinear and the combiner
+ * multiplies the two results, i.e. `bilinear(ramp) * bilinear(cov)`, while a single-texture
+ * precombine necessarily evaluates `bilinear(ramp * cov)`. Those agree only when the sample lands on
+ * a texel centre for both tiles; the font's pen advances by a fractional amount, so the kernel
+ * straddles two texels and the two expressions differ by a few LSB over a glyph body and by a large
+ * delta where a coverage step meets the fractional position (measured: `pause` mae 0.93 /
+ * bad_pct 0.2428 % for the precombine vs 0.73 / 0.0000 % for the GBI draw it replaces —
+ * findings/s10-glyph-residual-is-the-precombine-not-the-placement.md).
+ *
+ * This returns the SAME glyph/ramp pair as two textures so the GPU performs both interpolations.
+ * Each tile is expanded to RGBA32 with only the channels the combiner reads carrying information:
+ *   TILE0 (glyph): alpha = coverage; rgb = the same value (a stray TEXEL0 read then looks like the
+ *                  glyph rather than black). MULTIBIT_ALPHA reads TEXEL0 only for `A = TEXEL0 * ENV`.
+ *   TILE1 (ramp):  rgb = the ramp; alpha = 255 (opaque, so a stray TEXEL1.a read is harmless).
+ * Both nibbles are `n * 17` — the same expansion the RDP's I4 import performs (a 4-bit channel maps
+ * 0..15 onto 0..255 linearly), so the two arms decode the tile identically.
+ * The tint is NOT baked in: it rides `mat.prim`/`mat.env` (the combiner's PRIM/ENV selectors), which
+ * is why this cache can key on the block bytes alone. Returns 1 on success. */
+static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1)
+{
+	uint64_t	x = 1469598103934665603ULL;
+	const uint8_t *g = (const uint8_t *) tile0;
+	const uint8_t *r = (const uint8_t *) tile1;
+	int			i, n, k;
+
+	if (o0 == 0 || o1 == 0 || g == 0 || r == 0 || gw <= 0 || gh <= 0
+		|| (gw * gh) > ONSCRN_NATIVE_FONT_MAXPIX)
+		return 0;
+
+	n = (gw * gh) / 2;
+	for (i = 0; i < n; i++) x = (x ^ g[i]) * 1099511628211ULL;
+	for (i = 0; i < n; i++) x = (x ^ r[i]) * 1099511628211ULL;
+	x = (x ^ (uint64_t) gw) * 1099511628211ULL;
+	x = (x ^ (uint64_t) gh) * 1099511628211ULL;
+	if (x == 0) x = 1ULL;
+
+	for (i = 0; i < s_onfont2_ntex; i++)
+		if (s_onfont2_hash[i] == x) {
+			*o0 = s_onfont2_tex0[i];
+			*o1 = s_onfont2_tex1[i];
+			return 1;
+		}
+
+	if (s_onfont2_ntex >= ONSCRN_NATIVE_FONT_TEXES)
+		return 0;
+
+	for (k = 0; k < gw * gh; k++) {
+		uint32_t cov = onfont_nib(g, k) * 17u;
+		uint8_t *d = &s_onfont2_pix[k * 4];
+		d[0] = d[1] = d[2] = d[3] = (uint8_t) cov;
+	}
+	*o0 = tgfx_tex_create(gw, gh, TGFX_TF_RGBA32, s_onfont2_pix, x ^ 0x11ULL);
+	if (*o0 == TGFX_NULL)
+		return 0;
+
+	for (k = 0; k < gw * gh; k++) {
+		uint32_t ramp = onfont_nib(r, k) * 17u;
+		uint8_t *d = &s_onfont2_pix[k * 4];
+		d[0] = d[1] = d[2] = (uint8_t) ramp;
+		d[3] = 255;
+	}
+	*o1 = tgfx_tex_create(gw, gh, TGFX_TF_RGBA32, s_onfont2_pix, x ^ 0x22ULL);
+	if (*o1 == TGFX_NULL) {
+		tgfx_tex_release(*o0);
+		*o0 = TGFX_NULL;
+		return 0;
+	}
+
+	s_onfont2_tex0[s_onfont2_ntex] = *o0;
+	s_onfont2_tex1[s_onfont2_ntex] = *o1;
+	s_onfont2_hash[s_onfont2_ntex] = x;
+	s_onfont2_ntex++;
+	return 1;
+}
+
 /* Stage ONE block as a screen-space quad and emit its marker. `x`/`y`/`w`/`h` are N64 on-screen
  * PIXELS (already de-scaled out of the U10.2 texrect units). Returns 1 when staged.
- *
  * `u1` is the U coordinate at the quad's RIGHT edge. It exists for the health/boss/air BAR, whose
  * `gSPTextureRectangle` spans `X .. X+width` with `width = ACTUALBAR_WIDTH * pos` (:2487) while the
  * texture it samples is the full `BAR_WIDTH`-wide gradient block — i.e. it draws a CLIPPED left part
  * of the block, so the quad must carry `u 0 .. width/BAR_WIDTH`, not `0 .. 1`. Every other consumer
  * (glyphs, HUD blocks, flares, icons) draws the whole block and passes 1.0. */
 static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h, float u1)
-{
-	TGfxVtxDyn		v[4];
+{	TGfxVtxDyn		v[4];
 	TGfxMaterial	mat;
 	uint32_t		idx;
 	float			x0, x1, y0, y1;
 	int				i;
+	/* consume the pending second tile (two-unit glyph path) — read once, clear immediately so no
+	 * early return can leave it armed for the next quad. */
+	TGfxTex			tex1;
 
+	tex1 = s_on16_tex1;
+	s_on16_tex1 = TGFX_NULL;
 	if (tex == TGFX_NULL)
 		return 0;
 	tgfx_hud_ndc(x,     y,     &x0, &y0);
@@ -3465,8 +3595,35 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 		mat.key.flags = pt ? (uint32_t) TGFX_MF_TEX_POINT : 0u;
 	}
 	mat.tex         = tex;
+	/* ★ TWO-UNIT GLYPH (iter 103): when the two-unit font stager set the pending tile1, this quad
+	 * uses the REAL two-tile combiner instead of the precombine's MODULATERGBA. `G_CC_MULTIBIT_ALPHA`
+	 * (geometry.h:102-104) is `(ENV-PRIM)*TEXEL1 + PRIM` on rgb and `TEXEL0 * ENV` on alpha — exactly
+	 * what the reference evaluates, with the same two independent bilinear samples. The
+	 * `_PASS2` id is the game's own mode id (cycle 2 = PASS2 = identity), so this is correct whether
+	 * the interpreter reports the draw as 1- or 2-cycle. */
+	if (tex1 != TGFX_NULL) {
+		mat.tex1 = tex1;
+		mat.key.flags |= (uint32_t) TGFX_MF_TEX1;
+		mat.key.combine = (uint16_t) TGFX_CC_MULTIBIT_ALPHA_PASS2;
+	} else {
+		mat.tex1 = TGFX_NULL;
+	}
 	mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
 	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
+	/* ★ THE TWO-UNIT PATH NEEDS THE LIVE PRIM/ENV — the precombine BAKED them into the texels and
+	 * then set both uniforms to white (MODULATERGBA reads neither). MULTIBIT_ALPHA reads both, so
+	 * leaving them white draws the font in white at full opacity instead of the latched ramp/opacity
+	 * (measured: `pause` mae 14.55 / bad_pct 11.95 % — every glyph quad). ENV.a is the font opacity
+	 * (`COnScreen__DrawText`'s `gDPSetEnvColor(..., opacity)`), so it must be the latched value too. */
+	if (tex1 != TGFX_NULL) {
+		mat.prim[0] = (uint8_t) s_on16_prim[0];
+		mat.prim[1] = (uint8_t) s_on16_prim[1];
+		mat.prim[2] = (uint8_t) s_on16_prim[2];
+		mat.env[0]  = (uint8_t) s_on16_env[0];
+		mat.env[1]  = (uint8_t) s_on16_env[1];
+		mat.env[2]  = (uint8_t) s_on16_env[2];
+		mat.env[3]  = (uint8_t) s_on16_env[3];
+	}
 	mat.prim_lod    = 0;
 	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
 	/* ★ MUST stay initialised even though the QUADS_NDC path never quantises: `mat` is an

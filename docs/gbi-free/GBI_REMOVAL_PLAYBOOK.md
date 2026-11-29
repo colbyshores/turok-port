@@ -2315,3 +2315,27 @@ it to the native staged key — if the reference reports ONE prim/env for many s
 reference artifact and the honest action is to record a divergence, not to reproduce it; (3) if it is worth
 removing at all, remove it as a **perf** change (batch the draws), and state the fidelity trade explicitly,
 because a batched draw in a HAL with per-draw PRIM/ENV will reintroduce the collapse by construction.
+
+## Rule: build the "exact" arm before believing a mechanism — an exact route that changes nothing refutes it
+
+Iter 96 explained the staged-glyph residual (`pause` 0.93 vs the GBI texrect's 0.73) as the arithmetic of
+a single-texture precombine: the RDP samples TILE0 and TILE1 **separately** with bilinear and the combiner
+multiplies the results, so `bilinear(ramp) * bilinear(cov)` cannot equal `bilinear(ramp * cov)`, and
+therefore "no precombine of an I4 x I4 pair can be pixel-exact". That reads as a proof, and it was wrong.
+
+The two-texture-unit route was then built (`TGFX_MF_TEX1` + `TGfxMaterial.tex1` + a real `TEXEL1` sample on
+GL unit 1, `TUROK_NATIVE_FONT=2`) and measured **against the precombine in the same binary**: the two frames
+are the same image — 0 pixels differ by more than 10/255, mean 0.07 LSB per channel. So the two expressions
+are numerically indistinguishable at the font's sampling positions, and the fold was never the residual.
+
+Operational rules:
+1. When an investigation ends in "this route cannot be exact, so the route is the cause", treat that as a
+   hypothesis and *build the exact route* if it is cheap. A failure to improve is the strongest possible
+   evidence that the mechanism is not the cause, and it costs one A/B rather than another round of guesses.
+2. Always keep the incumbent implementation as an A/A control arm behind an env lever (`=1` precombine,
+   `=2` two-tile, `=0` GBI draw). Comparing the two candidate fixes **to each other** is what localized this
+   in one run; comparing each to the reference alone could not distinguish "both wrong the same way" from
+   "one is a bit better".
+3. A residual whose pixels are only a handful of *bright* reference values rendered ~2/3 darker is not a
+   filter difference (a filter difference spreads over the whole edge) — read the sign of the error before
+   naming a mechanism.

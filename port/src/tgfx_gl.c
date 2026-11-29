@@ -50,6 +50,7 @@ static GLuint s_vao, s_dyn_vbo;
 static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
+              s_u_tex1, s_u_useTex1,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
               s_u_2cyc,
               s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat, s_u_shadeGain,
@@ -230,6 +231,7 @@ static int s_sc[4];
  * state" - PD never dedups a material whose texture differs. */
 static TGfxMaterialKey s_bound_key;
 static TGfxTex s_bound_tex;
+static TGfxTex s_bound_tex1;
 static float   s_bound_ts, s_bound_tt;
 static int s_bound_valid;
 
@@ -390,6 +392,11 @@ static GLuint build_program(void) {
         "in vec4 v_color;\n"
         "in float v_fog;\n"
         "uniform sampler2D u_tex;\n"
+        /* Second texture unit (TGFX_MF_TEX1): the RDP's TILE1. Only the two-tile combiners
+         * (G_CC_MULTIBIT_ALPHA and friends) read it, and they read it at the SAME uv as TILE0, so
+         * one uv attribute serves both tiles exactly as the RDP texrect does. */
+        "uniform sampler2D u_tex1;\n"
+        "uniform int u_useTex1;\n"
         "uniform int u_useTex;\n"
         "uniform int u_useFog;\n"
         "uniform vec4 u_prim;\n"
@@ -466,7 +473,7 @@ static GLuint build_program(void) {
         "  if (u_idc.a > 0.5) { fragColor = vec4(u_idc.rgb, 1.0); return; }\n"
         "  if (u_fogvis == 1) { fragColor = vec4(vec3(v_fog), 1.0); return; }\n"
         "  vec4 t0 = (u_useTex == 1) ? texture(u_tex, v_uv) : vec4(1.0);\n"
-        "  vec4 t1 = t0;\n"   /* no second tile: TEXEL1 approximates TEXEL0 (TRILERP collapses) */
+        "  vec4 t1 = (u_useTex1 == 1) ? texture(u_tex1, v_uv) : t0;\n"   /* TEXEL1: a real second tile when bound, else TEXEL0 (TRILERP collapses) */
         "  vec4 c0 = cc_cycle(ivec4(u_cc[0],u_cc[1],u_cc[2],u_cc[3]), ivec4(u_cc[4],u_cc[5],u_cc[6],u_cc[7]), t0,t1,u_prim,u_env,v_color,vec4(0.0));\n"
         /* Fast3D wraps BETWEEN cycles only, and skips cycle 2 entirely for G_CYC_1CYCLE. */
         "  vec4 c;\n"
@@ -531,6 +538,8 @@ void tgfx_init(void) {
         s_u_env      = glGetUniformLocation(s_prog, "u_env");
         s_u_fogColor = glGetUniformLocation(s_prog, "u_fogColor");
         s_u_tex      = glGetUniformLocation(s_prog, "u_tex");
+        s_u_tex1     = glGetUniformLocation(s_prog, "u_tex1");
+        s_u_useTex1  = glGetUniformLocation(s_prog, "u_useTex1");
         s_u_alphaRef = glGetUniformLocation(s_prog, "u_alphaRef");
         s_u_opaque   = glGetUniformLocation(s_prog, "u_opaque");
         s_u_lit      = glGetUniformLocation(s_prog, "u_lit");
@@ -1312,6 +1321,11 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
      * marker) and re-uploaded here so a de-duped material cannot inherit the previous flag. */
     if (s_u_texgen >= 0)
         glUniform1i(s_u_texgen, ((m->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0);
+    /* Second texture unit, same reason it lives here rather than in set_frame_uniforms: this runs
+     * on EVERY draw, so a de-duped material cannot leave the flag stale for a draw that follows
+     * with a one-tile combiner. */
+    if (s_u_useTex1 >= 0)
+        glUniform1i(s_u_useTex1, (m->key.flags & TGFX_MF_TEX1) ? 1 : 0);
     if (s_u_lookat >= 0 && s_tg_valid)
         glUniform3fv(s_u_lookat, 2, &s_lookat[0][0]);
     {
@@ -1455,9 +1469,11 @@ void tgfx_bind_material(const TGfxMaterial *m) {
     if (s_bound_valid
         && memcmp(&s_bound_key, &m->key, sizeof(TGfxMaterialKey)) == 0
         && s_bound_tex == m->tex
+        && s_bound_tex1 == m->tex1
         && s_bound_ts == m->tex_scale_s && s_bound_tt == m->tex_scale_t) return;
     s_bound_key = m->key;
     s_bound_tex = m->tex;
+    s_bound_tex1 = m->tex1;
     s_bound_ts = m->tex_scale_s;
     s_bound_tt = m->tex_scale_t;
     s_bound_valid = 1;
@@ -1501,6 +1517,32 @@ void tgfx_bind_material(const TGfxMaterial *m) {
             if (b != 0.0f) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, b); }
     }
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
+    /* SECOND TEXTURE UNIT (TGFX_MF_TEX1): bind the material's tile1 to unit 1 with the same wrap /
+     * filter policy as unit 0 (the RDP applies ONE filter and one wrap mode set to both tiles of a
+     * draw). Always re-bind the sampler uniform: the program is shared with every other draw, so a
+     * stale unit-1 binding on a draw that does NOT set the flag is unreachable (`u_useTex1` is 0)
+     * but a stale TEXTURE is still worth avoiding for the debug paths. */
+    if (s_u_tex1 >= 0) glUniform1i(s_u_tex1, 1);
+    {
+        GLuint tex1 = 0;
+        if (m->key.flags & TGFX_MF_TEX1) {
+            int t1i = (m->tex1 != TGFX_NULL) ? (int) m->tex1 - 1 : -1;
+            if (t1i >= 0 && t1i < s_ntex && s_textures[t1i].used) tex1 = s_textures[t1i].tex;
+        }
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, tex1);
+        if (tex1) {
+            apply_wrap(m);
+            if (m->key.flags & TGFX_MF_TEX_POINT) {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            } else {
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            }
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
     set_frame_uniforms(m, m->tex_scale_s, m->tex_scale_t, use_tex);
     upload_material_uniforms(m);
 }
