@@ -130,6 +130,26 @@ void turokGfxEndFrame(void)
      * stereo replay reads these slots twice inside gfx_end_frame. */
     tgfx_native_end_frame();
 
+#if defined(PLATFORM_3DS)
+    /* GBI-free 3DS-6: frame-locked device capture. The 3DS has no env vars, so the frame index comes
+     * from turok.cfg `capture_frame` (config.c). This mirrors the PC TUROK_CAPTURE_FRAME contract: keyed
+     * off REAL render frames, not frame-pump ticks, and written once at the requested index. Unlike the
+     * emulator's wall-clock screenshot it does not keep running into a different game state between arms;
+     * the game continues after the write only so the emulator/guest stays healthy (the file is final).
+     * `plat3dsCaptureTopFB` waits one VBlank, then writes a P6 PPM. The host harness copies it out. */
+    {
+        extern int g_cfg_capture_frame;
+        static int s_cap_3ds = -2;
+        static int s_cap_3ds_done = 0;
+        if (s_cap_3ds == -2) s_cap_3ds = g_cfg_capture_frame;
+        if (!s_cap_3ds_done && s_cap_3ds >= 0 && s_frame_no == s_cap_3ds) {
+            extern int plat3dsCaptureTopFB(const char *path);
+            int rc = plat3dsCaptureTopFB("sdmc:/3ds/turok/frame_capture.ppm");
+            fprintf(stderr, "[gfx] frame-locked capture at RENDER frame %d (rc=%d)\n", s_frame_no, rc);
+            s_cap_3ds_done = 1;
+        }
+    }
+#else
     if (s_cap_render == -2) { const char *e = getenv("TUROK_CAPTURE_FRAME"); s_cap_render = e ? atoi(e) : -1; }
     /* Capture keys off REAL render frames (not the osRecvMesg frame-pump ticks). */
     if (s_cap_render >= 0 && s_frame_no == s_cap_render) {
@@ -138,6 +158,7 @@ void turokGfxEndFrame(void)
         fprintf(stderr, "[gfx] captured RENDER frame %d -> %s (rc=%d)\n", s_frame_no, p, rc);
         exit(0);   /* got the requested render frame — done */
     }
+#endif
     g_turok_tris = 0;
     s_frame_no++;
 }

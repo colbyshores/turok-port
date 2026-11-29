@@ -20,12 +20,14 @@
 #   CRASH     (6)  mandarine_log.txt shows an unmapped access / unhandled exception at a PC
 #   HANG      (5)  booted partway then stalled; last boot.log line is where it stopped
 #   NO_LOG    (4)  emulator produced no boot.log (launch failed / wedged)
+#   CAPTURE_FAIL (7) --capture-out was requested but the guest never wrote frame_capture.ppm
 #   LAUNCH_FAIL (2) could not start Xvfb or the emulator
 #
 # Usage:
 #   tools/ralph_emu_check.sh                 # build + boot build_3ds/turok.3dsx, default 40s
 #   tools/ralph_emu_check.sh --secs 60
 #   tools/ralph_emu_check.sh --shot /tmp/turok_emu.png
+#   tools/ralph_emu_check.sh --capture-out /tmp/frame.ppm   # wait for the guest frame-locked capture
 #   tools/ralph_emu_check.sh --no-build      # boot the already-built 3dsx
 #   tools/ralph_emu_check.sh --dsx path/to/x.3dsx --display 91
 set -u
@@ -37,6 +39,7 @@ SD="${XDG_DATA_HOME:-$HOME/.local/share}/mandarine-emu/sdmc/3ds/turok"
 CFGHOME="${EMURUN_CFG:-$HOME/.config/emurun-turok}"
 SECS=40
 SHOT=""
+CAPTURE_OUT=""
 DO_BUILD=1
 DISPLAY_NUM=""
 LOCK="${EMURUN_LOCK:-/tmp/ralph_emu.lock}"
@@ -45,6 +48,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --secs) SECS="$2"; shift 2 ;;
     --shot) SHOT="$2"; shift 2 ;;
+    --capture-out) CAPTURE_OUT="$2"; shift 2 ;;
     --dsx) DSX="$2"; shift 2 ;;
     --display) DISPLAY_NUM="$2"; shift 2 ;;
     --no-build) DO_BUILD=0; shift ;;
@@ -106,6 +110,13 @@ fi
 # ---- fresh boot.log (append-mode trap) ----------------------------------------------------------
 rm -f "$SD/boot.log"
 [ -f "$SD/boot.log" ] && die "could not remove boot.log (stale log)" "NO_LOG" 3
+# The guest writes this fixed path when turok.cfg has `capture_frame <n>` (GBI-free 3DS-6). Delete it
+# before launching and PROVE it is gone: a stale frame would be copied as if it were this arm's output.
+if [ -n "$CAPTURE_OUT" ]; then
+  rm -f "$SD/frame_capture.ppm" "$SD/frame_capture.ppm.tmp"
+  { [ -e "$SD/frame_capture.ppm" ] || [ -e "$SD/frame_capture.ppm.tmp" ]; } && \
+    die "could not remove stale frame_capture.ppm(.tmp)" "CAPTURE_FAIL" 7
+fi
 ML="$HOME/.local/share/mandarine-emu/log/mandarine_log.txt"
 ML_BEFORE="$( [ -f "$ML" ] && wc -l < "$ML" || echo 0 )"
 
@@ -178,7 +189,7 @@ while : ; do
     kill -0 "$EMUPID" 2>/dev/null || break
     sleep 1
   done
-  [ "$READY" -eq 1 ] && sleep 3   # let a few frames render before screenshot
+  [ "$READY" -eq 1 ] && sleep 3   # let the first frames render / any early frame-lock land
 
   # A window-class flake: the emulator died without ever writing boot.log.
   if [ "$READY" -eq 0 ] && [ ! -f "$SD/boot.log" ] && [ "$attempt" -lt "$max_attempts" ]; then
@@ -197,6 +208,21 @@ while : ; do
   fi
   break
 done
+
+# ---- optional frame-locked guest capture: wait for the file (frame index comes from turok.cfg) ---
+CAP_OK=1
+if [ -n "$CAPTURE_OUT" ]; then
+  for _ in $(seq 1 "$SECS"); do
+    [ -s "$SD/frame_capture.ppm" ] && break
+    kill -0 "$EMUPID" 2>/dev/null || break
+    sleep 1
+  done
+  if [ -s "$SD/frame_capture.ppm" ]; then
+    cp -f "$SD/frame_capture.ppm" "$CAPTURE_OUT" && echo "emu: frame-locked capture -> $CAPTURE_OUT" || CAP_OK=0
+  else
+    CAP_OK=0
+  fi
+fi
 
 # ---- optional screenshot (top screen = left half of the dual-screen window) ---------------------
 if [ -n "$SHOT" ]; then
@@ -220,6 +246,12 @@ if [ -f "$ML" ] && [ "$(wc -l < "$ML" 2>/dev/null || echo 0)" -gt "$ML_BEFORE" ]
   CRASH="$(tail -n +"$((ML_BEFORE+1))" "$ML" 2>/dev/null | grep -iE 'unmapped (Read|Write)|Unhandled|segmentation|abort|assert' | tail -1)"
   [ -n "$CRASH" ] && { echo "emu: crash: $CRASH"; echo "VERDICT: CRASH"; exit 6; }
 fi
-if [ "$READY" -eq 1 ]; then echo "emu: reached game loop"; echo "VERDICT: BOOT_OK"; exit 0; fi
+if [ "$READY" -eq 1 ]; then
+  if [ -n "$CAPTURE_OUT" ] && [ "$CAP_OK" -ne 1 ]; then
+    echo "emu: reached game loop but no frame-locked capture appeared" >&2
+    echo "VERDICT: CAPTURE_FAIL"; exit 7
+  fi
+  echo "emu: reached game loop"; echo "VERDICT: BOOT_OK"; exit 0
+fi
 kill -0 "$EMUPID" 2>/dev/null || { echo "emu: emulator exited before boot"; echo "VERDICT: NO_LOG"; exit 4; }
 echo "emu: did not reach game loop within ${SECS}s"; echo "VERDICT: HANG"; exit 5

@@ -184,19 +184,60 @@ void plat3dsLogv(const char *fmt, ...)
 }
 
 
-/* "Did anything rasterize?" signal — count non-black pixels on the top-left framebuffer (mirror of
- * the PC TUROK_CAPTURE_FRAME). Cheap, no file written; logs the count. */
-void plat3dsCaptureTopFB(void)
+/* Frame-locked top-screen capture (GBI-free 3DS-6). Writes a plain P6 PPM to `path` and logs the
+ * dimensions / non-black count. This is deliberately NOT the emulator's wall-clock screenshot: the
+ * screenshot is taken at whatever frame the host happens to see, so two Fast3D arms of the same scene
+ * differed by mae 2.72 / 3.97 % (iter 124) — a noise floor above the PC gate. Capturing here, at a
+ * render-frame index known to both arms, makes `mae` + `bad_pct` mean what they mean on PC.
+ *
+ * The guest framebuffer is BGR8 (gfxInit(GSP_BGR8_OES,...) in gfx_3ds.c), so swap R/B for a normal PPM.
+ * C3D_FrameEnd submits the display transfer; wait one VBlank so the CPU reads the completed image, not a
+ * tearing transfer. A failed fopen is logged rather than silently returning: absence must not read as zero.
+ * `path` is fixed by turok_gfx.c (`sdmc:/3ds/turok/frame_capture.ppm`); the caller removes it before a run. */
+int plat3dsCaptureTopFB(const char *path)
 {
     u16 w = 0, h = 0;
-    u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &w, &h);
-    long nonblack = 0, i, n = (long)w * h * 3;
-    char b[80];
-    if (!fb) return;
-    for (i = 0; i + 2 < n; i += 3)
-        if (fb[i] | fb[i + 1] | fb[i + 2]) nonblack++;
-    snprintf(b, sizeof(b), "[capture] top-fb %ux%u nonblack=%ld", w, h, nonblack);
+    u8 *fb;
+    long nonblack = 0, i, n;
+    char b[160];
+    char tmp[224];
+    FILE *f;
+
+    gspWaitForVBlank();
+    fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &w, &h);
+    if (!fb) {
+        plat3dsBootLog("[capture] FAILED: gfxGetFramebuffer returned NULL");
+        return -1;
+    }
+    n = (long)w * h * 3;
+    /* Write a sibling temp then rename, so the host harness can never copy a half-written frame:
+     * the published path only comes into existence after fclose (a partially written PPM was copied
+     * on the first run: 278528 of 288015 bytes, which reads as "the arms differ"). */
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    f = fopen(tmp, "wb");
+    if (!f) {
+        snprintf(b, sizeof(b), "[capture] FAILED: fopen('%s')", tmp);
+        plat3dsBootLog(b);
+        return -2;
+    }
+    fprintf(f, "P6\n%u %u\n255\n", (unsigned)w, (unsigned)h);
+    for (i = 0; i + 2 < n; i += 3) {
+        unsigned char r = fb[i + 2], g = fb[i + 1], bl = fb[i];
+        unsigned char rgb[3] = { r, g, bl };
+        fwrite(rgb, 1, 3, f);
+        if (r | g | bl) nonblack++;
+    }
+    fclose(f);
+    remove(path);                       /* rename() on FAT is not guaranteed to replace */
+    if (rename(tmp, path) != 0) {
+        snprintf(b, sizeof(b), "[capture] FAILED: rename('%s' -> '%s')", tmp, path);
+        plat3dsBootLog(b);
+        return -3;
+    }
+    snprintf(b, sizeof(b), "[capture] frame-locked top-fb %ux%u nonblack=%ld -> %s",
+             (unsigned)w, (unsigned)h, nonblack, path);
     plat3dsBootLog(b);
+    return 0;
 }
 
 /* Pass the real newlib stderr (a macro here) to the global-symbol shim in stderr_3ds.c — the game's

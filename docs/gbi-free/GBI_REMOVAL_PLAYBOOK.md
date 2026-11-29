@@ -2868,3 +2868,26 @@ scene differed by **mae 2.72 / bad 3.97 %** — the device screenshot is taken a
 frame index. That is 8× the 0.5 % `bad_pct` gate. **Before measuring a parity residual on a console
 emulator, prove the capture is frame-locked by comparing two identical arms**; otherwise every number
 after it is noise with a mechanism story attached.
+
+### Iter 125 — a console parity harness must capture at a frame index, not at wall-clock time
+
+The 3DS arm comparison had a 2.72 mae / 3.97 % bad_pct difference between two **Fast3D** runs of the same
+scene. That is not a renderer result; it is the emulator screenshot being taken whenever the host happened
+to look. Move the capture into the guest and key it to the same real render-frame counter the PC leg uses
+(`turok.cfg capture_frame <n>` → `turokGfxEndFrame` → `plat3dsCaptureTopFB`;
+`port/src/turok_gfx.c:130-151`, `port/src/sys_3ds.c:197-241`). Then the A/A and B/B arms are bit-identical
+(mae 0.0000, bad_pct 0.0000 %, max_delta 0) and the remaining A/B difference — mae 13.7138, bad_pct
+51.0906 % at warp 2000, frame 300 — is a real, repeatable residual.
+
+Two implementation rules made that measurement trustworthy:
+
+1. **Publish the image atomically.** The guest writes `frame_capture.ppm.tmp`, closes it, then renames it.
+   The first version wrote the final path in place and the harness copied 278,528 of 288,015 bytes; a
+   half-written file is indistinguishable from a real frame to a `-s`/exists test.
+2. **Make absence a distinct verdict.** `--capture-out` deletes the old file, waits for the guest output,
+   and returns `CAPTURE_FAIL (7)` if it never appears. "No frame" must not be silently read as "two frames
+   compared equal".
+
+**Generalize:** before any console parity number is admissible, include a same-arm A/A run. If it is not
+zero (or below the gate), the harness is measuring its own timing, not the renderer. A frame-locked capture
+is cheap once it lives in the guest; the screenshot path is the thing that lies.

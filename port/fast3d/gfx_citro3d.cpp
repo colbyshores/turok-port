@@ -3000,6 +3000,13 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * swapped, so the Fast3D path's state is untouched — but its shadows are dropped afterwards
              * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
             const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
+            { extern int g_cfg_debug; static int s_nlog;
+              if (g_cfg_debug && s_nlog < 8) {
+                  char lb[160];
+                  snprintf(lb, sizeof(lb), "[c3d] replay native idx=%u cmd=%d verts=%u flags=%08x",
+                           (unsigned) cmd->natIdx, i, (unsigned) cmd->vertCount, (unsigned) nd->flags);
+                  plat3dsBootLog(lb); s_nlog++;
+              } }
             applyViewport(cmd);
             /* ★ 3DS-3c finding — THE HARDWARE FOG UNIT IS GLOBAL STATE A NATIVE DRAW MUST DISOWN.
              * `C3D_FogGasMode(GPU_FOG, …)` is left armed by the last Fast3D draw that used the f24 FogLut

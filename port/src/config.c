@@ -32,6 +32,11 @@ int   g_cfg_music        = 1;        /* music (CSP sequence player) ON by defaul
                                        * sweep / ALCMidiHdr header swap). 0 = off (turok.cfg `music` / PC TUROK_MUSIC=0). */
 int   g_cfg_warp         = -1;       /* 3DS bring-up: warp-to-level id (0,1000..8000); -1 = normal legal-screen boot */
 int   g_cfg_debug        = 0;        /* 1 = enable the 3DS boot.log / svcOutputDebugString trace logging (off = clean play) */
+int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index at which to write a frame-locked
+                                        top-screen PPM to sdmc:/3ds/turok/frame_capture.ppm. -1 = off (default).
+                                        Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
+                                        same game state, so mae/bad_pct have the same meaning they do on PC.
+                                        turok.cfg `capture_frame <n>`. */
 int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked, beat-free), 0 = uncapped/vsync */
 int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every present), 30 = 30Hz logic + interp */
 int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU rendering (no vertex
@@ -395,6 +400,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "music"))             g_cfg_music        = (int)val ? 1 : 0;
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
+        else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
@@ -467,6 +473,7 @@ void turokConfigSave(void)
     fprintf(f, "music %d\n",               g_cfg_music);
     fprintf(f, "warp %d\n",                g_cfg_warp);
     fprintf(f, "debug %d\n",               g_cfg_debug);
+    fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
     fprintf(f, "bake %d\n",                g_cfg_bake);

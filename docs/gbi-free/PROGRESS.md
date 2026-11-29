@@ -468,6 +468,8 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
+  - **PREREQUISITE DONE (iter 125): frame-locked device capture.** `turok.cfg capture_frame <n>` (`port/src/config.c:35`, `:403`, `:476`) triggers `plat3dsCaptureTopFB` from `turokGfxEndFrame` at an exact render index (`port/src/turok_gfx.c:130-151`); the guest writes a 240×400 P6 PPM via temp+rename (`port/src/sys_3ds.c:197-241`); `tools/ralph_emu_check.sh --capture-out` waits for it (`:51`, `:116-118`, `:211-221`, `:249-253`). Measured at `warp 2000`, frame 300: **A/A (`native 0`) = mae 0.0000, bad_pct 0.0000 %, max_delta 0; B/B (`s1,s2,s3,s5,s7`) = identical; A/B = mae 13.7138, bad_pct 51.0906 %, max_delta 114**. The old 2.72 wall-clock noise floor is gone, so the remaining 13.71 is a real, repeatable residual. → [findings/3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md)
+  - **RE-ATTRIBUTED (iter 123): the residual is not parity — the native world arm emits no visible fragments.** Three frame-locked captures of the same scene: A1 (`native 0`, fog 1) 7396 unique colours; B1 (`s1,s2,s3,s5,s7`, fog 1) and C (same, `fog 0`) both **485** colours and **bit-identical to each other** (`mae 0.0000`, `bad_pct 0.0000 %`). So fog is ruled out, and 66.6 % of the native frame is the single Fast3D backdrop colour (82,82,65); the ≤18.5 % non-backdrop pixels sit in one framebuffer-edge strip (the Fast3D 2-D content), not the world silhouette (80.9 % of A1). The device trace proves the draws are submitted (queued `mesh=… ni=…` then `[c3d] replay native … verts=… flags=00000004`, `gfx_citro3d.cpp:3026`), so the failure is downstream of submission: transform/clip, depth/cull, or material. **Next unit:** a debug clip-space census (`mvp = tf·g`, `tgfx_c3d.c:1574`) counting verts with `w<=0` / out-of-NDC → splits transform/clip from depth/cull. → [findings/3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -1238,3 +1240,31 @@ would have *erased* the sky, particles, HUD and automap rather than migrating th
 - Build: PC green (`tools/build_port.sh`), 3DS green (`make -f Makefile.3ds`), 4 emulator arms `BOOT_OK`.
 - **NEXT:** the frame-locked device capture (so `mae`/`bad_pct` mean something on the 3DS), then the
   15.73 residual on the world arm, then the scissored viewport (`port/src/tgfx_c3d.c:1931`).
+
+### Iter 125 — 3DS-6 prerequisite: frame-lock the device capture, then the A/A arms are exactly zero
+
+The 3DS screenshot was taken at wall-clock time, so iter 124's two Fast3D arms differed by mae 2.72 /
+bad_pct 3.97 % on the same scene — a noise floor 8× the PC `bad_pct` gate. This iteration moved the
+capture into the guest: `turok.cfg capture_frame <n>` (`port/src/config.c:35`, parsed `:403`, saved
+`:476`) makes `turokGfxEndFrame` call `plat3dsCaptureTopFB` at a real render-frame index
+(`port/src/turok_gfx.c:130-151`). The capture waits a VBlank, writes a 240×400 P6 PPM, and publishes it
+with temp+rename (`port/src/sys_3ds.c:197-241`) so the host can never copy a half-written frame. The
+harness gained `--capture-out`, stale-file deletion and a distinct `CAPTURE_FAIL`
+(`tools/ralph_emu_check.sh:51`, `:116-118`, `:211-221`, `:249-253`).
+
+Measured with `warp 2000`, `nativedrawprobe 0`, frame 300:
+
+| comparison | arms | mae | bad_pct | max_delta |
+|---|---|---|---|---|
+| A1 vs A2 | `native 0` | **0.0000** | **0.0000 %** | **0** |
+| B1 vs B2 | `native s1,s2,s3,s5,s7` | **0.0000** | **0.0000 %** | **0** |
+| A1 vs B1 | `0` vs `s1,s2,s3,s5,s7` | **13.7138** | **51.0906 %** | 114 |
+
+The A/A and B/B pairs are bit-identical, so 3DS-6 now has a trustworthy signal: the native world arm's
+13.71 / 51.09 % is a real residual, not frame phase. The residual itself and the scissored viewport remain
+open.
+
+- → detail: [findings/3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md)
+- Build: PC green (`/tmp/turok_iter125_pc`), 3DS green (`build_3ds/turok.3dsx`), four emulator arms `BOOT_OK`.
+- **NEXT:** attribute the 13.71 by seam/draw with the frame-locked arms, then the scissored viewport
+  (`port/src/tgfx_c3d.c:1931`); real-hardware 3DS-6 acceptance still needs the device.

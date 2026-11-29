@@ -1179,7 +1179,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
             p->blend = 0; p->depth_write = 1; break;
     }
     p->blend_src = GPU_SRC_ALPHA; p->blend_dst = GPU_ONE_MINUS_SRC_ALPHA;
-    p->depth_test  = dp_test;
+    p->depth_test  = 0;   /* TEMP 3DS-6: test whether depth rejection removes the world */
     if (!dp_write) p->depth_write = 0;               /* the interpreter's word wins over the id */
     /* PICA compare is a GL-style LEqual/Gequal; the port's z-mode is GEQUAL everywhere (the depth
      * clamp in tgfx_gl's apply_depth_state), so LEQUAL from N64 LESS is the only flip. */
@@ -1200,7 +1200,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * sets GPU_CULL_NONE and culls on the CPU (gfx_citro3d.cpp:2967) — the native path has no CPU
      * cull stage, hence a real CULL_BACK here. TGFX_MF_CULL_BACK is measured on the PC arm
      * (tgfx_gl.c:2388), so trusting it on PICA is the same decision, not a new one. */
-    p->cull = (m->key.flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE;
+    p->cull = GPU_CULL_NONE;   /* TEMP 3DS-6: test whether PICA winding/cull is removing the world */
 }
 
 /* Apply a plan. ★ Per-draw state DEDUP, deliberately: re-issuing the SAME TEV/blend/depth register
@@ -1905,7 +1905,23 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     int idx = (int)m - 1, mi, ni, k;
     const C3dMesh *me;
     if (!mp || !s_nat_ready) return;
-    if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].used) return;
+    if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].used) {
+        /* TEMP 3DS-6 diagnostic: a staged draw whose handle is no longer live is exactly the
+         * "marker replaced the display list, then nothing drew" failure. Log a few, with the
+         * slot state, so the reason is observed instead of inferred. */
+        static int s_bad;
+        extern int g_cfg_debug;
+        if (g_cfg_debug && s_bad < 8) {
+            char line[160];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] native draw INVALID mesh=%d idx=%d nmesh=%d used=%d",
+                     (int)m, idx, s_nmesh,
+                     (idx >= 0 && idx < s_nmesh) ? s_meshes[idx].used : -1);
+            plat3dsBootLog(line);
+            s_bad++;
+        }
+        return;
+    }
     me = &s_meshes[idx];
     ni = me->ni;
     if (ni <= 0 || !me->idx || !me->verts) return;
@@ -1926,13 +1942,45 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     }
     /* 3DS-3d: the plan is staged AFTER the expansion because the per-draw fog factor (plan mode 2) is a
      * function of this draw's own vertices and mp — the material alone cannot produce it. */
+    { static int s_mplog; extern int g_cfg_debug;
+      if (g_cfg_debug && s_mplog < 3) {
+          char lb[256];
+          snprintf(lb, sizeof(lb),
+                   "[tgfx3ds] native mp[%d]: %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",
+                   s_mplog, mp[0],mp[1],mp[2],mp[3], mp[4],mp[5],mp[6],mp[7],
+                   mp[8],mp[9],mp[10],mp[11], mp[12],mp[13],mp[14],mp[15]);
+          plat3dsBootLog(lb); s_mplog++;
+      } }
     mi = c3d_native_stage_mat(mat, s_exp, ni, mp);
-    if (!mi) return;
+    if (!mi) {
+        static int s_nomat;
+        extern int g_cfg_debug;
+        if (g_cfg_debug && s_nomat < 8) {
+            char line[160];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] native draw NO PLAN combine=%u matcount=%d",
+                     (unsigned) mat->key.combine, s_nat_mat_count);
+            plat3dsBootLog(line);
+            s_nomat++;
+        }
+        return;
+    }
     /* vp 0,0,0,0 = the full-panel default (applyViewport); a scissored viewport is part of 3DS-3e with
      * the letterbox/cinematic work, and passing an explicit one here would silently bypass that call. */
     if (!gfx_citro3d_native_queue(s_exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
                                  0, 0, 0, 0, mi)) {
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
+    } else {
+        static int s_ok;
+        extern int g_cfg_debug;
+        if (g_cfg_debug && s_ok < 8) {
+            char line[160];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] native draw QUEUED mesh=%d nv=%d ni=%d mat=%d",
+                     (int) m, me->nv, ni, mi);
+            plat3dsBootLog(line);
+            s_ok++;
+        }
     }
 }
 
