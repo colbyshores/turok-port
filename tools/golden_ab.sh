@@ -121,7 +121,11 @@ REPORT="$OUT_DIR/AB-REPORT.md"
   echo ""
   echo "> Arm A (reference) = \`TUROK_NATIVE=0\` (Fast3D / the GBI interpreter)."
   echo "> Arm B (test) = \`TUROK_NATIVE=$MASK\` (native path)."
-  echo "> Same binary, same scene, same frame. Threshold: diff_pct <= $MAX_DIFF_PCT%, max_delta <= $MAX_DELTA."
+  # ★ State the gates that are ACTUALLY applied (mae + visible coverage). The old header advertised
+  # `diff_pct <= .., max_delta <= ..`, i.e. the two numbers that were retired in iters 58/60 for being
+  # structurally unreachable / outlier-dominated — a report whose printed threshold is not the one being
+  # checked is the same defect class as a lever that cannot move.
+  echo "> Same binary, same scene, same frame. Gates: mae <= $MAX_MAE, visible coverage (bad_pct at >10/255) <= $MAX_BAD_PCT%."
   echo "> Regenerate with \`tools/golden_ab.sh --mask $MASK\`."
   echo ""
   echo "| scene | mae | bad_pct (>${FUZZ}/255) | max_delta | diff_pct | verdict |"

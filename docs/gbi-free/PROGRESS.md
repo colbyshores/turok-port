@@ -231,7 +231,35 @@
     is not a basis to flip a default); the declaration comment was corrected to say so.
     **Next: dump `s_on16_pix` inside `on16_tex` for one staged block vs a hand decode of the same source
     bytes — if they agree, the residual is alpha/blend; if not, the `s_on16_pix` write is the seam.**
-  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md)
+  - iter 84 — **SOLVED, no instrument needed: blue was OUR shift, and the sampler default flips.**
+    (a) *The fix.* The `on16_tex` precombine decoded blue as `(lo>>2)&0x1f`; in 5/5/5/1 the low byte's
+    bits 7..6 are G's low two bits, so blue is bits 5..1 — `(lo>>1)&0x1f`, the shift Fast3D's own importer
+    uses (`gfx_pc.cpp:988`). Reconstructing the source word from iter 83's three published reference pixels
+    is enough to prove it: `0x294C/0x318E/0x39D0` decode to blue **156/24/165** under `>>2` — exactly the
+    measured native arm — and to **49/57/66** under `>>1`, exactly the reference. `>>2` also lets G's bit 0
+    become blue's bit 4, which is why the error was non-monotonic (+107/−33/+100). One-character fix
+    (`onscrn.c:3111`), native-path only.
+    (b) *Gate.* `pause` **mae 2.50 / bad_pct 7.8190 % FAIL → mae 0.88 / bad_pct 0.0127 % PASS**; `w0`
+    1.29/0.2676 → **1.21/0.1895**; `map` 1.03/1.1383 → **0.90/0.9756** (i.e. back to its long-standing
+    world-geometry residual — the iters-83/84 wobble on `map` was the HUD decode moving under a gate whose
+    failing population is world geometry, not HUD).
+    (c) *Default flip.* `s_on16_tex_point` 0 → **1**. The filter A/B was only a wash because a point filter
+    shows a per-texel channel error faithfully and bilinear blurs it: with blue correct, **nearest passes at
+    0.0127 % vs bilinear 0.5615 % (~44x)**. The latch is now modelled (`Init16BitDraw` sets 1 mirroring its
+    `G_TF_POINT`, `InitFontDraw` sets 0 mirroring its `G_TF_BILERP`) instead of being written only by the
+    font path, and `on16_force_point()` became **tri-state** — the old `latch || force` OR meant the env
+    lever could only ever force POINT, so after the flip bilinear would have been unmeasurable (a lever
+    that collapses the way iter 82's did).
+    ★ **Retracted by this:** iter 81's "G_TF_POINT is worse (43.5→57.5, 4.92→5.54 %)" and iter 83's band
+    numbers (407.88 vs 403.87) are artifacts of the broken blue channel — do not cite them about the filter.
+    (d) *Adversarial debt paid:* the iter-83 citation to a nonexistent `gfx_gl.cpp` corrected to
+    `gfx_opengl.cpp:774-789`, the filter read to `gfx_pc.cpp:2033-2039`, and `G_TF_POINT` to `onscrn.c:3229`;
+    every `file:line` in the note re-resolved (0 bad).
+    (e) *Verification.* PC build green; 3DS target builds and boots to the game loop (`BOOT_OK`); the
+    bilinear arm stays selectable (`TUROK_NATIVE_HUDPOINT=0` reproduces `1.48 / 0.5615 %`). Also repaired the
+    emu gate itself: the iters-68..83 `LAUNCH_FAIL` streak was leaked Xvfb servers filling the tool's fixed
+    320-339 display range, not the game.
+  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md), [s10-the-sampler-is-live-the-pair-structure-proves-it-and-blue-is-the-wrong-channel.md](findings/s10-the-sampler-is-live-the-pair-structure-proves-it-and-blue-is-the-wrong-channel.md), [s10-blue-is-a-shift-not-a-byte-point-is-now-default.md](findings/s10-blue-is-a-shift-not-a-byte-point-is-now-default.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)

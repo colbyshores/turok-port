@@ -1812,3 +1812,51 @@ the pair you analyse, and check its timestamp against the binary you just built.
   (`img[k*2+1]` bits 5..1) and the folded alpha. **A per-channel match is a stronger result than any
   whole-frame metric: three of four channels agreeing to the LSB localizes the fault to the fourth, and
   the whole-frame MAE never would have.**
+
+* **★ A PER-CHANNEL RESIDUAL IS ARITHMETIC, NOT A SAMPLER — decode the reference pixel back to the source
+  word and run the candidate expressions on it (iter 84).** iter 83 had localized the HUD residual to the raw
+  numbers `ref (41,41,49) … (57,57,65)` vs `native nearest (41,41,156) … (57,57,165)`: R and G exact, blue
+  wrong and non-monotonic. Because a reference pixel IS the 8-bit expansion of a 5-bit triple, the source
+  `16-bit` word is reconstructible (`word = (r5<<11)|(g5<<6)|(b5<<1)|a`) — and running the precombine's own
+  expression on those three reconstructed words reproduced the native arm's blue **exactly** (`156/24/165`)
+  while `(lo>>1)&0x1f` reproduced the reference (`49/57/66`). The bug was a one-bit shift (`>>2` vs `>>1`) in
+  the 5/5/5/1 decode: the low byte's bits 7..6 are G's low two bits, so blue starts at bit 5, and `>>2` both
+  halved every blue step and injected G's bit 0 into blue's bit 4 (hence non-monotonic, not an offset).
+  **Before building an instrument for a colour residual, try to falsify your own decoder arithmetic against
+  the reference numbers you already have** — five minutes of closed-form beats a probe, and it also tells you
+  *why* the error has the shape it does. The queued probe (dump the staging buffer) would have printed the
+  stored bytes agreeing with the stored arithmetic and left the real question unasked.
+* **A filter/quality A/B run over a broken channel measures "which filter hides the defect", not the filter.**
+  The same lever (point vs bilinear on 2x-magnified HUD blocks) read `2.47 vs 2.50 mae` — a wash, "worse on
+  the block band" — while blue was wrong, and then read **0.88/0.0127 % vs 1.48/0.5615 %** once blue was
+  right. A point filter renders a per-texel content error faithfully (that is what the 2x pairs are for) and
+  bilinear blurs it, so a broken channel systematically *favours* the blurring filter. **Retract any filter
+  comparison made while another channel of the same path is known-bad**, and when a lever's whole effect is
+  small, ask first whether a known-bad input could be dominating it.
+* **A boolean env lever written `default || override` is not a lever.** `mat.key.flags = (s_on16_tex_point ||
+  on16_force_point())` can only ever *force the flag on*; after the default flipped to 1 the bilinear arm
+  became unreachable and the A/B would have collapsed silently — the same failure mode iter 82 published as a
+  result. Make diagnostic overrides **tri-state** (`1`/`0`/`-1 = no override`) and apply them as
+  `pt = override < 0 ? latch : override`, so both arms stay selectable regardless of the default.
+* **Latch DL state at the site that EMITS it, not only at the site that contradicts it.** The staged 16-bit
+  block path read a filter latch that only `COnScreen__InitFontDraw` ever wrote (setting 0 for
+  `G_TF_BILERP`), so `COnScreen__Init16BitDraw`'s own `gDPSetTextureFilter(G_TF_POINT)` was never reflected:
+  the block's filter was whatever the last *text* draw left behind, and a hardcoded static default was the
+  only thing deciding it. When a migrated 2-D path inherits a global that some sibling emitter writes, mirror
+  **every** emitter that touches the corresponding DL state — otherwise "the default" is load-bearing state.
+* **Fixing a wrong citation: re-resolve every `file:line` in the note in the same pass.** The iter-83 review
+  caught one nonexistent path; checking the neighbours turned up two more inaccuracies in the same paragraph
+  (the per-draw filter read is applied at `gfx_pc.cpp:2033-2039`, not at the probe helper `:2906`; the
+  `G_TF_POINT` emit is `onscrn.c:3229`, not `:3218`, in both the note *and* the source comment). A wrong
+  citation is a wrong claim about where code lives, and errors cluster: they come from writing from memory
+  once the line numbers have drifted (`50-tooling/anchor-greps-that-feed-conclusions.md`).
+* **★ A long LAUNCH_FAIL streak on the emulator gate can be the HARNESS's own leaked X servers, not the
+  game.** `tools/ralph_emu_check.sh` picks a private Xvfb display from a fixed 320-339 range; every run
+  that dies mid-flight leaves BOTH the server and `/tmp/.X11-unix/X<n>`, so after ~20 runs the whole range
+  reads as "owned" and the picker returns `no free Xvfb display` → `LAUNCH_FAIL`. That verdict is
+  indistinguishable from a real launch failure in the log, and it silently degraded the gate for a dozen
+  iterations. Fixed by scanning 340-400 first and reclaiming a socket whose server is gone
+  (`! pgrep -f "Xvfb :$n "`), then `rm` socket + lock. **When a verification harness starts failing
+  identically every turn, read the harness — a verify step that cannot pass is worse than no verify step**
+  (vault: `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`).
+  Same turn, the gate came back `BOOT_OK` ("reached game loop") on the modified tree.

@@ -56,9 +56,9 @@ same stale-`/tmp` material that its own §3 retracted.)
 ## 2. The reference IS point-filtered here, and nearest reproduces its structure exactly
 
 `COnScreen__Init16BitDraw` emits `gDPSetTextureFilter(G_TF_POINT)` for these blocks
-(`src/PR/tengine/onscrn.c:3218`), and Fast3D honours it per draw (`linear_filter = (rdp.other_mode_h &
-(3<<G_MDSFT_TEXTFILT)) != G_TF_POINT`, `port/fast3d/gfx_pc.cpp:2906`; applied as `GL_NEAREST`,
-`port/fast3d/gfx_gl.cpp:774-789`). At the 2x HUD magnification that is **flat in pairs** — one source
+(`src/PR/tengine/onscrn.c:3229`), and Fast3D honours it per draw (`linear_filter = (rdp.other_mode_h &
+(3<<G_MDSFT_TEXTFILT)) != G_TF_POINT`, `port/fast3d/gfx_pc.cpp:2033-2039`; applied as `GL_NEAREST`,
+`port/fast3d/gfx_opengl.cpp:774-789`). At the 2x HUD magnification that is **flat in pairs** — one source
 texel covers two output pixels. Capture row y=420, x=36..41, 8-bit:
 
 ```

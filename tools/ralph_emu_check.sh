@@ -68,7 +68,14 @@ flock -w 300 9 || die "another ralph emu run holds $LOCK" "LAUNCH_FAIL" 2
 # and we never touch a display that already exists.
 free_display() {
   local n
-  for n in 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339; do
+  # ★ RANGE WIDENED (iter 84): 320-339 filled up with orphaned Xvfb servers + their sockets from
+  # earlier runs (an emulator killed mid-run leaves BOTH), and the picker then died with "no free
+  # Xvfb display" — a LAUNCH_FAIL that reads like a game/emulator problem. Scan a tolerant range and
+  # treat a socket whose server is gone as reclaimable.
+  for n in $(seq 340 400) 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 337 338 339; do
+    if [ -e "/tmp/.X11-unix/X$n" ] && ! pgrep -f "Xvfb :$n " >/dev/null 2>&1; then
+      rm -f "/tmp/.X11-unix/X$n" "/tmp/.X$n-lock"   # dead server's leftover, safe to reclaim
+    fi
     # an existing X socket means someone owns it — never share
     [ -e "/tmp/.X11-unix/X$n" ] && continue
     DISPLAY=":$n" xdpyinfo >/dev/null 2>&1 && continue

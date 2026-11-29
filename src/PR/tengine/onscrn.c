@@ -192,33 +192,32 @@ static t_WeaponInfo pWeaponIcons[] =
  * magnification is a per-pixel difference against a bilinear+mip sample. Latched here and
  * published as TGFX_MF_TEX_POINT on the staged quad.
  *
- * ★ DEFAULT 0 (bilinear) — but NOT because the reference is bilinear. `COnScreen__Init16BitDraw`
- * emits gDPSetTextureFilter(G_TF_POINT) (:3218), so the GBI arm samples NEAREST here; the native
- * path cannot, because `s_on16_tex_point` is 0.
- * MEASURED twice, in opposite directions, so this is deliberately left as the status quo (iter 83):
- *   - frame-wide, nearest is better: `pause` mae 2.47 / bad_pct 7.652 % vs bilinear 2.50 / 7.819 %,
- *     and the arms differ over 6.20 % of the frame (so the lever is live — an iter-82 report of
- *     "identical" arms was a collapsed arm, retracted);
- *   - on the staged-block band (crop 640x200+0+240) bilinear is better: 403.87 vs 407.88 (iter 81
- *     saw the same direction, 43.5 -> 57.5).
- * A 0.03-mae frame-wide lever with contrary local measurements is not a basis to flip a default.
- * What IS settled (findings/s10-the-sampler-is-live-*.md §2): with nearest the pairs and the R/G
- * channels match the reference to the LSB, so the texel index/UV/rect are right and the residual is
- * the BLUE channel alone — a per-texel byte or alpha effect, not the filter. */
-static int			s_on16_tex_point = 0;
+ * ★ DEFAULT 1 (nearest) = the reference's own filter, on the merits (iter 84).
+ * `COnScreen__Init16BitDraw` emits gDPSetTextureFilter(G_TF_POINT) (:3229), so the GBI arm samples
+ * NEAREST here.
+ * ★★ WHY THE DEFAULT WAS *STUCK* AT 0 AND WHY IT MOVED. Iter 83 measured nearest as a wash
+ * frame-wide (2.47 vs 2.50 mae) and WORSE on the block band, and correctly refused to flip on that.
+ * But that whole comparison was polluted: the precombine decoded BLUE as `(lo >> 2) & 0x1f` instead
+ * of `(lo >> 1) & 0x1f` (the low byte's bits 7..6 are G's low bits, so blue starts at bit 5), which
+ * pushed every texel's blue to the wrong 5-bit step — a per-texel error that point sampling shows
+ * faithfully (the whole point of a point filter over a 2x-magnified block) and bilinear partly
+ * blurs away. So the filter A/B was really measuring "which filter hides a broken channel".
+ * With the decode fixed (iter 84), the same `pause` scene: nearest mae 0.88 / bad_pct 0.0127 %
+ * (PASS) vs bilinear mae 1.48 / bad_pct 0.5615 % (FAIL). Point sampling is not merely defensible,
+ * it is ~44x better on the visible-coverage gate, so it is now the default. */
+static int			s_on16_tex_point = 1;
 
-/* Reproducible A/B for the refutation above: TUROK_NATIVE_HUDPOINT=1 forces the G_TF_POINT sample
- * on the staged HUD blocks, which is the arm that measured WORSE. Kept so the claim stays
- * re-testable without editing code again. */
+/* TUROK_NATIVE_HUDPOINT=0 forces the BILINEAR arm (the one that measured worse) so the A/B above
+ * stays re-testable without editing code again. */
 static int on16_force_point(void)
 {
 	extern char *getenv(const char *);
-	static int	s_v = -1;
-	if (s_v < 0) {
+	static int	s_v = -2;
+	if (s_v == -2) {
 		const char *e = getenv("TUROK_NATIVE_HUDPOINT");
-		s_v = (e && e[0] == '1') ? 1 : 0;
+		s_v = (e && (e[0] == '0' || e[0] == '1')) ? (e[0] - '0') : -1;
 	}
-	return s_v;
+	return s_v;              /* 1 = point, 0 = bilinear, -1 = no override (use the latch) */
 }
 #endif
 
@@ -3103,7 +3102,13 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, int alpha)
 			uint32_t hi = img[k * 2 + 0], lo = img[k * 2 + 1];
 			uint32_t r5 = hi >> 3;
 			uint32_t g5 = ((hi & 0x07u) << 2) | (lo >> 6);
-			uint32_t b5 = (lo >> 2) & 0x1fu;
+			/* ★ 5/5/5/1 packing: the low byte's bits 7..6 are G's low two bits, so BLUE is
+			 * bits 5..1 — `lo >> 1`, not `lo >> 2`. The `>>2` form (iter 83's residual) let
+			 * G bit 0 bleed in as b5 bit 4 AND halved every blue step: for the reference
+			 * pixel (41,41,49) = 0x294C it produced b5=19 -> 156 (exactly the measured
+			 * native arm), and for 0x318E/0x39D0 -> 24/165 (also exact). Matches Fast3D's
+			 * own importer, `b = (col16 >> 1) & 0x1f` (port/fast3d/gfx_pc.cpp:988). */
+			uint32_t b5 = (lo >> 1) & 0x1fu;
 			uint32_t n4 = (uint32_t) ((k & 1) ? (op[k >> 1] & 0x0fu) : (op[k >> 1] >> 4));
 			uint8_t *d = &s_on16_pix[k * 4];
 			d[0] = (uint8_t) ((r5 << 3) | (r5 >> 2));
@@ -3185,7 +3190,11 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	 * (!is_rect)`, gfx_pc.cpp:2131-2145). Measured in iter 82: forcing it here as well changes
 	 * nothing (byte-identical PNGs), so there is no bias to remove.
 	 * The sampler lever stays (it is measurably inert, see below) so the claim is re-testable. */
-	mat.key.flags   = (s_on16_tex_point || on16_force_point()) ? (uint32_t) TGFX_MF_TEX_POINT : 0u;
+	{
+		int pt = on16_force_point();
+		if (pt < 0) pt = s_on16_tex_point;   /* the DL-state latch (Init16BitDraw = point, InitFontDraw = bilerp) */
+		mat.key.flags = pt ? (uint32_t) TGFX_MF_TEX_POINT : 0u;
+	}
 	mat.tex         = tex;
 	mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
 	mat.env[0]  = mat.env[1]  = mat.env[2]  = mat.env[3]  = 255;
@@ -3205,9 +3214,11 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 {
 #ifdef PLATFORM_PORT
 	s_on16_opacity = opacity;
-	/* NOT s_on16_tex_point = 1: see the measurement note at the declaration — the G_TF_POINT
-	 * arm is measurably further from the reference on these blocks, so the block path keeps the
-	 * bilinear sampler until something forces the question. */
+	/* Mirror the gDPSetTextureFilter(G_TF_POINT) this function emits (:3229) into the native
+	 * latch, exactly as the font path mirrors its G_TF_BILERP (:2577). With the blue decode fixed
+	 * (iter 84) point sampling IS the reference: `pause` nearest mae 0.88 / bad_pct 0.0127 %
+	 * vs bilinear 1.48 / 0.5615 %. */
+	s_on16_tex_point = 1;
 #endif
 	gDPPipeSync((*ppDLP)++);
 	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
