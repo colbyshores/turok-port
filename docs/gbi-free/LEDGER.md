@@ -25,3 +25,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T00:27:41Z | 15 | deepseek-v4.1-flash-th | ran | green | 84111dd | 5 | P1 combiner fidelity — root-caused the w0 native overlay to the alpha-card mesh family (draw bisect, prologue diagnostics landed) — build green [emu:BOOT_OK] |
 | 2026-11-29T00:39:30Z | 16 | deepseek-v4.1-flash-th | ran | green | 70e75f4 | 6 | Next (iter 17): rank meshes with `ONLYMESH` and fix the worst family first (idx 7). [emu:BOOT_OK] |
 | 2026-11-29T00:45:32Z | 17 | deepseek-v4.1-flash-th | done | green | f7ad268 | 4 | S2 near-clip consumer (BEHIND skip + attribute-clipping STRADDLE path) — done, and the AE-vs-mae metric correction — build green. [emu:LAUNCH_FAIL] |
+| 2026-11-29T00:59:59Z | 18 | deepseek-v4.1-flash-th | done | green | 3c5938b | 8 | combiner fidelity — TEX_EDGE/CVG_X_ALPHA raw-texel rule — done — build green [emu:BOOT_OK] |
