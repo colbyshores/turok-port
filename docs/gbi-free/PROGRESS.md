@@ -246,7 +246,13 @@
     `tgfx_native_stage_dyn` (`port/src/tgfx_common.c:742`) stores `mesh/mat/dyn/ndyn/prim` and **no depth state**.
     That is why the S8 note's `mae 0.00` looked clean: its scene set had no particle that owned a pixel. Fix
     direction: snapshot `gfx_compute_depth_state()` at emit time into the staged record and apply it per record.
-  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md)
+  - **★★ ITER 77: the "depth-compared where the reference does not" mechanism above is RETRACTED by measurement.**
+    The reference's covering batch word `0xc8112478` has `Z_CMP` (`0x10`) and `Z_UPD` (`0x20`) **set** (`gbi.h:655`), so
+    it runs `GL_LEQUAL` *with* a depth write; the billboards lose on a depth **TIE** with an S2 world mesh
+    (`z24=4260347389` on both) under `ZMODE_XLU`→`GL_LESS` — and they paint the reference's exact pixel once that mesh
+    is ablated (`TUROK_NATIVE_ONLYMESH=101`). No S8 state change is needed; the open question is S2's depth/order at
+    that pixel.
+  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md)
 - [x] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
   - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
@@ -274,6 +280,18 @@
     world batch's, since `tgfx_native_stage_dyn` carries no depth state) and so rejects all 20 against a world
     surface at the same depth. Fix direction: give the staged record a depth field snapshotted at emit time.
   - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md)
+  - **★★ CORRECTED AGAIN (iter 77) — the iter-76 MECHANISM is refuted (the S8 blob attribution stands).**
+    `0xc8112478 & 0x10 = 0x10` and `& 0x20 = 0x20` (`gbi.h:655`), so the reference's covering batch runs
+    `Z_CMP`+`Z_UPD` → `GL_LEQUAL` **with** a depth write — not `GL_ALWAYS`. The particles are rejected on a depth
+    **TIE**: the S2 mesh `M101` writes `z24=4260347389`, the sprite's depth is the same code, and the dyn draw maps
+    `ZMODE_XLU` → `GL_LESS` (`dst=1,0,1,0,2`, live `glf=0x201`; the same arm `gfx_opengl.cpp:813-822` uses, so the
+    state is faithful). Positive control: `TUROK_NATIVE_ONLYMESH=101` (world ablated, dyn transport intact) makes
+    the billboards paint the reference's **exact** pixel — `(93,77,45)` vs `(61,49,28)`, and the delta is the added
+    sprite. `--mask s1,s2` on `particles` = `mae 1.48 / bad_pct 0.5788 %` ≈ `--mask all` (`1.48 / 0.5804 %`) ⇒ the
+    S8 seam currently contributes nothing to the gate because every billboard is occluded, **not** because it is
+    correct. The residual is an **S2** depth/order divergence at one pixel, not an S8 depth-state bug — snapshotting
+    a per-record depth state (iter 76's named fix) would have changed nothing.
+  - → detail: [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md)
   - side observation: `docs/gbi-free/golden/` has no `fx6000.png` although `SCENES` lists that scene although `SCENES` lists that scene — a
     pre-existing gap in the P0.3 set (every other scene has its golden). `particles.png` was captured this turn.
   - → detail: [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md)

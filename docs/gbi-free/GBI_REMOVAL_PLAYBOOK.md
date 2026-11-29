@@ -1639,3 +1639,27 @@ geometry of the failure often names the emitter outright.
 Also: check which arm is MISSING something before asking why it differs — here the native pixel at every blob centre
 was one constant value equal to the pixel just above the blob, i.e. the draw was absent, not recoloured. Compare a
 pixel *between* the blobs to prove it.
+
+### Rule: before you "fix" a seam's state, get a positive control for that seam
+
+Iteration 76 concluded that the S8 particle billboards were being depth-*compared* where the reference runs them
+`GL_ALWAYS`, and named the fix ("snapshot a per-record depth state"). Iteration 77 refuted it with arithmetic on the
+reference's own logged word — `0xc8112478 & 0x10 = 0x10` (`Z_CMP`) and `& 0x20 = 0x20` (`Z_UPD`), `gbi.h:655`, so the
+covering batch runs `GL_LEQUAL` **and** writes depth — and with one pre-existing ablation that needs no code:
+`TUROK_NATIVE_ONLYMESH=101` drops every staged *mesh* while leaving the `gDPNoOpTag` dynamic transport intact, so the
+billboards were shown painting the reference's **exact** pixel (`(93,77,45)`) once the world was out of the way, versus
+`(61,49,28)` in the full frame. The seam was never broken: the sprite ties the depth of an S2 world mesh to the last
+bit (`z24` equal on both), and the tie resolves against it (`ZMODE_XLU` → `GL_LESS`, `glf=0x201`).
+
+Three transferable points:
+1. **A "the seam drops its draws" diagnosis is only half a diagnosis.** Establish that the seam *can* paint — one
+   ablation that removes the suspected occluder, or an isolated-draw arm — before changing how it paints. A seam that
+   renders the oracle colour perfectly in isolation is a *victim* of an upstream difference, and "fixing" its state
+   makes the real defect harder to see.
+2. **Decode the reference's own published word, don't restate it.** Every depth term in the retracted table was one
+   `&`-and-shift away from the number the probe printed; a single arithmetic check on `0x2478` would have caught it.
+   When a mechanism reduces to bit tests on a logged value, do the bit tests.
+3. **A mask that changes the gate by nothing is a result, not a shrug.** `--mask s1,s2` on `particles` measured
+   `mae 1.48 / bad_pct 0.5788 %` against `--mask all`'s `1.48 / 0.5804 %`: the seam is contributing zero pixels
+   because every draw it submits is occluded. That number is what distinguishes "the seam is fine" from "the seam is
+   invisible", and it is why the residual was re-attributed to S2 (one mesh's depth/order at one pixel).
