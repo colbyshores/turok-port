@@ -53,7 +53,7 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
               s_u_2cyc,
               s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat,
-              s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog;
+              s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog, s_u_uvBias;
 
 /* TUROK_NATIVE_QUANT bitmask (A/B lever): 1 int shade truncation, 2 uint8 fog truncation,
  * 4 1/32-texel UV truncation. ★ DEFAULT 0 (off): the faithful per-vertex quantization was
@@ -177,6 +177,14 @@ static GLuint build_program(void) {
          * u_texQ == 0 the quantizer is off and the plain float scale applies. */
         "uniform vec2 u_texQ;\n"
         "uniform vec2 u_uvStep;\n"
+        /* HALF-TEXEL CENTRE OFFSET. Fast3D adds `u += 0.5f; v += 0.5f;` to every non-rect draw
+         * whose TEXTFILT is not G_TF_POINT, BEFORE dividing by the texture size
+         * (port/fast3d/gfx_pc.cpp:2072-2075 + :2079) — the GL convention that a texel's CENTRE is
+         * at k+0.5 while the N64 fixed-point texcoord addresses the texel CORNER. Omitting it
+         * shifts every sample by half a texel; on minified/stretched surfaces (the sky, which is a
+         * tiny tiling texture stretched over the whole band) that reads as a systematic small
+         * error. Set per bind from the BOUND texture's size: (0.5/w, 0.5/h). */
+        "uniform vec2 u_uvBias;\n"
         /* TEXGEN (reflection map): the interpreter's lookat axes, already transformed by the live
          * modelview + normalized (gfx_pc.cpp calculate_normal_dir). */
         "uniform int u_texgen;\n"
@@ -229,9 +237,9 @@ static GLuint build_program(void) {
         "    float dy = clamp(dot(nrm, u_lookat[1]) / 127.0, -1.0, 1.0);\n"
         "    v_uv = vec2(dx + 1.0, dy + 1.0) * 0.25 * u_texScale;\n"
         "  } else if (u_texQ.x != 0.0 && u_texQ.y != 0.0) {\n"
-        "    v_uv = floor(a_uv * u_texQ) * u_uvStep;\n"
+        "    v_uv = floor(a_uv * u_texQ) * u_uvStep + u_uvBias;\n"
         "  } else {\n"
-        "    v_uv = a_uv * u_texScale;\n"
+        "    v_uv = a_uv * u_texScale + u_uvBias;\n"
         "  }\n"
         "  vec4 p = u_mvp * a_pos;\n"
         /* Fast3D stores the fog factor in a uint8_t: d->fog = (uint8)clamp(z*winv*mul+off,0,255)
@@ -402,6 +410,7 @@ void tgfx_init(void) {
         s_u_lookat   = glGetUniformLocation(s_prog, "u_lookat[0]");
         s_u_texQ     = glGetUniformLocation(s_prog, "u_texQ");
         s_u_uvStep   = glGetUniformLocation(s_prog, "u_uvStep");
+        s_u_uvBias   = glGetUniformLocation(s_prog, "u_uvBias");
         s_u_qlit     = glGetUniformLocation(s_prog, "u_qlit");
         s_u_qfog     = glGetUniformLocation(s_prog, "u_qfog");
         s_u_idc      = glGetUniformLocation(s_prog, "u_idc");
@@ -1069,6 +1078,30 @@ static void upload_uv_uniforms(const TGfxMaterial *m, float ts, float tt) {
     if (s_u_uvStep >= 0) glUniform2f(s_u_uvStep, ss, st);
 }
 
+/* HALF-TEXEL CENTRE OFFSET (the shader's u_uvBias). Fast3D adds `u += 0.5f; v += 0.5f;` for every
+ * non-rect draw that is not G_TF_POINT filtered (port/fast3d/gfx_pc.cpp:2072-2075) before dividing by
+ * the texture size (:2079): the GL convention puts texel CENTRES at k+0.5 while an N64 fixed-point
+ * texcoord addresses the texel CORNER. Turok's world always sets G_TF_BILERP (tengine.c:1408) and only
+ * the 2-D path (onscrn.c:3003) uses POINT, so the native path applies the bias whenever a texture is
+ * bound. Lever TUROK_NATIVE_UVBIAS=0 restores the pre-bias behaviour so it can be A/B'd in place. */
+static void uv_bias_for(const TGfxMaterial *m, float *bs, float *bt) {
+    static int s_on = -1;
+    *bs = 0.0f; *bt = 0.0f;
+    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_UVBIAS"); s_on = (v && v[0] == '0') ? 0 : 1; }
+    if (!s_on || !m || m->tex == TGFX_NULL) return;
+    {   int ti = (int) m->tex - 1;
+        if (ti >= 0 && ti < s_ntex && s_textures[ti].used && s_textures[ti].w > 0 && s_textures[ti].h > 0) {
+            *bs = 0.5f / (float) s_textures[ti].w;
+            *bt = 0.5f / (float) s_textures[ti].h;
+        }
+    }
+}
+static void upload_uv_bias(const TGfxMaterial *m) {
+    float bs, bt;
+    uv_bias_for(m, &bs, &bt);
+    if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, bs, bt);
+}
+
 /* Upload current MVP + common uniforms. */
 static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float texscale_t, int use_tex) {
     float mvp[16];
@@ -1077,6 +1110,7 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     s_native_prog_bound = 1;
     if (s_u_texScale >= 0) glUniform2f(s_u_texScale, texscale_s, texscale_t);
     upload_uv_uniforms(m, texscale_s, texscale_t);
+    upload_uv_bias(m);
     if (s_u_qlit >= 0) glUniform1i(s_u_qlit, (quant_mask() & 1) ? 1 : 0);
     if (s_u_qfog >= 0) glUniform1i(s_u_qfog, (quant_mask() & 2) ? 1 : 0);
     if (s_u_useTex >= 0) glUniform1i(s_u_useTex, use_tex);
@@ -1404,6 +1438,9 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
      * which computes uv on the CPU: u = floor(s*q)/(32*width) instead of s*tex_scale. */
     const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
     const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
+    float biasS, biasT;
+
+    uv_bias_for(mat, &biasS, &biasT);
 
     if (nv <= 0 || ni < 3 || !gm->verts || !gm->indices || !mp) return 0;
     if (nv > s_tvcap) {
@@ -1419,8 +1456,8 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
         o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
-        o->u = (qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts;
-        o->v = (qt != 0.0f) ? floorf((float) v->t * qt) * stept : (float) v->t * tt;
+        o->u = ((qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts) + biasS;
+        o->v = ((qt != 0.0f) ? floorf((float) v->t * qt) * stept : (float) v->t * tt) + biasT;
         memcpy(o->c, v->cn.rgba, 4);
     }
     {   /* worst case: every triangle fans to two, i.e. 6 output vertices per input triangle */
@@ -1521,6 +1558,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
             }
             if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
             upload_uv_uniforms(NULL, 1.0f, 1.0f);   /* CPU-computed uv */
+            if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);   /* baked into ClipVtx uv */
         }
         s_clipv = clipv; s_nclip = nclip;
     }
@@ -1530,6 +1568,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, ts, tt);
         upload_uv_uniforms(mat, ts, tt);
+        upload_uv_bias(mat);
     }
     /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
      * ONCE and uploads the vertex attribute pointers when each shader program is created

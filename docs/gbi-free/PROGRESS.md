@@ -336,6 +336,23 @@
     `u_texScale=(1,1)` and a **de-duped bind never restored it**, so the next same-material draw sampled with a
     raw-texcoord scale — re-asserting the scale/UV uniforms **per draw** is worth w6000 `mae 4.01 → 3.65`.
     See [findings/per-vertex-quantization-parity-refuted.md](findings/per-vertex-quantization-parity-refuted.md).
+  - **★ iter 39 — THE RESIDUAL WAS A HALF-TEXEL SAMPLING OFFSET, NOT A COVERAGE-AA FLOOR (world `mae` 3.6x better).**
+    Fast3D adds `u += 0.5f; v += 0.5f;` to every non-rect, non-`G_TF_POINT` draw before dividing by the texture
+    size (`port/fast3d/gfx_pc.cpp:2072-2079`) — the N64 texcoord addresses a texel CORNER, GL/PICA bilinear
+    samples at texel CENTRES (`k + 0.5`). The native shader had no bias, so **every native world draw sampled
+    half a texel away from the reference**. Landed `u_uvBias` (`port/src/tgfx_gl.c`): set per bind from the
+    BOUND texture's size as `(0.5/w, 0.5/h)`, re-asserted per draw (a de-duped bind can leave the previous
+    draw's bias bound, same hazard as the tex scale, iter 33), baked into the CPU near-clip path's `ClipVtx`
+    uv with the uniform zeroed; lever `TUROK_NATIVE_UVBIAS=0`. **`tools/golden_ab.sh --mask s1,s2` (one binary,
+    both arms): w0 `mae 4.46 → 1.23`, w2000 `3.63 → 1.29`, w6000 `3.65 → 0.67`, w8000 `1.14`, pause `0.84`,
+    tint `0.45`, w0-nohud `1.27`.** The two remaining large errors are unmigrated seams, not combiner defects:
+    **`map` `mae 22.08` = S11** (the `gspL3DEX` automap lines are still Fast3D) and **`sun` `mae 35.39` = S12**
+    (`CSun__ReadZDepth`'s framebuffer/depth readback). **This retracts iters 22–38's "coverage-AA/dither floor"
+    attribution for the world** (the observations stand; the inference changes — vault
+    `30-architecture/patterns/retract-the-inference-not-the-observation.md`). `diff_pct` is still not a gate
+    (57.8 % of pixels differ at `mae 1.23` = 1-LSB dither), but **`mae ≈ 0.5–1.3` is now the world target, not
+    ~4.5**. ★ The Citro3D native draw MUST apply the same offset in its PICA vertex program or it re-inherits
+    the bug. See [findings/half-texel-uv-centre-offset.md](findings/half-texel-uv-centre-offset.md).
   - **CLOSED (iter 38) — every enumerated gap is landed, dead-ended, or moved to its owning seam; what
     remains is the measured AA/RA coverage floor, not a combiner defect.** Status of the five items this box
     opened with: **lit-section shading** — the numeric-mode shader + shade-alpha pipe is faithful (the iter-32/33
@@ -356,6 +373,10 @@
     w2000 `3.63 / 55`, w6000 `3.65 / 143` (vault
     `50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing.md`).
 - [ ] P1 acceptance: world-only parity vs the GBI path, measured by `tools/golden_ab.sh --mask <seam>` (report `diff_pct` / `max_delta` / `mae` per scene from `docs/gbi-free/ab/AB-REPORT.md`); 3DS world interp time drops in PROF. The GBI/Fast3D path stays live behind `TUROK_NATIVE` until Phase 5 (perfect_dark's "never delete the GBI interpreter" invariant), so every seam is A/B-able.
+  - NOTE (iter 39): the "3DS PROF leg" stays hardware-blocked, but **the PC leg has moved**: the world A/B is
+    now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
+    scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
+    specific seams plus a device, not on the world pass.
   - NOTE (iter 38): the **PC A/B leg is ready and is the only leg measurable here** — `tools/golden_ab.sh
     --mask <seam>` reports `diff_pct`/`max_delta`/`mae` per scene from the same binary. The **3DS PROF leg is
     BLOCKED on hardware** (no device in this loop; Mandarine does not model ARM11 cost — see
@@ -399,7 +420,24 @@
     as `world`/`actor`/`simple` in the iter-38 census). Making the split explicit, and batching/sorting inside
     it, is **Phase 5** work (it also breaks the S3/S5 free ride above — see that note's tripwire). See
     [findings/s3-s5-subsumed-by-marker-protocol.md](findings/s3-s5-subsumed-by-marker-protocol.md).
-- [ ] S6 Sky (`CScene__DrawSky`): preset `SKY` material, depth-test off.
+- [x] S6 Sky (`CScene__DrawSky`): preset `SKY` material, depth-test off.
+  - **DONE (iter 39) — sky verified across FIVE golden-class scenes; the box's "depth-test off" wording is
+    corrected; the residual is per-fragment detail, not a defect.** Ran the ad-hoc A/B at 640x480/frame 120
+    over every warp that actually stages a native sky (`TUROK_NATIVE_SKYLOG=1` census: `w0 cc=33 env=255,255,255`,
+    `w1000 cc=33`, `w2000 cc=32 env=0,0,0`, `w5000 cc=32 env=128,128,130`, `w8000 cc=32 env=0,0,0`;
+    **w3000/w4000/w6000/w7000 stage none** — those regions carry no `REGFLAG_SKY`, which retires the old
+    "w6000 has a sky" assumption). `--mask s6` results: **w0 / w1000 / w5000 byte-identical (`mae 0.000`, 0 px)**,
+    w2000 `mae 0.775` (sky band 1.550), w8000 `mae 0.394` (band 0.787). So the seam is bit-exact wherever the
+    sky is on screen and its texture is a full-colour set, and the whole residual is the two CI4_IA + `env=0`
+    scenes at `max_delta ≈ 15`. **The row's "depth-test off" is wrong for Turok**: the render mode is
+    `G_RM_ZB_CLD_SURF` = `Z_CMP | IM_RD | CVG_DST_SAVE | FORCE_BL | ZMODE_XLU` (`lib/ultralib/include/PR/gbi.h:853`),
+    i.e. depth-TESTED against an already-drawn world with depth WRITE off — which is exactly why an untextured
+    fan was so visible in iter 36. Also confirmed the half-texel bias (iter 39, see the combiner box) is
+    **inert on the sky** (1.550 → 1.556), so the band residual is per-fragment detail, not sampling.
+    PC `GFX=egl` build green. **Still open:** the band's `mae 1.55` / `max_delta 15` (candidate: the CI4_IA
+    palette-alpha + `G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` with `ENV=0`, or the coverage-AA modes) and the attract
+    stage's scrolling sky (not in the golden set). See
+    [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md) + the iter-39 section.
   - PARTIAL (iter 35): **the dynamic-draw TRANSPORT landed; the scene.c consumption is next.**
     Turok's sky rebuilds its fan every frame (`src/PR/tengine/scene.c:3895`, the corner smash at
     `:4145-4245`, `gSPVertex(3)`+`gSP1Triangle` per side at `:4246-4251`), so its vertices are

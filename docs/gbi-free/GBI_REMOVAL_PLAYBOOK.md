@@ -915,3 +915,17 @@ whole surface is evidence for a missing input, not for the combiner. Also noted:
 "depth-test off" phrasing is wrong for Turok — the sky is `Z_CMP`-tested against an already-drawn
 world, which is why an untextured fan was so visible. Full write-up:
 [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).
+
+**S2/S6 — the half-texel UV centre offset (iter 39).** The largest single fidelity defect in the native
+world was one missing `+0.5`: Fast3D adds a half-texel centring offset to every non-rect, non-POINT-filtered
+draw's texcoord before dividing by the texture size (`port/fast3d/gfx_pc.cpp:2072-2079`), because an N64
+fixed-point texcoord addresses a texel CORNER while GL/PICA bilinear sampling is defined at texel CENTRES.
+The native shader had no bias, so every native draw sampled half a texel off — which in aggregate metrics
+looks exactly like an AA/dither floor (and had been read as one for sixteen iterations). Landing
+`u_uvBias = (0.5/w, 0.5/h)` from the *bound texture's* size cut the world A/B `mae` 3.6x (w0 4.46 → 1.23,
+w2000 3.63 → 1.29, w6000 3.65 → 0.67); the remaining >2 scenes are the still-unmigrated automap (S11) and
+lens flare (S12). **Rule for the next port: before declaring an irreducible coverage floor, check the
+coordinate conventions the reference applies in UV space** (centre offset, `uls/ult` tile origin, mip-tile
+selection) — and re-assert such per-draw uniforms on every draw, since a de-duped material bind can leave
+the previous draw's value bound. S6 detail: [findings/half-texel-uv-centre-offset.md](findings/half-texel-uv-centre-offset.md);
+sky [findings/s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md).
