@@ -1944,7 +1944,13 @@ static int expand_lines_ndc(const TGfxVtxDyn *v, int nv, const float *mp)
     for (i = 0; i + 1 < nv; i += 2) {
         const TGfxVtxDyn *ea = &v[i], *eb = &v[i + 1];
         float ax, ay, az, aw, bx, by, bz, bw, dx, dy, len, nx, ny;
-        TGfxVtxDyn *q = &s_lnv[n];
+        /* ★ The four corners MUST live in their own array, not in s_lnv[n..n+3]: the fan-out below
+         * writes s_lnv[n..n+5], so an aliased q would have q[3] overwritten by the k=3 write
+         * (s_lnv[n+3] = q[tri[3]] = q[1]) BEFORE the k=4 read of q[3], collapsing the reference's
+         * second triangle (1,3,2) into (1,1,2) — a degenerate no-area triangle. Every segment then
+         * rasterised as HALF its quad, which is why the automap's lines came out ~1px wide instead
+         * of 3 and the player marker's solid wedge came out hollow (the S11 A/B residual). */
+        TGfxVtxDyn q[4];
         static const float sgn[4] = { 1.0f, -1.0f, 1.0f, -1.0f };
         static const int   tri[6] = { 0, 1, 2, 1, 3, 2 };   /* the reference's two triangles */
         int k;

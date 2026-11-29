@@ -1365,3 +1365,35 @@ underlying content. Both candidate drop sites drop SILENTLY: the staged cap
 `s_mapNativeN >= MAP_NATIVE_MAX_VTX` (`map.c:470`, sized in corners at `:63` while the batch grows
 2 verts per segment) and `expand_lines_ndc`'s `continue`s (`port/src/tgfx_gl.c:1955/1961`).
 Finding: [findings/s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md)
+
+### ★★ iter 61 — RETRACTED: S11 is at parity; the `map` residual is S1/S2 world SHADING
+
+The previous iteration's S11 attribution was **falsified by measurement**, and the cost of getting
+this wrong was a whole probe aimed at code that never drops anything. The additive bisect on ONE
+binary (640x480 EGL, `TUROK_WARP=0 TUROK_FAKEINPUT=10`, frame 200) is:
+`s1` 0.00 → **`s1,s2` 0.92 / 0.9775 %** → s3, s5, s6, s7, s8+s9, s11 each leave it *exactly* there →
+`all` identical. **`TUROK_NATIVE=s11` alone is pixel-identical to the reference (`MAE 0 (0)`)** — the
+map seam reproduces `gspL3DEX` lines exactly. `TUROK_NATIVE_DYNLOG=1` confirms the staged batch is
+nv=162 (81 segments) + nv=12 (6), nowhere near `MAP_NATIVE_MAX_VTX`=1096, and both arms emit one
+2-vert pair per `MAP_LINE` by construction, so count parity is structural.
+
+What the 6533 differing px (2.1 %) actually are: natives are *darker* on 5019 of them, mean reference
+(69.8, 79.1, 65.3) vs native (54.4, 66.4, 48.7) — same hue, ~15-20 LSB down. `TUROK_NATIVE_IDBUF=1`
+puts it on a handful of instanced world draws whose **whole footprint** is off (draw 101: 1447/1696 of
+its own pixels; 159: 964/3803; 126: 812/2348; 151: 511/1280; 160: 404/1334) and `MESHLOG` shows mesh
+101 is `cc=6` = **`G_CC_SHADE`** (untextured, shade-only) — i.e. a per-draw lighting evaluation, not a
+silhouette or a missing primitive. Next: `TUROK_NATIVE_ONLYMESH=101` (parity-isolate it: still dark ⇒
+the per-vertex shade/light transform; matches ⇒ a depth-winner/covering flip), then `SKIPMESH=101`.
+
+**★★ TWO REUSABLE RULES.** (1) **A single-seam `--mask <sN>` ablation measures a frame state that
+`<sN>`+the seams below it never produce with the rest native; only an ADDITIVE bisect from `s1`
+(`s1`, `s1,s2`, `s1,s2,s3`, …) attributes a multi-seam residual.** This is the *second* time in this
+project a lone-seam reading named the wrong owner (cf. S7 in
+`findings/s7-shadow-seam-breaks-under-native-world.md`); the tell is that the lone-seam number
+*improves* as you add seams it cannot possibly touch. (2) **Direction is the discriminator between the
+two residual classes:** a *missing draw* leaves the underlying surface visible at a different hue
+(ref grey vs native green in w0), while a *shading* defect shifts the SAME hue uniformly in one
+direction across a draw's whole footprint. Compute the mean of the differing pixels and the
+brighter/darker split before reading pixel colours — it costs one script and it separates the classes
+that a screenshot cannot.
+Finding: [findings/s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md)

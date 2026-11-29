@@ -495,9 +495,18 @@ static void MapNativeFlush(Gfx **ppDLP)
 		 * geometry.h is used directly because the map emits its DL state directly and so the
 		 * geometry.c cache (current_combine_mode) says nothing about it. */
 		mat.key.combine = (uint16_t) G_CC_SHADE__G_CC_SHADE;
-		/* G_RM_AA_XLU_LINE: alpha-blended with NO depth test / NO depth write (the map clears
-		 * G_ZBUFFER); the per-vertex cn[3] opacity is the source alpha. */
-		mat.key.render  = (uint16_t) TGFX_RM_XLU_SURF_NODEPTH;
+		/* G_RM_AA_XLU_LINE = AA_EN|IM_RD|CVG_DST_CLAMP|**CVG_X_ALPHA**|ALPHA_CVG_SEL|FORCE_BL|
+		 * ZMODE_OPA + (CLR_IN, A_IN, CLR_MEM, 1MA) — gbi.h:795. CVG_X_ALPHA is the TEX_EDGE bit,
+		 * and the interpreter's fragment rule for it is `if (texel.a > 0.19) texel.a = 1.0; else
+		 * discard;` (gfx_opengl.cpp:537). That rule is what draws the map: the lines are OPAQUE
+		 * wherever the per-vertex cn[3] opacity clears 0.19 and absent below it (the fade-in
+		 * snaps on rather than ramping). Using XLU_SURF_NODEPTH here blended every line by its
+		 * cn[3] instead, so the map came out ~40-95% of the reference's brightness with a half-
+		 * covered edge — measured as the whole of the S11 A/B residual
+		 * (findings/s11-map-residual-is-missing-segments.md). TGFX_RM_TEX_EDGE_NODEPTH is the
+		 * same state minus the depth test/write the map has no use for (it clears G_ZBUFFER),
+		 * and tgfx_gl.c:358 applies the identical 0.19/discard rule. */
+		mat.key.render  = (uint16_t) TGFX_RM_TEX_EDGE_NODEPTH;
 		mat.key.flags   = 0;
 		mat.tex         = TGFX_NULL;
 		mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;

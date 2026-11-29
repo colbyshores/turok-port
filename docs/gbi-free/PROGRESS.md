@@ -82,6 +82,30 @@
     (`port/src/tgfx_gl.c:1955/1961`). Next probe: log `s_mapNativeN` at `MapNativeFlush` (`map.c:996`)
     and, if it is capped, size the buffer by segments not corners.
     See [findings/s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md).
+  - NOTE (iter 61, RETRACTION of the iter-60 attribution): **the `map` scene residual is NOT S11 —
+    S11 is at PARITY.** Additive mask bisect on one binary (640x480 EGL, `TUROK_WARP=0 TUROK_FAKEINPUT=10`,
+    frame 200, `TUROK_NATIVE=<mask>`, ref = `TUROK_NATIVE=0`): `s1` mae 0.00 / 0.0000%; **`s1,s2` mae 0.92 /
+    0.9775% — and every later seam (s3, s5, s6, s7, s8+s9, s11) leaves it EXACTLY there**; `all` identical to
+    `s1,s2`. **`TUROK_NATIVE=s11` alone is pixel-identical to the reference (`compare -metric MAE` → `0 (0)`).**
+    (It is at parity because the tree already carries the two UNCOMMITTED S11 fixes that were the real
+    cause: the `s_lnv` quad aliasing in `expand_lines_ndc` — an aliased `q` collapsed the reference's
+    second triangle, halving every segment's width — and mapping `G_RM_AA_XLU_LINE` to the TEX_EDGE rule
+    instead of `XLU_SURF`, which had been blending the lines to 40-95 % of their brightness. Both were in
+    the binary under test; the loop still needs to commit them.)
+    The two drop sites the iter-60 note named are therefore unreachable on this data and were never the cause:
+    `TUROK_NATIVE_DYNLOG=1` measures the staged map batch at **nv=162** (region+player+enemy scope, 81
+    segments) and **nv=12** (compass, 6 segments) against `MAP_NATIVE_MAX_VTX` 1096; and every `MAP_LINE`
+    appends exactly 2 verts, so the staged count *equals* the reference's `gSPLine3D` count by construction.
+    The 2.1%/6533-px residual is **S1/S2 world SHADING**: natives are *darker* on 5019 of 6533 differing
+    pixels (mean ref (69.8,79.1,65.3) vs native (54.4,66.4,48.7) — same hue, ~15-20 LSB down), and
+    `TUROK_NATIVE_IDBUF=1` puts it on a handful of instanced world draws whose WHOLE footprint is off (draw
+    101: 1447/1696 of its own px; 159 964/3803; 126 812/2348; 151 511/1280; 160 404/1334) — a per-draw shade
+    decision, not a silhouette edge. `MESHLOG` at the same frame: mesh 101 `cc=6 (=G_CC_SHADE) rm=8 tex=51`,
+    mesh 126/159/160 `cc=13 rm=6 tex=59/69/70`, ~5780 native draws/frame. Next probe: `TUROK_NATIVE_ONLYMESH=101`
+    (parity-isolate that one mesh — still dark ⇒ the per-vertex shade/light path; matches ⇒ a covering/winner
+    flip) then `SKIPMESH=101`. **Method lesson (2nd occurrence after S7): a single-seam `--mask s11` ablation
+    measures a frame state S2-native never produces — only the ADDITIVE bisect from s1 is trustworthy.**
+    See [findings/s11-map-residual-is-s1s2-world-shading.md](findings/s11-map-residual-is-s1s2-world-shading.md).
   - NOTE (iter 51): **`mae` is solved across all ten scenes; `max_delta` is the only remaining failure and it is
     LOCALIZED, not a floor.** `TUROK_NATIVE=all`, one binary, 640x480 EGL (`docs/gbi-free/ab/AB-REPORT.md`):
     w0 1.23 / w0-nohud 1.27 / w2000 1.65 / w6000 0.67 / w8000 1.50(PASS) / pause 0.84 / map 1.74 / sun 2.86 /
