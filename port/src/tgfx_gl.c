@@ -119,6 +119,51 @@ static float native_edge_ref(void) {
     }
     return s_r;
 }
+/* ★★ SAMPLER A/B LEVERS — and the reason they must live HERE, not at texture-create time.
+ *
+ * `tgfx_bind_material` re-establishes BOTH filters from the material key on EVERY draw
+ * (`TGFX_MF_TEX_POINT` → NEAREST, else bilinear + mip chain, see the block at the bottom of this
+ * function). A lever applied once at `tgfx_tex_create` is therefore overwritten before the first
+ * draw that uses the texture. MEASURED (iter 92): `TUROK_NATIVE_MAGFILTER=nearest`, alone and with
+ * `TUROK_NATIVE_MINFILTER_OFF=1`, produced a BYTE-IDENTICAL A/B — `map` 0.77 / 0.6784 %, `w2000`
+ * 0.97 / 0.0055 %, `max_delta` and `diff_pct` equal to 4 decimals — while a control lever read in
+ * the shader uniform path (`TUROK_NATIVE_EDGEREF=0.0` on the same scene) moved `bad_pct`
+ * 0.0055 → 0.0296 %. So this is the third instance of the iter-82/83 defect class: a lever that
+ * cannot move, reported as a negative result (vault:
+ * 50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing).
+ * Defaults reproduce the shipped sampler exactly.
+ *
+ * `TUROK_NATIVE_MIPBIAS=<float>` is the iter-91 follow-up probe: the `map` residual is an
+ * alpha-test COVERAGE disagreement on thin cutout edges, the threshold value is provably optimal,
+ * so the open question is the ALPHA fed to it — i.e. which mip level / filter kernel produced
+ * `TEXEL0.a`. LOD bias moves the mip selection without touching uv, geometry or the combiner. */
+static int native_mag_point(void) {
+    static int s_m = -2;
+    if (s_m == -2) {
+        const char *v = getenv("TUROK_NATIVE_MAGFILTER");
+        s_m = (v && v[0] && v[0] != '0') ? 1 : 0;
+        if (s_m) fprintf(stderr, "[tgfx_gl] sampler MAG=NEAREST (TUROK_NATIVE_MAGFILTER)\n");
+    }
+    return s_m;
+}
+static int native_min_off(void) {
+    static int s_o = -2;
+    if (s_o == -2) {
+        const char *v = getenv("TUROK_NATIVE_MINFILTER_OFF");
+        s_o = (v && v[0] && v[0] != '0') ? 1 : 0;
+        if (s_o) fprintf(stderr, "[tgfx_gl] sampler MIN=NEAREST/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
+    }
+    return s_o;
+}
+static float native_mip_bias(void) {
+    static float s_b = -999.0f;
+    if (s_b < -900.0f) {
+        const char *v = getenv("TUROK_NATIVE_MIPBIAS");
+        s_b = (v && v[0]) ? (float) atof(v) : 0.0f;
+        if (s_b != 0.0f) fprintf(stderr, "[tgfx_gl] LOD bias %+.2f (TUROK_NATIVE_MIPBIAS)\n", (double) s_b);
+    }
+    return s_b;
+}
 static int lit_override(void) {
     static int s_o = -2;
     if (s_o == -2) {
@@ -1434,6 +1479,12 @@ void tgfx_bind_material(const TGfxMaterial *m) {
                             pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         }
+        /* Diagnostic sampler levers — applied HERE because this is the call that owns the state
+         * (a create-time write is overwritten by the per-draw block above). Defaults are inert. */
+        if (native_mag_point()) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        if (native_min_off())  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        {   float b = native_mip_bias();
+            if (b != 0.0f) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, b); }
     }
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
     set_frame_uniforms(m, m->tex_scale_s, m->tex_scale_t, use_tex);

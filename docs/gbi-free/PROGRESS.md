@@ -429,3 +429,37 @@
   lever's default is the reference behaviour). Build green (PC EGL); `make -f Makefile.3ds` links
   (`build_3ds/turok.3dsx`; `tgfx_gl.c` is `PLATFORM_PORT && !PLATFORM_3DS`-only, so the 3DS TU stays empty).
 - No box ticked (P1 acceptance still wants `map`). Seam behaviour UNCHANGED at default; one env-gated knob added.
+
+### Iter 92 — P1 `map`: the sampler levers were create-time (dead); with a live one, the minified alpha is the difference
+- **The instrument was lying, and the control proved it.** iter 91's next step ("force `GL_NEAREST`/no-mip on the
+  world path") hit levers that already existed (`TUROK_NATIVE_MAGFILTER`, `TUROK_NATIVE_MINFILTER_OFF`), written at
+  **texture-create** time. All four arms — baseline, mag-only, min-only, both — were **identical to 4 decimals**
+  (`map` 0.77/0.6784, `max_delta` 102.00, `diff_pct` 47.4248; same on `w2000`), because `tgfx_bind_material`
+  re-establishes BOTH filters from the material key on **every draw** (`port/src/tgfx_gl.c:1471-1480`), overwriting
+  the create-time write before the first draw. Positive control that separated "lever dead" from "hypothesis wrong":
+  `TUROK_NATIVE_EDGEREF=0.0` (a shader-uniform lever) moved the same scene `w2000` bad_pct 0.0055 → 0.0296,
+  `max_delta` 59 → 65, in one run. Third instance of the defect class (after the HUD point sampler and iter 90's
+  unconsumed `TGFX_MF_CULL_BACK`).
+- **Fixed at the site that owns the state:** `native_mag_point()` / `native_min_off()` / `native_mip_bias()`
+  (`port/src/tgfx_gl.c:140-165`) applied right after the per-draw filter choice (`:1482-1487`); each announces
+  itself on stderr when armed. New `TUROK_NATIVE_MIPBIAS=<float>` (`GL_TEXTURE_LOD_BIAS`) is the direct probe of the
+  remaining hypothesis. All defaults inert — shipped sampling unchanged.
+- **MEASURED (same binary, `map`, mask=all; gate mae ≤ 2.0 / bad_pct ≤ 0.5 %):** baseline 0.77/**0.6781** FAIL;
+  `MAGFILTER=nearest` 2.58/0.7549 FAIL; **`MINFILTER_OFF=1` (minification point, no mip) 1.14/0.3405 PASS**;
+  both 2.97/0.4212 FAIL. Magnification is not the axis (3.3× worse). **Killing the mip chain on the minified side is
+  the first configuration that puts `map` under the gate** ⇒ the failing `cc=13` cutout pixels disagree because
+  `TEXEL0.a` comes from a *minified* sample (mip level or mip content), not because of the coverage rule, geometry,
+  or the combiner. NOT a fix: `GL_NEAREST` minification aliases every slanted surface and passes by removing detail.
+- **Ruled out cheaply:** anisotropy (the reference's `current_anisotropy_level` is a static nobody ever sets —
+  `port/fast3d/gfx_opengl.cpp:65`/`:792` — so it clamps to 1.0/disabled on BOTH arms); the game's own max-LOD
+  (`rdp.tex_max_lod` is written by `gfx_sp_texture`, `gfx_pc.cpp:2594`, and **never read** — latent, the GBI arm
+  ignores the per-draw LOD limit); `TGFX_TF_IA8`/`I8` alpha (uploaded as `GL_R8` whose `.a` is 1.0, which would
+  defeat coverage — **latent only**, no caller creates those formats; worth a guard).
+- **Next (P1), one capture each:** make the REFERENCE arm mip-less too (`gfx_set_mipmap_filter(MIPMAP_DISABLED)`,
+  `gfx_pc.cpp:4205`) behind an env lever. If the two no-mip arms agree ⇒ the mip-chain *content* is the residual;
+  if not ⇒ level *selection*, swept directly with `TUROK_NATIVE_MIPBIAS` in 0.25 steps over `[-1,+1]`.
+- Finding: `docs/gbi-free/findings/p1-map-residual-sampler-levers-were-create-time-and-the-minified-alpha-is-the-difference.md`.
+- Full `--mask all` suite unchanged at **10/11 PASS** (only `map` FAIL — the lever defaults are the shipped
+  sampler). Build green (PC EGL, `tools/build_port.sh release` rc=0). The 3DS target was NOT rebuilt this turn:
+  `port/src/tgfx_gl.c` is wrapped whole in `#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)` (line 16), so it
+  compiles to nothing on 3DS and the change cannot reach that target. No box ticked.

@@ -19,4 +19,4 @@
 | fx6000 | 0.40 | 0.1891% | 137.00 | 17.1504% | PASS |
 | particles | 1.37 | 0.2923% | 120.00 | 61.6152% | PASS |
 
-generated: 2026-11-29T12:07:18Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
+generated: 2026-11-29T12:15:38Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
