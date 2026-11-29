@@ -65,6 +65,23 @@
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
   - NOTE (iter 58, adversarial): **the `max_delta` gate was mis-calibrated — replaced by visible-difference coverage.** Measured on w0/s1,s2 (one binary, both arms, 640x480 EGL): `mae 1.23`, but `max_delta 87` (a single pixel at a geometry silhouette) while 99.8% of the frame is within 10/255. Pixel distribution: >2/255 = 6.06% of the frame, >5/255 = 0.98%, **>10/255 = 0.19%**, >25/255 = 0.005% (14 px). So the frame matches except for ~0.19% of pixels — consistent with iter 56's "the residual is a missing bright draw, not shading" — and ONE outlier pixel was failing the whole P1 gate. `tools/golden_ab.sh` now gates on `mae` AND `bad_pct` (% of frame differing by >10/255, default ≤0.5%), and reports `max_delta`/`diff_pct` as diagnostics. w0 now PASSES. NOTE: ImageMagick 6 here is a Q16 build, so raw `compare` metrics are 257x the 0-255 value (mae 317.02 = 1.23) — the tool already normalizes.
+  - NOTE (iter 60): **full-mask acceptance re-measured on the current tree: 9/10 scenes PASS; `map` is the
+    only FAIL and it is S11's.** `TUROK_NATIVE=all`, one binary, 640x480 EGL, `--mask all`
+    (`docs/gbi-free/ab/AB-REPORT.md`, 2026-11-29T06:12:30Z; gate `mae<=2.0` + `bad_pct<=0.5%`): w0 1.23/0.190,
+    w0-nohud 1.27/0.190, w2000 0.97/0.005, w6000 0.67/0.423, w8000 1.15/0.001, pause 0.84/0.008, sun
+    0.52/0.043, tint 0.45/0.004, fx6000 0.51/0.283 — **PASS**; **map mae 1.74 / bad_pct 2.404% — FAIL**.
+    `--mask s11 --only map` = mae 0.82 / bad_pct 1.427 / max 184, so S11 owns it. The pixels decode to
+    **missing SEGMENTS, not mis-shading**: reference shows the *exact authored shade* (`[119,59,0]` =
+    `REG_MAPCOLOR_ORANGE col=119` with `cn[1]=col/2`, `[0,178,0]` GREEN, `[0,0,150]` BLUE —
+    `src/PR/tengine/map.c:404-448`), constant over 15-22 px along a row and blended with nothing, while
+    the native arm shows the underlying content (no tint at all); the residual is segment-shaped (whole
+    rows/cols; row 333 is identical across both arms). Excluded by the pixel values: `cn[3]`/`m_MapAlpha`,
+    blend, `G_CC_SHADE`, line width. Two candidate drop sites named and both SILENT: the staged-batch cap
+    `s_mapNativeN >= MAP_NATIVE_MAX_VTX` (`map.c:470`, `:63` — 2 verts per segment against a
+    `MAX_MAP_VTXS`-corner buffer) and the two `continue`s in `expand_lines_ndc`
+    (`port/src/tgfx_gl.c:1955/1961`). Next probe: log `s_mapNativeN` at `MapNativeFlush` (`map.c:996`)
+    and, if it is capped, size the buffer by segments not corners.
+    See [findings/s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md).
   - NOTE (iter 51): **`mae` is solved across all ten scenes; `max_delta` is the only remaining failure and it is
     LOCALIZED, not a floor.** `TUROK_NATIVE=all`, one binary, 640x480 EGL (`docs/gbi-free/ab/AB-REPORT.md`):
     w0 1.23 / w0-nohud 1.27 / w2000 1.65 / w6000 0.67 / w8000 1.50(PASS) / pause 0.84 / map 1.74 / sun 2.86 /

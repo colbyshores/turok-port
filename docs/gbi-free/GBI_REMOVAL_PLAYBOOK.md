@@ -1348,3 +1348,20 @@ RGB = image tile and A = 4bpp opacity tile × `opacity/255`, so it can be **prec
 into one `TGFX_TF_RGBA32` texture and drawn with the existing single-texture
 `TGFX_RM_PASS_XLU_SURF_2D` preset — no second texture unit, no new combiner preset, no shader change.
 See [findings/s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md).
+
+### ★ iter 60 — Phase-1 acceptance re-measured: 9/10 scenes PASS, `map` is S11 and it is MISSING SEGMENTS
+
+Ran the full-mask A/B on the current tree with the re-calibrated gate (`mae<=2.0` + visible-coverage
+`bad_pct<=0.5%` at >10/255): w0 1.23/0.190%, w0-nohud 1.27/0.190, w2000 0.97/0.005, w6000 0.67/0.423,
+w8000 1.15/0.001, pause 0.84/0.008, sun 0.52/0.043, tint 0.45/0.004, fx6000 0.51/0.283 — all PASS;
+`map` 1.74/2.404% is the only FAIL, and `--mask s11 --only map` (0.82/1.427) puts it on S11.
+
+The decode rule that saved a turn: **when one arm shows the EXACT authored vertex colour, constant over
+a long run of pixels, and the other shows the background with no tint, the defect is primitive
+PRESENCE, not shading** — so probe the batch cap and every silent `continue` in the expansion before
+touching combiner/blend/alpha. Here the reference pixels are literally `REG_MAPCOLOR_ORANGE (119,59,0)`
+/ GREEN `(0,178,0)` / BLUE `(0,0,150)` (`src/PR/tengine/map.c:404-448`) and the native arm shows the
+underlying content. Both candidate drop sites drop SILENTLY: the staged cap
+`s_mapNativeN >= MAP_NATIVE_MAX_VTX` (`map.c:470`, sized in corners at `:63` while the batch grows
+2 verts per segment) and `expand_lines_ndc`'s `continue`s (`port/src/tgfx_gl.c:1955/1961`).
+Finding: [findings/s11-map-residual-is-missing-segments.md](findings/s11-map-residual-is-missing-segments.md)
