@@ -201,6 +201,23 @@
     handles are not comparable across arms.
   - → detail: [p1-map-residual-is-lit-cutout-foliage-not-an-affine-shift.md](findings/p1-map-residual-is-lit-cutout-foliage-not-an-affine-shift.md)
 
+  - **NOTE (iter 97) — the `fx_mode` half is NOT unprovable: `TUROK_FXFORCE` was already in the tree and the
+    box only lacked golden rows. Three scenes added to the oracle table (`tools/golden_capture.sh`) —
+    `fxtotrans` / `fxtocolor` / `fxglare` = `TUROK_WARP=0` + `TUROK_FXFORCE=1 / 3 / 7`, i.e. exactly the three
+    modes the acceptance names — with oracle PNGs written (manifest now 14 rows). Measured `--mask all`:
+    `fxtocolor` **0.91 mae / 0.0000 % bad**, `fxglare` **0.32 / 0.0000 %** = pixel-exact; `fxtotrans`
+    **1.31 / 1.0667 % FAIL**. The force writes the shared `fx_mode`/`fx_color` globals *before* the DL build
+    (`geometry.c:1024-1044`), so it changes the SCENE for both arms — which is what makes the agreement
+    evidence. The residual is world-only (`--mask s1,s2` reproduces 1.0667 %), `TUROK_NATIVE_EDGEREF` is
+    byte-identical at 0.0/0.5 (edge bit unset: `fl=0x1431`), and the two arms agree on prim/env/fog/`cc=14`/
+    `rm=5` at the worst pixel — what differs is WHICH covering triangle owns it (ref: a 16-tri batch, view-z
+    816.65; native: mesh `M18`, 80 tris at 852.98/819.14). `FXMODE_TOTRANSPARENT` forces *every* section to
+    `XLU_SURF_ZUPD` (alpha blend WITH depth update, `geometry.c:1388`), i.e. the whole level becomes a stack of
+    depth-writing translucent layers — a state the game never enters (a real `fx_mode` is one object), so it
+    may be an artifact of the forced scene rather than a defect a real dissolve hits. **Box stays open** (2/3
+    modes verified); the remaining work is re-scoped from "needs a scripted enemy death" to "S2 under
+    depth-writing translucency". See
+    findings/p2-fx-mode-is-measurable-and-to-transparent-is-the-one-that-differs.md.
 
   - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
     left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,

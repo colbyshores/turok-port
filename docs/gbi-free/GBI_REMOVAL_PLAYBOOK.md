@@ -2158,3 +2158,42 @@ binary, and `golden_ab.sh --no-build` will happily A/B it. The first comparison 
 mae 0.96 / bad 0.2777 % / max_delta 79 — a better-looking baseline that no longer existed — and rebuilding
 reproduced the recorded 0.93 / 0.2428 % / 111.38 exactly. Re-establish the baseline by building before
 comparing, even when the tree is clean.
+
+## iter 97 — "not provable headlessly" is a claim about a route, not about the seam
+
+Iter 94 closed P2's `fx_mode` half as *unprovable*: the live path genuinely never enters an fx state
+(`TUROK_NATIVE_FXLOG` reports 0 sections at warps 0…8000, and `TUROK_KILLALL`'s death lands on zero
+pixels). Both observations are true and both are about **live game state**. But the lever that removes
+the need for live state — `TUROK_FXFORCE` — had been in the tree since iter 41 and was never wired into
+the *oracle*. Adding three rows to `tools/golden_capture.sh`
+(`fxtotrans`/`fxtocolor`/`fxglare` = `TUROK_FXFORCE=1/3/7`) turned an "unprovable" box into
+measurements in ~3 minutes:
+
+| scene | mae | bad_pct (>25/255) | verdict |
+|---|---|---|---|
+| `fxtocolor` | 0.91 | **0.0000 %** | PASS |
+| `fxglare` | 0.32 | **0.0000 %** | PASS |
+| `fxtotrans` | 1.31 | 1.0667 % | FAIL |
+
+**Rule 1 — an unprovable acceptance is usually a missing *scene*, not a missing instrument.** Ask "does a
+lever already exist that makes the scene?" before recording a blocker; a lever is only worth what its
+golden row is worth, and an env-gated override that no scene table mentions has measured nothing.
+
+**Rule 2 — a force that writes the shared game state before the DL build changes the SCENE, not one
+renderer.** That is why the two exact modes are *evidence* and not a tautology: the same forced combiner
+went to both arms, and the native material path still had to reproduce prim/env, the FX combine variant
+and the XLU render mode from it. (The alternative — forcing the *material* — would have compared the
+native path with itself.)
+
+**Rule 3 — a forced state can be more extreme than any real one, and that matters for how a failure is
+read.** `FXMODE_TOTRANSPARENT` sets `A = TEXEL0.a·ENV.a` *and* selects `XLU_SURF_ZUPD`
+(`geometry.c:1388`) — alpha blending with **depth update on**. Forcing it on every section turns the level
+into several hundred stacked depth-writing translucent layers. A real `fx_mode` belongs to one object, so
+the 1.0667 % residual may be an artifact of the artificial scene rather than a defect a real enemy
+dissolve would hit. Say that in the finding instead of quietly ticking the box; the honest statement is
+"2 of the 3 named modes are pixel-exact, the third differs in a state the game never enters".
+
+**Diagnostic note:** the levers that moved the `map` residual are *inert* here (`TUROK_NATIVE_EDGEREF`
+byte-identical at 0.0 and 0.5) because this material has no edge bit (`fl=0x1431`). A null result from a
+lever whose precondition is absent is not a falsification — check the precondition (`u_edge == 0`) before
+counting it as one, or the next iteration will "retest" a knob that cannot move.

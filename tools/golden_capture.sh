@@ -91,6 +91,15 @@ fi
 # analogue of TUROK_NATIVE_IDBUF). Without a scene where a seam's geometry actually lands on pixels,
 # its A/B is VACUOUS: an arm that draws nothing is also byte-identical to the reference (vault
 # 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md).
+#
+# `fxtotrans` / `fxtocolor` / `fxglare` are the P2 acceptance scenes for `fx_mode`
+# (to-transparent / to-color / glare — the three the spec names). Those modes cannot be reached
+# headlessly from live game state: `TUROK_NATIVE_FXLOG=1` reports ZERO fx sections at warps
+# 0..8000 over 200 frames, because no enemy melts/freezes/glows in view on a scripted run. So
+# `TUROK_FXFORCE=<FXMODE_*>` (src/PR/tengine/geometry.c, PLATFORM_PORT, capture-only) forces ONE
+# mode onto every world section. It changes the SCENE for BOTH arms of an A/B and never one
+# renderer — which is exactly what makes the fx prim/env publication measurable rather than
+# asserted (findings/s2-fx-mode-prim-env-publication.md).
 SCENES="
 w0|120|200|TUROK_WARP=0
 w0-nohud|120|200|TUROK_WARP=0 TUROK_HUD=0
@@ -103,6 +112,9 @@ sun|60|120|TUROK_WARP=0 TUROK_QA_SUN=1 TUROK_QA_PITCH=1.0
 tint|60|120|TUROK_WARP=0 TUROK_QA_TINT=255,0,0,128
 fx6000|190|210|TUROK_WARP=6000
 particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5
+fxtotrans|120|200|TUROK_WARP=0 TUROK_FXFORCE=1
+fxtocolor|120|200|TUROK_WARP=0 TUROK_FXFORCE=3
+fxglare|120|200|TUROK_WARP=0 TUROK_FXFORCE=7
 "
 
 # is $1 in the comma list $ONLY?  (empty ONLY = all)
