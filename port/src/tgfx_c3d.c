@@ -286,9 +286,9 @@ void tgfx_end_frame(void) { }
 void tgfx_set_eye(int eye) { (void)eye; }
 void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
-/* GBI-free S4: the game-fed backend clip rect. Stored for the future native C3D draw (which will
- * re-apply it at draw time, same as tgfx_gl.c); the 3DS native draw is still deferred, so nothing
- * consumes these yet. */
+/* GBI-free S4: the game-fed backend clip rect. The native draw re-applies it at draw time, same as
+ * tgfx_gl.c:2540-2542 — see the `natvp` note in tgfx_draw_mesh_mvp for why (it is the reference
+ * implementation of this exact seam, one file over). */
 static int s_vp[4];
 static int s_sc[4];
 void tgfx_set_viewport(int x, int y, int w, int h) { s_vp[0]=x; s_vp[1]=y; s_vp[2]=w; s_vp[3]=h; }
@@ -2010,7 +2010,7 @@ int  tgfx_native_seam_supported(uint32_t seam)
  * Declared HERE, above its first use, because the world record path below is what fills it. */
 extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
-                                   int vpX, int vpY, int vpW, int vpH, int matIdx);
+                                   int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
 
 /* ==================== 3DS-3c: THE MATERIAL, RETAINED PER NATIVE CMD ====================
  *
@@ -2435,21 +2435,42 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
         }
         return;
     }
-    /* vp 0,0,0,0 = the full-panel default (applyViewport); a scissored viewport is part of 3DS-3e with
-     * the letterbox/cinematic work, and passing an explicit one here would silently bypass that call. */
-    if (!gfx_citro3d_native_queue(s_exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
-                                 0, 0, 0, 0, mi)) {
-        if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
-    } else {
-        static int s_ok;
-        extern int g_cfg_debug;
-        if (g_cfg_debug && s_ok < 8) {
-            char line[160];
-            snprintf(line, sizeof line,
-                     "[tgfx3ds] native draw QUEUED mesh=%d nv=%d ni=%d mat=%d",
-                     (int) m, me->nv, ni, mi);
-            plat3dsBootLog(line);
-            s_ok++;
+    /* ★★★ 3DS-6 (iter 132) — THE CLIP RECT IS THE GAME'S, NOT THE FULL PANEL.
+     * This queued `0,0,0,0` (= applyViewport's full-panel default) while every Fast3D cmd in the same
+     * replay pass carried the RDP viewport/scissor — the last named per-draw divergence left in the 3DS-6
+     * residual, and its shape (interior exact, border bands 10-20) is what a wrong clip rect looks like.
+     * The seam to fix it already existed on BOTH arms and was fed by the game (`camera.c:1160-1166`, S4:
+     * `tgfx_set_viewport`/`tgfx_set_scissor` with the interpreter's OWN N64->backend conversion,
+     * `gfx_pc.cpp:2524` `turok_gfx_viewport_rect`); `tgfx_gl.c:2540-2542` consumes it at draw time, and
+     * `tgfx_c3d.c` stored it and consumed nothing. Now it consumes it, identically — and the 3DS A/B mask
+     * has to carry `s4` for the game to publish it at all (a mask without S4 leaves these at zero, which
+     * falls back to the previous full-panel behaviour, so the arm cannot change silently). */
+    {
+        int vpx = s_vp[0], vpy = s_vp[1], vpw = s_vp[2], vph = s_vp[3];
+        const int *sc = (s_sc[2] > 0 && s_sc[3] > 0) ? s_sc : NULL;
+        if (vpw <= 0 || vph <= 0) { vpx = vpy = vpw = vph = 0; }   /* un-fed mask ⇒ the old default */
+        { extern int g_cfg_debug; static int s_vplog;
+          if (g_cfg_debug && s_vplog < 1) {
+              char lb[160];
+              snprintf(lb, sizeof lb, "[tgfx3ds] natvp vp=%d,%d,%d,%d sc=%s%d,%d,%d,%d (S4)",
+                       vpx, vpy, vpw, vph, sc ? "" : "none ",
+                       sc ? s_sc[0] : 0, sc ? s_sc[1] : 0, sc ? s_sc[2] : 0, sc ? s_sc[3] : 0);
+              plat3dsBootLog(lb); s_vplog++;
+          } }
+        if (!gfx_citro3d_native_queue(s_exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                      vpx, vpy, vpw, vph, sc, mi)) {
+            if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
+        } else {
+            static int s_ok;
+            extern int g_cfg_debug;
+            if (g_cfg_debug && s_ok < 8) {
+                char line[160];
+                snprintf(line, sizeof line,
+                         "[tgfx3ds] native draw QUEUED mesh=%d nv=%d ni=%d mat=%d",
+                         (int) m, me->nv, ni, mi);
+                plat3dsBootLog(line);
+                s_ok++;
+            }
         }
     }
 }
@@ -2688,7 +2709,7 @@ static void c3d_probe_texture_queue(void)
     /* us/vs come from the texture (w/pw, h/ph) and are 1.0 for an 8x8; the 1/256 maps the raw 10.5
      * uv above into 0..1. Passing the product keeps ONE definition of the padding correction. */
     ok = gfx_citro3d_native_queue(v, 6, id, 0xFFFFFFFFu, TGFX3DS_NATF_PROBE_TEXTURE, gtex,
-                                  us * (1.0f / 256.0f), vs * (1.0f / 256.0f), 0, 0, 400, 240, 0);
+                                  us * (1.0f / 256.0f), vs * (1.0f / 256.0f), 0, 0, 400, 240, NULL, 0);
     if (!ok) { plat3dsBootLog("[tgfx3ds] native texprobe: QUEUE REJECTED (cmd/vbo budget)"); return; }
     {
         static int s_logged;
@@ -2969,7 +2990,7 @@ void tgfx_c3d_probe_queue(void)
      * — the first cut passed 0xFF00FFFF (yellow) and a "no magenta" check would have been a false
      * negative on a draw that was working. */
     ok = gfx_citro3d_native_queue(v, 9, id, 0xFFFF00FFu, TGFX3DS_NATF_PROBE_REPLACE, NULL, 1.0f, 1.0f,
-                                  0, 0, 400, 240, 0);
+                                  0, 0, 400, 240, NULL, 0);
     s_runs++;
     if (!ok) { if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: QUEUE REJECTED (cmd/vbo budget)"); return; }
     if (s_ok++ == 0)

@@ -2903,7 +2903,7 @@ static C3D_Mtx sMonoTf;
 // path is DrawArrays like every other draw in this backend — the caller expands.
 extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
                                       uint32_t color, uint32_t flags, const void *tex, float us, float vs,
-                                      int vpX, int vpY, int vpW, int vpH, int matIdx) {
+                                      int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
     DrawCmd *c; NatDraw *nd;
     if (!v || !mp || nverts <= 0) return 0;
     if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) return 0;
@@ -2921,7 +2921,13 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
     c->tex0 = c->tex1 = -1;
     c->natIdx = (uint16_t)(sNatDrawCount + 1);
     c->vpX = (int16_t)vpX; c->vpY = (int16_t)vpY; c->vpW = (int16_t)vpW; c->vpH = (int16_t)vpH;
-    c->scissorOn = false;
+    /* ★ 3DS-6 (iter 132): the native draw carries the SAME clip rect as the Fast3D cmds replayed
+     * around it — `sc` is the game's scissor through the interpreter's own N64->backend conversion
+     * (S4; NULL = none). Recorded here, applied by the shared applyViewport at replay, so there is
+     * one viewport/scissor implementation for both arms. */
+    if (sc) { c->scX = (int16_t)sc[0]; c->scY = (int16_t)sc[1];
+              c->scW = (int16_t)sc[2]; c->scH = (int16_t)sc[3]; c->scissorOn = true; }
+    else    { c->scissorOn = false; }
     sNatDrawCount++; sVboIdx += (uint32_t)nverts;
     return 1;
 }

@@ -518,7 +518,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 127 (ATTRIBUTED): the plan's TEV chain is what erases the world; everything else is exonerated in
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-world-was-behind-a-flat-fog-and-an-unbound-second-tile.md](findings/3ds6-the-world-was-behind-a-flat-fog-and-an-unbound-second-tile.md), [3ds6-the-wrap-rule-landed-and-moved-nothing.md](findings/3ds6-the-wrap-rule-landed-and-moved-nothing.md), [3ds6-the-viewport-was-already-the-full-panel.md](findings/3ds6-the-viewport-was-already-the-full-panel.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -1491,3 +1491,35 @@ arm snapshots it per cmd at `gfx_citro3d.cpp:2318-2324` and re-applies at `:2773
 - → detail: [findings/3ds6-the-wrap-rule-landed-and-moved-nothing.md](findings/3ds6-the-wrap-rule-landed-and-moved-nothing.md)
 - Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), both device arms `BOOT_OK`
   (`native 0` and `native s1,s2,s3,s5,s7`, `warp 2000`, `capture_frame 300`).
+
+### Iter 132 — 3DS-6: the viewport was already the full panel (the seam landed anyway, for the cinematics)
+
+The last *named* per-draw divergence from iter 129/130's candidate list — "the scissored/rotated per-cmd
+viewport" — is closed, and closed by making the native draw carry a clip rect it never carried: the `S4` seam
+that `camera.c:1160-1166` feeds (via the interpreter's own conversion, `gfx_pc.cpp:2524`) and that
+`tgfx_gl.c:2540-2542` consumes at draw time was, on this backend, **stored and never read** (`tgfx_c3d.c` said
+so in its own comment), while `tgfx_draw_mesh_mvp` queued `vp 0,0,0,0` = `applyViewport`'s full-panel default.
+`gfx_citro3d_native_queue` now takes a `const int *sc` and fills the same `vpX…/scX…/scissorOn` fields the Fast3D
+record path fills, so both arms share one `applyViewport` implementation.
+
+* **The measurement is the finding:** the device prints `[tgfx3ds] natvp vp=0,0,400,240 sc=0,0,400,240 (S4)` —
+  for Turok's world camera the game-published rect *is* the full panel, so `0,0,0,0` and the real rect were the
+  same rectangle and the pixel result is unchanged (`mae 6.05`, `7118` colours, identical to `iter130_B.ppm`).
+  The fix therefore changes nothing on an uncropped gameplay frame and **everything on a letterboxed cinematic**
+  (the death/key cutscenes clip the world to a band via `gDPSetScissor`, `camera.c:1151`), which is the latent
+  defect it actually retires.
+* **The residual now has a sign, not only a shape.** Signed 40 px cell means (`B − A`, native minus reference)
+  show one full-height world edge band systematically **+5…+10 (≈11 % brighter)** while the two other bands are
+  **zero-mean |Δ| 5–13** and the interior is 0–3. Directional brightness on one band that the interior does not
+  share rules out a shift and a global scale; combined with iter 130 (wrap) it leaves the translucent overlay
+  draws and edge-of-frame fog rounding as the live candidates.
+* **Metric note (third iteration running):** `bad_pct` on this pair is 27.39 % under `max-channel |Δ|>10`
+  (21.24 / 51.23 / 14.27 % under the other three definitions, `diff_pct` 77.46 %); iter 129's `3.66 %` remains
+  unreproducible. `mae` is the number every 3DS-6 verdict has actually rested on.
+
+- → detail: [findings/3ds6-the-viewport-was-already-the-full-panel.md](findings/3ds6-the-viewport-was-already-the-full-panel.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), device arm `BOOT_OK`
+  (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`).
+- **NEXT:** name which draw owns the bright edge band — the arm excludes `s6` (sky) and `s13` (tint), so add
+  those one at a time to the same capture and see which moves that band; then multi-stage TEV precision for
+  `cc=12/13`.
