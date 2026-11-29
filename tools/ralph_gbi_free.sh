@@ -322,6 +322,25 @@ run_review_gate() {
   log "adversarial gate: $REVIEW_VERDICT${REVIEW_ISSUES:+ — $(printf '%s' "$REVIEW_ISSUES" | head -1)}"
 }
 
+# A compact digest of the checklist for the prompt: FULL text for every UNCHECKED box (those are
+# the candidates — the notes under them carry the detail the agent needs), and only the title
+# line for boxes already done. The full file stays at docs/gbi-free/PROGRESS.md for the agent to
+# Read when it needs more. Inlining the whole file put the prompt at ~131 KB — past Linux's
+# 128 KB single-argument limit (MAX_ARG_STRLEN), which killed every agent turn with
+# "/usr/bin/timeout: Argument list too long" (rc=126).
+progress_digest_block() {
+  awk '
+    /^- \[[ x]\] / {
+      if (pending) { printf "%s", buf; pending = 0 }
+      if ($0 ~ /^- \[ \]/) { pending = 1; buf = $0 "\n"; next }
+      line = $0; if (length(line) > 180) line = substr(line, 1, 180) " ...";
+      print line; next
+    }
+    pending { buf = buf $0 "\n" }
+    END { if (pending) printf "%s", buf }
+  ' "$REPO/$PROGRESS" 2>/dev/null
+}
+
 save_state() {
   cat > "$REPO/$STATE" <<EOF
 # ralph loop runtime state (regenerated each iteration; safe to delete)
@@ -478,17 +497,26 @@ while : ; do
       echo "  explaining exactly what is missing. Do not repeat a prior failed approach."
     fi
     echo
-    echo "----- current PROGRESS.md -----"
-    cat "$REPO/$PROGRESS" 2>/dev/null
+    echo "----- current PROGRESS.md (digest: full text for UNCHECKED boxes, titles for done ones) -----"
+    echo "The full checklist is at docs/gbi-free/PROGRESS.md — Read it before working an item; the"
+    echo "notes under a box hold the detail (what is still open, what was measured)."
+    echo
+    progress_digest_block
   } >> "$PROMPT_TMP"
 
-  PROMPT_TEXT="$(cat "$PROMPT_TMP")"; rm -f "$PROMPT_TMP"
+  # ★ PASS THE PROMPT AS A FILE, NOT AS AN ARGVUMENT. The prompt is assembled from PROMPT.md +
+  # PROGRESS.md + the playbook + the runtime state, and it has outgrown Linux's 128 KB
+  # single-argument limit (MAX_ARG_STRLEN): the turn died with
+  #   /usr/bin/timeout: Argument list too long   (rc=126, three tries, no work done).
+  # `pi` expands a positional @file into the prompt, so the size limit disappears.
+  PROMPT_FILE="$REPO/$LOOPDIR/prompt_iter_$(printf '%03d' "$ITER").md"
+  mv -f "$PROMPT_TMP" "$PROMPT_FILE"
 
   if [ "$DRY_RUN" = 1 ]; then
     printf '%s\n' "----- DRY RUN prompt (iteration $ITER) -----"
-    printf '%s\n' "$PROMPT_TEXT" | head -60
-    echo "... [truncated] ..."
-    log "dry-run: would run '$LAUNCHER --model $MODEL --approve --thinking $THINKING --no-session -p <prompt>'"
+    head -60 "$PROMPT_FILE"
+    echo "... [truncated] ... ($(wc -c < "$PROMPT_FILE") bytes) ..."
+    log "dry-run: would run '$LAUNCHER --model $MODEL --approve --thinking $THINKING --no-session -p @$PROMPT_FILE'"
     break
   fi
 
@@ -499,7 +527,7 @@ while : ; do
     TRY=$((TRY+1))
     log "agent turn (try $TRY/$((RETRIES+1)), timeout ${ITER_TIMEOUT}s)..."
     timeout "$ITER_TIMEOUT" "$LAUNCHER" --model "$MODEL" --approve --thinking "$THINKING" \
-      --no-session -p "$PROMPT_TEXT" > "$REPO/$LOOPDIR/iter_$(printf '%03d' "$ITER").log" 2>&1
+      --no-session -p "@$PROMPT_FILE" > "$REPO/$LOOPDIR/iter_$(printf '%03d' "$ITER").log" 2>&1
     RC=$?
     if [ "$RC" -eq 0 ]; then break; fi
     if [ "$RC" -eq 124 ]; then warn "agent turn timed out"; else warn "agent turn rc=$RC"; fi
