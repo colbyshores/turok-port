@@ -56,3 +56,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T04:45:18Z | 46 | deepseek-v4.1-flash-th | error(rc=126) | n/a | - | 0 | tools/ralph_gbi_free.sh: line 501: /usr/bin/timeout: Argument list too long |
 | 2026-11-29T04:47:48Z | 47 | deepseek-v4.1-flash-th | error(rc=126) | n/a | - | 0 | tools/ralph_gbi_free.sh: line 501: /usr/bin/timeout: Argument list too long |
 | 2026-11-29T04:48:55Z | 48 | deepseek-v4.1-flash-th | error(rc=126) | n/a | - | 0 | tools/ralph_gbi_free.sh: line 501: /usr/bin/timeout: Argument list too long |
+| 2026-11-29T04:59:14Z | 49 | deepseek-v4.1-flash-th | done | n/a | d0ecb19 | 2 | P1 acceptance / S7-under-native-world diagnosis — done (two hypotheses measured dead; wedge re-attributed to a stale mesh AABB; no fix yet) — build green |
