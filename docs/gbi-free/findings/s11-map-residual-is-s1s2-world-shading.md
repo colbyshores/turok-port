@@ -56,7 +56,9 @@ The measurement above was taken on the current working tree, which carries **two
    `(1,3,2)` into a degenerate `(1,1,2)`: **every segment rasterised as half its quad** (~1 px wide
    instead of 3), which is also why the player marker's wedge came out hollow.
 2. `src/PR/tengine/map.c` `MapNativeFlush` — the map's render mode is `G_RM_AA_XLU_LINE` =
-   `…CVG_X_ALPHA…` (`gbi.h:795`), and the interpreter's rule for that bit is the TEX_EDGE rule
+   `…CVG_X_ALPHA…` (`lib/ultralib/include/PR/gbi.h:795`, the `RM_AA_XLU_LINE` macro — same
+   definition in the leak's own copy at `src/PR/tengine/u64inc/gbi.h:731`), and the
+   interpreter's rule for that bit is the TEX_EDGE rule
    (`if (texel.a > 0.19) texel.a = 1.0; else discard`, `gfx_opengl.cpp:537`) — i.e. the map's lines are
    **opaque** wherever the per-vertex `cn[3]` clears 0.19. It was mapped to `TGFX_RM_XLU_SURF_NODEPTH`
    (blend by `cn[3]`), which rendered every line at ~40-95 % of the reference's brightness; now
@@ -109,3 +111,38 @@ run(){ env -u DISPLAY TUROK_CARTDATA=$PWD/src/PR/cartdata.dat TUROK_ROM=$PWD/bas
   TUROK_WARP=0 TUROK_FAKEINPUT=10 TUROK_MAX_FRAMES=240 TUROK_CAPTURE_FRAME=200 \
   TUROK_CAPTURE_PATH="$2" timeout 240 $BIN; }   # + TUROK_NATIVE_DYNLOG / _IDBUF / _MESHLOG
 ```
+
+## Iter 62 — the residual is created entirely by MESH draws (ONLYMESH probe)
+
+Added `TUROK_NATIVE_ONLYMESH="101"` to `port/src/tgfx_gl.c` (the complement of `SKIPMESH`, the probe
+named above so it can be run without the hole an ablation leaves). Measured on the iter-61 recipe
+(`TUROK_WARP=0 TUROK_FAKEINPUT=10 TUROK_CAPTURE_FRAME=200`, 640x480 EGL), three arms, same binary:
+
+| arm | mae | bad_pct | max_delta |
+|---|---|---|---|
+| `TUROK_NATIVE=all` | 0.93 | 0.9775 (gate recipe) / 6536 px on the iter-61 recipe | 102 |
+| `TUROK_NATIVE=all TUROK_NATIVE_ONLYMESH=101` | **0.00** | **0.0000** | **0.00** |
+
+Two facts, both new:
+
+1. **With every mesh draw skipped the native frame is BYTE-IDENTICAL to the Fast3D reference**
+   (`map-native.png` == `map-ref.png`, same file size, mae 0.00, diff image uniformly white). So on
+   the `map` scene the reference paints **no visible world geometry at all** — the frame is the flat
+   backdrop plus the S11 map lines. Every one of the 6536 differing pixels is therefore produced by a
+   mesh draw; no non-mesh seam contributes.
+2. **The native arm is uniformly DARKER on 5018 of those 6536 pixels** (1518 brighter), e.g. reference
+   `(74,90,123)` → native `(57,70,92)` — a ~23 % darkening, not an edge/AA fringe. A uniform
+   multiplicative darkening on scattered world pixels is the fingerprint of the native path **painting
+   world geometry over the map backdrop where the reference leaves backdrop**, or of a whole-frame
+   brightness term (fog/ambient shade) applied only on the native path.
+
+This *refines* iter 61 rather than contradicting it: iter 61 measured that mesh 101's own footprint is
+off, which is consistent with (2) — the mesh draws the reference does not. It **does** contradict the
+"natives render the same geometry, one draw's shade is wrong" reading: the reference has nothing there
+to shade.
+
+Next probe (not yet run): `TUROK_NATIVE_MESHLOG` on the same recipe to list exactly which handles draw,
+then `ONLYMESH` one at a time on the largest contributors — if a single handle reproduces the whole
+darkening, the question becomes "why is this section drawn during the map task at all?" (the map frame
+is a *separate gfx task*; check whether the native staging list is reset per task, cf. the
+last-task/present semantics in CLAUDE.md §10 1b-1d).

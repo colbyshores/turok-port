@@ -1534,16 +1534,30 @@ static int idbuf_on(void)
 
 /* TEMP diagnostic: TUROK_NATIVE_SKIPMESH="68,1,2" skips draws of those mesh handles so a single
  * culprit section can be isolated out of a full frame with plain captures. */
-static int mesh_skipped(int i)
+static int mesh_list_has(const char *list, int i)
 {
-    static char s_list[512]; static int s_on = -1;
     char buf[512], *p;
-    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_SKIPMESH");
-                    s_on = 0; if (v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; } }
-    if (!s_on) return 0;
-    snprintf(buf, sizeof buf, "%s", s_list);
+    snprintf(buf, sizeof buf, "%s", list);
     for (p = strtok(buf, ","); p; p = strtok(NULL, ","))
         if (atoi(p) == i) return 1;
+    return 0;
+}
+
+/* The COMPLEMENT of SKIPMESH: TUROK_NATIVE_ONLYMESH="101" draws only the listed handles. This is
+ * the attribution probe a full-frame pixel diff cannot give — if the isolated draw is still off vs
+ * the reference at its own pixels the defect is INSIDE that draw's material/shade; if it matches,
+ * the full-frame error is a coverage/winner difference between two draws. */
+static int mesh_skipped(int i)
+{
+    static char s_skip[512], s_only[512]; static int s_on = -1;
+    if (s_on < 0) {
+        const char *v = getenv("TUROK_NATIVE_SKIPMESH"), *o = getenv("TUROK_NATIVE_ONLYMESH");
+        snprintf(s_skip, sizeof s_skip, "%s", v ? v : "");
+        snprintf(s_only, sizeof s_only, "%s", o ? o : "");
+        s_on = 1;
+    }
+    if (s_only[0]) return !mesh_list_has(s_only, i);
+    if (s_skip[0]) return mesh_list_has(s_skip, i);
     return 0;
 }
 
