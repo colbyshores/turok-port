@@ -30,6 +30,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T112938Z.md`
 > sha256 of the pre-compaction file: `4a1a5019f8ca891e1181e7ccb214d6257e7505cc794971d0c94f7f8b8290bc27`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T115544Z.md`
+> sha256 of the pre-compaction file: `85fee130b7b4ec64a7139bc5cbef29ef9d056a1a4c3a892af9eda16e052d08ae`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -186,23 +192,7 @@
     `gDPNoOpTag`/`tgfx_native_stage_dyn` transport and is replayed with an **identity MVP** (a
     `gSPTextureRectangle` has no matrix in the DL at all: `port/fast3d/gfx_pc.cpp:2788-2817`). Landed this
     turn: `TGFX_PRIM_QUADS_NDC` (append-only; 4 NDC verts = one strip quad, cull off, depth/blend from the
-  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md) … (+2 more in findings/)
-  - **iter 89 — the staged quad was missing ENV entirely, and that was the WHOLE `sun` residual.**
-    `G_CC_16RGBA_4A` is `(a-b)*c+d` with `c = ENVIRONMENT` on BOTH rows (`geometry.h:97-99`):
-    `RGB = TEXEL0*ENV`, `A = TEXEL1.a*ENV.a`. The precombine folded only ENV.a — and even that from a
-    latch set solely by `COnScreen__Init16BitDraw`, so every caller that re-set ENV for its own draw was
-    ignored: the lens-flare ghosts (7 tinted `LensFlareOverlay` quads at `alpha[cnt]*Opacity` = 24,
-    `onscrn.c:1431/1454`), the weapon-select icons (`192+mod` pulse, `:1503/1512`) and the fonts (text
-    colour + Opacity, `:2997/3022`). Fixed by latching the whole ENV (`s_on16_env[4]` + `on16_env()`) at
-    every `gDPSetEnvColor` that can precede a staged block and baking `texel.rgb*ENV.rgb` /
-    `nibble*ENV.a` into the precombine texel (hit by the full-ENV cache key), plus latching
-    `G_TF_BILERP` at the two flare sites. **`sun` mae 1.35 / bad_pct 2.3968 % → 0.50 / 0.0358 % PASS**;
-    HUD-only scenes are untouched by construction (ENV there is `255,255,255,opacity` = the identity) and
-    `pause` improved 0.88/0.0127 → 0.84/0.0078 as a side effect of the font tint. Full `--mask all` run:
-    every scene PASSES except `map` (0.77 / 0.6784 %). **This closes S12's `COnScreen__DrawSun`/
-    `DrawLensFlare` half** — both now render at parity through the S10 staging path, so S12 is only the
-    `CSun__ReadZDepth` replacement.
-  - → detail: [s10-the-env-colour-is-dl-state-and-it-was-the-whole-sun-residual.md](findings/s10-the-env-colour-is-dl-state-and-it-was-the-whole-sun-residual.md)
+  - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md) … (+1 more in findings/)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
   - → detail: [s11-automap-line-seam.md](findings/s11-automap-line-seam.md)
