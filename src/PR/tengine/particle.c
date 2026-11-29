@@ -2645,6 +2645,17 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	int	*pUseFrame ;
 	BYTE	alphaValues[2];
 	DWORD	dlistRemain;
+#ifdef PLATFORM_PORT
+	/* GBI-free S8: the quad is a constant 4-vertex fan (particle_vtxs) under a per-particle
+	 * orientation matrix, so it rides the S2 marker protocol's DYNAMIC arm exactly like the sky
+	 * fan does (see findings/dynamic-staged-draw-transport.md). Every particle is ONE staged draw
+	 * replayed at its NOOP marker with the interpreter's live MP = the orientation matrix that the
+	 * gSPMatrix below loads. */
+	BOOL			particleNative;
+	TGfxMaterial	pmat;
+	TGfxVtxDyn		pv[6];
+	uint32_t		pidx;
+#endif
 
 
 	dlistRemain = GLIST_LEN - (((DWORD)*ppDLP) - ((DWORD)CEngineApp__GetFrameData(GetApp())->m_pDisplayList))/sizeof(Gfx);
@@ -2916,6 +2927,21 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 				 RSP_ADDRESS(&CParticle__GetOrientationMatrix(pThis)),
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
+#ifdef PLATFORM_PORT
+	particleNative = ((g_turok_native & TGFX_SEAM_S8) && tgfx_native_draw_supported()) ? TRUE : FALSE;
+	if (particleNative)
+	{
+		/* A native draw must never be staged WITHOUT its texture: TGFX_NULL makes the shader
+		 * sample t0 = (1,1,1,1) and a PRIMALPHA combiner collapses to a flat PRIM quad. If the
+		 * handle is absent the GBI quad below keeps the particle correct (same rule as S6 sky). */
+		extern TGfxTex g_turok_native_tex;
+		if (g_turok_native_tex == TGFX_NULL)
+			particleNative = FALSE;
+	}
+#endif
+
+	/* Kept unconditionally (a wasted 4-vertex load on the native path, never a correctness
+	 * issue) so a failed stage can still emit the GBI quad below. */
 	gSPVertex((*ppDLP)++,
 				 RSP_ADDRESS(particle_vtxs),
 				 4, 0);
@@ -2947,9 +2973,73 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 							 pThis->m_WhiteColor[2],
 							 (alphaValues[i]*pThis->m_AlphaScaler) >> 8);
 
-		gSP2Triangles((*ppDLP)++,
-						  0, 1, 2, 0,
-						  2, 3, 0, 0);
+#ifdef PLATFORM_PORT
+		pidx = 0;
+		if (particleNative)
+		{
+			/* The quad: gSP2Triangles(0,1,2,  2,3,0) — 6 verts so the winding and the
+			 * triangulation match the GBI emit exactly (a 4-vertex strip would flip the
+			 * second triangle's winding). */
+			static const int triOrder[6] = { 0, 1, 2, 2, 3, 0 };
+			int k;
+			extern TGfxTex g_turok_native_tex;
+			float texW = (float) (1 << textureInfo.m_pFormat->m_WidthShift);
+			float texH = (float) (1 << textureInfo.m_pFormat->m_HeightShift);
+
+			for (k = 0; k < 6; k++)
+			{
+				Vtx			*vsrc = &particle_vtxs[triOrder[k]];
+				TGfxVtxDyn	*pd = &pv[k];
+
+				pd->x = (float) vsrc->v.ob[0];
+				pd->y = (float) vsrc->v.ob[1];
+				pd->z = (float) vsrc->v.ob[2];
+				/* raw 10.5 texcoord; tex_scale carries the RSP multiplier (multU/multV) */
+				pd->u = (float) vsrc->v.tc[0];
+				pd->v = (float) vsrc->v.tc[1];
+				pd->rgba[0] = pd->rgba[1] = pd->rgba[2] = pd->rgba[3] = 255;
+			}
+
+			pmat.key.combine = (uint16_t) current_combine_mode;
+			pmat.key.render  = (uint16_t) current_render_mode;
+			/* CParticleSystem__Draw clears LIGHTING|CULL_BACK|TEXTURE_GEN; the texture is bound
+			 * with G_TX_WRAP|G_TX_MIRROR on both axes (multU/multV already fold the mirror). */
+			pmat.key.flags   = TGFX_MF_MIRROR_S | TGFX_MF_MIRROR_T;
+			pmat.tex         = g_turok_native_tex;
+			pmat.prim[0] = pThis->m_WhiteColor[0];
+			pmat.prim[1] = pThis->m_WhiteColor[1];
+			pmat.prim[2] = pThis->m_WhiteColor[2];
+			pmat.prim[3] = (BYTE) ((alphaValues[i]*pThis->m_AlphaScaler) >> 8);
+			if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_CI4_IA)
+			{
+				pmat.env[0] = pThis->m_BlackColor[0];
+				pmat.env[1] = pThis->m_BlackColor[1];
+				pmat.env[2] = pThis->m_BlackColor[2];
+			}
+			else
+			{
+				pmat.env[0] = pmat.env[1] = pmat.env[2] = 255;
+			}
+			pmat.env[3]      = 255;
+			pmat.prim_lod    = (BYTE) textureInfo.m_pFormat->m_Effect;
+			pmat.tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW;
+			pmat.tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH;
+			pmat.tex_q_s     = (float) multU / 65536.0f;
+			pmat.tex_q_t     = (float) multV / 65536.0f;
+
+			pidx = tgfx_native_stage_dyn(pv, 6, &pmat, TGFX_PRIM_TRIS);
+		}
+		if (pidx != 0)
+		{
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu));
+		}
+		else
+#endif
+		{
+			gSP2Triangles((*ppDLP)++,
+							  0, 1, 2, 0,
+							  2, 3, 0, 0);
+		}
 	}
 
 	// add swoosh edge if a swoosh is active

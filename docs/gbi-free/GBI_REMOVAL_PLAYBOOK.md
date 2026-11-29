@@ -980,3 +980,21 @@ truth, GBI order preserved. **Two generalisable lessons:**
    the DL sets, and file the look as its own scene.**
 Detail, incl. the 4-variant diagnostic table and the exact numbers:
 [findings/s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md).
+
+### Iter 42 — S8 particles are the SAME shape as the sky fan; the transport was already general
+`CParticle__Draw` (`src/PR/tengine/particle.c`) needed **no new transport**: a particle is a constant
+4-vertex quad (`particle_vtxs`, `:574`/`:876`) under a per-particle `gSPMatrix(LOAD)` (`:2926`), so it
+stages through `tgfx_native_stage_dyn()` and replays at the S2 marker exactly like the S6 sky fan. The
+material comes from the engine's own state (`current_combine_mode`/`current_render_mode`, prim
+`m_WhiteColor`+computed alpha, env `m_BlackColor` for CI4_IA, `MIRROR_S|MIRROR_T`, tex_scale from
+`multU/multV`). Two traps worth carrying forward: (1) `crossfade` renders **ONE particle as TWO draws per
+frame** with two textures/alphas (`:2693`, loop `:2966-3041`) — an instrument keyed per particle *id*
+would drop one (vault `.../a-per-subject-check-consumed-at-its-first-marker-misreads-a-subject-rendered-twice-per-frame.md`);
+(2) emit six explicit verts, not a 4-vertex strip, so `gSP2Triangles(0,1,2, 2,3,0)`'s winding survives.
+**★ The A/B is byte-identical (`mae 0.000` at w0/w2000/w6000) and that is NOT evidence the seam is
+right:** `TUROK_NATIVE_DYNLOG=1` shows those quads at `zw = 0.99989..0.99990`, i.e. within 1e-4 of the
+far plane, where `ZMODE_INTER` (`LEQUAL`) rejects them in BOTH arms — the golden scenes' particles own no
+pixels. A seam whose subject is invisible cannot be falsified by a pixel diff; demand a scene where the
+subject owns a known pixel before calling it verified (same trap as the near-clip's first pass and the
+S7 shadow's "nearly invisible under fog" note). See
+[findings/s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md).
