@@ -2857,6 +2857,10 @@ static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
     rdp.combine_mode = saved_combine_mode;
 }
 
+#ifdef PLATFORM_PORT
+extern "C" void gfx_opengl_dump_state(const char *tag) __attribute__((weak));
+#endif
+
 static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
     if (rdp.color_image_address == rdp.z_buf_address) {
 #ifdef PLATFORM_PORT
@@ -2880,6 +2884,9 @@ static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t
         // Don't clear Z buffer here since we already did it with glClear
         return;
     }
+#ifdef PLATFORM_PORT
+    if (gfx_opengl_dump_state) gfx_opengl_dump_state("fillrect");
+#endif
     uint32_t mode = (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE));
 
     // Widescreen screen fades / clears / backdrops (PC + 3DS; gfx_pc is port-only, never built for N64, so the

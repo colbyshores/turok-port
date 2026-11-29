@@ -481,3 +481,26 @@ _(ralph appends here)
   libultraship; Turok is original source on F3DEX 1.x NoN + Banjo Fast3D — architecture and
   methodology transfer, exact microcode/combiner semantics do not. Also `../perfect_dark`
   (spec §7) and TurokEX/KPFGen (spec §0/§5).
+
+### TEX_EDGE is a *coverage* modifier on the TEXEL, not a post-combiner alpha test
+
+`CVG_X_ALPHA` (Turok's `*_TEX_EDGE` render modes) must be resolved against the **raw sampled
+texel alpha** and must then *override* the combiner alpha (`texel.a = 1.0`), exactly as Fast3D does
+at `port/fast3d/gfx_opengl.cpp:524-526`. Applying the same `> 0.19 / discard` rule to the
+*combiner output* looks equivalent but is not: any section whose alpha combiner is `TEXEL * SHADE`
+and whose shade alpha is 0 (routine for unlit cutout geometry such as the sky dome) evaluates to
+`c.a == 0` everywhere and is discarded wholesale. The failure mode is distinctive and worth knowing:
+the *missing cutout writes no depth*, so whatever is behind it (normally far, dark, depth-rejected
+geometry) survives and paints a large, ragged, near-black area where the reference has sky — a shape
+that reads like a clear/scissor bug but is not.
+
+Two process notes carried forward from this iteration:
+
+1. **Eliminate the state-leak family before chasing state.** `TUROK_GLDBG=1` dumps the viewport,
+   scissor box/enable, blend/depth/depth-mask, program and VAO at each `gfx_dp_fill_rectangle`.
+   One run showed the native draw leaves the context untouched, which killed the scissor hypothesis
+   that the RANGE bisect had appeared to support.
+2. **`TUROK_NATIVE_RANGE=a,b` is not a per-draw isolator.** Staging replaces *every* section's
+   `gSPDisplayList` with a marker, so out-of-range sections are not drawn at all (they do not "stay
+   on the GBI path"). `RANGE` therefore only distinguishes "world missing" from "world black";
+   `ONLYMESH`/`SKIPMESH` are the correct isolation tools.

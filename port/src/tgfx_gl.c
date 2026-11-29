@@ -241,7 +241,12 @@ static GLuint build_program(void) {
         "  c = WRAP(c, -0.51, 1.51);\n"
         "  c = clamp(c, 0.0, 1.0);\n"
         "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
-        "  if (u_edge == 1) { if (c.a > 0.19) c.a = 1.0; else discard; }\n"
+        /* TEX_EDGE (CVG_X_ALPHA): Fast3D's rule is on the RAW TEXEL alpha and it OVERRIDES the
+         * combiner alpha (gfx_opengl.cpp:524-526 `if (texel.a > 0.19) texel.a = 1.0; else discard;`).
+         * Testing the COMBINER output here is what blacked out the sky: an unlit TEX_EDGE section
+         * whose shade alpha is 0 makes c.a == 0 for every fragment, so the whole cutout was
+         * discarded, no depth was written, and the far dark geometry behind it showed through. */
+        "  if (u_edge == 1) { if (t0.a > 0.19) c.a = 1.0; else discard; }\n"
         "  else if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
         "  if (u_useFog == 1) c.rgb = mix(c.rgb, u_fogColor.rgb, v_fog);\n"
         "  fragColor = c;\n"

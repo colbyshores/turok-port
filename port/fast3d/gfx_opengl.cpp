@@ -815,6 +815,24 @@ static void gfx_opengl_set_depth_range(float znear, float zfar) {
     }
 }
 
+/* TEMP DIAGNOSTIC (iter 18): dump the shared GL state Fast3D inherits. Called from gfx_pc's
+ * gfx_dp_fill_rectangle (the frame clear + Turok's fog backdrop) so a leaked native-draw state
+ * shows up exactly where it does damage. TUROK_GLDBG=1. */
+extern "C" void gfx_opengl_dump_state(const char *tag) {
+    static int on = -1;
+    if (on < 0) on = getenv("TUROK_GLDBG") ? 1 : 0;
+    if (!on) return;
+    GLint vp[4] = {0,0,0,0}, sc[4] = {0,0,0,0}, prog = 0, vao = 0;
+    glGetIntegerv(GL_VIEWPORT, vp);
+    glGetIntegerv(GL_SCISSOR_BOX, sc);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    fprintf(stderr, "[gldbg] %s vp=%d,%d,%d,%d sc=%d,%d,%d,%d scEn=%d blend=%d depth=%d dmask=%d prog=%d vao=%d\n",
+            tag, vp[0], vp[1], vp[2], vp[3], sc[0], sc[1], sc[2], sc[3],
+            (int) glIsEnabled(GL_SCISSOR_TEST), (int) glIsEnabled(GL_BLEND),
+            (int) glIsEnabled(GL_DEPTH_TEST), 0, prog, vao);
+}
+
 static void gfx_opengl_set_viewport(int x, int y, int width, int height) {
     glViewport(x, y, width, height);
 }
