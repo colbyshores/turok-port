@@ -428,7 +428,26 @@
 - [x] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** (DONE iter 116, RGBA8 level 0; mips + the
   full-level FCRAM number named open.) Decode → PICA tile → `C3D_TexInit` → `C3D_TexBind`, with the bind at
   - → detail: [3ds4-texture-upload-pot-tile-and-channel-order.md](findings/3ds4-texture-upload-pot-tile-and-channel-order.md)
-- [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
+- [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** Three sub-steps, each with its own evidence:
+  - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
+    `mvp = tf × mp` with `tf` = **the frame's own per-eye transform** (the matrix `replayRange` uploads to the
+    Fast3D arm in the same pass), not a re-derived copy — so a native cmd and a Fast3D cmd in one eye cannot
+    disagree about rotation / shear / warp zoom. The raw object-space vertices + deferred MVP are what make the
+    queued cmd replay-safe for the second eye. A boot-time CPU selftest (`tgfx_c3d_stereo_selftest`) pins the three
+    properties and **failed on its first run**, catching (i) the old copy re-applying the `(z-w)/2` PICA depth remap
+    that `gfx_pc.cpp:2138` already did, and (ii) a **transposed composition** invisible to both existing probes
+    because they pass `mp = identity` (a symmetric case). Also measured: Mandarine can never arm the right eye
+    (slider reads 0 → `gfx_3ds.c:199-201` clamps), so the *appearance* of the shear is hardware-open (3DS-6).
+    → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md)
+  - [ ] **3DS-5b — linear-memory discipline** per `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one`:
+    the bake worker (core 2) and `tgfx_c3d.c` both `linearAlloc`/`linearFree`, and `gfx_citro3d.cpp` has no
+    allocator lock (only `sBakeQLock` around its job ring). Preferred form: link-time `--wrap` of
+    `linearAlloc/linearMemAlign/linearFree` + a `constructor`-initialised recursive lock, so a caller added later
+    cannot bypass it; then a two-core stress arm to show the lock works.
+  - [ ] **3DS-5c — the emulator is not a hardware oracle**: every 3DS acceptance claim in this phase must carry a
+    device run (3DS-6). Keep separating "arithmetic, verified off-device" (a selftest that can fail) from
+    "appearance, hardware only" in each finding.
+  (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 

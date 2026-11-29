@@ -60,8 +60,12 @@ extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nat
                                                    // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
 extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
                                                    // probe as a native cmd (drawn by replayRange, in stream order)
-extern "C" void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs); // port/src/tgfx_c3d.c — bind the native program + its
-                                                   // vertex uniforms for the native cmd being replayed
+extern "C" void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *tfm); // port/src/tgfx_c3d.c — bind the native program + its
+                                                   // vertex uniforms for the native cmd being replayed.
+                                                   // `tfm` = THIS pass's eye transform (the same matrix
+                                                   // uploaded to sUniTransform for 3D Fast3D draws), so a
+                                                   // native cmd and a Fast3D cmd in one eye cannot disagree
+                                                   // about rotation / stereo shear / warp zoom (3DS-5a).
                                                    // rendering (draw recording, draw replay, texture upload)
                                                    // while the game logic keeps running. PROF instrument for
                                                    // spec P0.2: capture with and without it and the difference
@@ -2979,7 +2983,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             applyViewport(cmd);
             if (nd->flags & NATF_PROBE_TEXTURE) nativeProbeTexState((const C3D_Tex *) nd->tex);
             else if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
-            tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs);
+            tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
              * native cmd must put it back or every later Fast3D draw in the stream would run the

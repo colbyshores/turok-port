@@ -31,6 +31,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -222,6 +223,8 @@ int tgfx_c3d_native_shader_ready(void) { return s_nat_ready; }
 void tgfx_c3d_mat_selftest(void);
 /* Defined with the 3DS-4 texture code below; declared here for the same reason. */
 void tgfx_c3d_tex_selftest(void);
+/* Defined with the 3DS-5(a) stereo code below; declared here for the same reason. */
+void tgfx_c3d_stereo_selftest(void);
 
 /* ============================ lifecycle ============================ */
 const char *tgfx_backend_name(void) { return "Citro3D"; }
@@ -243,6 +246,10 @@ void tgfx_init(void) {
      * on the device at boot. The GPU half is the textured probe (`nativedrawprobe 2`) — see the note
      * on tgfx_c3d_tex_selftest for why neither measurement alone is the whole answer. */
     tgfx_c3d_tex_selftest();
+    /* 3DS-5(a): the per-eye transform arithmetic (mono == the Fast3D transform, the shear is exactly
+     * sz*c.z + sw*c.w, and the two eyes are exact mirrors of it). Pure CPU, so it runs in the emulator
+     * even though the emulator can never arm the right eye (slider reads 0 there). */
+    tgfx_c3d_stereo_selftest();
 }
 
 void tgfx_shutdown(void) {
@@ -1306,29 +1313,66 @@ void tgfx_c3d_mat_selftest(void)
  * SAME matrix one stage earlier, composed with mp, so the vertex shader stays a single dp4 per row.
  *
  * `mp` is the interpreter's column-major MP_matrix (gfx_pc.cpp gfx_sp_vertex: out.x = mp[0]*x +
- * mp[4]*y + mp[8]*z + mp[12]*w), i.e. GL row i = (mp[i], mp[4+i], mp[8+i], mp[12+i]). The PICA
- * uniform array is ROW-major (dp4 r0.x, mvp[0], inpos = row 0), so this writes the transpose and then
- * folds the panel rotation + depth remap in:
- *     out.x =  G.row1           (270 deg panel rotation: x <- y)
- *     out.y = -G.row0           (                        y <- -x)
- *     out.z = (G.row2 - G.row3) * 0.5   GL [-w,w] -> PICA [-w,0]
- *     out.w =  G.row3
- * Stereo (the per-eye shear) is NOT folded in here: that is 3DS-5, and mono (eyeSign 0) is exactly
- * this matrix — the Fast3D route's own buildTransform(eyeSign=0) with zoom 1. */
-static void c3d_native_mvp(C3D_Mtx *out, const float *mp)
+ * mp[4]*y + mp[8]*z + mp[12]*w), i.e. GL row i = (mp[i], mp[4+i], mp[8+i], mp[12+i]).
+ *
+ * ★★ 3DS-5(a) — THE NATIVE STAGE IS `tf x mp`, AND `tf` IS THE FRAME'S OWN PER-EYE TRANSFORM.
+ * The Fast3D arm's vertex shader computes `out_i = dot(tf.r[i], c)` where `c = mp * v` is the GL clip
+ * position gfx_pc already produced, and `tf` is buildTransform() (gfx_citro3d.cpp:2461) for THIS eye,
+ * THIS frame — panel rotation, the stereo shear, and the warp zoom, all live in its rows. So the native
+ * arm is exact by construction when it composes the same matrix one stage earlier:
+ *     mvp = tf * G          (G = mp re-read as GL rows; out_i = dot(tf.r[i], c))
+ * and NOT a re-derived copy of `tf`'s rows.
+ * ★ WHAT THE RE-DERIVED COPY COST (found here, not in the probe): this function used to hardcode
+ *     out.x = G.row1, out.y = -G.row0, out.z = (G.row2 - G.row3) * 0.5, out.w = G.row3
+ * — a snapshot of buildTransform(eyeSign 0, zoom 1) taken when the native path had no stereo. That copy
+ * had ALREADY DRIFTED on two axes it could not see: (1) DEPTH — gfx_pc now emits the FINAL pre-perspective
+ * `z = (z_orig - w)/2` itself for PLATFORM_3DS (gfx_pc.cpp:2132-2138, the f24 far-plane cancellation fix),
+ * so tf.r[2] is a PASS-THROUGH and the old `0.5*(row2-row3)` applied that remap a SECOND time (native
+ * depth would have been compressed; the 3DS-3b/3DS-4 probes both ran with the depth test OFF, so nothing
+ * ever exercised it); (2) the stereo shear and the warp zoom had no terms at all. Passing `tf` in removes
+ * the whole class: there is one definition of the transform, in the file that owns the frame.
+ *
+ * ★ WHY THIS IS ALSO THE REPLAY-SAFETY ANSWER (3DS-5a, vault
+ * `citro3d-display-list-stereo-replay-non-fast3d`): the queued native cmd stores RAW object-space
+ * vertices + `mp`, never a baked clip-space result, so re-entering it for the second eye with that eye's
+ * `tf` is correct by construction. Had the MVP been baked at RECORD time the right eye would have drawn
+ * the left eye's parallax. */
+static void c3d_native_mvp(C3D_Mtx *out, const float *mp, const C3D_Mtx *tf)
 {
     float g[4][4];   /* g[row][col] = the GL matrix's row `row` */
     int i, j;
     for (i = 0; i < 4; i++)
         for (j = 0; j < 4; j++) g[i][j] = mp[j * 4 + i];
     Mtx_Zeros(out);
-    out->r[0].x =  g[1][0]; out->r[0].y =  g[1][1]; out->r[0].z =  g[1][2]; out->r[0].w =  g[1][3];
-    out->r[1].x = -g[0][0]; out->r[1].y = -g[0][1]; out->r[1].z = -g[0][2]; out->r[1].w = -g[0][3];
-    out->r[2].x = 0.5f * (g[2][0] - g[3][0]);
-    out->r[2].y = 0.5f * (g[2][1] - g[3][1]);
-    out->r[2].z = 0.5f * (g[2][2] - g[3][2]);
-    out->r[2].w = 0.5f * (g[2][3] - g[3][3]);
-    out->r[3].x =  g[3][0]; out->r[3].y =  g[3][1]; out->r[3].z =  g[3][2]; out->r[3].w =  g[3][3];
+    /* out = tf * g: out row i, COMPONENT j (the one multiplying v[j]) = sum_m tf.r[i].m * g[m][j].
+     * Checked by tgfx_c3d_stereo_selftest — which caught this composition being written the other way
+     * round (sum_m tf.r[i].m * g[0][m]): symmetric for the identity `mp` the probes use, wrong for every
+     * real matrix, i.e. undetectable by any probe that draws from an identity MVP. */
+    {
+        for (i = 0; i < 4; i++) {
+            C3D_FVec r;
+            r.x = tf->r[i].x * g[0][0] + tf->r[i].y * g[1][0] + tf->r[i].z * g[2][0] + tf->r[i].w * g[3][0];
+            r.y = tf->r[i].x * g[0][1] + tf->r[i].y * g[1][1] + tf->r[i].z * g[2][1] + tf->r[i].w * g[3][1];
+            r.z = tf->r[i].x * g[0][2] + tf->r[i].y * g[1][2] + tf->r[i].z * g[2][2] + tf->r[i].w * g[3][2];
+            r.w = tf->r[i].x * g[0][3] + tf->r[i].y * g[1][3] + tf->r[i].z * g[2][3] + tf->r[i].w * g[3][3];
+            out->r[i] = r;
+        }
+    }
+}
+
+/* buildTransform(eyeSign 0, level 0, zoom 1) as a constant — gfx_citro3d.cpp:2461 with the two
+ * normalised fullscreen remap constants (kGX/kGY = -1..1, so sxf=syf=1 and oxf=oyf=0) folded in, and
+ * `r[2].z = 1` because gfx_pc already emitted PICA-range z (see the note above).
+ * ★ ONLY the non-replay entry point (tgfx_draw_mesh_mvp→c3d_native_draw_mesh) and the selftest below
+ * use this. The replay path is HANDED the frame's own `tf`, so a drift between this matrix and
+ * buildTransform can never reach the GPU on the path that actually renders. */
+static void c3d_native_tf_mono(C3D_Mtx *m)
+{
+    Mtx_Zeros(m);
+    m->r[0].y = 1.0f;      /* out.x =  c.y   (270 deg panel rotation) */
+    m->r[1].x = -1.0f;     /* out.y = -c.x */
+    m->r[2].z = 1.0f;      /* out.z =  c.z   (already PICA-range)   */
+    m->r[3].w = 1.0f;      /* out.w =  c.w                          */
 }
 
 /* Upload every per-draw uniform of the native program. Split out so the probe and the world path
@@ -1379,7 +1423,7 @@ static void c3d_native_draw_mesh(int idx, const float *mp)
     /* Identity uv scale/bias: until 3DS-4 owns the sampler, the texcoord lanes are unused by every
      * REPLACE/MODULATE combiner that does not name TEXEL0 — and any that does is 3DS-4's problem. */
     uvx[0][0] = uvx[0][1] = 1.0f;
-    c3d_native_mvp(&mvp, mp);
+    {   C3D_Mtx mono; c3d_native_tf_mono(&mono); c3d_native_mvp(&mvp, mp, &mono); }
 
     prev_ai = C3D_GetAttrInfo();
     prev_bi = C3D_GetBufInfo();
@@ -1464,21 +1508,106 @@ extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
  * the single global attribute layout `gfx_citro3d_init` installs once, so the mid-frame state-block swap
  * that 3DS-3a suspected (vault citro3d-bufinfo-edits-after-the-first-draw-are-never-sent) is gone from
  * the path entirely. TEV/blend/depth stay whatever the replay pass set — 3DS-3c will record the material
- * plan per cmd; the probe path sets its own flat fill before calling this. */
-void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs)
+ * plan per cmd; the probe path sets its own flat fill before calling this.
+ *
+ * ★ 3DS-5(a): `tfm` is the eye transform the REPLAY PASS is currently using for 3D draws — literally the
+ * `tf` argument replayRange received, the same matrix uploaded to the Fast3D arm's `sUniTransform`. It is
+ * re-read here, in the same pass, so a native cmd and a Fast3D cmd in one eye cannot disagree about the
+ * panel rotation, the stereo shear or the warp zoom. NULL = mono (the non-replay callers). */
+void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *tfm)
 {
-    C3D_Mtx mvp;
+    C3D_Mtx mvp, mono;
     float uvx[3][4], tgv[2][4], lights[9][4];
     if (!s_nat_ready || !mp) return;
+    if (!tfm) { c3d_native_tf_mono(&mono); tfm = &mono; }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* 3DS-4: the uv scale is per DRAW (it carries the texture's padded-dimension correction, us/vs =
      * w/pw, h/ph), so it can no longer be the identity constant. A draw whose material names no
      * TEXEL0 still passes 1,1 and never reads these lanes. */
     uvx[0][0] = us; uvx[0][1] = vs;
-    c3d_native_mvp(&mvp, mp);
+    c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
     C3D_BindProgram(&s_nat_prog);
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);
+}
+
+/* ==================== 3DS-5(a): STEREO / REPLAY SELFTEST ====================
+ *
+ * Pure CPU (no GPU, no draw), run at tgfx_init on device AND in the emulator — like the 3DS-2 and 3DS-4
+ * selftests, and for the same reason: it is the only part of the stereo arm the emulator can reach.
+ * `gfx_3ds.c:200` arms the right eye only when the 3D slider reports > 0, and Mandarine reports garbage
+ * which the port clamps to 0 (measured, not assumed) — so NO emulator run can ever show the stereo arm,
+ * no matter which cfg key is set. What remains verifiable off-hardware is the arithmetic, and that is
+ * exactly what a per-eye draw gets wrong.
+ *
+ *  A. MONO IS THE Fast3D TRANSFORM. out == tf(0) * c, explicitly out.z == c.z and out.w == c.w. The
+ *     re-derived matrix this replaced got exactly this wrong: it applied the `(z - w)/2` PICA remap a
+ *     second time (gfx_pc.cpp:2138 already did it) — invisible to date only because both device probes
+ *     ran with the depth test OFF.
+ *  B. THE SHEAR IS THE Fast3D SHEAR. Adding buildTransform's two clip-space shear terms to row 1 must move
+ *     out.y by exactly `sz*c.z + sw*c.w` (the definition of the shear) and must leave x, z, w alone.
+ *  C. EYE ANTISYMMETRY. Negating the shear terms negates the y delta exactly, i.e. the two eyes differ by
+ *     the parallax term and nothing else. This is the property that makes a QUEUED native draw
+ *     replay-safe: the cmd stores raw object-space vertices + `mp`, so re-entering it for the second eye
+ *     with that eye's tf yields the other eye. Baking the MVP at record time would freeze one eye's
+ *     parallax into both.
+ *
+ * One boot line, raw numbers, pass/fail per assertion — a probe that can fail is the whole point. */
+static void c3d_fvec_apply(const C3D_Mtx *m, const float *v, float *out)
+{
+    int i;
+    for (i = 0; i < 4; i++)
+        out[i] = m->r[i].x * v[0] + m->r[i].y * v[1] + m->r[i].z * v[2] + m->r[i].w * v[3];
+}
+
+void tgfx_c3d_stereo_selftest(void)
+{
+    /* Column-major `mp` (the interpreter's layout) times an off-centre test vertex: every row's
+     * contribution is non-zero, c.z stays inside [-c.w, +c.w] like a real in-frustum vertex, and c.w
+     * differs from c.z so a row-2/row-3 mix-up cannot pass by symmetry. */
+    static const float mp[16] = { 0.90f, 0.00f, 0.00f, 0.00f,
+                                  0.00f, 1.20f, 0.00f, 0.00f,
+                                  0.00f, 0.00f, 1.05f, 0.10f,
+                                  0.00f, 0.00f, -1.00f, 3.00f };
+    const float v[4] = { 0.40f, -0.75f, 2.00f, 1.00f };
+    const float sz = 0.075f, sw = 0.004f;   /* magnitudes in buildTransform's own units */
+    C3D_Mtx tm, ts, tl, mm, ms, ml;
+    float c[4], om[4], os[4], ol[4];
+    float dA, dB, dC, want;
+    int i;
+
+    c3d_native_tf_mono(&tm);
+    ts = tm; ts.r[1].z += sz; ts.r[1].w += sw;   /* this eye */
+    tl = tm; tl.r[1].z -= sz; tl.r[1].w -= sw;   /* the other eye */
+    c3d_native_mvp(&mm, mp, &tm);
+    c3d_native_mvp(&ms, mp, &ts);
+    c3d_native_mvp(&ml, mp, &tl);
+    /* c = mp * v, computed here independently of both transforms. */
+    for (i = 0; i < 4; i++) c[i] = mp[0 * 4 + i] * v[0] + mp[1 * 4 + i] * v[1]
+                                 + mp[2 * 4 + i] * v[2] + mp[3 * 4 + i] * v[3];
+    c3d_fvec_apply(&mm, v, om);
+    c3d_fvec_apply(&ms, v, os);
+    c3d_fvec_apply(&ml, v, ol);
+
+    /* A — mono: rotation on x/y, pass-through on z/w. */
+    dA = fabsf(os[0] - om[0]) + fabsf(os[2] - om[2]) + fabsf(os[3] - om[3]);
+    dA += fabsf(om[0] - c[1]) + fabsf(om[1] + c[0]) + fabsf(om[2] - c[2]) + fabsf(om[3] - c[3]);
+    /* B — the shear moves out.y by sz*c.z + sw*c.w, and only out.y. */
+    want = sz * c[2] + sw * c[3];
+    dB = fabsf((os[1] - om[1]) - want) + fabsf(os[0] - om[0]) + fabsf(os[2] - om[2])
+       + fabsf(os[3] - om[3]);
+    /* C — the other eye is the exact mirror of that delta. */
+    dC = fabsf((ol[1] - om[1]) + (os[1] - om[1]));
+    {
+        char line[224];
+        const float tol = 1e-4f;
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] stereo selftest (3DS-5a): mono=%.1e shear dy=%.6f want=%.6f mouth=%.1e "
+                 "asym=%.1e -> %s",
+                 (double) dA, (double) (os[1] - om[1]), (double) want, (double) dB, (double) dC,
+                 (dA <= tol && dB <= tol && dC <= tol) ? "PASS" : "FAIL");
+        plat3dsBootLog(line);
+    }
 }
 
 /* ==================== 3DS-3 DEVICE PROBE — now a QUEUED draw ====================
