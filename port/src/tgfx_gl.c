@@ -50,8 +50,21 @@ static GLuint s_vao, s_dyn_vbo;
 static GLuint s_prog;
 static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_useTex, s_u_prim, s_u_env, s_u_fogColor, s_u_tex, s_u_alphaRef, s_u_opaque,
-              s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_lod, s_u_primlod;
+              s_u_lit, s_u_nlights, s_u_ambient, s_u_lcoeff, s_u_lcol, s_u_cc, s_u_edge, s_u_amask,
+              s_u_lod, s_u_primlod;
 static int    s_inited;
+/* GBI-free S2 — the two ALPHA-COVERAGE rules, both decoded from other_mode_l by Fast3D but
+ * NOT expressible as a render-mode id, so they are tracked separately from the key:
+ *  - texture edge (CVG_X_ALPHA): RM_*_TEX_EDGE (ids 6/17/18) set it in their OTHERMODE_L word
+ *    (src/PR/tengine/u64inc/gbi.h:681-683 `CVG_X_ALPHA | ALPHA_CVG_SEL | ZMODE_OPA | TEX_EDGE`),
+ *    Fast3D decodes `(other_mode_l & CVG_X_ALPHA) == CVG_X_ALPHA` (gfx_pc.cpp:1844) and applies
+ *    `if (texel.a > 0.19) texel.a = 1.0; else discard;` on the COMBINER OUTPUT (gfx_opengl.cpp:524).
+ *  - alpha threshold (G_AC_THRESHOLD, set by the MATERIAL_MASK path in DrawSection):
+ *    `if (texel.a < 8.0/256.0) discard;` on the COMBINER OUTPUT (gfx_opengl.cpp:541).
+ * Until this landed the TEX_EDGE rule was uploaded as a constant 0 (dead code) and the edge family
+ * was instead discarded on `c.a < 0.5` — strictly wrong in both directions (it killed cutouts whose
+ * combined alpha is between 0.19 and 0.5, and it kept ones whose raw texel was transparent). */
+static int    s_tex_edge;
 
 /* GBI-free S2: per-draw light state handed in by the interpreter (Fast3D-exact coefficients). */
 static int   s_lit_n;                    /* number of DIRECTIONAL lights (ambient excluded) */
@@ -187,6 +200,7 @@ static GLuint build_program(void) {
         "uniform float u_alphaRef;\n"
         "uniform int u_opaque;\n"
         "uniform int u_edge;\n"
+        "uniform int u_amask;\n"
         "uniform float u_lod;\n"
         "uniform float u_primlod;\n"
         "uniform int u_cc[16];\n"
@@ -241,13 +255,17 @@ static GLuint build_program(void) {
         "  c = WRAP(c, -0.51, 1.51);\n"
         "  c = clamp(c, 0.0, 1.0);\n"
         "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
-        /* TEX_EDGE (CVG_X_ALPHA): Fast3D's rule is on the RAW TEXEL alpha and it OVERRIDES the
-         * combiner alpha (gfx_opengl.cpp:524-526 `if (texel.a > 0.19) texel.a = 1.0; else discard;`).
-         * Testing the COMBINER output here is what blacked out the sky: an unlit TEX_EDGE section
-         * whose shade alpha is 0 makes c.a == 0 for every fragment, so the whole cutout was
-         * discarded, no depth was written, and the far dark geometry behind it showed through. */
-        "  if (u_edge == 1) { if (t0.a > 0.19) c.a = 1.0; else discard; }\n"
-        "  else if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
+        /* TEX_EDGE (CVG_X_ALPHA). ★ CORRECTED: Fast3D's rule tests the COMBINER OUTPUT alpha, not
+         * the raw texel — `texel` at that point in the generated fragment shader IS the evaluated
+         * combiner result (port/fast3d/gfx_opengl.cpp:497-520 assigns `texel = <cc formula>`), and
+         * the test is `if (texel.a > 0.19) texel.a = 1.0; else discard;` (:524-526). A previous
+         * iteration had changed this to the raw texel on the strength of that snippet alone; that
+         * was a misread of the anchor (and was inert anyway, see s_tex_edge's note).
+         * ALPHA THRESHOLD (G_AC_THRESHOLD, the MATERIAL_MASK path) then discards on < 8/256 of the
+         * same value; Fast3D's order is edge -> threshold -> output (:524-543). */
+        "  if (u_edge == 1) { if (c.a > 0.19) c.a = 1.0; else discard; }\n"
+        "  if (u_amask == 1 && c.a < 8.0 / 256.0) discard;\n"
+        "  if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
         "  if (u_useFog == 1) c.rgb = mix(c.rgb, u_fogColor.rgb, v_fog);\n"
         "  fragColor = c;\n"
         "}\n";
@@ -298,6 +316,7 @@ void tgfx_init(void) {
         s_u_lcol     = glGetUniformLocation(s_prog, "u_lcol[0]");
         s_u_cc       = glGetUniformLocation(s_prog, "u_cc[0]");
         s_u_edge     = glGetUniformLocation(s_prog, "u_edge");
+        s_u_amask    = glGetUniformLocation(s_prog, "u_amask");
         s_u_lod      = glGetUniformLocation(s_prog, "u_lod");
         s_u_primlod  = glGetUniformLocation(s_prog, "u_primlod");
     }
@@ -709,6 +728,7 @@ int tgfx_mesh_near_state(TGfxMesh m, const float *mp) {
  * is a follow-up once S2 draws (the world path uses SURF/INTER, not DECAL, today). */
 static void apply_render_state(TGfxRender rm) {
     s_opaque = 0;
+    s_tex_edge = 0;
     switch (rm) {
         /* ---- opaque ---- */
         case TGFX_RM_FOG_SHADE_A_OPA_DECAL:
@@ -744,14 +764,14 @@ static void apply_render_state(TGfxRender rm) {
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; break;
 
-        /* ---- alpha-test masked cutout ---- */
+        /* ---- alpha-test masked cutout (CVG_X_ALPHA / TEX_EDGE) ---- */
         case TGFX_RM_FOG_SHADE_A_TEX_EDGE:
         case TGFX_RM_TEX_EDGE:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.5f; break;
+            glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; s_tex_edge = 1; break;
         case TGFX_RM_TEX_EDGE_NODEPTH:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.5f; break;
+            glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; s_tex_edge = 1; break;
 
         /* ---- 2D ---- */
         case TGFX_RM_PASS_XLU_SURF_2D:
@@ -805,7 +825,11 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
         for (int i = 0; i < 16; i++) ccv[i] = row ? (GLint) row[i] : 0;
         glUniform1iv(s_u_cc, 16, ccv);
     }
-    if (s_u_edge >= 0) glUniform1i(s_u_edge, 0);
+    /* Both alpha-coverage rules live HERE (not in bind()) because this runs on EVERY draw, so a
+     * de-duped material still refreshes them, and a mixed frame cannot inherit the previous
+     * section's coverage rule. */
+    if (s_u_edge >= 0) glUniform1i(s_u_edge, s_tex_edge);
+    if (s_u_amask >= 0) glUniform1i(s_u_amask, (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : 0);
     if (s_u_lod >= 0) glUniform1f(s_u_lod, 0.0f);
     if (s_u_primlod >= 0) glUniform1f(s_u_primlod, m->prim_lod / 255.0f);
 }
@@ -988,7 +1012,7 @@ static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
             if (fmn <= fmx) fogc = (fmn + fmx) * 0.5f;
         }
         fprintf(stderr, "[alpha] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u %dx%d texA=%d..%d"
-                        " prim=%u,%u,%u,%u env=%u,%u,%u,%u opaque=%d ref=%.2f useTex=%d"
+                        " prim=%u,%u,%u,%u env=%u,%u,%u,%u opaque=%d ref=%.2f edge=%d amask=%d useTex=%d"
                         " fogMul=%d fogOff=%d fogA=%.0f fogCol=%u,%u,%u\n",
                 i, (int) s_meshes[i].index_count / 3,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
@@ -997,7 +1021,9 @@ static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
                 mat ? mat->prim[2] : 0, mat ? mat->prim[3] : 0,
                 mat ? mat->env[0] : 0, mat ? mat->env[1] : 0,
                 mat ? mat->env[2] : 0, mat ? mat->env[3] : 0,
-                s_opaque, (double) s_alphaRef, mat && mat->tex != TGFX_NULL ? 1 : 0,
+                s_opaque, (double) s_alphaRef, s_tex_edge,
+                (mat && (mat->key.flags & TGFX_MF_ALPHA_MASK)) ? 1 : 0,
+                mat && mat->tex != TGFX_NULL ? 1 : 0,
                 (int) s_fog_mul, (int) s_fog_off, (double) fogc,
                 (unsigned) s_fog_rgba[0], (unsigned) s_fog_rgba[1], (unsigned) s_fog_rgba[2]);
     }

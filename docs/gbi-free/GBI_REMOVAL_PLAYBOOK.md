@@ -502,17 +502,24 @@ _(ralph appends here)
   methodology transfer, exact microcode/combiner semantics do not. Also `../perfect_dark`
   (spec §7) and TurokEX/KPFGen (spec §0/§5).
 
-### TEX_EDGE is a *coverage* modifier on the TEXEL, not a post-combiner alpha test
+### TEX_EDGE / alpha-compare: two coverage rules on the COMBINER OUTPUT, and both were inert (iter 18, corrected iter 21)
 
-`CVG_X_ALPHA` (Turok's `*_TEX_EDGE` render modes) must be resolved against the **raw sampled
-texel alpha** and must then *override* the combiner alpha (`texel.a = 1.0`), exactly as Fast3D does
-at `port/fast3d/gfx_opengl.cpp:524-526`. Applying the same `> 0.19 / discard` rule to the
-*combiner output* looks equivalent but is not: any section whose alpha combiner is `TEXEL * SHADE`
-and whose shade alpha is 0 (routine for unlit cutout geometry such as the sky dome) evaluates to
-`c.a == 0` everywhere and is discarded wholesale. The failure mode is distinctive and worth knowing:
-the *missing cutout writes no depth*, so whatever is behind it (normally far, dark, depth-rejected
-geometry) survives and paints a large, ragged, near-black area where the reference has sky — a shape
-that reads like a clear/scissor bug but is not.
+**★ CORRECTED (iter 21) — this section previously claimed the opposite.** `CVG_X_ALPHA`
+(Turok's `*_TEX_EDGE` render modes) does **not** test the raw sampled texel. In Fast3D the fragment
+shader assigns `texel = <evaluated colour combiner>` (`port/fast3d/gfx_opengl.cpp:497-520`), then
+mixes fog into `texel.rgb` only, and only *then* applies
+`if (texel.a > 0.19) texel.a = 1.0; else discard;` (`:524-526`). The rule therefore acts on the
+**combiner output alpha**. `G_AC_THRESHOLD` (the `MATERIAL_MASK` path's second, independent
+`other_mode_l` field, `src/PR/tengine/geometry.c:1163-1167`) is applied the same way as
+`if (texel.a < 8.0/256.0) discard;` (`:541`), after the edge rule. **Both were missing from the
+native path:** `u_edge` was uploaded as a constant 0 (dead branch) and the edge family was instead
+discarded on `c.a < 0.5` from `apply_render_state`; the threshold had no representation at all.
+Now: `s_tex_edge` from the render mode + `TGFX_MF_ALPHA_MASK` from `MATERIAL_MASK`, both uploaded
+per draw in `upload_material_uniforms` (a de-duped material must not inherit the previous draw's
+coverage rule). Measured neutral at w0/w2000 (`mae 5.67/4.98` either way) — 487 of 4001 world draws
+at warp 0 are TEX_EDGE, but for this content the combiner alpha sits on the same side of both
+thresholds, so **the residual there is not the coverage rule**; keep the change for fidelity.
+See [findings/tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md).
 
 Two process notes carried forward from this iteration:
 

@@ -677,6 +677,13 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 	if (matFlags & MATERIAL_MIRROR_TEXTURE)
 		flags |= TGFX_MF_MIRROR_S | TGFX_MF_MIRROR_T;
 
+	/* alpha coverage: MATERIAL_MASK routes to the TEX_EDGE render mode AND to the independent
+	 * `gDPSetAlphaCompare(G_AC_THRESHOLD)` other_mode_l bit (DrawSection ~1163-1167), which Fast3D
+	 * applies as a < 8/256 discard on the combiner output. The render mode carries the CVG_X_ALPHA
+	 * (texture edge) half; this flag carries the threshold half. */
+	if (matFlags & MATERIAL_MASK)
+		flags |= TGFX_MF_ALPHA_MASK;
+
 	/* reflection map -> texture coordinate generation + lighting */
 	if (matFlags & MATERIAL_REFLECT_MAP)
 		flags |= TGFX_MF_TEXGEN | TGFX_MF_LIGHTING;

@@ -189,6 +189,11 @@ enum {
     TGFX_MF_CLAMP_S    = 1u << 4, TGFX_MF_CLAMP_T  = 1u << 5,
     TGFX_MF_MIRROR_S   = 1u << 6, TGFX_MF_MIRROR_T = 1u << 7,
     TGFX_MF_DEPTH_TEST = 1u << 8,  TGFX_MF_DEPTH_WRITE = 1u << 9,
+    /* MATERIAL_MASK: DrawSection also emits `gDPSetBlendColor(...,1)` + `gDPSetAlphaCompare(G_AC_THRESHOLD)`,
+     * i.e. a second, INDEPENDENT persistent other_mode_l bit (G_MDSFT_ALPHACOMPARE) that Fast3D decodes as
+     * `alpha_threshold` and applies as `if (texel.a < 8.0/256.0) discard;` on the COMBINER OUTPUT
+     * (port/fast3d/gfx_opengl.cpp:541). It is not expressible as a render mode, so it rides the key. */
+    TGFX_MF_ALPHA_MASK = 1u << 10,
 };
 
 typedef struct {

@@ -72,6 +72,23 @@
     (verbatim Fast3D semantics, `gfx_opengl.cpp:524-526`): `mae=11.72`, sky rect R 0.0 → 11.1 (ref
     ≈74) — **partial**, a second cause remains in the same draw's colour path. See
     `findings/tex-edge-rule-and-sky-depth.md`.
+  - **iter 21 — the iter-18 TEX_EDGE fix was a MISREAD *and* inert; corrected + the missing second
+    rule landed.** Fast3D's `if (texel.a > 0.19) texel.a = 1.0; else discard;`
+    (`port/fast3d/gfx_opengl.cpp:524-526`) acts on the **combiner output** — `texel` was already
+    assigned the evaluated combiner at `:497-520` and the fog mix touches only `.rgb` — so iter 18's
+    switch to the raw texel `t0.a` restored nothing, and it could not have changed a pixel anyway
+    because `u_edge` was uploaded as a constant `0` (`port/src/tgfx_gl.c`, `upload_material_uniforms`):
+    the `u_edge == 1` branch was dead code and the edge family was really discarded on `c.a < 0.5`
+    from `apply_render_state` (a different rule). Fixed: `s_tex_edge` set from the TEX_EDGE render
+    modes (ids 6/17/18), tested on `c.a`, refreshed per draw so a de-duped material cannot inherit it;
+    and the previously-unmodelled second rule — `MATERIAL_MASK`'s independent
+    `gDPSetAlphaCompare(G_AC_THRESHOLD)` (`src/PR/tengine/geometry.c:1163-1167`) — now rides
+    `TGfxMaterialKey.flags` as `TGFX_MF_ALPHA_MASK` (`port/include/turok_gfx.h`) and is applied as
+    `< 8/256` discard on the combiner output, in Fast3D's edge→threshold order. `TUROK_NATIVE_ALPHALOG`
+    grew `edge=`/`amask=` columns (487 of 4001 world draws at w0 are TEX_EDGE). **Measured neutral:**
+    w0 `mae 5.67` / w2000 `mae 4.98` either way, `diff_pct` 88.07/96.77 — so the residual at these
+    two scenes is NOT the coverage rule (w0 = the 86x33 foreground blob, w2000 = the sky band). PC
+    `GFX=egl` build green. See [findings/tex-edge-rule-corrected.md](findings/tex-edge-rule-corrected.md).
   - **★ A/B INSPECTION (2026-11-29 00:15, fresh EGL build, `mask=s1,s2`, w0/frame120):** the native path DOES draw the world now (sky + water/fog + rock geometry + Fast3D weapon), so the ~99.7% diff is NOT "nothing renders". The dominant error is a **large translucent blue overlay covering roughly the upper-left 60% of the frame** — big wedge-shaped shards over the sky, consistent with a wrong transform / degenerate or mis-projected polygon (the sky's radial rays, S6, or a bad projection) rather than subtle shading. SECONDARY: per-mask check — `mask=0`, `mask=s1` and `mask=s2` are byte-identical to each other (31982 colours, mean brightness 0.2076), i.e. the draw is correctly gated on the S2 seam; only `mask=s1,s2` (and `all`) differ (8407 colours, mean 0.2928). Note the `ab/png/` images in the repo are STALE (from the 23:50 run, before the iter-12 fog/texcoord unit-chain fix) — re-run with `--keep` before judging a frame. Work the overlay artifact first: it dominates the pixel diff and is a transform/projection bug, not a combiner bug.
   - NOTE: `tools/golden_ab.sh` reuses the scene table from `tools/golden_capture.sh`; the A/B frames must be captured with the SAME build config as the goldens (GFX=egl) or the diff is meaningless.
   - **ROOT-CAUSED (iter 15, supersedes the "wrong transform" hypothesis above): the overlay is an ALPHA-COVERAGE draw, not a transform bug.** Built a per-draw bisect (`TUROK_NATIVE_BOXLOG` = per-draw projected-AABB dump, `TUROK_NATIVE_RANGE=a,b` = replay only staged records [a,b), `TUROK_NATIVE_SKIPMESH="185,195"` = skip by mesh handle; all env-gated in `port/src/tgfx_gl.c` + `port/src/tgfx_common.c`). 364 staged draws/frame at warp 0. The wedge comes from **`TGfxMesh` #185 (50 tris, combine=4 `SELFILLUM_PSEUDO_LIT`, render=1 `FOG_SHADE_A_XLU_SURF`, flags=0x3) replayed ~24×/frame with 24 DIFFERENT textures** — i.e. the foliage/alpha-card family rasterising at full coverage and mixing to the fog colour. `SKIPMESH=185` alone removes the wedge entirely; the rest of the scene then matches the reference (textured rock, horizon, green shapes). Counter-checked that the biggest projected AABBs are innocent (skipping `mesh=68` with `wmin=0.762, ndc 4.6..104.8` changes nothing; same for 1/2/7) — a huge AABB is NOT evidence of a bad draw. **Next (iter 16): instrument that draw's `c.a` (texel alpha vs combiner alpha selector vs `u_opaque`/`u_edge`) and audit `tgfx_tex_create`'s decoded alpha for the formats those textures use** — if texel alpha arrives as 255 the defect is the decode path (`textload.c`→`tgfx_tex_create`), else the shader's alpha pipe. See [findings/alpha-card-wedge-and-draw-bisect.md](findings/alpha-card-wedge-and-draw-bisect.md).
