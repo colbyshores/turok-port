@@ -204,6 +204,21 @@
     named next probe: compare the well's three textures' **alpha** (`tex=13/14/15`, native
     `TUROK_TEX_CENSUS` vs reference `[gbitex]` — note the prefix, `grep texcen` silently returns nothing).
     See [findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md).
+  - NOTE (iter 58): **the iter-57 instrument was run: world texture/alpha parity is CONFIRMED and
+    the w0 blob is left as an interpolated-depth class, not a data one.** Both probes checksum the
+    resolved RGBA8 texels, so equal sums ⇒ equal alpha: **9 of 9 `32x64` world uploads are
+    byte-identical across the arms** (the well's three included, `4bdebc07/2ff5cd3f/bff8289f`), 0
+    mismatches. With depth *state* already excluded (iter 57 §5), the only remaining difference on
+    those fragments is the interpolated clip-space z from two independently-sourced transform paths
+    at `zw ≈ 0.992..0.994` — a near-coplanar pair where a few float ULPs flip the winner. Recorded
+    as irreducible without quantizing native z to the interpreter's representation.
+    **New, unexplained, and NOT this blob:** 8 upload records exist only on the *reference* arm and
+    all are non-POT `32x42` (plus a `32x22/32x20/16x20/32x11/16x11` family) — the HUD
+    `C16BitGraphic` overlays (`onscrn.c`), i.e. an S10 candidate: with `TUROK_GBI_TEXCEN=1` alone the
+    native arm prints 104 `[gbitex]` lines. Next instrument: `grep -c 'h=42'` both arms and check
+    whether the reference re-uploads the overlay every frame while the native arm takes Fast3D's
+    texture-cache hit (diagnostic-rate vs rendering difference).
+    See [findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)

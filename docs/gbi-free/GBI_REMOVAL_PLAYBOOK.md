@@ -1314,3 +1314,22 @@ contacts, not missing geometry — and the cheapest instrument for the texture-a
 `TUROK_TEX_CENSUS` / `[gbitex]` pair (read the probe prefix from the source; `grep texcen` silently returns
 nothing and looks like "the reference has no census").
 Detail: [`findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md`](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md).
+
+### P1 residual (iter 58) — world texture parity CONFIRMED; the w0 blob is an interpolated-depth class
+The iter-57 instrument was run: both texture probes (`TUROK_TEX_CENSUS` native, `TUROK_GBI_TEXCEN`
+reference) checksum the **resolved RGBA8** texels, so a checksum match proves alpha parity, not just
+colour parity. Result at warp 0: **9 of 9 `32x64` world uploads byte-identical across the arms**, 0
+mismatches — the fire-pit well's three textures included. That closes the coverage/alpha theory.
+With depth *state* already excluded (both arms share one 24-bit buffer, same ZMODE→func map incl.
+`ZMODE_DEC`'s `glPolygonOffset(-2,-2)`), the residual on the well∩wall contact patch can only be the
+**interpolated clip-space z** from two independently-sourced transform paths (`zw ≈ 0.992..0.994`,
+a near-coplanar pair where a few float ULPs flip the winner) — the 1-LSB agreement after
+`TUROK_NATIVE_SKIPMESH=16,17,18` is the ablation proof. Irreducible unless native z is quantized to
+the interpreter's representation.
+**Transferable lesson:** when an A/B residual on a *world* seam survives a texture census, the two
+checksums are only comparable if both hash the same *resolved* buffer — check that first, then stop
+testing texture and test the depth *interpolation*, not the depth *state*.
+Side observation (new, unexplained, and a Phase-4 concern rather than a Phase-1 one): the reference
+arm holds 8 upload records the native arm never creates, all non-POT `32x42` plus a
+`32x22/32x20/16x20/32x11/16x11` family — the HUD `C16BitGraphic` overlays. Not attributed yet.
+Finding: [findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md](findings/s1s2-w0-residual-is-a-pixel-winner-flip-not-a-missing-draw.md)

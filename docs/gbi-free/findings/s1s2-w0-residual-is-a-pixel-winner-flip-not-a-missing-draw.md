@@ -92,3 +92,53 @@ arm and diff against the reference), not with neighbourhood statistics.** `TUROK
 owner, `TUROK_NATIVE_SKIPMESH` turns the name into a proof, and `TUROK_NATIVE_BOXLOG`/`MESHLOG` give the
 depth/render state of both sides of the contest. Every one of those probes already existed; the missing
 step was the ablation, not another instrument.
+
+---
+
+## iter 58 — the named instrument was run: texture/alpha parity is CONFIRMED, and the residual's
+## only remaining candidate is interpolated depth on the near-coplanar well∩wall patch
+
+### What was measured
+The iter-57 "named next instrument" (compare the well's textures' **alpha** on both arms) is done
+and it closes the texture theory for good. Both probes print a byte checksum over the *resolved
+RGBA8* texels, so equal sums ⇒ equal alpha; there is nothing alpha-specific left to test.
+
+| observation | number |
+|---|---|
+| unique upload records, reference arm (`TUROK_GBI_TEXCEN=1`, native=0) | 152 |
+| unique upload records, native arm (`TUROK_TEX_CENSUS=1` + `TUROK_GBI_TEXCEN=1`, mask `s1,s2`) | 163 |
+| `32x64` upload sums present in BOTH arms | **9 of 9** |
+| checksum mismatches among those 9 | **0** |
+
+So every 32x64 texture the fire pit's world uses — the well's three (`sum=4bdebc07/2ff5cd3f/
+bff8289f`, plus `60ef2182`, `3e5dda8f`, …) — is **byte-identical on both arms**. The well is stone
+with an alpha-cut silhouette; its alpha cut is therefore identical, which removes the last
+"per-fragment coverage rounding from a differently-decoded texture" explanation.
+
+Also measured (negative): `TIMING`/order is not it either — both arms upload the same POT set,
+and the sky's tile-shift fix (iter 55) shows the same equality.
+
+### New observation (unexplained, and NOT the w0 blob)
+The reference arm's unique set is **not a superset** of the native arm's: 8 records exist only on
+the reference side and **all of them are non-power-of-two**: `32x42` (`07250f67 32f72ce1 52b42520
+5e7229be 769c53b5 7a7e5eb4 e7a8faca e7cdb699`). The reference arm also shows a non-POT family that
+the native arm never creates (`32x22`, `32x20`, `16x20`, `32x11`, `16x11`), consistent with the HUD
+`C16BitGraphic` overlays (`onscrn.c`, 32x42 = Turok's face, 16x20/16x11 = counters). A clean
+native-arm run with `TUROK_GBI_TEXCEN=1` alone prints **104** `[gbitex]` lines vs the reference
+arm's larger total, so the asymmetry is real and not a probe-interaction artifact. **This is
+recorded, not explained** — it is a *2D/HUD* (S10) candidate, not an S1/S2 world one, because it
+appears in a mask where the HUD is still on the GBI path on both arms. Named next instrument:
+`grep -c 'h=42'` on both arms with only `TUROK_GBI_TEXCEN=1` set, and check whether the reference
+re-uploads the HUD overlay every frame while the native arm takes Fast3D's texture-cache hit (which
+would make it a *diagnostic-rate* difference, not a rendering one).
+
+### What survives for the w0 blob
+With texture parity confirmed and depth *state* excluded (iter 57 §5), the only thing that can still
+differ on those fragments is the **interpolated clip-space z** produced by two independent transform
+paths (Fast3D's float MVP + perspective divide vs `tgfx_gl`'s). Both arms sit at `zw ≈ 0.992..0.994`
+there, i.e. a relative separation of ~1e-3 across a ~1360 px frustum span — a few ULPs of float
+inversion is enough to flip the winner on scattered fragments of a near-coplanar pair, which is
+exactly the observed shape (scattered singles along the well silhouette, 132 px, agreeing to 1 LSB
+once the well is skipped). **This is an irreducible class unless native z is quantized to the same
+representation the interpreter produces**, and it is a consequence of the two paths being
+independently sourced, not a defect in either.
