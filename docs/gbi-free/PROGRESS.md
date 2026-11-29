@@ -1766,3 +1766,42 @@ the ambient term alone) produces both the slope and the intercept.**
 * **NEXT:** one `debug 1` boot (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`) reading `natshade`;
   `shade == amb` ⇒ the fix is the light state handed over at the marker (`port/fast3d/gfx_pc.cpp:3343-3371`), not
   the shader. If `shade ≫ amb`, take iter 138 survivor 2 (a second additive pass the native arm omits).
+
+### Iter 142 — 3DS-6: the "viewmodel" cells belong to near-field WORLD draws, and the ambient-shade hypothesis dies
+
+**Box NOT ticked** (`mae 6.05`, capture `cmp`-identical to iter 130's — the census wrote no GPU state, so every
+number below is the same frame all earlier 3DS-6 numbers came from). iter 141 §5 asked for one boot: name the
+draws that reach the cells its residual was conditioned in, with *their* shade. That boot ran; it answered the
+question by removing the hypothesis.
+
+* **Instrument** (`port/src/tgfx_c3d.c`): `c3d_census_draw` now returns a bitmask and fills a **capture-pixel**
+  bbox, with a rect predicate (`C3D_VMRECT_*`, the cells iter 141 measured, unchanged); `c3d_census_shade` keeps
+  the last call's per-draw means (`s_shd_dr_*`); the stager logs `[tgfx3ds] vmd #n mat= cc= nst= fog= blend= at=
+  lit= shade= amb= dir= px=… ndc=… verts=` and a population line `[tgfx3ds] vmrect f=… vm=<n> of <draws>`.
+* **The map is checked, not guessed.** `capture_x = (0.5+0.5·ny)·240`, `capture_y = (0.5+0.5·nx)·400`, checked
+  against two facts already measured from the artifacts (the near-ground band at `capture_x < 34` = the screen's
+  bottom edge; iter 141's cells at `capture_y > 288` = the screen's right edge) and derived from
+  `buildTransform` (`gfx_citro3d.cpp:2495`) + `applyViewport` (`:2844`).
+* **Owners: `vm = 4–6 of 60` native draws**, five recurring materials — mats **10, 11, 22** (`cc=12`, **unlit**,
+  bboxes spanning −20..72 px × 153..676 px) and mats **34, 35** (`cc=13`, lit, `shade 0.477 / 0.474`, `amb
+  0.242`, `dir 0.26`). Not one has a viewmodel-shaped bbox ⇒ **"viewmodel" named the screen corner, not a draw**;
+  the residual there is the nearest world geometry (the same regime iter 134 called max-magnification).
+* **iter 141's hypothesis is refuted with numbers, twice.** The dominant owners never evaluate lighting
+  (`lit=0` ⇒ their shade is the model's own `cn` byte, the exact input the Fast3D arm interpolates), and the two
+  that do compute `shade = 1.97 × amb` (`shade ≫ amb`, the row iter 141's table said would fire) — so *"the
+  native draw's shade is the ambient term alone"* holds for nothing in the region.
+* **What survives is the arithmetic**: `B = 0.23·A + 0.77·57.6` is `(TEXEL1−TEXEL0)·LOD + TEXEL0` with
+  `LOD = 0.77` and `TEXEL1` a per-draw constant — and the backend has that hole in code: `c3d_plan_stage` maps
+  `C3D_S_TEX1 → GPU_TEXTURE1` when the material carries `TGFX_MF_TEX1` (`tgfx_c3d.c:1220`, flag at `:1407`),
+  while the native path's **only** bind is `C3D_TexBind(0, …)` (`:2469`; the file says so at `:1184`). iter 129
+  closed the no-`TEX1` half; the `TEX1`-set half still samples an unbound unit.
+* **Instrument extended, not yet booted:** the `vmd` line now prints `flags=` (the material key flags) and `t1=`
+  (its second-tile handle), so the next boot is a one-grep answer to "do these draws declare a second tile".
+
+- → detail: [findings/3ds6-the-viewmodel-cells-belong-to-near-field-world-draws.md](findings/3ds6-the-viewmodel-cells-belong-to-near-field-world-draws.md)
+- Build: 3DS green (`build_3ds/turok.3dsx`), PC green (`/tmp/turok_ralph`; `tgfx_c3d.c` is not a PC TU), device
+  arm `BOOT_OK` (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`), capture `cmp`-identical to
+  `/tmp/iter130_B.ppm`.
+- **NEXT:** read `flags=`/`t1=` on the five owners; `TEX1` set ⇒ bind `C3D_TexBind(1, …)` per draw when the plan
+  says `TEX1` (the iter-130/135 pattern: resolve into `C3dMatPlan`, re-assert before the bind) and score `mae`
+  plus the rect-restricted `mae` (`--region 0,280,48,344`). If `TEX1` is clear on all five, the LOD term is next.

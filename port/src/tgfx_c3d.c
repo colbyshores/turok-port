@@ -2613,7 +2613,7 @@ static int    s_exp_bad;
  * Per-frame counters are printed once a second (60 frames) so a long run reports the steady state instead of
  * the first, possibly-empty, frame. `debug 1` only: a play build computes nothing. */
 static struct {
-    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw, band;
+    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw, band, vm;
 } s_cen;
 
 /* ★ 3DS-6 (iter 134) — THE EDGE BAND. The residual is not uniform: iter 134 measured it as ONE band,
@@ -2625,6 +2625,30 @@ static struct {
  * measured band's inner edge), applied to BOTH poles because the capture's rotation does not say which
  * panel edge is which — an arm that fires on the wrong pole is still a measurement. */
 #define C3D_BAND_NY 0.72f
+
+/* ★ 3DS-6 (iter 142) — THE VIEWMODEL RECT, in CAPTURE pixels, plus the NDC->capture map it rests on.
+ *
+ * iter 141 solved the viewmodel cells' residual form: `B = 0.23*A + 44.4`, a MIX toward C = 57.6, and
+ * 57.6/255 = 0.227 is the ambient shade — so the surviving hypothesis is "this draw's shade is the ambient
+ * ALONE" (findings/3ds6-the-viewmodel-residual-is-a-mix-to-the-shade-constant.md §1). The frame-wide
+ * `natshade` mean cannot confirm or refute that for one draw: it read `shade=0.551 amb=0.242 dir=0.348`,
+ * i.e. the shading is live *somewhere* in the frame — which is why iter 141 §5.2 asked for this rect.
+ *
+ * The map is CHECKED against two facts measured from the artifacts, not guessed from the matrices:
+ *   capture_x = (0.5 + 0.5*ny)*240      capture_y = (0.5 + 0.5*nx)*400
+ * (a) the near-ground residual band sits at capture `x < 34` — ppm_ab `--region 0,0,39,400`, identified as
+ * "the bottom 32 rows of the panel, the nearest ground" in iter 134 — so `capture_x=0 <-> ny=-1`;
+ * (b) iter 141's cells are at capture `y > 288`, i.e. the screen's right edge (the viewmodel side), so
+ * `capture_y=400 <-> nx=+1`. Both follow from buildTransform's rotation (gfx_citro3d.cpp:2495,
+ * `out.x=+in.y, out.y=-in.x`) plus applyViewport's "portrait-X <- landscape-Y, no flip" (:2844).
+ * The owner line prints the px bbox it actually measured, so a map that is flipped reads as a `vm=0`
+ * population with the band owners' px on the wrong pole — absence stays distinguishable from zero. */
+#define C3D_CAP_W 240.0f
+#define C3D_CAP_H 400.0f
+#define C3D_VMRECT_X0 0.0f      /* the cells iter 141 conditioned, in CAPTURE px, untouched here */
+#define C3D_VMRECT_X1 48.0f
+#define C3D_VMRECT_Y0 280.0f
+#define C3D_VMRECT_Y1 344.0f
 
 /* ★ 3DS-6 (iter 141) — THE SHADE CENSUS, and the arithmetic that put it here.
  *
@@ -2646,15 +2670,19 @@ static struct {
  * "the normals are wrong" (best n.l ~ 0) from "the shade is right and the residual is elsewhere".
  * `debug 1` only; a play build computes nothing. */
 static struct { int draws, lit; double s_shade, s_amb, s_dir; } s_shd;
+/* iter 142: the LAST call's per-draw means, so an owner line can name ITS shade rather than the frame mean. */
+static float s_shd_dr_shade, s_shd_dr_amb, s_shd_dr_dir; static int s_shd_dr_lit;
 
 /* Returns 1 when the draw reaches the edge band, and fills `bb` with {nxLo,nxHi,nyLo,nyHi} in NDC so
  * the caller (which is the only place that knows the material and its resolved plan) can name it. */
-static int c3d_census_draw(const float *v, int n, const float *mp, float *bb)
+static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, float *px)
 {
     C3D_Mtx mvp, mono;
-    int in_panel = 0, i, step, nv = 0, band = 0;
+    int in_panel = 0, i, step, nv = 0, band = 0, vm = 0;
     float xlo = 1e9f, xhi = -1e9f, ylo = 1e9f, yhi = -1e9f;
+    float pxlo = 1e9f, pxhi = -1e9f, pylo = 1e9f, pyhi = -1e9f;
     if (bb) { bb[0] = bb[1] = bb[2] = bb[3] = 0.0f; }
+    if (px) { px[0] = px[1] = px[2] = px[3] = 0.0f; }
     if (!v || n <= 0 || !mp) return 0;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
@@ -2685,13 +2713,22 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb)
             if (nx < xlo) xlo = nx; if (nx > xhi) xhi = nx;
             if (ny < ylo) ylo = ny; if (ny > yhi) yhi = ny;
             if (ny <= -C3D_BAND_NY || ny >= C3D_BAND_NY) band = 1;
+            /* iter 142: the same projected vertex in CAPTURE px (the space iter 141's cells live in) */
+            {   float cx = (0.5f + 0.5f * ny) * C3D_CAP_W;
+                float cy = (0.5f + 0.5f * nx) * C3D_CAP_H;
+                if (cx < pxlo) pxlo = cx; if (cx > pxhi) pxhi = cx;
+                if (cy < pylo) pylo = cy; if (cy > pyhi) pyhi = cy;
+            }
         }
     }
     s_cen.draws++;
     if (in_panel) s_cen.partial++; else s_cen.fully_out++;
     if (band) s_cen.band++;
     if (bb && xhi >= xlo) { bb[0] = xlo; bb[1] = xhi; bb[2] = ylo; bb[3] = yhi; }
-    return band;
+    if (px && pxhi >= pxlo) { px[0] = pxlo; px[1] = pxhi; px[2] = pylo; px[3] = pyhi; }
+    if (px && pxhi >= pxlo && pxlo <= C3D_VMRECT_X1 && pxhi >= C3D_VMRECT_X0 &&
+        pylo <= C3D_VMRECT_Y1 && pyhi >= C3D_VMRECT_Y0) { vm = 1; s_cen.vm++; }
+    return band | (vm ? 2 : 0);
 }
 
 static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir, int step_in)
@@ -2701,7 +2738,10 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
      * one directional light is recorded (`s_light_n` includes the ambient slot). A draw that fails either
      * gate runs the shader's unlit arm, where cn is a COLOUR — so its shade is whatever the model baked in. */
     s_shd.draws++;
+    s_shd_dr_shade = s_shd_dr_amb = s_shd_dr_dir = 0.0f;
+    s_shd_dr_lit = 0;
     if (!(matflags & TGFX_MF_LIGHTING) || ndir <= 0) return;
+    s_shd_dr_lit = 1;
     s_shd.lit++;
     if (ndir > 4) ndir = 4;
     step = step_in > 0 ? step_in : 1;
@@ -2732,6 +2772,9 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
             cnt++;
         }
         if (cnt) {
+            s_shd_dr_shade = (float) (acc_lit / cnt);
+            s_shd_dr_amb   = (float) (acc_amb / cnt);
+            s_shd_dr_dir   = (float) (acc_dir / cnt);
             s_shd.s_shade += acc_lit / cnt;
             s_shd.s_amb   += acc_amb / cnt;
             s_shd.s_dir   += acc_dir / cnt;
@@ -2801,6 +2844,14 @@ static void c3d_census_report(void)
      * the owners and the `bandd` lines below name them. */
     snprintf(line, sizeof line, "[tgfx3ds] bandc f=%d band=%d of %d native draws (|ny|>=%.2f)",
              f, s_cen.band, s_cen.draws, (double) C3D_BAND_NY);
+    plat3dsBootLog(line);
+    /* iter 142: the viewmodel-rect population. This is the number that makes the `vmd` lines below
+     * readable as a measurement rather than a hope: `vm` is how many of the frame's draws reach the cells
+     * iter 141 conditioned, and the px viewport the predicate used is printed with it. */
+    snprintf(line, sizeof line,
+             "[tgfx3ds] vmrect f=%d vm=%d of %d native draws (capture px x %.0f..%.0f y %.0f..%.0f of %.0fx%.0f)",
+             f, s_cen.vm, s_cen.draws, (double) C3D_VMRECT_X0, (double) C3D_VMRECT_X1,
+             (double) C3D_VMRECT_Y0, (double) C3D_VMRECT_Y1, (double) C3D_CAP_W, (double) C3D_CAP_H);
     plat3dsBootLog(line);
     { extern int g_cfg_natcull; static int s_cf = -1;
       if (g_cfg_natcull && s_cf != f) {
@@ -2902,9 +2953,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
      * logged with the tallies so a null capture cannot be read as "the probe never ran". */
     { extern int g_cfg_debug;
       if (g_cfg_debug) {
-          float bb[4] = { 0, 0, 0, 0 };
-          int band = c3d_census_draw(s_exp, ni, mp, bb);
-          if (band) {
+          float bb[4] = { 0, 0, 0, 0 }, pbb[4] = { 0, 0, 0, 0 };
+          int flags = c3d_census_draw(s_exp, ni, mp, bb, pbb);
+          if (flags & 1) {
               static int s_blog;
               if (s_blog < 8) {
                   char bl[224];
@@ -2931,6 +2982,33 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                            (double) bb[2], (double) bb[3], (double) bb[0], (double) bb[1], ni);
                   plat3dsBootLog(bl);
                   s_blog++;
+              }
+          }
+          /* ★ 3DS-6 (iter 142) — NAME THE VIEWMODEL CELLS' OWNERS, with THEIR shade.
+           * iter 141 §5.2: the frame-wide `natshade` mean cannot answer the open question (is THIS draw's
+           * shade the ambient alone?), so the draw that reaches the cells iter 141 conditioned is logged with
+           * its per-draw shade/amb/dir (`s_shd_dr_*`, the last c3d_census_shade call = this draw), its
+           * combiner and its plan, plus the px bbox it actually projected into — which is also the check on
+           * the NDC->capture map (see C3D_VMRECT_X0's block comment). */
+          if ((flags & 2) && mi > 0 && mi <= s_nat_mat_count) {
+              static int s_vmlog;
+              if (s_vmlog < 8) {
+                  char vl[248];
+                  snprintf(vl, sizeof vl,
+                           "[tgfx3ds] vmd #%d mat=%d cc=%u nst=%d fog=%d blend=%d at=%d "
+                           "lit=%d shade=%.3f amb=%.3f dir=%.3f px=%.0f..%.0f,%.0f..%.0f "
+                           "ndc=%.2f..%.2f,%.2f..%.2f verts=%d flags=%08x t1=%d",
+                           s_vmlog, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
+                           s_nat_mats[mi - 1].plan.blend, s_nat_mats[mi - 1].plan.at_en,
+                           s_shd_dr_lit, (double) s_shd_dr_shade, (double) s_shd_dr_amb,
+                           (double) s_shd_dr_dir,
+                           (double) pbb[0], (double) pbb[1], (double) pbb[2], (double) pbb[3],
+                           (double) bb[0], (double) bb[1], (double) bb[2], (double) bb[3], ni,
+                           (unsigned) s_nat_mats[mi - 1].mat.key.flags,
+                           (int) s_nat_mats[mi - 1].mat.tex1);
+                  plat3dsBootLog(vl);
+                  s_vmlog++;
               }
           }
           c3d_census_report();

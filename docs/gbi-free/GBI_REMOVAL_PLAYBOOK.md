@@ -3291,3 +3291,21 @@ band's *dark* half, and the bright cells the previous iteration named are not fo
 * **Exhaustive shift beats any argument about geometry.** Before believing a shading difference, score A against B
   sampled at `(x+dx, y+dy)` for `dx,dy ∈ [−4,4]`; if the identity shift is the minimum the geometric family
   (offset, stitch, viewport) is dead and the rest of the boot belongs to shading. One script, entire class removed.
+
+* **A region label is not a draw — name the rect's OWNERS before fitting a mechanism to it.** "The viewmodel
+  band" survived four 3DS-6 iterations as the name of a screen corner. One rect census (`vm = 4–6 of 60` draws,
+  five materials, bbox printed in capture px) showed the region is covered by **near-field world sections**, none
+  of them a weapon and the dominant ones **unlit** — so the hypothesis the label had been collecting evidence for
+  (a viewmodel shade defect) had no draw to live in, and the one it did have computed `shade = 1.97 × ambient`,
+  the opposite of what the fit implied. Give the census a rect predicate and print (i) the population it matched,
+  (ii) each owner's material/combiner, (iii) the owner's *own* value of the quantity in question, not the frame
+  mean — a mean over a frame says "somewhere", which is exactly the thing you cannot act on.
+* **Derive the NDC→pixel map, then check it against two independent facts in the artifacts.** The census had to
+  live in the same pixel space as the A/B metric, so the map was written down (`buildTransform`'s rotation +
+  `applyViewport`'s axis swap) and then validated: the near-ground residual band is at `capture_x < 34` and the
+  conditioned cells at `capture_y > 288` — facts already measured, in the same units, from the same PPMs. Print
+  the measured bbox on the owner line so a flipped map reads as an empty population instead of a quiet one.
+* **A fit constant that is also an operator's coefficient points at an input, not a formula.** `B = 0.23·A +
+  0.77·C` reproduces `(TEXEL1−TEXEL0)·LOD + TEXEL0` with `LOD = 0.77` — and the backend maps `C3D_S_TEX1 →
+  GPU_TEXTURE1` when a material declares a second tile while its only bind is `C3D_TexBind(0, …)`. Do the algebra
+  first: it costs nothing and it can name the missing input before the next boot is spent on an instrument.
