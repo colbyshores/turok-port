@@ -20,6 +20,21 @@ verdict metric in iters 58/60; never gate on it.
 `--cells N` prints a signed N-px cell grid of (B - A) mean luminance, which is what turned 3DS-6's
 "border-shaped residual" into "one directional band, +5..+10" in iter 132.
 
+`--region X0,Y0,X1,Y1` (repeatable, half-open `[x0,x1) x [y0,y1)` in CAPTURE pixel coords) reports,
+per region and per arm, mean RGB, luma standard deviation, exact-equal fraction and in-region `mae`.
+This exists because iter 137's decisive fact -- "the near band's sd is unchanged (14.5 -> 14.4) while
+its mean is lifted +6/+4.5/+6.2, and the interior is 68-71 % bit-identical" -- was produced by
+hand-written PIL one-liners that did not survive into the tree, so the finding's numbers could not be
+re-derived by the next reader. Reproduce them with:
+
+  tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter130_B.ppm \
+      --region 0,0,48,120 --region 0,340,48,400 --region 100,100,180,300
+
+WHY mean/sd/exact-equal and not a fit: a least-squares slope/intercept over a narrow-range region is
+ill-conditioned (see findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md
+§1). "unchanged sd + lifted mean" is the robust discriminator between an additive term and a
+resampling/geometry difference, and it is what these columns exist to show.
+
 Usage:
   tools/ppm_ab.py A.ppm B.ppm [--metric max] [--thresh 10] [--cells 40] [--json]
 Exit: 0 = measured (always, unless an input is unreadable).
@@ -57,9 +72,60 @@ def read_ppm(path):
     return w, h, px
 
 
+def parse_region(s):
+    parts = s.split(',')
+    if len(parts) != 4:
+        raise SystemExit(f"--region wants X0,Y0,X1,Y1 (got {s!r})")
+    x0, y0, x1, y1 = (int(p) for p in parts)
+    if x1 <= x0 or y1 <= y0:
+        raise SystemExit(f"--region {s}: empty (needs x1>x0 and y1>y0)")
+    return x0, y0, x1, y1
+
+
+def region_stats(w, h, pa, pb, reg):
+    """Per-arm mean RGB + luma sd, exact-equal fraction and mae over one half-open rect."""
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    n = max(0, (x1 - x0) * (y1 - y0))
+    if n == 0:
+        return None
+    sir = sig = sib = 0
+    sbr = sbg = sbb = 0
+    sla = slb = 0.0
+    sqa = sqb = 0.0
+    dsum = 0
+    eq = 0
+    for y in range(y0, y1):
+        base = y * w
+        for x in range(x0, x1):
+            o = (base + x) * 3
+            ar, ag, ab = pa[o], pa[o + 1], pa[o + 2]
+            br, bg, bb = pb[o], pb[o + 1], pb[o + 2]
+            sir += ar; sig += ag; sib += ab
+            sbr += br; sbg += bg; sbb += bb
+            la = (ar + ag + ab) / 3.0
+            lb = (br + bg + bb) / 3.0
+            sla += la; sqa += la * la
+            slb += lb; sqb += lb * lb
+            dsum += abs(ar - br) + abs(ag - bg) + abs(ab - bb)
+            eq += 1 if (ar == br and ag == bg and ab == bb) else 0
+    def sd(s, sq):
+        m = s / n
+        v = sq / n - m * m
+        return (v ** 0.5) if v > 0 else 0.0
+    return {
+        'n': n,
+        'a_mean': (sir / n, sig / n, sib / n), 'b_mean': (sbr / n, sbg / n, sbb / n),
+        'a_sd': sd(sla, sqa), 'b_sd': sd(slb, sqb),
+        'mae': dsum / (3.0 * n), 'eq_pct': 100.0 * eq / n,
+    }
+
+
 def main(argv):
     args = [a for a in argv[1:]]
     metric, thresh, cells, as_json = 'max', 10, 0, False
+    regions = []
     files = []
     k = 0
     while k < len(args):
@@ -70,6 +136,8 @@ def main(argv):
             k += 1; thresh = int(args[k])
         elif a == '--cells':
             k += 1; cells = int(args[k])
+        elif a == '--region':
+            k += 1; regions.append(parse_region(args[k]))
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -128,10 +196,9 @@ def main(argv):
         'diff_pct': round(diff_pct, 4), 'max_delta': maxd,
         'bad_metric': metric, 'bad_thresh': thresh, 'identical': identical,
     }
-    if as_json:
-        import json
-        print(json.dumps(out))
-    else:
+    # `--json` prints ONE object at the very end (so `--json --region` stays parseable); the text
+    # branch prints the header here and the region table below it.
+    if not as_json:
         print(f"{files[0]} (A)  vs  {files[1]} (B)   {w}x{h}")
         print(f"  mae        {mae:8.4f}      (mean |d| over 3 channels — the verdict number)")
         print(f"  bad_pct    {bad_pct:8.4f} %    (metric={metric} thresh={thresh})")
@@ -139,6 +206,28 @@ def main(argv):
         print(f"  max_delta  {maxd:8d}")
         print(f"  identical  {'yes' if identical else 'no'}")
 
+    reg_out = []
+    if regions:
+        # The per-region table iter 137 used, so its numbers are reproducible from the tree.
+        if not as_json:
+            print(f"  regions ({len(regions)}), half-open [x0,x1) x [y0,y1), capture pixels:")
+            print(f"    {'rect':>16} {'n':>7}  {'A mean RGB':>17} {'B mean RGB':>17} "
+                  f"{'sd A/B':>13} {'eq%':>6} {'mae':>7}")
+        for reg in regions:
+            st = region_stats(w, h, pa, pb, reg)
+            if st is None:
+                print(f"    {str(reg):>16}  (outside the frame)")
+                continue
+            am, bm = st['a_mean'], st['b_mean']
+            if not as_json:
+                print(f"    {str(reg):>16} {st['n']:>7}  "
+                  f"{am[0]:6.1f}/{am[1]:5.1f}/{am[2]:5.1f} {bm[0]:6.1f}/{bm[1]:5.1f}/{bm[2]:5.1f} "
+                  f"{st['a_sd']:6.1f}/{st['b_sd']:5.1f} {st['eq_pct']:6.1f} {st['mae']:7.2f}")
+            reg_out.append({'rect': list(reg), 'n': st['n'],
+                            'a_mean': [round(v, 2) for v in am],
+                            'b_mean': [round(v, 2) for v in bm],
+                            'a_sd': round(st['a_sd'], 2), 'b_sd': round(st['b_sd'], 2),
+                            'eq_pct': round(st['eq_pct'], 2), 'mae': round(st['mae'], 4)})
     if cells:
         # signed cell grid, mean (B - A) of per-pixel mean luminance
         cw = max(1, w // cells)
@@ -158,6 +247,12 @@ def main(argv):
                         c += 1
                 row.append(f"{s / c:+6.1f}")
             print('    ' + ' '.join(row))
+
+    if as_json:
+        import json
+        if reg_out:
+            out['regions'] = reg_out
+        print(json.dumps(out))
     return 0
 
 

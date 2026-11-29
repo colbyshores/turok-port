@@ -3170,3 +3170,34 @@ sd coherently across channels, and an additive term leaves sd alone while moving
 similar amounts. Corollary for shared helpers: an AABB stored "for the near-plane straddle test" was dead for
 three iterations because the C3D arm never called `tgfx_mesh_near_state()` while the GL arm did — **the helper
 existing is not evidence that it is consumed**, so grep the consumer side whenever a sibling backend adopts it.
+
+## 3DS-6 — a number you cannot re-derive from the tree is a memory, not a measurement (iter 138)
+
+Corrects the section above ("describe the residual with mean/sd/exact-fraction", iter 137) and supersedes its
+exact-equality figures. Same rule, one step harder: **the decomposition has to be a command in the repo, not a
+prose rect plus hand-written PIL.** Iter 137's table was produced by one-liners that did not survive, so when
+iter 138 re-derived it from the same artifacts (`/tmp/iter130_A.ppm` vs `/tmp/iter130_B.ppm`):
+
+* every **mean RGB** reproduced to the printed digit, and the whole-frame `mae 6.0475` reproduced — the
+  artifacts were the right ones and the conclusion ("same image plus a DC lift") stands;
+* the **exact-equality column did not** — 18.0 % / **0.1 %** / 63.6 % measured against 20 % / 20 % / 68–71 %
+  reported. A 20 % → 0.1 % gap is not a boundary off-by-one; the reported figure came from an undisclosed
+  looser rule (a tolerance, or luma-only). **Retract the inference, keep the means.**
+* "contrast unchanged" held for one band (`0,0,48,120`: 13.1 → 12.9) and **not** the other
+  (`0,340,48,400`: 7.7 → 6.7, −13 %). A region property is a property of *that rect*, so name the rect.
+
+The reusable shape, now shipped as `tools/ppm_ab.py --region X0,Y0,X1,Y1` (half-open, repeatable; per-region
+mean RGB, luma sd, exact-equal %, in-region `mae`):
+
+* **Put the region in the switch, not the prose.** Two readers must be able to type the same command and get the
+  same table; otherwise the number is folklore.
+* **Re-derive your own last iteration's numbers before extending them.** Cheap (one command), and it caught both
+  a wrong column and an over-general claim inside a finding that had already been published to the vault.
+* **DC vs zero-mean is the discriminator worth having.** Measured on one frame: whole frame lifted only
+  **+1.2/+1.0/+1.4** while `x<48` carried **+6.3/+4.5/+6.1`, and the interior's means were identical to 0.1 with
+  `mae` 4.28 across `96,0,224,400`. So the band's residual is a **one-signed DC term** and the interior's is
+  **zero-mean** (symmetric: edges/rounding). Two mechanisms. Fit them together and the fit reports neither —
+  which is the same ill-conditioning the iter-137 section warned about, arrived at from the opposite direction.
+
+Related: [findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md](../findings/3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md)
+§5–§6 (the reproduction command, the corrected table, and the DC/zero-mean split).

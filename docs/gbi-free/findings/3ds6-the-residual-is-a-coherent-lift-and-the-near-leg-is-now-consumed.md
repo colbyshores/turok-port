@@ -5,7 +5,7 @@ status: active
 created: 2026-11-30
 updated: 2026-11-30
 source: ralph
-iteration: 137
+iteration: 138
 confidence: medium
 project: turok
 tags: [gbi-free, 3ds, citro3d, native-draw, parity, 3ds-6, near-clip, metric]
@@ -70,8 +70,8 @@ combiner stage (ENV/PRIM family, as in the iter-89 finding) rather than anything
 
 ## 3. What landed: the C3D native arm now consumes the near-plane leg
 
-`tgfx_mesh_near_state()` (PD-revision 3) classifies each mesh's object-space AABB against the interpreter's eye
-plane. The GL native arm consumes it at `tgfx_gl.c:2479-2483` — `TGFX_NEAR_BEHIND` meshes are **dropped**,
+`tgfx_mesh_near_state()` (PD-revision 3 — [`findings/pd-revision-3-native-near-clip.md`](pd-revision-3-native-near-clip.md))
+classifies each mesh's object-space AABB against the interpreter's eye plane. The GL native arm consumes it at `tgfx_gl.c:2479-2483` — `TGFX_NEAR_BEHIND` meshes are **dropped**,
 straddlers clipped. The C3D arm stored the same AABB (the `C3dMesh.mn/mx` comment literally says "for the
 near-plane straddle test") and **never called it**, so sections wholly behind the eye were expanded (per-vertex
 float expansion + plan staging) and submitted every frame.
@@ -84,8 +84,9 @@ Now `tgfx_draw_mesh_mvp` (`tgfx_c3d.c`) classifies before the expansion:
   (`tgfx_common.c`), two consumers.
 * `TGFX_NEAR_STRADDLE` → **counted only**. CPU-clipping those triangles needs clip-space vertices with
   interpolated uv/colour (the GL arm's `ClipVtx` path), a different attribute layout from this program's
-  object-space `s16` + per-draw `mvp`; that leg stays handed over (as the PD-revision-3 finding's
-  §Applies-to already said) rather than half-implemented. The count makes "does this scene straddle?" a logged
+  object-space `s16` + per-draw `mvp`; that leg stays handed over (as
+  [`findings/pd-revision-3-native-near-clip.md`](pd-revision-3-native-near-clip.md) §Applies-to already said)
+  rather than half-implemented. The count makes "does this scene straddle?" a logged
   fact instead of a re-measurement.
 
 New census line, `[tgfx3ds] natnear f=%d skipped=%d straddle=%d of %d native draws`.
@@ -128,3 +129,53 @@ draw cut on dense scenes) and retires the "unconsumed near leg" from the list of
 * **A backend that stores state "for" a test it never runs**: the AABB in `C3dMesh` was documented as being for
   the near test and was dead for three iterations. When a sibling backend consumes a shared helper, grep the
   consumer side — the helper existing is not evidence it is called.
+
+---
+
+## 5. iter 138 — the region table is now a TOOL, and re-deriving it retracts §1's exact-equality column
+
+§1's numbers were produced by hand-written PIL one-liners that did not survive into the tree, so the next
+reader could not check them. They now can: `tools/ppm_ab.py --region X0,Y0,X1,Y1` (repeatable, half-open
+`[x0,x1) x [y0,y1)`) prints, per region and per arm, mean RGB, luma sd, exact-equal fraction and in-region
+`mae` (`tools/ppm_ab.py:85` `region_stats`, wired at `tools/ppm_ab.py:139`; the whole-region/`--cells` output
+is unchanged). The docstring carries the exact reproduction command so the rule, not just the numbers, is in
+the tree.
+
+Re-running §1's own rows on §1's own artifacts (`/tmp/iter130_A.ppm` = Fast3D reference, `/tmp/iter130_B.ppm`
+= the native arm; note `iter136_mip0`/`iter137_near` are pixel-identical to `iter130_B`, so the residual has
+been stable across five iterations):
+
+| rect (capture px) | A mean RGB | B mean RGB | sd A/B | eq % | mae |
+|---|---|---|---|---|---|
+| `0,0,48,120` (§1's band) | 50.3 / 55.7 / 32.7 | 56.4 / 60.2 / 38.9 | 13.1 / 12.9 | **18.0** | 8.45 |
+| `0,340,48,400` (§1's band) | 49.0 / 57.3 / 31.3 | 54.9 / 61.1 / 37.7 | 7.7 / 6.7 | **0.1** | 9.26 |
+| `100,100,180,300` (§1's interior) | 78.8 / 78.6 / 62.4 | 78.8 / 78.6 / 62.4 | 4.1 / 4.0 | **63.6** | 0.74 |
+| `0,0,240,400` (whole frame) | 68.8 / 70.2 / 50.5 | 70.0 / 71.2 / 51.9 | 14.6 / 12.9 | 22.5 | 6.05 |
+
+**What reproduces and what does not.** Every *mean RGB* in §1 reproduces to the printed digit (the band rows
+exactly, the interior exactly), and the whole frame reproduces the standing `mae 6.05` — so the artifacts and
+the rects are the ones §1 used, and the **DC-lift** conclusion stands unchanged. **The exact-equality column
+does not**: §1 reported 20 % / 20 % / 68–71 %, this table measures 18.0 % / **0.1 %** / 63.6 % under the
+strict rule (all three channels equal). A 20 % → 0.1 % gap is not a boundary off-by-one; it means §1's eq%
+came from an undisclosed looser rule (a tolerance or a luma-only comparison). **Retract the eq% inference,
+keep the means and the sd observation.** Do not quote "68–71 % bit-identical" again without naming the rule.
+
+Second correction, same cause: §1 called the band's contrast "unchanged" (14.5 → 14.4) — true for the
+`0,0,48,120` band (13.1 → 12.9, −1.5 %) but **not** for `0,340,48,400` (7.7 → 6.7, −13 %). "Unchanged sd" is a
+property of *one* band, not of the near region as a whole; state the band.
+
+**New fact the tool makes visible, and it sharpens §2's live hypothesis.** The whole-frame DC bias is only
+**+1.2 / +1.0 / +1.4** while the `x<48` band carries **+6.3 / +4.5 / +6.1**: the lift is localised, not
+global. And the interior's *means are identical to 0.1* while its `mae` is 4.28 over the wider `96,0,224,400`
+strip — i.e. the interior residual is **zero-mean** (symmetric, localized edges/rounding) whereas the band's
+residual is **one-signed DC**. Two different mechanisms, separable by the same table: chase the band's DC
+term (the per-draw constant family in §4 item 1) and the interior's zero-mean term separately, or a single
+global fit will mix them — which is exactly the ill-conditioned fit §1 warned about.
+
+## 6. Method notes (for the next reader)
+
+* `ppm_ab.py`'s region rows are the *reproducible* form of a residual decomposition. If a residual claim needs
+  a region, express it as `--region` and paste the command, not a prose rect.
+* Recompute `mae` on the same pair of files as the region table before believing a region table: the whole-frame
+  number is the one every verdict rests on, and it is the cheapest check that the artifacts are the ones you
+  think they are (`mae 6.0475` here).
