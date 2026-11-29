@@ -208,6 +208,50 @@ void tgfx_set_viewport(int x, int y, int w, int h);
 void tgfx_set_scissor(int x, int y, int w, int h);
 void tgfx_clear(int color, int depth, const uint8_t rgba[4]);
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1);   /* CEngineApp__ClearZBuffer */
+
+/* ---------- S4 frame clear intent (see findings/s4-frame-clear-intent.md) ----------
+ * `CEngineApp__ClearBuffers` does not call a clear API: it emits RDP fill-rect opcodes into the
+ * display list (`gDPSetColorImage` -> z-buffer, fill to max, then a fog-colour fill of the
+ * visible band, black outside it when letterboxed). Fast3D executes them, so on the GBI path
+ * the clear is just more display list work.
+ *
+ * ★ The ORDERING fact that makes a naive `tgfx_clear()` at frame start wrong: Turok builds the
+ * whole frame's display list during `CEngineApp__BuildDispList` and only THEN submits it
+ * (`turokGfxRun` -> `gfx_run`), while the port's frame is opened by `gfx_start_frame()` at the
+ * END of the previous present. So at `tgfx_begin_frame()` time this frame's fog colour is not
+ * known yet. The clear intent is therefore RECORDED at build time and applied by whoever owns
+ * the frame, in stream order.
+ *
+ * `tgfx_frame_owned()` is the ownership switch: 0 while Fast3D owns the frame (today, and any
+ * build that has not migrated the clear), so every call below is inert and the Fast3D fill
+ * rects remain the only clear. Phase 5 flips it once the native path owns clear+present.
+ *
+ * The band decomposition lives in ONE place (`tgfx_frame_clear_bands`, tgfx_common.c) and is
+ * validated without a GPU by `TUROK_NATIVE_FRAMETEST=1`. Coordinates are the game's own
+ * 320x240 display space (SCREEN_WD/SCREEN_HT) because that is the space the fill rects use;
+ * `tgfx_frame_clear_apply()` takes the real target size and scales, exactly like Fast3D's
+ * RATIO_X/RATIO_Y conversion of those same rects. */
+#define TGFX_SCREEN_WD 320            /* SCREEN_WD: the space the game's fill rects use */
+#define TGFX_SCREEN_HT 240            /* SCREEN_HT */
+typedef struct {
+    uint32_t fill5551;            /* GPACK_RGBA5551(fogR,fogG,fogB,1) as the game packed it */
+    int      depth;               /* 1 = also clear the z-buffer to G_MAXFBZ */
+    int      lb_top, lb_bottom;   /* fog band [top,bottom); top==0 && bottom==240 => full screen */
+} TGfxFrameClear;
+
+typedef struct { int x0, y0, x1, y1; uint32_t fill5551; } TGfxClearBand;   /* y1 exclusive */
+
+void tgfx_set_frame_clear(const TGfxFrameClear *c);   /* build phase: STORE the intent */
+int  tgfx_frame_owned(void);                          /* 1 = the native path owns clear + present */
+int  tgfx_frame_clear_read(TGfxFrameClear *out);       /* 0 if no intent was recorded this frame */
+/* Decompose the intent into <=3 non-overlapping, gap-free bands (black letterbox + fog band).
+ * Returns the band count (0 = full-screen fog band only, i.e. nothing to draw). */
+int  tgfx_frame_clear_bands(const TGfxFrameClear *c, TGfxClearBand *out, int max);
+/* Executor: a REAL clear op (glClear / C3D clear), NOT a full-screen quad — a quad would inherit
+ * whatever alpha test / TEV / cull the previous draw left bound (vault pattern
+ * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md). Inert unless
+ * tgfx_frame_owned(). */
+void tgfx_frame_clear_apply(int target_w, int target_h);
 void tgfx_set_eye(int eye);                /* 3DS stereo; no-op on PC mono */
 
 /* ---------- transforms (CPU stack, top uploaded per draw) ---------- */
@@ -311,7 +355,8 @@ void     tgfx_note_pipeline_lost(void);
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
 int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
-                                             * AFTER both eyes replay (PD-revision 4) */
+                                             * AFTER both eyes replay (PD-revision 4); also
+                                             * drops the recorded frame-clear intent (S4) */
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
 /* TUROK_NATIVE_ONLYMESH="a,b" filter: returns 0 (-> fall back to the GBI path for this section)
  * for meshes not listed, so a single mesh's native draw can be A/B-ed against the interpreter's

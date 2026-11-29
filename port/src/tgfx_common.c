@@ -21,6 +21,7 @@ uint32_t g_turok_native = 0u;      /* 0 = Fast3D handles everything (Phase 0 def
 static int s_init_done = 0;
 
 static int tgfx_nearclip_selftest(void);   /* PD-revision 3 (defined below) */
+int tgfx_frameclear_selftest(void);        /* S4 frame-clear bands (defined below) */
 
 static int seam_from_token(const char *p, int len)
 {
@@ -57,6 +58,9 @@ void tgfx_native_init(void)
      * caught without a GPU, a capture or a device ("every probe falsifiable"). */
     if (getenv("TUROK_NATIVE_CLIPTEST"))
         tgfx_nearclip_selftest();
+    /* S4: the frame-clear band decomposition, same rule. */
+    if (getenv("TUROK_NATIVE_FRAMETEST"))
+        tgfx_frameclear_selftest();
 
     e = getenv("TUROK_NATIVE");
     if (e == NULL || e[0] == '\0') return;
@@ -412,6 +416,137 @@ static uint32_t       s_native_count;
  * inside end_frame. Rewinding at start-of-frame would drop slots the second eye (or the GPU
  * work behind a SYNCDRAW fence) still references. Callers invoke this from turokGfxEndFrame
  * immediately after gfx_end_frame(). */
+/* ================= S4: frame clear intent + executor contract =================
+ * Storage + policy only; the GPU half is per-backend (`tgfx_frame_clear_apply`). Everything is
+ * inert while `tgfx_frame_owned()` is 0, i.e. while Fast3D still executes the clear fill rects. */
+static TGfxFrameClear s_fc;
+static int            s_fc_valid = 0;
+static int            s_fo_env = -1;
+
+int tgfx_frame_owned(void)
+{
+    if (s_fo_env < 0) {
+        const char *e = getenv("TUROK_NATIVE_FRAMEOWN");
+        s_fo_env = e ? (atoi(e) ? 1 : 0) : 0;   /* default: Fast3D owns the frame */
+        if (s_fo_env)
+            fprintf(stderr, "[tgfx] WARNING frame-clear ownership claimed by the native path; "
+                            "the interpreter still emits the same fill rects\n");
+    }
+    return s_fo_env;
+}
+
+void tgfx_set_frame_clear(const TGfxFrameClear *c)
+{
+    if (!c) { s_fc_valid = 0; return; }
+    s_fc = *c;
+    s_fc_valid = 1;
+    {   static int s_log = -1;
+        if (s_log < 0) s_log = getenv("TUROK_NATIVE_FRAMELOG") ? 1 : 0;
+        if (s_log) {
+            static unsigned s_f = 0;
+            if ((s_f++ % 30) == 0)
+                fprintf(stderr, "[frameclear] f=%u fill=%04x depth=%d band=%d..%d owned=%d\n",
+                        s_f, (unsigned)c->fill5551, c->depth, c->lb_top, c->lb_bottom,
+                        tgfx_frame_owned());
+        }
+    }
+}
+
+int tgfx_frame_clear_read(TGfxFrameClear *out)
+{
+    if (!s_fc_valid) return 0;
+    if (out) *out = s_fc;
+    return 1;
+}
+
+/* The band decomposition (ONE implementation shared by both backends).
+ *  in:  fog band [lb_top, lb_bottom) in 320x240 display space, fill5551 = the fog colour.
+ *  out: 0 bands when the band is empty (nothing visible to fill — the caller must still clear
+ *       depth), 1 band = fog everywhere, 3 bands = black above, fog inside, black below.
+ * Bands are non-overlapping and gap-free by construction; the self-test proves it. */
+int tgfx_frame_clear_bands(const TGfxFrameClear *c, TGfxClearBand *out, int max)
+{
+    int n = 0, top, bot;
+    if (!c || max < 1) return 0;
+    top = c->lb_top;
+    bot = c->lb_bottom;
+    if (top < 0) top = 0;
+    if (bot > TGFX_SCREEN_HT) bot = TGFX_SCREEN_HT;
+    if (bot <= top) return 0;
+    if (top == 0 && bot == TGFX_SCREEN_HT) {
+        out[n].x0 = 0; out[n].y0 = 0; out[n].x1 = TGFX_SCREEN_WD; out[n].y1 = TGFX_SCREEN_HT;
+        out[n].fill5551 = c->fill5551; n++;
+        return n;
+    }
+    if (top > 0) {           /* the game fills the letterbox with opaque black (GPACK_RGBA5551(0,0,0,0)) */
+        if (n >= max) return n;
+        out[n].x0 = 0; out[n].y0 = 0; out[n].x1 = TGFX_SCREEN_WD; out[n].y1 = top;
+        out[n].fill5551 = 0x00000000u; n++;
+    }
+    if (n >= max) return n;
+    out[n].x0 = 0; out[n].y0 = top; out[n].x1 = TGFX_SCREEN_WD; out[n].y1 = bot;
+    out[n].fill5551 = c->fill5551; n++;
+    if (bot < TGFX_SCREEN_HT) {
+        if (n >= max) return n;
+        out[n].x0 = 0; out[n].y0 = bot; out[n].x1 = TGFX_SCREEN_WD; out[n].y1 = TGFX_SCREEN_HT;
+        out[n].fill5551 = 0x00000000u; n++;
+    }
+    return n;
+}
+
+/* Falsifiable without a GPU, a capture or a device ("a probe that cannot fail is not evidence",
+ * 30-architecture/patterns/a-probe-that-cannot-fail-is-not-evidence.md): the band list must
+ * cover every row exactly once, in top-to-bottom order, with the fog colour on the visible band.
+ * TUROK_NATIVE_FRAMETEST=1 */
+int tgfx_frameclear_selftest(void)
+{
+    static const struct { int top, bot, depth; int want_n; } cases[] = {
+        {    0, 240, 1, 1 },   /* plain full screen                        */
+        {   48, 192, 0, 3 },   /* cinematic letterbox (camera.c band)      */
+        {    0, 192, 1, 2 },   /* partial (only the bottom bar): fog + black */
+        {    0,   0, 1, 0 },   /* degenerate band -> nothing to fill       */
+        {  240, 240, 1, 0 },   /* inverted/degenerate                      */
+    };
+    int fails = 0, i;
+    const uint32_t fog = 0x6b9f0501u;   /* arbitrary non-zero, non-black fog colour */
+    for (i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        TGfxFrameClear c; TGfxClearBand b[4]; int n, j, row = 0;
+        c.fill5551 = fog; c.depth = cases[i].depth;
+        c.lb_top = cases[i].top; c.lb_bottom = cases[i].bot;
+        n = tgfx_frame_clear_bands(&c, b, 4);
+        if (n != cases[i].want_n) {
+            fprintf(stderr, "[frametest] case %d: %d bands, want %d\n", i, n, cases[i].want_n);
+            fails++; continue;
+        }
+        /* coverage: contiguous, ordered, in screen space, fog colour where visible */
+        for (j = 0; j < n; j++) {
+            if (b[j].y0 != row) { fprintf(stderr, "[frametest] case %d band %d: gap at row %d (y0=%d)\n", i, j, row, b[j].y0); fails++; }
+            if (b[j].y1 <= b[j].y0) { fprintf(stderr, "[frametest] case %d band %d: empty\n", i, j); fails++; }
+            if (b[j].x0 != 0 || b[j].x1 != TGFX_SCREEN_WD) { fprintf(stderr, "[frametest] case %d band %d: not full width\n", i, j); fails++; }
+            if (b[j].y1 > TGFX_SCREEN_HT) { fprintf(stderr, "[frametest] case %d band %d: past the screen\n", i, j); fails++; }
+            row = b[j].y1;
+        }
+        /* total coverage must reach the bottom of the screen (the letterbox is black, not a gap) */
+        if (n && row != TGFX_SCREEN_HT) {
+            fprintf(stderr, "[frametest] case %d: covers to %d, want %d\n", i, row, TGFX_SCREEN_HT);
+            fails++;
+        }
+        /* the fog band (the widest one) must carry the fog colour; the rest black */
+        for (j = 0; j < n; j++) {
+            int is_fog = (b[j].y0 == c.lb_top && b[j].y1 == c.lb_bottom);
+            uint32_t want = is_fog ? fog : 0u;
+            if (b[j].fill5551 != want) {
+                fprintf(stderr, "[frametest] case %d band %d: fill %08x want %08x\n", i, j,
+                        (unsigned)b[j].fill5551, (unsigned)want);
+                fails++;
+            }
+        }
+    }
+    fprintf(stderr, "[frametest] %d cases, %d failures: %s\n", (int)(sizeof cases / sizeof cases[0]),
+            fails, fails ? "FAIL" : "PASS");
+    return fails ? 1 : 0;
+}
+
 void tgfx_native_end_frame(void)
 {
     if (s_nearlog > 0 && s_nearcount.total) {
@@ -427,6 +562,10 @@ void tgfx_native_end_frame(void)
             fprintf(stderr, "[natcount] frame %d staged=%u\n", s_f, s_native_count); }
     }
     s_native_count = 0;
+    /* S4: the recorded frame-clear intent covers exactly the frame just replayed (both eyes on
+     * 3DS). Dropping it here — not at start-of-frame — is the same rule as the staging rewind
+     * (PD failure-catalogue #7): the build of the NEXT frame happens before its present. */
+    s_fc_valid = 0;
     /* PD-revision 4: the staged draws are gone, so handles whose owning cart block was evicted
      * during this frame's build phase can now be destroyed for real. */
     tgfx_owner_flush();

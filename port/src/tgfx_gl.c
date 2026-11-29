@@ -356,6 +356,89 @@ void tgfx_set_viewport(int x, int y, int w, int h) {
      * at its first triangle, i.e. after the world's native markers — PD §43.30). */
     s_vp[0] = x; s_vp[1] = y; s_vp[2] = w; s_vp[3] = h;
 }
+
+/* S4: the frame's clear, as a REAL clear op over the stored intent's bands. Inert while Fast3D
+ * still owns the frame (tgfx_frame_owned() == 0), which is every build today.
+ *
+ * Two rules from the vault shape this:
+ *  - a clear must not be emulated as a full-screen quad: the quad rasterizes through whatever
+ *    alpha test / TEV / cull the previous draw left bound
+ *    (30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md). glClear
+ *    ignores all of it, which is exactly why the reference path never shows the class.
+ *  - the port shares ONE GL context with Fast3D, so anything this touches is saved and restored
+ *    (the same lesson as the VAO restore below — iter 16).
+ * Band rows are top-down 320x240 (the space of the game's fill rects); GL is bottom-up, and the
+ * rects themselves are scaled by the same ratio Fast3D applies to the game's fill rects. */
+void tgfx_frame_clear_apply(int target_w, int target_h)
+{
+    TGfxFrameClear c;
+    TGfxClearBand b[4];
+    int n, i;
+    GLboolean sc_on, blend_on, at_on, cull_on, depth_mask_on;
+    GLint box[4];
+    GLfloat prev_clear[4];
+    float sx, sy;
+
+    if (!s_inited) tgfx_init();
+    if (!tgfx_frame_owned()) return;              /* Fast3D's fill rects are the clear */
+    if (!tgfx_frame_clear_read(&c)) return;
+    if (target_w <= 0 || target_h <= 0) return;
+    sx = (float)target_w / (float)TGFX_SCREEN_WD;
+    sy = (float)target_h / (float)TGFX_SCREEN_HT;
+
+    sc_on = glIsEnabled(GL_SCISSOR_TEST);
+    blend_on = glIsEnabled(GL_BLEND);
+#ifdef GL_ALPHA_TEST
+    at_on = glIsEnabled(GL_ALPHA_TEST);
+#else
+    at_on = GL_FALSE;   /* core profile: no fixed-function alpha test to leak */
+#endif
+    cull_on = glIsEnabled(GL_CULL_FACE);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask_on);
+    glGetIntegerv(GL_SCISSOR_BOX, box);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear);
+
+    /* The game fills the z-buffer to G_MAXFBZ over the whole screen BEFORE the colour pass
+     * (CEngineApp__ClearBuffers' first block), so depth is one full-target clear, not per band. */
+    if (c.depth) {
+        glDisable(GL_SCISSOR_TEST);
+        glDepthMask(GL_TRUE);
+        glClearDepth(1.0);
+        glClear(GL_DEPTH_BUFFER_BIT);
+    }
+
+    n = tgfx_frame_clear_bands(&c, b, 4);
+    if (n > 0) {
+        glDisable(GL_BLEND);        /* a fill rect is opaque; a leftover SRC_ALPHA would tint it */
+#ifdef GL_ALPHA_TEST
+        glDisable(GL_ALPHA_TEST);   /* ...and a leftover alpha test can discard it entirely */
+#endif
+        glDisable(GL_CULL_FACE);    /* an unrotated screen quad's winding is not guaranteed */
+        glDepthMask(GL_FALSE);      /* colour fills must not disturb the depth just cleared */
+        glEnable(GL_SCISSOR_TEST);
+        for (i = 0; i < n; i++) {
+            int gx0 = (int)(b[i].x0 * sx + 0.5f);
+            int gx1 = (int)(b[i].x1 * sx + 0.5f);
+            int gy0 = target_h - (int)(b[i].y1 * sy + 0.5f);   /* top-down -> bottom-up */
+            int gy1 = target_h - (int)(b[i].y0 * sy + 0.5f);
+            uint32_t f = b[i].fill5551;
+            glScissor(gx0, gy0, gx1 - gx0, gy1 - gy0);
+            glClearColor(((f >> 11) & 0x1f) / 31.0f, ((f >> 6) & 0x1f) / 31.0f,
+                         ((f >> 1) & 0x1f) / 31.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+    }
+
+    glClearColor(prev_clear[0], prev_clear[1], prev_clear[2], prev_clear[3]);
+    glScissor(box[0], box[1], box[2], box[3]);
+    if (sc_on) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (blend_on) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+#ifdef GL_ALPHA_TEST
+    if (at_on) glEnable(GL_ALPHA_TEST); else glDisable(GL_ALPHA_TEST);
+#endif
+    if (cull_on) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    glDepthMask(depth_mask_on ? GL_TRUE : GL_FALSE);
+}
 void tgfx_set_scissor(int x, int y, int w, int h) {
     s_sc[0] = x; s_sc[1] = y; s_sc[2] = w; s_sc[3] = h;
 }

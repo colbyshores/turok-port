@@ -960,6 +960,29 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 
 	CEngineApp__GetFogColor(pThis, &r, &g, &b);
 
+#ifdef PLATFORM_PORT
+	/* GBI-free (S4): mirror the frame-clear INTENT into the native HAL (colour + depth + the
+	 * visible band). Recorded, not executed: this runs in the build phase, before the frame the
+	 * interpreter will clear, and (see the header) only the frame OWNER may clear. Fast3D owns
+	 * it today, so the fill rects below remain the only clear; tgfx_frame_clear_apply() is the
+	 * Phase-5 executor. Inert unless the S4 seam is enabled. */
+	if (g_turok_native & TGFX_SEAM_S4)
+	{
+		TGfxFrameClear	fc;
+		int				lbTop = 0, lbBot = TGFX_SCREEN_HT;
+
+		if (CCamera__InLetterBoxMode(pCamera))
+		{
+			lbTop = pCamera->m_LetterBoxTop;
+			lbBot = pCamera->m_LetterBoxBottom;
+		}
+		fc.fill5551  = (uint32_t)GPACK_RGBA5551(r, g, b, 1);
+		fc.depth     = 1;
+		fc.lb_top    = lbTop;
+		fc.lb_bottom = lbBot;
+		tgfx_set_frame_clear(&fc);
+	}
+#endif
 
 	if (CCamera__InLetterBoxMode(pCamera))
 	{
@@ -1007,6 +1030,13 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 
 void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 {
+#ifdef PLATFORM_PORT
+	/* GBI-free (S4): the mid-frame z reset the first-person weapon depends on (see the 3DS
+	 * weapon-wall-clip note in CLAUDE.md §10) — mirrored so a native weapon pass can re-execute
+	 * it in stream order once it owns the frame. STORE only: only the frame owner clears. */
+	if (g_turok_native & TGFX_SEAM_S4)
+		tgfx_clear_depth_rect(sx, sy, ex, ey);
+#endif
 	gDPPipeSync(pThis->m_pDLP++);
 
 	CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_NOOP__G_RM_NOOP2);

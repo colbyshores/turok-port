@@ -504,3 +504,17 @@ Two process notes carried forward from this iteration:
    `gSPDisplayList` with a marker, so out-of-range sections are not drawn at all (they do not "stay
    on the GBI path"). `RANGE` therefore only distinguishes "world missing" from "world black";
    `ONLYMESH`/`SKIPMESH` are the correct isolation tools.
+
+### S4 — frame setup: the clear is an INTENT, executed only by the frame owner (iter 19)
+
+Turok emits its clears as RDP fill rects from `CEngineApp__ClearBuffers` *during the build
+phase*, and the port opens the frame at the previous present — so a `tgfx_begin_frame()` clear
+cannot know this frame's fog colour. Landed instead: `tgfx_set_frame_clear()` records
+{fill5551, depth, letterbox band} at the build site (`tengine.c`, `TGFX_SEAM_S4`), one shared
+band decomposition (`tgfx_frame_clear_bands`, with `TUROK_NATIVE_FRAMETEST=1` proving coverage /
+ordering / colours without a GPU), and a per-backend executor that is inert until
+`tgfx_frame_owned()` flips (Fast3D owns the clear today → `TUROK_NATIVE=0` and `=s4` are both
+`AE=0` vs the golden). Executors must be real clear ops, never full-screen quads (PICA has no
+mid-frame clear, so a quad inherits alpha test/TEV/cull —
+`30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md`). Details:
+[findings/s4-frame-clear-intent.md](findings/s4-frame-clear-intent.md).

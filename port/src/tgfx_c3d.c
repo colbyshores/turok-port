@@ -96,6 +96,33 @@ static int s_sc[4];
 void tgfx_set_viewport(int x, int y, int w, int h) { s_vp[0]=x; s_vp[1]=y; s_vp[2]=w; s_vp[3]=h; }
 void tgfx_set_scissor(int x, int y, int w, int h) { s_sc[0]=x; s_sc[1]=y; s_sc[2]=w; s_sc[3]=h; }
 
+/* S4: the frame clear, as a REAL clear op. `gfx_3ds` owns the C3D frame (C3D_FrameBegin/End +
+ * the render target), so this cannot execute at build time; the intent is recorded by
+ * CEngineApp__ClearBuffers and this function is the executor the frame owner will call once the
+ * native path owns clear+present (tgfx_frame_owned()). It is deliberately NOT a full-screen
+ * quad: on PICA a quad inherits the previous draw's alpha test / TEV / cull and silently renders
+ * zero fragments in some scenes (vault
+ * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md, PD §44.312).
+ * C3D_Clear ignores raster state, which is why it is the right primitive here; per-band colour
+ * fills need the scissor, exactly like the GL backend.
+ * Until then it records the decomposition so the future replay pass (and the FRAMELOG trace) can
+ * show the intent, and returns without touching the GPU. */
+static TGfxClearBand s_fcbands[4];
+static int           s_fcbandn;
+void tgfx_frame_clear_apply(int target_w, int target_h)
+{
+    TGfxFrameClear c;
+    if (!s_inited) tgfx_init();
+    s_fcbandn = 0;
+    if (!tgfx_frame_clear_read(&c)) return;
+    s_fcbandn = tgfx_frame_clear_bands(&c, s_fcbands, 4);
+    (void)target_w; (void)target_h;
+    if (!tgfx_frame_owned()) return;   /* gfx_3ds / Fast3D own the frame today */
+    /* Phase 5: C3D_Clear(GPU_RGBA8_from(fill5551), depth?GX_MAX_DEPTH:0, ...) per band with
+     * C3D_SetScissor; the depth clear is one full-target C3D_Clear beforehand (the game fills the
+     * z-buffer to G_MAXFBZ over the whole screen before the colour pass). */
+}
+
 /* ============================ transforms ============================ */
 void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }
 void tgfx_load_matrix(const float m[16]) { memcpy(s_mvstack[s_mvdepth], m, sizeof s_mvstack[0]); }
