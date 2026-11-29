@@ -361,6 +361,25 @@
     the loop in place of the per-side `gSPVertex`/`gSP1Triangle`), then the A/B on w2000/w0 where
     the residual is the sky band (iter 26: 100 % of the remaining depth disagreement is
     `x128..476 y0..278`). See [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).
+  - PARTIAL (iter 36): **the `CScene__DrawSky` CONSUMPTION landed — the sky fan now renders on the
+    native path.** `src/PR/tengine/scene.c` (fan loop tail + a staging block after it) accumulates the
+    same 3 vertices per side into a `TGfxVtxDyn[24]` and, under `TGFX_SEAM_S6` + `tgfx_native_draw_supported()`,
+    stages ONE `tgfx_native_stage_dyn` and emits the NOOP marker in place of the per-side
+    `gSPVertex`/`gSP1Triangle` (Gfx emit kept in the `else`; staging failure falls back to the fan).
+    Material is derived, never re-decided: `key.combine`/`key.render` = `current_combine_mode`/
+    `current_render_mode`, `tex` = the handle `CTextureLoader__LoadTexture` publishes into
+    `g_turok_native_tex`, `flags 0` (unlit/unfogged — `CScene__DrawSky` clears `G_FOG`), `tex_scale`
+    with `multU = (1<<widthShift)*384` = the sky's own `gSPTexture` multiplier (`textload.c:556`).
+    Census: `TUROK_NATIVE_SKYLOG=1` → `[sky] native fan tris=4 cc=32 rm=13 env=0,0,0`.
+    **A/B (`--mask s6`, EGL 640x480, frame 120): w0 `mae 0.00` PASS (no sky in that level), w6000
+    `0.00` PASS, w2000 `diff_pct 24.65 / max_delta 47.59 / mae 3.71` FAIL — but ALL of it inside the
+    sky band (`y>=240` is byte-identical, `mae 0.00`), and the band error is a gradient `-17.7 → 0`
+    that tracks the fan's own `TOP_OPAC`/`cn[3]` fade.** `TUROK_NATIVE_RANGE=1,1` (skip the draw)
+    reproduces the reference band at `mae 0.49`, so **the native sky OVER-paints where the GBI
+    reference contributes ~nothing** — next lead is the per-fragment contribution (`cc=32`
+    `G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` + `rm=13` + CI4_IA palette alpha + depth), not the transform or
+    UVs. PC `GFX=egl` build green; 3DS unaffected (`supported()==0`). See
+    [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md) (iter-36 section).
 - [ ] S7 Shadows (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL` (depth bias).
 - [ ] P2 acceptance: full 3D scene parity with HUD still on Fast3D; `fx_mode` effects (glare/to-color/to-transparent) verified on scripted enemy-death capture.
 

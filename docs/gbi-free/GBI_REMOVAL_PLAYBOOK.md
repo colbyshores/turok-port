@@ -837,3 +837,18 @@ MP. The pool rewinds in `tgfx_native_end_frame()` with the static list (PD failu
 interpreter's clear and before any MVP (the adversarial ordering inversion, 5x `mae`).
 Inert until the scene.c sky consumption lands. See
 [findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).
+
+### Iter 36 — the sky fan rides the dynamic marker transport (S6 consumer landed)
+
+`CScene__DrawSky` (`src/PR/tengine/scene.c`) now stages ONE `tgfx_native_stage_dyn` for its whole
+per-frame fan instead of emitting `gSPVertex`/`gSP1Triangle` per side, with the NOOP marker in the
+fan's DL position (the `else` keeps the Gfx emit; a failed stage falls back to the fan). The material
+copies `current_combine_mode`/`current_render_mode` and reuses the texture handle the texture seam
+already published, and the UV multiplier is the sky's own `gSPTexture` argument (`(1<<widthShift)*384`),
+so nothing is re-decided. Verified scoping: w0/w6000 are byte-identical (`mae 0.00`, no sky in those
+levels) and w2000's difference is confined to the sky band with `y>=240` byte-identical — but the
+native sky OVER-paints (band `mae 4.86`, signed R difference `-17.7` at the top row grading to 0,
+while skipping the draw reproduces the reference at `mae 0.49`). Next: the per-fragment contribution
+(`G_CC_ROB_PSEUDOCOLOR_SHADEALPHA` = `(ENV-SHADE)*TEXEL0+SHADE`, CI4_IA palette alpha, `rm=13`'s
+coverage rule, depth), not the transform. Full numbers + candidates:
+[findings/dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md).

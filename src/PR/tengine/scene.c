@@ -3921,6 +3921,15 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 								skyDistance,
 								opacValue;
 	BYTE						nearColor[4], farColor[4];
+#ifdef PLATFORM_PORT
+	/* GBI-free S6: the fan below is rebuilt every frame from the frustum corners, so it cannot
+	 * ride S1's content-hashed static mesh. Accumulate the same 3 vertices per side and stage ONE
+	 * dynamic draw (tgfx_native_stage_dyn) replayed at a NOOP marker — see findings/
+	 * dynamic-staged-draw-transport.md for why the marker (not a direct call) is required. */
+	TGfxVtxDyn				skyDyn[2*SKY_LEVELS*4*3];
+	int						nSkyDyn = 0, vd;
+	BOOL						skyNative;
+#endif
 
 	if (!pThis->m_pPlayer)
 		return;
@@ -3974,6 +3983,9 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
   	gSPMatrix((*ppDLP)++,
 				 RSP_ADDRESS(&mtx_identity),
 				 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+#ifdef PLATFORM_PORT
+	skyNative = ((g_turok_native & TGFX_SEAM_S6) && tgfx_native_draw_supported()) ? TRUE : FALSE;
+#endif
 
 	// makes sky look better (due to alpha values interpolation)
 	gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
@@ -4305,14 +4317,97 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 					}
 				}
 
+#ifdef PLATFORM_PORT
+				if (skyNative && (nSkyDyn + 3 <= (int) (sizeof(skyDyn)/sizeof(skyDyn[0]))))
+				{
+					/* the same 3 vertices the gSPVertex below hands the RSP cache, as WORLD floats:
+					 * the sky's modelview is the identity (`mtx_identity`), so ob[] == world space. */
+					for (vd=0; vd<3; vd++)
+					{
+						Vtx			*pv = &fv[even_odd][l][side][vd];
+						TGfxVtxDyn	*pd = &skyDyn[nSkyDyn++];
+
+						pd->x = (float) pv->v.ob[0];
+						pd->y = (float) pv->v.ob[1];
+						pd->z = (float) pv->v.ob[2];
+						/* raw 10.5 texcoord; the material's tex_scale carries the RSP multiplier
+						 * (the gSPTexture at textload.c:556 uses width*384 for the sky). */
+						pd->u = (float) pv->v.tc[0];
+						pd->v = (float) pv->v.tc[1];
+						pd->rgba[0] = pv->v.cn[0];
+						pd->rgba[1] = pv->v.cn[1];
+						pd->rgba[2] = pv->v.cn[2];
+						pd->rgba[3] = pv->v.cn[3];
+					}
+				}
+				else
+#endif
+				{
    			gSPVertex((*ppDLP)++,
 							 RSP_ADDRESS(fv[even_odd][l][side]),
 							 3, 0);
 
 				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
+				}
 			}
 		}
 	}
+
+#ifdef PLATFORM_PORT
+	/* ONE staged draw replaces every sky triangle of this frame: they all share the state set
+	 * above (texture, combine/render mode, cleared G_FOG, identity modelview) and the marker sits
+	 * exactly where the fan was in the DL, so the replay keeps DL order. */
+	if (skyNative && (nSkyDyn >= 3))
+	{
+		extern TGfxTex	g_turok_native_tex;
+		TGfxMaterial	mat;
+		DWORD			multU, multV;
+		float			texW, texH;
+		uint32_t		idx;
+		int				i;
+
+		multU = ((DWORD) 1 << textureInfo.m_pFormat->m_WidthShift) * 384;
+		multV = ((DWORD) 1 << textureInfo.m_pFormat->m_HeightShift) * 384;
+		texW  = (float) (1 << textureInfo.m_pFormat->m_WidthShift);
+		texH  = (float) (1 << textureInfo.m_pFormat->m_HeightShift);
+
+		mat.key.combine = (uint16_t) current_combine_mode;
+		mat.key.render  = (uint16_t) current_render_mode;
+		mat.key.flags   = 0;   /* unlit, unfogged (G_FOG cleared above), wrapping, two sided */
+		mat.tex         = (pThis->m_SkyTextureLoader.m_rpTextureSet) ? g_turok_native_tex : TGFX_NULL;
+		mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;
+		for (i = 0; i < 3; i++)
+			mat.env[i] = (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_CI4_IA)
+			             ? pThis->m_LevelInfo.m_WhiteColor[i] : 255;
+		mat.env[3]      = 255;
+		mat.prim_lod    = (BYTE) textureInfo.m_pFormat->m_Effect;
+		mat.tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW;
+		mat.tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH;
+		mat.tex_q_s     = (float) multU / 65536.0f;
+		mat.tex_q_t     = (float) multV / 65536.0f;
+
+		idx = tgfx_native_stage_dyn(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS);
+		if (idx != 0)
+		{
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*);
+			  extern void *stderr;
+			  if (getenv("TUROK_NATIVE_SKYLOG"))
+				fprintf(stderr, "[sky] native fan tris=%d cc=%d rm=%d env=%d,%d,%d\n",
+				        nSkyDyn / 3, (int) mat.key.combine, (int) mat.key.render,
+				        mat.env[0], mat.env[1], mat.env[2]); }
+		}
+		else
+		{
+			/* staging failed: re-emit the fan on the GBI path (the loop above did not) */
+			for (i = 0; i + 2 < nSkyDyn; i += 3)
+			{
+				gSPVertex((*ppDLP)++, RSP_ADDRESS(skyDyn), 3, 0);
+				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
+			}
+		}
+	}
+#endif
 }
 
 CROMRegionSet* CScene__GetRegionAttributes(CScene *pThis, CGameRegion *pRegion)
