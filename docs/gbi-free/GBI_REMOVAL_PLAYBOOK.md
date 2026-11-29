@@ -2457,3 +2457,34 @@ Operational rules:
 5. **When the engine hands you the mode, do not re-derive it.** The box stager copies
    `current_combine_mode`/`current_render_mode`; the block stager hardcodes a `_PASS2` (two-cycle) pair
    while the reference draws these blocks **`cyc=1`**. Same rule as S2/S12 — one decision tree.
+
+## Rule: a GPU readback seam becomes a GAME-SPACE question, not a smaller readback
+
+S12's job was one number: how much of the sun is visible. The N64 got it by redirecting the RDP colour
+image at an off-screen buffer and copying an 8×1 z-block back (`src/PR/tengine/sun.c:307`, consumed in
+`sun.c:33` via `sched.c:644`). Fast3D ignores that redirect, so the port hard-coded every sample to the
+far value — **the sun was never occluded** — and the seam looked "done" because the flare drew.
+
+On a tile GPU the readback is the one operation to avoid (a single-pixel depth read is a mid-frame
+sync), so the replacement is the question the readback was answering, asked in game space: *is level
+geometry between the eye and that point?* Answered by marching the region ground planes
+(`Sun__SampleBlocked`, `Sun__RayClear`, `Sun__NativeOpacity` in `src/PR/tengine/sun.c`).
+
+Two traps, both paid for here:
+
+1. **The obvious query is the expensive one.** "Nearest region to this sample" is
+   `CScene__NearestRegion` (`src/PR/tengine/scene.c:4552`), an O(nRegions) scan that is *already* a
+   documented 3DS slow-motion source when run per frame (`CLAUDE.md` §10, key-pickup entry). The
+   region decode already populates `CGameRegion::m_pNeighbors[]` (`romstruc.c:283`), so a neighbour hop
+   gives the same answer in O(1) and costs the same on a 153-region level and a 5786-region one.
+2. **A replacement usually reproduces the band-aid's answer on the captured scene.** At warp 0 the
+   native ray says opacity `1.00`, exactly what the hard-coded `0xffff` said, and the A/B is
+   `mae 0.00 / bad_pct 0.0000 %` — a *perfect* parity number that a dead code path would also have
+   produced. Parity cannot distinguish "implemented" from "still stubbed". So the seam ships with a
+   ray whose answer is known a priori: `TUROK_NATIVE_SUNTEST=1` casts straight down, which **must**
+   hit the ground the player is standing on, and prints `down=clear -> FAIL` if the machinery is inert.
+   The positive control, not the screenshot, is the evidence.
+3. **State the failure direction.** The march models ground surfaces (an overhang with ground below it
+   is missed) and stops at 4096 units (`SUN_RAY_MAX_DIST`). Both degrade to "not occluded", i.e. to the
+   old behaviour — so a missed occluder can only ever reproduce the previous build, never invent a
+   black sun.

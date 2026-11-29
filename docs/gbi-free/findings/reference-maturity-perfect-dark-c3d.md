@@ -17,11 +17,13 @@ future reader) about how much of the 3DS port is a copy job versus a design job.
 
 ## The facts
 
-* `../perfect_dark`'s C3D native renderer (`port/src/pdgfx_c3d.cpp`, 610 KB, plus
-  `port/include/pdgfx*.h`) is **very very far along, but NOT finished.** It is a live, in-flight
+* `../perfect_dark`'s C3D native renderer (`../perfect_dark/port/src/pdgfx_c3d.cpp`, 610 KB, plus
+  `../perfect_dark/port/include/pdgfx.h`) is **very very far along, but NOT finished.** It is a live, in-flight
   effort with its own TODOs and mechanisms that are still being settled.
-* Its **vault documentation** is the durable part: the findings and the patterns carry the
-  *reasoning* and the *traps*, and they are written to be transferable.
+* Its **vault documentation** is the durable part: the findings at
+  `10-projects/perfect-dark/findings/` and the patterns at `30-architecture/patterns/` carry the
+  *reasoning* and the *traps*, and they are written to be transferable (a concrete example the 3DS
+  port leans on: `30-architecture/patterns/citro3d-display-list-stereo-replay-non-fast3d.md`).
 * Its **code** is the *shape*: which C3D calls to use, in what order, and the structure that a
   working renderer needs.
 

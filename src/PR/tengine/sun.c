@@ -11,6 +11,10 @@
 
 #include "debug.h"
 
+#ifdef PLATFORM_PORT
+#include "turok_gfx.h"      /* GBI-free HAL (S12: native sun occlusion) */
+#endif
+
 /////////////////////////////////////////////////////////////////////////////
 
 // globals
@@ -38,6 +42,17 @@ void CSunFrameData__RDPComplete(CSunFrameData *pThis)
 
 	// should only be called by scheduler when last RDP task is complete
 	ASSERT(osGetThreadPri(NULL) == PRIORITY_SCHEDULER);
+
+#ifdef PLATFORM_PORT
+	/* S12 (GBI-free): under the native seam the depth image is never copied back to m_DepthData
+	 * (CSun__ReadZDepth computes sun.m_Opacity from the region graph instead — see Sun__NativeOpacity),
+	 * so the z-block below is stale garbage. Propagate visibility only and keep the computed opacity. */
+	if (tgfx_native_seam(TGFX_SEAM_S12))
+	{
+		sun.m_Visible = pThis->m_Visible;
+		return;
+	}
+#endif
 
 	if (pThis->m_Visible)
 	{
@@ -99,6 +114,195 @@ void CSun__GetSunData(CSun *pThis, BOOL *pVisible, float *pX, float *pY, float *
 	*pY = pThis->m_ScreenY;
 }
 
+#ifdef PLATFORM_PORT
+/* ==============================================================================================
+ * S12 (GBI-free) — native sun occlusion, spec §4.7 option 1.
+ *
+ * WHAT THE ORIGINAL DID. CSun__ReadZDepth points the RDP color image at an off-screen buffer and
+ * copies an 8x1 z-block into it with a texrect; the scheduler's RDP-complete callback
+ * (CSunFrameData__RDPComplete) then counts the samples still at the far value (z > 0xfff0) and
+ * derives sun.m_Opacity = v/10 with the sun's own pixel weighted 3x. "Occluded" therefore means:
+ * level geometry was the nearest surface at the sun's screen position.
+ *
+ * WHY A CPU RAY. Fast3D does not honour the color-image redirect, so the port skipped the readback
+ * and hard-coded every sample to the far value (= "never occluded"): whenever the sun was in the
+ * frustum the flare showed at full strength even with a cliff between the player and the sky. The
+ * GBI path cannot be repaired without a real depth readback, and a one-pixel readback stalls the
+ * PICA on the 3DS. A CPU ray is deterministic, backend-independent and identical on both targets.
+ *
+ * WHAT IT TESTS. March along the ray and compare the ray's Y against the ground plane of the region
+ * the sample is standing OVER: if the ray dips below the ground surface, geometry is in front of the
+ * sun. The region is carried along by hopping the populated `m_pNeighbors[]` graph (decoded by
+ * CGameRegion__TakeFromROMRegion, romstruc.c:283-288) so a sample on the far side of a ridge is
+ * compared against THAT ridge's height and not the player's. No CScene__NearestRegion — that is an
+ * O(nRegions) scan (scene.c:4552) and a per-frame scan is exactly what made the 3DS key-cinematic
+ * run in slow motion (CLAUDE.md §10), so this must not reintroduce it.
+ *
+ * LIMITS (stated, not hidden): it models GROUND surfaces (ridge/cliff/hill) and misses a pure
+ * overhang spanning the ray with ground still below it, and it stops at SUN_RayMaxDist instead of
+ * the sun's full 1000*SCALING_FACTOR distance because past that the ray is thousands of units above
+ * any Turok terrain. Both fail OPEN (no occlusion), i.e. towards the old behaviour.
+ * ============================================================================================ */
+#define SUN_RAY_MAX_DIST 4096.0f      /* march cap, world units                        */
+#define SUN_RAY_FIRST    8.0f         /* first sample distance from the eye            */
+#define SUN_RAY_GROWTH   1.25f        /* geometric spacing: dense near, coarse far     */
+#define SUN_RAY_STEPS    40           /* hard step budget                              */
+#define SUN_RAY_HOPS     6            /* neighbour hops per sample before giving up    */
+
+/* 3 px of a 320x240 screen at the engine's 47.5 deg vertical FOV (scaling.h
+ * DEFAULT_FIELD_OF_VIEW): the angular radius of the RDP's 8x1 z-block footprint. */
+#define SUN_RAY_ANGLE    0.010364f
+
+static BOOL Sun__SampleBlocked(CGameRegion **ppRegion, CVector3 *pvSample)
+{
+	CGameRegion	*pRegion = *ppRegion;
+	int			hop, n;
+
+	if (!pRegion)
+		return FALSE;
+
+	/* carry the region across the sample: hop the neighbour graph until one contains the XZ point */
+	for (hop = 0; hop < SUN_RAY_HOPS; hop++)
+	{
+		if (CGameRegion__InRegion(pRegion, pvSample->x, pvSample->z))
+			break;
+
+		for (n = 0; n < 3; n++)
+		{
+			CGameRegion *pNext = pRegion->m_pNeighbors[n];
+
+			if (pNext && !PORT_REGION_BAD(pNext) && CGameRegion__InRegion(pNext, pvSample->x, pvSample->z))
+			{
+				pRegion = pNext;
+				break;
+			}
+		}
+		if (n == 3)
+			break;                       /* left the decoded region graph — keep the last region */
+	}
+
+	*ppRegion = pRegion;
+
+	if (PORT_REGION_BAD(pRegion))
+		return FALSE;
+
+	/* below the ground surface of the region under this sample => geometry in front of the sun */
+	return (pvSample->y < CGameRegion__GetGroundHeight(pRegion, pvSample->x, pvSample->z));
+}
+
+/* TRUE when the segment pvFrom->pvTo is clear of level ground geometry. */
+static BOOL Sun__RayClear(CVector3 *pvFrom, CVector3 *pvTo)
+{
+	CGameObjectInstance	*pPlayer = CEngineApp__GetPlayer(GetApp());
+	CGameRegion			*pRegion;
+	CVector3				vDelta, vSample;
+	float					dist, d;
+	int					steps;
+
+	if (!pPlayer)
+		return TRUE;
+
+	pRegion = pPlayer->ah.ih.m_pCurrentRegion;
+	if (!pRegion || PORT_REGION_BAD(pRegion))
+		return TRUE;
+
+	CVector3__Subtract(&vDelta, pvTo, pvFrom);
+	dist = CVector3__Magnitude(&vDelta);
+	if (!(dist > 0.0f))
+		return TRUE;
+
+	/* unit direction × step distance, marched out from the eye */
+	CVector3__MultScaler(&vDelta, &vDelta, 1.0f / dist);
+
+	if (dist > SUN_RAY_MAX_DIST)
+		dist = SUN_RAY_MAX_DIST;
+
+	for (d = SUN_RAY_FIRST, steps = 0; (d < dist) && (steps < SUN_RAY_STEPS); d *= SUN_RAY_GROWTH, steps++)
+	{
+		CVector3__MultScaler(&vSample, &vDelta, d);
+		CVector3__Add(&vSample, pvFrom, &vSample);
+
+		if (Sun__SampleBlocked(&pRegion, &vSample))
+			return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* Fraction of the sun's RDP footprint (9 rays, centre weighted 3x like the original 8x1 block)
+ * that is clear of geometry — 1.0 = fully visible, 0.0 = fully occluded. */
+static float Sun__NativeOpacity(CVector3 *pvSunPos)
+{
+	static const signed char	kOffset[9][2] = { {0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}, {-1,-1}, {1,-1}, {-1,1}, {1,1} };
+	static const int				kWeight[9]    = { 3,     1,      1,     1,      1,     1,       1,      1,      1 };
+	CVector3						vEye, vDir, vRight, vAxis, vUp, vOffX, vOffY, vTarget;
+	float							dist, radius;
+	int								i, v;
+
+	vEye = CEngineApp__GetEyePos(GetApp());
+	CVector3__Subtract(&vDir, pvSunPos, &vEye);
+	dist = CVector3__Magnitude(&vDir);
+	if (!(dist > 0.0f))
+		return 1.0f;
+	CVector3__MultScaler(&vDir, &vDir, 1.0f / dist);
+
+	/* any perpendicular basis — the 3x3 cluster is symmetric so its orientation does not matter */
+	if (fabs(vDir.y) > 0.99f)
+	{
+		CVector3__Set(&vAxis, 1.0f, 0.0f, 0.0f);
+	}
+	else
+	{
+		CVector3__Set(&vAxis, 0.0f, 1.0f, 0.0f);
+	}
+
+	CVector3__Cross(&vRight, &vDir, &vAxis);
+	CVector3__Normalize(&vRight);
+	CVector3__Cross(&vUp, &vRight, &vDir);
+	CVector3__Normalize(&vUp);
+
+	radius = dist * SUN_RAY_ANGLE;
+
+	v = 0;
+	for (i = 0; i < 9; i++)
+	{
+		CVector3__MultScaler(&vOffX, &vRight, (float) kOffset[i][0] * radius);
+		CVector3__MultScaler(&vOffY, &vUp,    (float) kOffset[i][1] * radius);
+		CVector3__Add(&vTarget, &vOffX, &vOffY);
+		CVector3__Add(&vTarget, &vTarget, pvSunPos);
+
+		if (Sun__RayClear(&vEye, &vTarget))
+			v += kWeight[i];
+	}
+
+	return (float) v * (1.0f / 11.0f);
+}
+
+/* Falsifiable self-test (TUROK_NATIVE_SUNTEST=1): a ray straight DOWN from the eye MUST hit the ground
+ * the player is standing on. If the ray machinery is inert (the old always-clear behaviour) it reports
+ * down=clear and FAILS, so a green result cannot be produced by a dead code path. */
+static void Sun__SelfTest(CVector3 *pvEye)
+{
+	CVector3 vDown, vUp, vSlant;
+	BOOL		bDown, bUp, bSlant;
+
+	CVector3__Set(&vDown, pvEye->x, pvEye->y - 512.0f, pvEye->z);
+	CVector3__Set(&vUp,   pvEye->x, pvEye->y + 512.0f, pvEye->z);
+	/* descends 256 over 128 units of travel: below any ground a player can stand on, and it leaves the
+	 * player's own region, so a green slant also exercises the neighbour hop in Sun__SampleBlocked. */
+	CVector3__Set(&vSlant, pvEye->x + 128.0f, pvEye->y - 256.0f, pvEye->z + 128.0f);
+
+	bDown  = Sun__RayClear(pvEye, &vDown);
+	bUp    = Sun__RayClear(pvEye, &vUp);
+	bSlant = Sun__RayClear(pvEye, &vSlant);
+
+	{ extern int fprintf(void*,const char*,...); extern void *stderr;
+	  fprintf(stderr, "[suntest] down=%s (MUST be blocked) up=%s slant=%s -> %s\n",
+	          bDown ? "clear" : "blocked", bUp ? "clear" : "blocked", bSlant ? "clear" : "blocked",
+	          bDown ? "FAIL (ray test is inert)" : "PASS"); }
+}
+#endif /* PLATFORM_PORT */
+
 // must call every frame for CSunFrame__RDPComplete() to work properly
 void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 {
@@ -111,6 +315,26 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 
 	
 	pSunFrame = CEngineApp__GetSunFrameData(GetApp());
+
+#ifdef PLATFORM_PORT
+	/* S12 self-test: run once the player exists (env-gated, no effect unset). */
+	if (tgfx_native_seam(TGFX_SEAM_S12) && CEngineApp__GetPlayer(GetApp()))
+	{
+		extern char *getenv(const char*);
+		static int s_suntest = -2;
+
+		if (s_suntest == -2)
+		{
+			const char *e = getenv("TUROK_NATIVE_SUNTEST");
+			s_suntest = (e && *e == '1') ? 0 : 1;
+		}
+		if (s_suntest == 0)
+		{
+			s_suntest = 1;
+			Sun__SelfTest(&CEngineApp__GetEyePos(GetApp()));
+		}
+	}
+#endif
 
 	if (		(!CTurokMovement.InSun)
 			&& (!(GetApp()->m_WarpID == CREDITS_WARP_ID)) )
@@ -140,6 +364,27 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	y = max(0, min(SCREEN_HT-1, y));
 
 	xm3 = max(0, x-3);
+
+#ifdef PLATFORM_PORT
+	/* S12 (GBI-free): replace the (unimplementable) z readback with the CPU ray. Nothing is emitted
+	 * into the display list, so under the native seam this function is state-free apart from
+	 * m_Visible / m_Opacity. */
+	if (tgfx_native_seam(TGFX_SEAM_S12))
+	{
+		sun.m_Opacity = Sun__NativeOpacity(&vPos);
+		{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*); extern void *stderr;
+		  if (getenv("TUROK_NATIVE_SUNLOG"))
+		  {
+			static int _n = 0;
+			if (_n++ < 8)
+				fprintf(stderr, "[sun] native opacity=%.2f sun=(%.0f,%.0f,%.0f) screen=(%.0f,%.0f)\n",
+				        (double) sun.m_Opacity, (double) vPos.x, (double) vPos.y, (double) vPos.z,
+				        (double) pThis->m_ScreenX, (double) pThis->m_ScreenY);
+		  } }
+		(void) pSource; (void) alignedX; (void) xm3; (void) x; (void) y;
+		return;
+	}
+#endif
 
 	alignedX = xm3 & 0xfffffffc;
 	pSunFrame->m_DepthPos = x - alignedX;
