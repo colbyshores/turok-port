@@ -65,6 +65,20 @@
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
   - NOTE (iter 58, adversarial): **the `max_delta` gate was mis-calibrated — replaced by visible-difference coverage.** Measured on w0/s1,s2 (one binary, both arms, 640x480 EGL): `mae 1.23`, but `max_delta 87` (a single pixel at a geometry silhouette) while 99.8% of the frame is within 10/255. Pixel distribution: >2/255 = 6.06% of the frame, >5/255 = 0.98%, **>10/255 = 0.19%**, >25/255 = 0.005% (14 px). So the frame matches except for ~0.19% of pixels — consistent with iter 56's "the residual is a missing bright draw, not shading" — and ONE outlier pixel was failing the whole P1 gate. `tools/golden_ab.sh` now gates on `mae` AND `bad_pct` (% of frame differing by >10/255, default ≤0.5%), and reports `max_delta`/`diff_pct` as diagnostics. w0 now PASSES. NOTE: ImageMagick 6 here is a Q16 build, so raw `compare` metrics are 257x the 0-255 value (mae 317.02 = 1.23) — the tool already normalizes.
+  - NOTE (iter 64): **depth parity landed — the native path now pre-projects (CPU, `gfx_pc.cpp:1494-1497`'s
+    exact expression) and submits clip-space under an identity MVP** (`build_projected`, `tgfx_gl.c`; the same
+    for dynamic draws; default ON, `TUROK_NATIVE_PREPROJ=0` to A/B). `map` mae 1.74 → **0.92**, bad_pct
+    2.404% → **0.978%** (still FAIL, gate 0.5%); w0 1.23/0.190, w0-nohud 1.27/0.190, pause 0.84/0.008 —
+    pixel-identical (full 10-scene sweep re-run: the other nine are unchanged to the last digit). Two same-step fixes the pre-projection exposed: the draw must clear `u_texgen` (the
+    shader's TEXGEN branch ignores the attribute, so pre-scaled uv was re-derived as `(d+1)/4` instead of
+    `(d+1)/4*tex_scale`), and the texgen uv synthesis now exists on the CPU (`clipv_uv`, shared with the
+    near-clip path which had the same latent hole). **The iter-63 "ULP depth tie" is REFUTED for the watched
+    pixel by measurement**: the watch now prints the raw 24-bit depth code + the applied depth state, and the
+    two draws are *exactly* equal in the buffer (same code), both pre-projected, each with the interpreter's
+    own state (`ZMODE_INTER`→`LEQUAL` vs `ZMODE_OPA`→`LESS`). Next probe: replicate the interpreter's
+    `gfx_adjust_x_for_aspect_ratio` (`gfx_pc.cpp:1460`) in the CPU projection (publish `aspect_ofs`/
+    `aspect_scale` at the marker) — an ULP on x decides pixels on shared triangle edges, i.e. the residual is
+    likely COVERAGE, not depth. → [findings/p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md)
   - NOTE (iter 60): **full-mask acceptance re-measured on the current tree: 9/10 scenes PASS; `map` is the
     only FAIL and it is S11's.** `TUROK_NATIVE=all`, one binary, 640x480 EGL, `--mask all`
     (`docs/gbi-free/ab/AB-REPORT.md`, 2026-11-29T06:12:30Z; gate `mae<=2.0` + `bad_pct<=0.5%`): w0 1.23/0.190,

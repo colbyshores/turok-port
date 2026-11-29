@@ -1419,3 +1419,32 @@ CPU-projected and a GL-projected path is decided by ULPs, and no combiner/blend/
 The convergent fix is to project in C with the interpreter's exact expression and submit pre-projected
 `(x,y,z,w)` with an identity MVP (bit-identical depth, and the C3D backend already works that way).
 Finding: [findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md)
+
+### iter 64 — the pre-projection landed, and the "ULP tie" it was built to remove was refuted
+
+The pre-projected clip-space submission from the previous entry now exists (`build_projected`,
+`port/src/tgfx_gl.c`; default ON, `TUROK_NATIVE_PREPROJ=0` to A/B) and halved the `map` residual
+(mae 1.74 → 0.92, bad_pct 2.404% → 0.978%) while leaving w0 / w0-nohud / pause pixel-identical.
+Two same-step consequences: the draw must clear `u_texgen` when the uv travels in the attribute (the
+shader's TEXGEN branch ignores the attribute and would re-derive uv against a forced
+`u_texScale = 1` — it silently reverted a textured material's shading), and the uv synthesis itself
+now exists on the CPU (`clipv_uv`, shared with the near-clip path, which had the same latent hole).
+
+**The measurement that matters is a negative one.** With the watch instrument extended to print the
+**raw 24-bit depth code** and the **applied depth state**, the two draws of the "tie" turn out to be
+*exactly* equal in the depth buffer (same 24-bit code), both pre-projected, each with the depth state
+the interpreter published (mesh `ZMODE_INTER` → `LEQUAL`, dynamic `ZMODE_OPA` → `LESS`). Bit-identical
+clip floats changed nothing there, so the ULP explanation is dead for that pixel: the tie is a real
+equality resolved by the depth *function*, and the reference must therefore differ in **coverage**, not
+depth — the interpreter also x-adjusts every vertex by `gfx_adjust_x_for_aspect_ratio`
+(`gfx_pc.cpp:1460`) and the native path never has, which is an ULP on x and decides pixels that sit on
+a shared triangle edge.
+
+**Rules to carry forward:** (1) never call a depth difference from a `%.6f` print — print the buffer's
+raw code and the applied `glDepthFunc` next to it, because `LESS` vs `LEQUAL` at an exact tie explains
+the whole thing; (2) when the native path starts computing something on the CPU, audit every *uniform
+that encodes the old division of labour* (including branch selectors like `u_texgen`), not just the
+values it now bypasses; (3) a landed fix that refutes its own motivating hypothesis is still worth
+keeping when it is measurably neutral-or-better and is where the architecture has to go anyway — but
+write the refutation down, or the next iteration re-derives it.
+Finding: [findings/p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md)

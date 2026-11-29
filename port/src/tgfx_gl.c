@@ -1552,7 +1552,9 @@ static int idbuf_on(void)
  * Cost when armed: ~5.8k readbacks for the watched frame, i.e. seconds, not minutes. */
 static int watch_on = -1, watch_x, watch_y, watch_frame = 200, watch_w = 640, watch_h = 480;
 static int watch_nlog;
+static int watch_proj;              /* this draw took a clip/pre-projection path */
 static float watch_lastz = -2.0f;   /* last published depth at the watch pixel */
+static unsigned watch_lastz24;      /* the same value as the raw 24-bit depth-buffer code (ULP view) */
 static int watch_zdirty;           /* an intervening draw moved the depth value */
 static void pixwatch_init(void)
 {
@@ -1582,8 +1584,10 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
          * exactly the case the handle-ablation probes cannot see (a nearer surface turning a later
          * blended draw from visible into depth-rejected). */
         float dz = -1.0f;
+        unsigned dz24 = 0xffffffffu;
         glReadPixels(watch_x, watch_h - 1 - watch_y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &dz);
-        if (dz != watch_lastz) { watch_lastz = dz; watch_zdirty = 1; }
+        glReadPixels(watch_x, watch_h - 1 - watch_y, 1, 1, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, &dz24);
+        if (dz != watch_lastz || dz24 != watch_lastz24) { watch_lastz = dz; watch_lastz24 = dz24; watch_zdirty = 1; }
     }
     glReadPixels(watch_x, watch_h - 1 - watch_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
     if (have && px[0] == last[0] && px[1] == last[1] && px[2] == last[2] && px[3] == last[3]
@@ -1613,15 +1617,19 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
                 if (v < t0) t0 = v; if (v > t1) t1 = v;
             }
         }
-        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f%s) %s -> (%u,%u,%u,%u)\n",
+        { GLint dfn = 0; glGetIntegerv(GL_DEPTH_FUNC, &dfn);
+        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
                 watch_nlog++, kind, id,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
                 mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
                 tw, th, thash,
                 mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f,
                 mat ? mat->tex_q_s : 0.0f, mat ? mat->tex_q_t : 0.0f,
-                s0, s1, t0, t1, watch_lastz, zd ? "*z" : "",
+                s0, s1, t0, t1, watch_lastz, watch_lastz24, zd ? "*z" : "",
+                s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
+                (unsigned) dfn, (int) glIsEnabled(GL_POLYGON_OFFSET_FILL), watch_proj,
                 have ? "was" : "init", px[0], px[1], px[2], px[3]);
+        }
     }
     }
     memcpy(last, px, 4); have = 1;
@@ -1774,6 +1782,33 @@ static int clipv_tri(const ClipVtx in[3], ClipVtx out[4])
     return (np >= 3) ? np : 0;
 }
 
+/* CPU-side uv for one vertex: the vertex shader's three branches, in C. Both the near-clip path
+ * and the pre-projection path need it because BOTH submit pre-scaled uv under u_texScale = 1 —
+ * and both must therefore also clear u_texgen for the draw, or the shader's TEXGEN branch (which
+ * ignores the attribute entirely) recomputes uv from the live lookat axes with the WRONG scale.
+ * ★ That gap was live: with pre-projection on, the world's pass-2 self-illum mesh (TGFX_MF_TEXGEN,
+ * flags 0xf) sampled `(d+1)/4` instead of `(d+1)/4 * tex_scale` and its pixel came out (28,29,25)
+ * where the reference has (62,52,36). */
+static void clipv_uv(ClipVtx *o, const TGfxVtxN64 *v, const TGfxMaterial *mat,
+                     float ts, float tt, float qs, float qt, float steps, float stept,
+                     float biasS, float biasT)
+{
+    if (mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) {
+        /* mirror the shader: dot(RAW int8 normal, lookat axis) / 127, clamp, (d+1)/4 * tex_scale
+         * (gfx_pc.cpp:1560-1602 for the reference, tgfx_gl.c's VS for the shader form) */
+        const float n0 = (float) v->cn.nrm[0], n1 = (float) v->cn.nrm[1], n2 = (float) v->cn.nrm[2];
+        float d0 = (n0 * s_lookat[0][0] + n1 * s_lookat[0][1] + n2 * s_lookat[0][2]) / 127.0f;
+        float d1 = (n0 * s_lookat[1][0] + n1 * s_lookat[1][1] + n2 * s_lookat[1][2]) / 127.0f;
+        if (d0 < -1.0f) d0 = -1.0f; else if (d0 > 1.0f) d0 = 1.0f;
+        if (d1 < -1.0f) d1 = -1.0f; else if (d1 > 1.0f) d1 = 1.0f;
+        o->u = (d0 + 1.0f) * 0.25f * ts;
+        o->v = (d1 + 1.0f) * 0.25f * tt;
+        return;
+    }
+    o->u = ((qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts) + biasS;
+    o->v = ((qt != 0.0f) ? floorf((float) v->t * qt) * stept : (float) v->t * tt) + biasT;
+}
+
 /* Transform every vertex once, clip triangle by triangle, fan the results. Returns vertex count. */
 static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVtx **out)
 {
@@ -1804,8 +1839,7 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
         o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
-        o->u = ((qs != 0.0f) ? floorf((float) v->s * qs) * steps : (float) v->s * ts) + biasS;
-        o->v = ((qt != 0.0f) ? floorf((float) v->t * qt) * stept : (float) v->t * tt) + biasT;
+        clipv_uv(o, v, mat, ts, tt, qs, qt, steps, stept, biasS, biasT);
         memcpy(o->c, v->cn.rgba, 4);
     }
     {   /* worst case: every triangle fans to two, i.e. 6 output vertices per input triangle */
@@ -1838,6 +1872,76 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     return nout;
 }
 
+/* ===================== DEPTH PARITY: submit the interpreter's own clip floats =====================
+ * ★ MEASURED (docs/gbi-free/findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md, iter 63):
+ * the `map` residual is TWO draws landing at the SAME depth — the world's second pass (mesh 101,
+ * cc=6) and a dynamic draw (D-1, cc=33) both z/w = 0.995425 to six digits — and that tie is decided
+ * by ULPs, because the interpreter projects on the CPU (gfx_pc.cpp:1494-1497, a fixed `ob·MP[:,c]`
+ * float expression) while the native path hands GL the MVP and lets GL evaluate the same product
+ * with its own rounding. Whichever lands marginally smaller wins, so the SAME authored content
+ * resolves differently on the two paths — a defect no combiner/blend/LOD work can reach.
+ *
+ * The cure is to compute the position HERE with the interpreter's exact expression and hand GL the
+ * result as a pre-projected clip-space vec4 under an identity MVP: the vertex shader's
+ * `u_mvp * a_pos` is then the identity (0*x + a), so gl_Position, the perspective divide, the fog
+ * factor (p.z/p.w) and the depth written at every pixel are bit-identical to the reference's. A
+ * non-tie pixel cannot change — the same numbers go to the same rasteriser.
+ *
+ * This is also the shape the PICA backend needs (it already transforms on the CPU) and it is what
+ * the CPU near-clipper consumes, so it removes a duplicate transform rather than adding one.
+ * `TUROK_NATIVE_PREPROJ=0` restores the object-space + MVP submission (the A/B lever). */
+static int preproject_enabled(void) {
+    static int s_on = -1;
+    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_PREPROJ"); s_on = (v && v[0] == '0') ? 0 : 1; }
+    return s_on;
+}
+
+/* Transform + expand a mesh to a pre-projected vertex list (index order preserved, NO clipping).
+ * The transform and the uv maths are the same expressions build_clipped uses above. */
+static int build_projected(int i, const TGfxMaterial *mat, const float *mp, ClipVtx **out)
+{
+    static ClipVtx *s_tv, *s_out;
+    static int s_tvcap, s_outcap;
+    GlMesh *gm = &s_meshes[i];
+    const int nv = gm->nverts, ni = gm->nindices;
+    const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
+    const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+    const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
+    float biasS, biasT;
+
+    if (nv <= 0 || ni < 3 || !gm->verts || !gm->indices || !mp) return 0;
+    uv_bias_for(mat, &biasS, &biasT);
+    if (nv > s_tvcap) {
+        ClipVtx *p = (ClipVtx *) realloc(s_tv, (size_t) nv * sizeof(ClipVtx));
+        if (!p) return 0;
+        s_tv = p; s_tvcap = nv;
+    }
+    if (ni > s_outcap) {
+        ClipVtx *p = (ClipVtx *) realloc(s_out, (size_t) ni * sizeof(ClipVtx));
+        if (!p) return 0;
+        s_out = p; s_outcap = ni;
+    }
+    for (int k = 0; k < nv; k++) {
+        const TGfxVtxN64 *v = &gm->verts[k];
+        const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
+        ClipVtx *o = &s_tv[k];
+        /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters). */
+        o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
+        o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
+        o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
+        o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
+        clipv_uv(o, v, mat, ts, tt, qs, qt, steps, stept, biasS, biasT);
+        memcpy(o->c, v->cn.rgba, 4);
+    }
+    for (int t = 0; t < ni; t++) {
+        const int vi = gm->indices[t];
+        if (vi < 0 || vi >= nv) return 0;      /* malformed index list: caller falls back */
+        s_out[t] = s_tv[vi];
+    }
+    *out = s_out;
+    return ni;
+}
+
 /* ===================== PD-revision 3, PC side: depth-clamp beats the CPU clip =====================
  * ★ MEASURED (w0/frame120, mask s1,s2, EGL 640x480). The CPU near-clip (PD-revision 3) exists for the
  * PICA, which has NO `GL_DEPTH_CLAMP` — there, a triangle straddling the eye plane projects a garbage
@@ -1864,6 +1968,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (!s_inited) tgfx_init();
     if (!s_prog) return;
     if (mesh_skipped(i)) return;
+    watch_proj = 0;
     if (i >= 0 && i < s_nmesh && s_meshes[i].used) boxlog_draw(i, mat, mp);
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
     /* The interpreter's per-draw depth decision, applied per DRAW (not per bind) — see
@@ -1908,16 +2013,35 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
             if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
             upload_uv_uniforms(NULL, 1.0f, 1.0f);   /* CPU-computed uv */
             if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);   /* baked into ClipVtx uv */
+            if (s_u_texgen >= 0) glUniform1i(s_u_texgen, 0);            /* uv baked above (clipv_uv) */
         }
         s_clipv = clipv; s_nclip = nclip;
     }
+    if (s_nclip < 3 && preproject_enabled() && mp && s_meshes[i].ibo) {
+        /* DEPTH PARITY (build_projected above): project on the CPU with the interpreter's own
+         * expression and submit clip-space under an identity MVP, so a depth tie against another
+         * draw resolves the same way on both paths. */
+        ClipVtx *clipv = NULL;
+        const int np = build_projected(i, mat, mp, &clipv);
+        if (np >= 3) {
+            s_clipv = clipv; s_nclip = np; watch_proj = 1;
+            if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
+            if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+            upload_uv_uniforms(NULL, 1.0f, 1.0f);
+            if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);   /* baked into ClipVtx uv */
+            if (s_u_texgen >= 0) glUniform1i(s_u_texgen, 0);            /* uv baked by clipv_uv */
+        }
+    }
     if (s_nclip < 3) {
         /* Per-DRAW UV uniforms for the unclipped path: a de-duped bind may have skipped
-         * set_frame_uniforms, so the previous draw's quantizer/scale could still be bound. */
+         * set_frame_uniforms, so the previous draw's quantizer/scale/textgen could still be
+         * bound (a clip/project draw above clears u_texgen for the whole draw). */
         float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, ts, tt);
         upload_uv_uniforms(mat, ts, tt);
         upload_uv_bias(mat);
+        if (s_u_texgen >= 0)
+            glUniform1i(s_u_texgen, ((mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0));
     }
     /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
      * ONCE and uploads the vertex attribute pointers when each shader program is created
@@ -2103,8 +2227,12 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                        const float *mp, int prim)
 {
     int lines = 0;
+    int ndc = 0;                     /* caller already supplied NDC (identity-MVP) vertices */
+    ClipVtx *dclip = NULL;
+    int ndclip = 0;
     if (!s_inited) tgfx_init();
     if (!s_prog || v == NULL || nv < 3) return;
+    watch_proj = 0;
     if (mat) tgfx_bind_material(mat);
     apply_depth_state();
     dynlog_draw(v, nv, mat, mp);
@@ -2115,6 +2243,10 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     if (s_u_texScale >= 0)
         glUniform2f(s_u_texScale, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
     upload_uv_uniforms(mat, mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f);
+    /* per DRAW (a de-duped bind may have skipped set_frame_uniforms, and the clip/project paths
+     * clear it for their whole draw) */
+    if (s_u_texgen >= 0)
+        glUniform1i(s_u_texgen, ((mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0));
     if (prim == TGFX_PRIM_QUADS_NDC) {
         /* S10: the caller's 4 verts ARE the quad, in screen space. Same device as the S11 line
          * expansion: identity MVP, unit UV scale, and no culling (a 2D quad has no facing). The
@@ -2125,6 +2257,7 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
         upload_uv_uniforms(mat, 1.0f, 1.0f);
         prim = TGFX_PRIM_STRIP;   /* 4 verts -> the tail's GL_TRIANGLE_STRIP mapping */
+        ndc = 1;
     }
     if (prim == TGFX_PRIM_LINES) {
         /* S11: expand the segments to screen-space quads here, then submit them in NDC under an
@@ -2139,6 +2272,50 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
         if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);
         upload_uv_uniforms(NULL, 1.0f, 1.0f);
+        ndc = 1;
+    }
+    /* DEPTH PARITY (see build_projected above). A dyn draw can TIE in depth with a world mesh
+     * draw — the `map` residual was exactly that (D-1 vs mesh 101, both z/w = 0.995425) — and the
+     * tie is decided by how each path computed that depth. Project here with the interpreter's own
+     * float expression and submit clip-space under an identity MVP so both paths hand the
+     * rasteriser the identical 4 floats. Skipped when the caller already supplied NDC (the 2-D
+     * quad and line expansions above), which carry their own identity-MVP convention. */
+    /* A TEXGEN dynamic draw is left on the object-space path: its uv comes from the vertex NORMAL
+     * and the live lookat axes, and TGfxVtxDyn carries only a colour (no normal), so the CPU cannot
+     * reproduce the shader's TEXGEN branch. */
+    if (preproject_enabled() && !ndc && mp
+        && !(mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid)) {
+        static ClipVtx *s_dclip; static int s_dcap;
+        const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
+        const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+        const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
+        float biasS, biasT;
+        uv_bias_for(mat, &biasS, &biasT);
+        if (nv > s_dcap) {
+            ClipVtx *p = (ClipVtx *) realloc(s_dclip, (size_t) nv * sizeof(ClipVtx));
+            if (p) { s_dclip = p; s_dcap = nv; }
+            else nv = s_dcap;                       /* keep the old, smaller capacity */
+        }
+        if (s_dclip && nv >= 3) {
+            for (int k = 0; k < nv; k++) {
+                const TGfxVtxDyn *q = &v[k];
+                ClipVtx *o = &s_dclip[k];
+                /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters). */
+                o->x = q->x * mp[0] + q->y * mp[4] + q->z * mp[8]  + mp[12];
+                o->y = q->x * mp[1] + q->y * mp[5] + q->z * mp[9]  + mp[13];
+                o->z = q->x * mp[2] + q->y * mp[6] + q->z * mp[10] + mp[14];
+                o->w = q->x * mp[3] + q->y * mp[7] + q->z * mp[11] + mp[15];
+                o->u = ((qs != 0.0f) ? floorf(q->u * qs) * steps : q->u * ts) + biasS;
+                o->v = ((qt != 0.0f) ? floorf(q->v * qt) * stept : q->v * tt) + biasT;
+                memcpy(o->c, q->rgba, 4);
+            }
+            dclip = s_dclip; ndclip = nv; watch_proj = 1;
+            if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
+            if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
+            upload_uv_uniforms(NULL, 1.0f, 1.0f);
+            if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);   /* baked into the uv above */
+            if (s_u_texgen >= 0) glUniform1i(s_u_texgen, 0);            /* uv baked above */
+        }
     }
     {
         GLint prev_vao = 0, prev_abuf = 0, box[4];
@@ -2152,9 +2329,16 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         else glDisable(GL_SCISSOR_TEST);
         glBindVertexArray(s_vao);
         glBindBuffer(GL_ARRAY_BUFFER, s_dyn_vbo);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxDyn)), v, GL_STREAM_DRAW);
-        attribs_dyn();
-        glDrawArrays(prim == TGFX_PRIM_STRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0, nv);
+        if (ndclip >= 3) {
+            /* pre-projected clip-space vertices (DEPTH PARITY, see above) */
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) ndclip * sizeof(ClipVtx)), dclip, GL_STREAM_DRAW);
+            attribs_clip();
+            glDrawArrays(prim == TGFX_PRIM_STRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0, ndclip);
+        } else {
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxDyn)), v, GL_STREAM_DRAW);
+            attribs_dyn();
+            glDrawArrays(prim == TGFX_PRIM_STRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0, nv);
+        }
         glScissor(box[0], box[1], box[2], box[3]);
         if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
         glBindVertexArray((GLuint) prev_vao);
