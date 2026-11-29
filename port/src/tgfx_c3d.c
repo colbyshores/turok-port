@@ -60,6 +60,15 @@ typedef struct {
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
     float      mn[3], mx[3];
+    /* 3DS-3: the GPU's view of this mesh. Built ONCE, at create, and never edited afterwards —
+     * vault `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent`: a BufInfo mutated after it
+     * has been submitted keeps the OLD configuration on the GPU, silently. The retained mesh is
+     * immutable by construction (the cart cache re-creates a block at a new address rather than
+     * writing through it), so one build at create time is also all that is ever needed.
+     * `bi_ok` being 0 means the linearAlloc failed: the draw then skips this mesh rather than
+     * submitting a BufInfo that points at nothing (a silent GPU hang class). */
+    C3D_BufInfo bi;
+    int        bi_ok;
 } C3dMesh;
 typedef struct {
     void *data; int w, h; int fmt; uint64_t hash; int used; int refs;
@@ -110,6 +119,20 @@ static DVLB_s           *s_nat_dvlb;
 static shaderProgram_s   s_nat_prog;
 static C3dNativeUniforms s_nat_u;
 static int               s_nat_ready;
+/* 3DS-3: the native vertex fetch layout, one for the whole program (attributes are fixed by the
+ * shader, not by the mesh). Owned here and SET/SAVED-AROUND each native draw because AttrInfo is a
+ * single global GPU state block shared with the Fast3D route (gfx_citro3d.cpp `setupPipeline`) — a
+ * native draw that left its own layout installed would corrupt every Fast3D draw after it.
+ *
+ * ★ THREE SEPARATE BUFFERS, NOT ONE PACKED ONE. `BufInfo_Add(bi, base, stride, n, perm)` packs n
+ * attributes CONSECUTIVELY from `base`, deriving each attribute's size from its AttrInfo format.
+ * TGfxVtxN64 is 16 bytes with the positions at +0 (6 B), a 2-byte `flag` pad at +6, uv at +8 (4 B)
+ * and cn at +12 (4 B) — so the packed layout would total 14 B of attributes in a 16 B stride and
+ * every attribute after the position would be read 2 bytes early. One BufInfo row per attribute, with
+ * the base pointer carrying the element offset (citro3d keeps the low 4 bits of the address as the
+ * in-stride offset), expresses the padded layout exactly. */
+static C3D_AttrInfo      s_nat_ai;
+static int               s_nat_ai_ok;
 
 #define C3D_BOOL_LOC_OK(l) ((l) >= 0x68 && (l) < 0x68 + 16)
 
@@ -154,8 +177,32 @@ static void c3d_native_shader_init(void) {
         plat3dsBootLog("[tgfx3ds] native vshader: uniform resolve FAILED - native draw disabled");
         return;
     }
+    /* The vertex fetch layout the shader above declares (its ATTRIBUTE FORMATS block):
+     *   v0 pos  s16 x3     v1 uv s16 x2     v2 cn  u8 x4
+     * PICA does NOT normalise integer attributes (vault
+     * `pica200-integer-vertex-attributes-are-not-normalised`), which is why the SHADER — not this
+     * block — applies inv255 / inv127; the job here is only to fetch the raw integers. */
+    AttrInfo_Init(&s_nat_ai);
+    {
+        /* ★ Log the RAW return of every loader. citro3d's AttrInfo_AddLoader reports an error as a
+         * NEGATIVE value (a probe must be able to fail visibly, not by silence) — the first cut tested
+         * `== 0` and so reported a false REJECTED (measured on device, iter 114). */
+        int r0 = AttrInfo_AddLoader(&s_nat_ai, 0, GPU_SHORT, 3);
+        int r1 = AttrInfo_AddLoader(&s_nat_ai, 1, GPU_SHORT, 2);
+        int r2 = AttrInfo_AddLoader(&s_nat_ai, 2, GPU_UNSIGNED_BYTE, 4);
+        char line[176];
+        s_nat_ai_ok = (r0 >= 0 && r1 >= 0 && r2 >= 0);
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] native attr layout: AddLoader s16x3=%d s16x2=%d u8x4=%d -> %s",
+                 r0, r1, r2, s_nat_ai_ok ? "ok" : "REJECTED");
+        plat3dsBootLog(line);
+    }
+    if (!s_nat_ai_ok) {
+        plat3dsBootLog("[tgfx3ds] native attr layout REJECTED by citro3d - native draw disabled");
+        return;
+    }
     s_nat_ready = 1;
-    plat3dsBootLog("[tgfx3ds] native vshader ready (3DS-1)");
+    plat3dsBootLog("[tgfx3ds] native vshader ready (3DS-1); attr layout s16x3/s16x2/u8x4 accepted (3DS-3)");
 }
 
 /* Readiness query: 3DS-3's draw must not submit geometry before the program exists. */
@@ -438,6 +485,24 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
                 m->idx = (uint16_t *)linearAlloc((size_t)ni * sizeof(uint16_t));
                 if (m->idx) memcpy(m->idx, idx, (size_t)ni * sizeof(uint16_t));
                 m->ni = ni;
+            }
+            /* 3DS-3: the retained BufInfo (see the C3dMesh field note). Built here, once. */
+            if (m->verts) {
+                int b0, b1, b2;
+                BufInfo_Init(&m->bi);
+                b0 = BufInfo_Add(&m->bi, (const void *)((const char *)m->verts + 0),
+                                 (ptrdiff_t)sizeof(TGfxVtxN64), 1, 0);
+                b1 = BufInfo_Add(&m->bi, (const void *)((const char *)m->verts + 8),
+                                 (ptrdiff_t)sizeof(TGfxVtxN64), 1, 1);
+                b2 = BufInfo_Add(&m->bi, (const void *)((const char *)m->verts + 12),
+                                 (ptrdiff_t)sizeof(TGfxVtxN64), 1, 2);
+                m->bi_ok = (b0 >= 0 && b1 >= 0 && b2 >= 0);
+                if (!m->bi_ok) {
+                    char line[128];
+                    snprintf(line, sizeof line,
+                             "[tgfx3ds] mesh BufInfo REJECTED (pos=%d uv=%d cn=%d)", b0, b1, b2);
+                    plat3dsBootLog(line);
+                }
             }
             m->hash = content_hash;
             m->used = 1;
@@ -956,7 +1021,112 @@ void tgfx_c3d_mat_selftest(void)
         }
     }
 }
-void tgfx_draw_mesh(TGfxMesh m) { (void)m; /* TODO(S3DS): C3D_BufInfo + glDrawArrays through the native shader */ }
+/* ==================== 3DS-3: the draw ====================
+ *
+ * The transform contract, and the ONE thing a native draw cannot inherit from the GL arm. On PC the
+ * GL vertex shader receives the interpreter's `mp` UNCHANGED (`glUniformMatrix4fv(..., GL_FALSE, mp)`),
+ * because GL's clip space is the N64's: y up, z in [-w, +w]. PICA is not: the top panel is rotated
+ * and its clip z is [-w, 0]. The Fast3D/3DS route solves that with `buildTransform`
+ * (gfx_citro3d.cpp:2432) applied to CPU-transformed clip-space geometry; the native path applies the
+ * SAME matrix one stage earlier, composed with mp, so the vertex shader stays a single dp4 per row.
+ *
+ * `mp` is the interpreter's column-major MP_matrix (gfx_pc.cpp gfx_sp_vertex: out.x = mp[0]*x +
+ * mp[4]*y + mp[8]*z + mp[12]*w), i.e. GL row i = (mp[i], mp[4+i], mp[8+i], mp[12+i]). The PICA
+ * uniform array is ROW-major (dp4 r0.x, mvp[0], inpos = row 0), so this writes the transpose and then
+ * folds the panel rotation + depth remap in:
+ *     out.x =  G.row1           (270 deg panel rotation: x <- y)
+ *     out.y = -G.row0           (                        y <- -x)
+ *     out.z = (G.row2 - G.row3) * 0.5   GL [-w,w] -> PICA [-w,0]
+ *     out.w =  G.row3
+ * Stereo (the per-eye shear) is NOT folded in here: that is 3DS-5, and mono (eyeSign 0) is exactly
+ * this matrix — the Fast3D route's own buildTransform(eyeSign=0) with zoom 1. */
+static void c3d_native_mvp(C3D_Mtx *out, const float *mp)
+{
+    float g[4][4];   /* g[row][col] = the GL matrix's row `row` */
+    int i, j;
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++) g[i][j] = mp[j * 4 + i];
+    Mtx_Zeros(out);
+    out->r[0].x =  g[1][0]; out->r[0].y =  g[1][1]; out->r[0].z =  g[1][2]; out->r[0].w =  g[1][3];
+    out->r[1].x = -g[0][0]; out->r[1].y = -g[0][1]; out->r[1].z = -g[0][2]; out->r[1].w = -g[0][3];
+    out->r[2].x = 0.5f * (g[2][0] - g[3][0]);
+    out->r[2].y = 0.5f * (g[2][1] - g[3][1]);
+    out->r[2].z = 0.5f * (g[2][2] - g[3][2]);
+    out->r[2].w = 0.5f * (g[2][3] - g[3][3]);
+    out->r[3].x =  g[3][0]; out->r[3].y =  g[3][1]; out->r[3].z =  g[3][2]; out->r[3].w =  g[3][3];
+}
+
+/* Upload every per-draw uniform of the native program. Split out so the probe and the world path
+ * cannot drift: both call this, and a term added for one is added for both. `uvx` is passed whole
+ * (3 vec4s: uv scale/bias, the integer-texel quantizer, the texgen affine) because the shader selects
+ * between them with its own `ifu`s — the CPU only has to fill the lanes the material actually uses.
+ *
+ * ★ C3D_FVec's component MEMORY order is (w,z,y,x) — PICA's own layout (types.h "Matches PICA
+ * layout"). Never memset/float-cast a matrix into it: build each row with FVec4_New(x,y,z,w), which
+ * places each component in the slot the hardware reads it from.
+ *
+ * ★ lights[] is NINE vec4s but C3D_Mtx holds four rows, so it is uploaded from a C3D_FVec[9] through
+ * the Nx4 form (contiguous C3D_FVecs == the register block the GPU expects); the same for tgv[2]. */
+static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
+                              const float lights[9][4], float fog_mul, float fog_off,
+                              int uv_quant, int texgen_en, int light_en, int fog_en)
+{
+    C3D_FVec a[9];
+    int i;
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_nat_u.mvp, mvp);
+    for (i = 0; i < 3; i++) a[i] = FVec4_New(uvx[i][0], uvx[i][1], uvx[i][2], uvx[i][3]);
+    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.uvx, (const C3D_Mtx *) a, 3);
+    for (i = 0; i < 2; i++) a[i] = FVec4_New(tgv[i][0], tgv[i][1], tgv[i][2], tgv[i][3]);
+    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
+    for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
+    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, fog_mul, fog_off, 0.0f, 0.0f);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
+}
+
+/* Submit one retained mesh. `mp` is the interpreter's MP_matrix (see c3d_native_mvp). Caller has
+ * already bound the material (tgfx_bind_material) — the same split as the GL arm's
+ * tgfx_draw_mesh_mvp, so the two arms' state ordering is identical. */
+static void c3d_native_draw_mesh(int idx, const float *mp)
+{
+    C3D_Mtx mvp;
+    float uvx[3][4], tgv[2][4], lights[9][4];
+    C3D_AttrInfo *prev_ai;
+    C3D_BufInfo  *prev_bi;
+    if (!s_nat_ready || !s_nat_ai_ok) return;
+    if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].used || !s_meshes[idx].bi_ok) return;
+    if (s_meshes[idx].ni <= 0) return;
+    if (!mp) return;
+    memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
+    /* Identity uv scale/bias: until 3DS-4 owns the sampler, the texcoord lanes are unused by every
+     * REPLACE/MODULATE combiner that does not name TEXEL0 — and any that does is 3DS-4's problem. */
+    uvx[0][0] = uvx[0][1] = 1.0f;
+    c3d_native_mvp(&mvp, mp);
+
+    prev_ai = C3D_GetAttrInfo();
+    prev_bi = C3D_GetBufInfo();
+    C3D_BindProgram(&s_nat_prog);
+    C3D_SetAttrInfo(&s_nat_ai);
+    C3D_SetBufInfo(&s_meshes[idx].bi);
+    c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
+                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);    /* GPU_UNSIGNED_SHORT indices: the retained mesh carries the game's own 16-bit index list, so a
+     * section is one draw call with no CPU-side de-indexing. (The spec box says C3D_DrawArrays; the
+     * mesh has an index buffer — DrawArrays would have to throw it away.) */
+    C3D_DrawElements(GPU_TRIANGLES, s_meshes[idx].ni, C3D_UNSIGNED_SHORT, s_meshes[idx].idx);
+    /* Leave the shared GPU state exactly as the Fast3D route expects it (see s_nat_ai's note). */
+    C3D_SetBufInfo(prev_bi);
+    C3D_SetAttrInfo(prev_ai);
+}
+
+void tgfx_draw_mesh(TGfxMesh m) {
+    /* The HAL's mesh-only draw has no MVP, so there is nothing to submit natively: the world path
+     * always arrives through tgfx_draw_mesh_mvp. Kept as the identity (a no-op) rather than a
+     * half-configured draw. */
+    (void)m;
+}
 
 /* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation. The C3D native draw is still
  * deferred (tgfx_native_draw_supported()==0), so there is no native shadow to drop yet; the
@@ -969,7 +1139,140 @@ void tgfx_note_pipeline_lost(void) { tgfx_mat_invalidate(); }
  * caller then keeps the Fast3D gSPDisplayList and the world is NOT erased on 3DS (spec §7:
  * suppression must be gated on a backend capability query, not the S2 bit alone). */
 int  tgfx_native_draw_supported(void) { return 0; }
-void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) { (void)m; (void)mat; (void)mp; }
+/* 3DS-3a: the C3D draw executes. `tgfx_native_draw_supported()` stays 0 for ONE reason, and it is an
+ * ordering reason, not a capability one: gfx_citro3d is a RECORD/REPLAY backend, and this function is
+ * called at RECORD time (gfx_pc.cpp:3433, inside gfx_run). A draw submitted here would execute BEFORE
+ * the recorded Fast3D commands replay, so native world geometry would land under the sky/HUD instead of
+ * interleaved with it. Making the world native therefore needs one more thing — the native draw queued
+ * into gfx_citro3d's command stream and executed in order during replay — which is 3DS-3b. Everything
+ * upstream of that (attribute fetch, BufInfo, MVP compose, program, draw call) is verified on device by
+ * the probe below, so 3DS-3b only has to insert a queue entry. */
+void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
+{
+    int idx = (int)m - 1;
+    if (mat) tgfx_bind_material(mat);
+    c3d_native_draw_mesh(idx, mp);
+}
+
+/* ==================== 3DS-3 DEVICE PROBE ====================
+ *
+ * A draw that can FAIL. Everything the world draw needs is exercised here — the native PICA program,
+ * the s16/ubyte attribute layout, a retained BufInfo over the real TGfxVtxN64 stride, the MVP compose
+ * (panel rotation + PICA depth remap, fed the SAME MP_matrix the interpreter hands the world), a TEV
+ * REPLACE stage and the index buffer — but with fixed inputs and a known on-screen result, so
+ * "the native draw works" becomes an observation instead of an assumption. It is drawn at the very END
+ * of the frame (gfx_citro3d.cpp, before C3D_FrameEnd), i.e. after every replayed Fast3D command, and it
+ * restores the shared AttrInfo/BufInfo/… it borrowed.
+ *
+ * Armed only by `turok.cfg nativedrawprobe 1`, so a normal frame is byte-identical.
+ *
+ * Screen placement is derived, not tuned: with mp = identity the compose leaves out.x = y_obj and
+ * out.y = -x_obj, so a triangle written at x=-0.7..-0.3, y=+0.2..+0.6 lands at NDC x=+0.2..+0.6,
+ * y=+0.3..+0.7 — the upper right quadrant, well clear of the HUD corner the game draws. */
+extern int g_cfg_nativedrawprobe;
+/* gfx_3ds.c — the actual on-screen render targets. Binding the top target explicitly inside the probe is
+ * not redundant: whatever the replay pass left bound is not guaranteed to be the top screen (an indirect /
+ * framebuffer-effect pass renders the scene into sGameFbRT and then blits, and the bottom-screen pass binds
+ * sBottom), so a native draw that assumes "the eye target is still bound" can land somewhere that is never
+ * presented. Measured: the same probe was visible on the bottom target and invisible on the top one. */
+extern void *gfx3dsTopTarget(int eye);
+
+static uint64_t s_probe_hash = 0x3344535033ULL;   /* '3DSP3' — a hash the game can never produce */
+
+void tgfx_c3d_probe_draw(void)
+{
+    static TGfxMesh s_probe;
+    static int s_runs, s_ok, s_bad;
+    if (!g_cfg_nativedrawprobe) return;
+    if (!s_nat_ready || !s_nat_ai_ok) {
+        if (s_runs++ == 0) plat3dsBootLog("[tgfx3ds] nativedrawprobe: SKIPPED (native program not ready)");
+        return;
+    }
+    if (s_probe == TGFX_NULL) {
+        /* Object-space s16 with the canonical stride. z = 0 -> after the depth remap z' = -0.5, which
+         * is PICA's mid-depth: inside [-w, 0] and in front of nothing that matters.
+         *
+         * ★ TWO SHAPES, deliberately, in ONE draw: a full-screen quad (0..3) and the small triangle
+         * (4..6). They answer different questions with one run. Quad absent  => the native draw is not
+         * producing fragments at all (program / state / fetch), so the transform is not even in
+         * question. Quad present but triangle absent => the pipeline works and the object->NDC compose
+         * is misplacing/undoing the geometry, which is then a pure matrix conversation. */
+        TGfxVtxN64 v[7];
+        uint16_t  ix[9] = { 0, 1, 2, 0, 2, 3,   4, 5, 6 };
+        memset(v, 0, sizeof v);
+        /* HALF-SCREEN RECT, in object space. out.x = y_obj and out.y = -x_obj, so x_obj in [-1,0]
+         * maps to out.y in [0,1] (the TOP half) and y_obj in [-1,1] maps across the full width. A
+         * half-screen band is rotation-DIRECTION sensitive (a full-screen quad is not: it maps onto
+         * itself under any 90 degree rotation), so this single shape tests the compose, not just the
+         * rasterizer. z is placed just inside the PICA NEAR plane (z' = 0.5*(z_gl - w) -> -0.988): the
+         * top target carries the scene's depth buffer, so a probe at mid-depth is behind the world. */
+        v[0].x = -1024; v[0].y = -1024; v[0].z = -1000;
+        v[1].x =     0; v[1].y = -1024; v[1].z = -1000;
+        v[2].x =     0; v[2].y =  1024; v[2].z = -1000;
+        v[3].x = -1024; v[3].y =  1024; v[3].z = -1000;
+        /* the derived-placement triangle: NDC x +0.2..+0.6, y +0.3..+0.7 (upper right) */
+        v[4].x = -716; v[4].y =  205; v[4].z = -1000;
+        v[5].x = -307; v[5].y =  205; v[5].z = -1000;
+        v[6].x = -512; v[6].y =  614; v[6].z = -1000;
+        for (int k = 0; k < 7; k++) v[k].cn.rgba[0] = v[k].cn.rgba[3] = 0xFF;
+        s_probe = tgfx_mesh_create(v, 7, ix, 9, s_probe_hash);
+        /* Deliberately NOT released: the probe is drawn every frame while armed, so its retained
+         * mesh lives for the session (112 bytes of linearAlloc). Releasing would drop the last ref and
+         * free the mesh the very next line wants to draw. */
+    }
+    if (s_probe == TGFX_NULL) { if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: mesh create FAILED"); return; }
+    {
+        int idx = (int)s_probe - 1;
+        float id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+        C3D_TexEnv *env;
+        int i;
+        if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].bi_ok) {
+            if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: BufInfo build FAILED");
+            return;
+        }
+        /* A flat fill: stage 0 = REPLACE(CONSTANT), every later stage off, so the probe's visibility
+         * cannot be confused with a combiner or texture problem. ★ TAG COLOUR = ABGR8, so
+         * 0xFFFF00FF is A=FF B=FF G=00 R=FF (magenta) — the first cut passed 0xFF00FFFF, which is
+         * YELLOW, and a "no magenta pixels" check would then have been a false negative. */
+        env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvColor(env, 0xFFFF00FFu);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+        /* ★ Stages 1..5 must be PASS-THROUGH, not just "initialised". citro3d's default stage is
+         * MODULATE(TEXTURE0, PREVIOUS, ...), so on a target whose texture unit 0 still holds scene
+         * content (the TOP screen) the magenta got multiplied down into the scenery and read as "no
+         * probe" — while on the bottom screen (nothing bound) it survived at full strength. That was a
+         * real, misleading measurement: the draw was landing the whole time. */
+        for (i = 1; i < 6; i++) {
+            env = C3D_GetTexEnv(i);
+            C3D_TexEnvInit(env);
+            C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+        }
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+        C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+        C3D_CullFace(GPU_CULL_NONE);
+        {
+            /* Explicitly target the TOP screen, then set the viewport that belongs to it. */
+            C3D_RenderTarget *top = (C3D_RenderTarget *)gfx3dsTopTarget(0);
+            if (!top) return;
+            C3D_FrameDrawOn(top);
+        }
+        C3D_SetViewport(0, 0, 400, 240);
+        C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+        c3d_native_draw_mesh(idx, id);
+        if (s_ok++ == 0) {
+            char line[160];
+            snprintf(line, sizeof line,
+                     "[tgfx3ds] nativedrawprobe: drew %d indices through the native program "
+                     "(v0 s16x3 @0, v1 s16x2 @8, v2 u8x4 @12, stride %u)",
+                     s_meshes[idx].ni, (unsigned) sizeof(TGfxVtxN64));
+            plat3dsBootLog(line);
+        }
+    }
+}
 /* The native C3D draw is not written yet, so the interpreter's live light set is unused here.
  * Defined so the shared gfx_pc.cpp marker path links on 3DS. */
 void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols) {

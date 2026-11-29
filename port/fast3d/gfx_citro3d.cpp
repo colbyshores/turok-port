@@ -56,6 +56,9 @@ extern "C" void plat3dsBootLog(const char *msg); // sys_3ds.c — boot/diagnosti
 extern "C" volatile const char *g_turok_phase;   // os_shim.c — freeze-watchdog phase breadcrumb
 extern "C" int g_cfg_fog;                         // config.c — turok.cfg `fog`; 0
 extern "C" int g_cfg_renderstub;                  // config.c — turok.cfg `renderstub`; 1 = suppress ALL GPU
+extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nativedrawprobe`; 1 = draw the GBI-free
+                                                   // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
+extern "C" void tgfx_c3d_probe_draw(void);         // port/src/tgfx_c3d.c (PLATFORM_3DS)
                                                    // rendering (draw recording, draw replay, texture upload)
                                                    // while the game logic keeps running. PROF instrument for
                                                    // spec P0.2: capture with and without it and the difference
@@ -3391,6 +3394,15 @@ static void gfx_citro3d_end_frame(void) {
     // Bottom screen: normally just cleared (Turok's HUD is all top-screen). During a gamepad rebind the game
     // draws two touch buttons (cancel / clear) here — cmd->bottom draws routed via replayBottom. Its backlight
     // is lit only while capturing (gfx_3ds.c), so the clear-to-black is invisible the rest of the time.
+    /* ★ GBI-free 3DS-3: the native-draw probe. Placed HERE — after the top-screen replay pass(es), BEFORE the
+     * bottom-screen pass — because that is where the TOP render target is still the bound one. The first cut
+     * hooked finish_render (after everything): the probe measurably landed on the BOTTOM screen (a 256x256
+     * magenta square in the lower band), i.e. the draw worked but into the wrong target. Same reason the world
+     * path cannot draw at record time (see tgfx_c3d.c tgfx_draw_mesh_mvp): the native draw has to execute when
+     * the right target and the frame's ordering are in force.
+     * No-op unless turok.cfg `nativedrawprobe 1`. */
+    if (g_cfg_nativedrawprobe) tgfx_c3d_probe_draw();
+
     C3D_RenderTarget *bottom = (C3D_RenderTarget *)gfx3dsBottomTarget();
     if (bottom) {
         C3D_RenderTargetClear(bottom, C3D_CLEAR_ALL, 0x000000FF, 0xFFFFFFFF);
@@ -3408,6 +3420,7 @@ static void gfx_citro3d_finish_render(void) {
           sCmdCount, sVboIdx, (int)sVboOverflow);
     if (sInFrame) {
         g_turok_phase = "gpu_frameend";                  /* watchdog: BLOCKED in C3D_FrameEnd = GPU sync/present wedge */
+        /* ★ GBI-free 3DS-3: the probe now lives in end_frame (top target bound) — see the note there. */
 #if PD_DEBUG3DS
         u64 _p = svcGetSystemTick();
 #endif

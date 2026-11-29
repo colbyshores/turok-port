@@ -874,3 +874,58 @@
 - **NEXT:** 3DS-3 (`C3D_BufInfo` + the draw) — with the vault hazards already in hand: a BufInfo edited
   after its first draw is never re-sent, a command-buffer overflow panics silently, and the GPU reads
   the VBO lazily (no mid-frame overwrite). The material side is now ready to be consumed.
+
+### Iter 114 — 3DS-3: the draw exists and rasterizes; where it rasterizes is the open question
+
+**Box NOT ticked.** The native draw is implemented and it is proven to execute end-to-end on a real
+GPU, but the acceptance line for 3DS-3 is "a known triangle is visible on the **top** screen", and
+every placement on the top screen measured **zero fragments**. Recording exactly what was measured so
+the next iteration does not re-derive it.
+
+**What was built** (`port/src/tgfx_c3d.c`): `C3dMesh` gained a retained `C3D_BufInfo` built once at
+`tgfx_mesh_create` — as **three separate `BufInfo_Add` rows** (base+0 stride 16 perm 0, base+8 perm 1,
+base+12 perm 2), because `TGfxVtxN64` is 16 B with a 2-byte pad at +6 and a single packed 3-attribute
+row would total 14 B and read every attribute after position 2 bytes early. `c3d_native_mvp()` is the
+transform contract (PICA uniform rows are ROW-major and `mp` is column-major, so transpose, then fold
+the panel rotation and depth remap: `out.x = G.row1`, `out.y = -G.row0`, `out.z = 0.5*(G.row2 - G.row3)`,
+`out.w = G.row3`). `c3d_native_draw_mesh()` saves the previous AttrInfo/BufInfo, installs ours, uploads
+mvp/uvx/tgv/lights/fog/bools and issues `C3D_DrawElements`. `tgfx_c3d_probe_draw()` is the observation:
+one tagged shape through the real program, armed only by `turok.cfg nativedrawprobe 1`.
+
+**Measured, in order — each of these falsified a guess, which is why they are listed:**
+
+1. `AttrInfo_AddLoader` returns the **attribute index it assigned** (0, 1, 2), not 0. The first cut
+   tested `== 0` and reported `native attr layout REJECTED` on a perfectly valid layout. A probe must
+   fail loudly but it must also not fail *falsely* — log the raw return: `s16x3=0 s16x2=1 u8x4=2 -> ok`.
+2. `C3D_TexEnvColor` takes **ABGR8**. `0xFF00FFFF` is Yellow, not magenta; a "no magenta pixels" check
+   against it would have been a false negative. Tag colour is now `0xFFFF00FF`.
+3. Drawn from `finish_render()` (i.e. *after* the bottom-screen pass): **65,536 fragments of exactly
+   the tag colour**, a 240x240 region. So the whole chain works — program, the s16x3/s16x2/u8x4
+   layout, the padded 16-byte stride BufInfo, the index buffer, the MVP compose, and `DrawElements`.
+   That is most of 3DS-3, proven.
+4. Hooked between the top-screen replay and the bottom pass (the correct place for top-screen content),
+   explicitly re-binding `gfx3dsTopTarget(0)`: **0 fragments**. Repeated with the quad moved to the
+   near plane (in case the top target's depth buffer was rejecting it), with stages 1..5 forced to
+   pass-through (`GPU_REPLACE(PREVIOUS)`) instead of citro3d's default MODULATE(TEXTURE0, ...) which
+   multiplies the tag into the scenery, and with a half-screen band rather than a full-screen quad so
+   the result is rotation-direction sensitive. Still 0 fragments; the top band still shows the world.
+
+So the same code rasterizes after the bottom pass and does not after the top pass. The differences are
+the render target (the top one carries a depth attachment and the scene's texture units are bound) and
+the frame position. Given the two hazards from the vault — `citro3d-bufinfo-edits-after-the-first-draw-
+are-never-sent` and the vertex-buffer lazy read — the leading hypothesis is citro3d's **global,
+sent-once** AttrInfo/BufInfo state: this probe *swaps* state blocks mid-frame (`C3D_SetAttrInfo` /
+`C3D_SetBufInfo` with its own blocks, restoring the game's afterwards), which is exactly the shape of
+operation those hazards describe. The Fast3D backend never does this: it mutates the single global
+`C3D_GetAttrInfo()` / `C3D_GetBufInfo()` once at init.
+
+**That makes 3DS-3b's design a measurement, not a preference.** The world path must not swap state
+blocks; it must append its vertices to gfx_citro3d's own VBO and reuse the single global AttrInfo and
+BufInfo, and it must execute *in stream order* rather than at record time (the backend is
+record/replay: `tgfx_draw_mesh_mvp` is invoked at record time from `gfx_pc.cpp:3433`, so a draw issued
+there lands before every replayed Fast3D command). `tgfx_native_draw_supported()` therefore stays 0.
+
+- Build: 3DS green (`build_3ds/turok.3dsx` 1130832 B), emu verdict BOOT_OK on every arm.
+- Not closed: 3DS-3 acceptance (top-screen pixels), 3DS-4, 3DS-5, 3DS-6.
+- **NEXT:** 3DS-3b — a native draw entry inside `DrawCmd` (`replayRange`), fed from the same VBO and
+  the global AttrInfo/BufInfo. Then retire `nativedrawprobe`.
