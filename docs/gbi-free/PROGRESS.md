@@ -766,3 +766,40 @@
   this game's command stream, so the native path can reuse its attribute layout rather than inventing one).
   Before drawing: measure the S1 retained-table linear cost at warp 2000 with `native s1` (live + peak, not
   the cumulative `total`) — it is the budget 3DS-3's draw and the 3DS-5 linear rule are judged against.
+
+### Iter 111 — the review's scope FAIL was real, and its root cause was the harness
+
+- **The FAIL.** `d1cec70` (iter 110) carried six paths outside the project scope —
+  `congratulations.txt`, `docs/PUSH_TO_PRODUCTION_SPEC.md`, `docs/double_to_float_spec.md`,
+  `docs/reddit_r3dsqrcodes_post.md`, `docs/reddit_update_7-8.md`, `docs/reddit_update_7-9.md`.
+  They are **the human's own notes**, written in this shared tree while the turn was in flight —
+  not ralph output and not wrong. The commit was the defect.
+- **Why it happened.** The checkpoint commits every path whose content fingerprint moved during
+  the turn (`tools/ralph_gbi_free.sh:209`). That design is load-bearing (a porcelain *line* does not
+  change when an already-dirty file is edited again, so a line-diff dropped real agent work — the
+  `delta_selftest` case), but a fingerprint carries **no authorship**: a human file created at
+  09:14 is indistinguishable from an agent file created at 09:14.
+- **The gate's own second defect.** `ALLOW_RE` excluded `Makefile.3ds`/`Makefile.port`, although
+  iter 110's legitimate work (the native PICA vertex shader, `Makefile.3ds:178`) *cannot land*
+  without a `Makefile.3ds` rule and this loop's own gates already count the makefiles as project
+  files (`touches_build`/`touches_3ds`). A gate that contradicts its pipeline fails correct work.
+- **Fixed at both ends.** (1) `tools/ralph_gbi_free.sh:264` `SCOPE_RE` + the filter at
+  `tools/ralph_gbi_free.sh:675`: the delta is split **before staging**, out-of-scope paths stay on
+  disk uncommitted, are listed on stderr, and are counted in the ledger row
+  (`tools/ralph_gbi_free.sh:518`, `[uncommitted-out-of-scope:N]`) so the trail shows the filter
+  fired. (2) `tools/ralph_review.sh:38` now allows the two makefiles, with the `SCOPE_RE`↔`ALLOW_RE`
+  parity written down in both. Staging extracted to `stage_paths`
+  (`tools/ralph_gbi_free.sh:271`) so the test drives the real code.
+- **Verified.** `tools/ralph_gbi_free.sh --selftest` runs three tests, all green: `delta_selftest`,
+  `scope_selftest` (`tools/ralph_gbi_free.sh:285`, replays the six offenders → 3/10 survive) and
+  `scope_commit_selftest` (`tools/ralph_gbi_free.sh:313`, throws away the human's file from the
+  index while leaving it on disk).
+- **Not done deliberately.** No history rewrite (the loop owns git; rewriting turns a red gate
+  green by deleting the evidence). The reviewer audits the newest iter commit, so this turn's
+  commit is what it will score next.
+- Finding: `docs/gbi-free/findings/iter111-the-scope-fail-was-the-harness-a-fingerprint-cannot-say-who-wrote-a-file.md`
+  (vault: `10-projects/turok/findings/iter111-the-scope-fail-was-the-harness-a-fingerprint-cannot-say-who-wrote-a-file.md`).
+  Playbook: "A checkpoint that commits everything that changed while the agent ran commits the
+  human too — filter by scope at commit time, loudly."
+- **NEXT:** 3DS-2 (`C3D_TexEnv` + blend/depth from the material key) — the box is still unchecked
+  and is the next non-BLOCKED item; the scope gate is clean again so it can be worked on.

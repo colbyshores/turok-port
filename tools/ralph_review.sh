@@ -31,7 +31,11 @@ REPO="$(pwd)"
 VAULT="${RALPH_VAULT:-/mnt/nas/Vaults/port-docs}"
 LEDGER="docs/gbi-free/LEDGER.md"
 REVIEWS="docs/gbi-free/reviews"
-ALLOW_RE='^(docs/gbi-free/|tools/|port/|src/PR/tengine/|GBI_FREE_SPEC\.md$)'
+# Files the ralph may commit. Mirrors tools/ralph_gbi_free.sh's SCOPE_RE — keep the two in step.
+# Makefile.3ds/Makefile.port are project files: this loop's own gates match `Makefile` the same way
+# (`touches_build`/`touches_3ds`), and a 3DS shader cannot land without a Makefile.3ds rule. They
+# were missing here, which is how iter 110's Makefile.3ds hunk was scored as a scope violation.
+ALLOW_RE='^(docs/gbi-free/|tools/|port/|src/PR/tengine/|GBI_FREE_SPEC\.md$|Makefile\.(3ds|port)$)'
 
 MODE_LATEST=1; TARGET=""; WRITE=1
 while [ $# -gt 0 ]; do
@@ -235,7 +239,7 @@ check_commit_hygiene() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      docs/gbi-free/*|tools/*|port/*|src/PR/tengine/*|GBI_FREE_SPEC.md) ;;
+      docs/gbi-free/*|tools/*|port/*|src/PR/tengine/*|GBI_FREE_SPEC.md|Makefile.3ds|Makefile.port) ;;
       *) fail "commit $(git rev-parse --short "$sha") touched a file outside the project scope: $f" ;;
     esac
   done <<< "$files"

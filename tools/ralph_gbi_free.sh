@@ -243,6 +243,110 @@ delta_paths() { # $1=before $2=after
     | awk -F'\t' '$2 != $3 { print $1 }'
 }
 
+# ---------------------------------------------------------------- commit scope
+# Paths the ralph is allowed to COMMIT. Kept in ONE place here and mirrored by
+# tools/ralph_review.sh's allow-list (the auditor FAILs a commit carrying anything else).
+#
+# WHY THIS EXISTS (iter 111). The checkpoint below commits every path whose fingerprint moved
+# during the turn — and a fingerprint cannot tell the AGENT from the HUMAN. This tree is shared:
+# the person who runs the loop also writes docs, release notes and game text in the same working
+# tree while a 20-minute turn is in flight, so those files look exactly like agent output and were
+# swept into iter 110's checkpoint (congratulations.txt, docs/PUSH_TO_PRODUCTION_SPEC.md,
+# docs/double_to_float_spec.md, docs/reddit_*.md). Attribution gets muddied and a reviewer can no
+# longer ask "what did the ralph change?" of the commit log. So: filter at COMMIT time (this
+# function), leave the rest untouched in the working tree (the human's WIP keeps working), and say
+# so loudly + in the ledger row.
+#
+# Makefile.3ds / Makefile.port BELONG in scope: this script's own gates treat them as project files
+# (`touches_build` matches `Makefile`, `touches_3ds` matches `Makefile\.3ds`), and a 3DS shader
+# cannot land without a Makefile.3ds rule — excluding them from the allow-list was the reviewer's
+# bug, not the port's.
+SCOPE_RE="${RALPH_SCOPE_RE:-^(docs/gbi-free/|tools/|port/|src/PR/tengine/|GBI_FREE_SPEC\.md$|Makefile\.(3ds|port)$)}"
+in_scope_paths()  { sed '/^$/d' | grep -E  "$SCOPE_RE" || true; }
+out_scope_paths() { sed '/^$/d' | grep -vE "$SCOPE_RE" || true; }
+
+# Stage repo-relative paths from stdin (existing -> `add`, gone -> `add -A` so a deletion lands).
+# A function rather than an inline loop so scope_selftest can drive the REAL staging code in a
+# throwaway repo instead of testing a copy of it.
+stage_paths() {
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -e "$REPO/$p" ]; then
+      git_r add -- "$p" 2>/dev/null || true
+    else
+      git_r add -A -- "$p" 2>/dev/null || true   # a deletion the agent made
+    fi
+  done
+}
+
+# Scope-filter self-test: proves an out-of-scope path is dropped and an in-scope one survives.
+# Pure string work — needs no repo, so it also proves the filter cannot be a no-op.
+scope_selftest() {
+  local inp out dropped fail=0
+  inp="$(printf '%s\n' docs/gbi-free/PROGRESS.md port/src/tgfx_c3d.c Makefile.3ds Makefile.port \
+                        congratulations.txt docs/reddit_update_7-8.md src/PR/tengine/scene.c GBI_FREE_SPEC.md)"
+  out="$(printf '%s\n' "$inp" | in_scope_paths)"
+  dropped="$(printf '%s\n' "$inp" | out_scope_paths)"
+  echo "in scope:  $(printf '%s' "$out" | tr '\n' ' ')"
+  echo "dropped:   $(printf '%s' "$dropped" | tr '\n' ' ')"
+  for want in docs/gbi-free/PROGRESS.md port/src/tgfx_c3d.c Makefile.3ds Makefile.port \
+              src/PR/tengine/scene.c GBI_FREE_SPEC.md; do
+    printf '%s\n' "$out" | grep -qxF "$want" || { echo "FAIL: $want should be in scope"; fail=1; }
+  done
+  for bad in congratulations.txt docs/reddit_update_7-8.md; do
+    printf '%s\n' "$dropped" | grep -qxF "$bad" || { echo "FAIL: $bad should be out of scope"; fail=1; }
+  done
+  # the real iter-110 violation, replayed: 6 of its 33 paths must not be committable by the ralph
+  local n110; n110="$(printf '%s\n' Makefile.3ds congratulations.txt docs/PUSH_TO_PRODUCTION_SPEC.md \
+      docs/double_to_float_spec.md docs/reddit_r3dsqrcodes_post.md docs/reddit_update_7-8.md \
+      docs/reddit_update_7-9.md docs/gbi-free/PROGRESS.md port/src/tgfx_c3d.c | in_scope_paths | grep -c .)"
+  if [ "$n110" = 3 ]; then echo "PASS: iter-110 replay keeps 3/10 (the two source files + PROGRESS), drops 6"
+  else echo "FAIL: iter-110 replay kept $n110 paths, expected 3"; fail=1; fi
+  [ $fail -eq 0 ] && echo "scope selftest: PASS" || echo "scope selftest: FAIL"
+  return $fail
+}
+
+# End-to-end scope test in a throwaway repo: the REAL filter + the REAL staging function, so a
+# regression that lets the human's file into the index (or drops the agent's own edit) fails here
+# instead of in production 20 iterations later.
+scope_commit_selftest() {
+  local T; T="$(mktemp -d)"
+  (
+    cd "$T" || exit 1
+    git init -q .; git config user.email t@t; git config user.name t
+    mkdir -p port/src docs/gbi-free
+    printf 'a\n' > port/src/tgfx_c3d.c
+    printf 'p\n' > docs/gbi-free/PROGRESS.md
+    git add -A; git commit -qm init
+    REPO="$T"
+    # one agent edit (in scope), one human write that landed mid-turn (out of scope)
+    printf 'a2\n' > port/src/tgfx_c3d.c
+    printf 'human\n' > congratulations.txt
+    printf 'p2\n' > docs/gbi-free/PROGRESS.md
+    printf 'rules\n' > Makefile.3ds
+    DELTA="$(printf '%s\n' port/src/tgfx_c3d.c congratulations.txt docs/gbi-free/PROGRESS.md Makefile.3ds)"
+    OUT="$(printf '%s\n' "$DELTA" | out_scope_paths)"
+    printf '%s\n' "$DELTA" | in_scope_paths | stage_paths
+    STAGED="$(git diff --cached --name-only | LC_ALL=C sort | tr '\n' ' ')"
+    echo "staged: $STAGED| dropped: $(printf '%s' "$OUT" | tr '\n' ' ')"
+    fail=0
+    for want in docs/gbi-free/PROGRESS.md port/src/tgfx_c3d.c Makefile.3ds; do
+      printf '%s' "$STAGED" | grep -qF "$want" || { echo "FAIL: $want was not staged"; fail=1; }
+    done
+    if printf '%s' "$STAGED" | grep -qF 'congratulations.txt'; then
+      echo "FAIL: the human's out-of-scope file reached the index"; fail=1
+    else
+      echo "PASS: the out-of-scope file stayed out of the index (still present on disk: $([ -e congratulations.txt ] && echo yes || echo NO))"
+    fi
+    exit $fail
+  )
+  local rc=$?
+  rm -rf "$T"
+  [ $rc -eq 0 ] && echo "scope commit selftest: PASS" || echo "scope commit selftest: FAIL"
+  return $rc
+}
+
 # Does the delta touch anything that affects the PC build?
 touches_build() { printf '%s\n' "$1" | grep -qE '^(src/|port/|lib/|turoksnd/|Makefile|GBI_FREE_SPEC)'; }
 
@@ -406,6 +510,13 @@ ledger_append() { # $1=iterlog $2=rc $3=commit $4=nfiles
   [ -z "$step" ] && step="-"
   if [ -n "${EMU_VERDICT:-}" ] && [ "$EMU_VERDICT" != "n/a" ]; then step="$step [emu:$EMU_VERDICT]"; fi
   if [ "${REVIEW_VERDICT:-PASS}" != "PASS" ]; then step="$step [review:FAIL]"; fi
+  # The scope filter can leave files uncommitted; the audit trail must show that it happened even
+  # though the commit is clean, or a reader cannot tell "the agent wrote nothing else" from "the
+  # agent's non-project write was thrown away".
+  case "${SKIPPED_OUT:-0}" in
+    ''|*[!0-9]*) : ;;
+    *) [ "$SKIPPED_OUT" -gt 0 ] && step="$step [uncommitted-out-of-scope:${SKIPPED_OUT}]" ;;
+  esac
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '| %s | %s | %s | %s | %s | %s | %s | %s |\n' \
     "$now" "$ITER" "${MODEL##*/}" "$outcome" "$build" "${commit:--}" "$nfiles" "$step" \
@@ -417,7 +528,7 @@ cd "$REPO" || die "cannot cd $REPO"
 mkdir -p "$LOOPDIR" "$FINDINGS"
 ledger_init
 
-if [ "$DO_SELFTEST" = 1 ]; then delta_selftest; exit $?; fi
+if [ "$DO_SELFTEST" = 1 ]; then delta_selftest && scope_selftest && scope_commit_selftest; exit $?; fi
 
 if [ "$DO_RESET" = 1 ]; then rm -f "$REPO/$STATE"; log "cleared loop state"; fi
 if [ "$DO_STATUS" = 1 ]; then
@@ -557,6 +668,19 @@ while : ; do
   AFTER="$(tree_snapshot)"
   DELTA="$(delta_paths "$BEFORE" "$AFTER")"
 
+  # ---- scope filter: the ralph commits only project files (see SCOPE_RE) ----
+  # Applied BEFORE the gates, because an out-of-scope path must neither be committed nor trigger a
+  # gate (iter 110's Makefile.3ds change came from the human's own WIP and ran a pointless 3DS boot).
+  COMMIT="-"; SKIPPED_OUT=0
+  OUT_DELTA="$(printf '%s\n' "$DELTA" | out_scope_paths)"
+  DELTA="$(printf '%s\n' "$DELTA" | in_scope_paths)"
+  if [ -n "$OUT_DELTA" ]; then
+    SKIPPED_OUT="$(printf '%s\n' "$OUT_DELTA" | grep -c .)"
+    warn "$SKIPPED_OUT changed path(s) are OUT OF PROJECT SCOPE — left UNCOMMITTED in the working tree:"
+    warn "(a file fingerprint cannot tell the agent from the human; decide which of these is whose):"
+    printf '%s\n' "$OUT_DELTA" | sed 's/^/    /' >&2
+  fi
+
   # ---- build gate (only if the delta can affect the PC build) ----
   BUILD_RAN=0
   if [ "$BUILD_GATE" = 1 ] && [ -n "$DELTA" ] && touches_build "$DELTA"; then
@@ -572,17 +696,10 @@ while : ; do
     run_emu_gate
   fi
 
-  # ---- checkpoint: commit ONLY what the agent touched (never -A) ----
-  COMMIT="-"
+  # ---- checkpoint: commit ONLY what the agent touched, and only IN SCOPE (never -A) ----
   if [ -n "$DELTA" ]; then
-    # stage only paths that still exist and are not ignored
-    while IFS= read -r p; do
-      if [ -e "$REPO/$p" ]; then
-        git_r add -- "$p" 2>/dev/null || true
-      else
-        git_r add -A -- "$p" 2>/dev/null || true   # stage a deletion the agent made
-      fi
-    done <<< "$DELTA"
+    # stage only paths that still exist and are not ignored; in-scope only (the filter ran above)
+    printf '%s\n' "$DELTA" | stage_paths
     # Transparency: a file that was ALREADY dirty before this turn is staged in full, so the
     # commit also carries whatever pre-existing edits it held. List those so it is reviewable
     # (never stage unrelated files silently).
