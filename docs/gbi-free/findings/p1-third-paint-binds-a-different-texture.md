@@ -1,6 +1,12 @@
 # `map` residual: the third paint writes the same depth with a *different texture bound*
 
-- status: **active** (iter 67) — the residual is now localised to ONE draw's material. Supersedes the
+- status: **superseded in part** (iter 68) — see
+  [findings/p1-shadow-already-covers-the-third-paint.md](p1-shadow-already-covers-the-third-paint.md): the
+  16×16/α-150 material is **not** missing from the native frame (16 draws carry it at frame 200) and the two
+  arms land *different draws* on `(320,300)`, so the "different texture bound" reading below is a **coverage**
+  disagreement, not a material one. §1's instrument (prim/env on both arms) and §5's two probes stand and were
+  built in iter 68; the attribution does not. Original text follows.
+- status_line_at_iter_67: **active** (iter 67) — the residual is now localised to ONE draw's material. Supersedes the
   "shade/texel sample differs" hand-wave of
   [findings/gbi-arm-pixel-watch-owner-colour-differs.md](gbi-arm-pixel-watch-owner-colour-differs.md) (iter 66)
   with a measured material row on **both** arms. Does not yet explain the frame; it locates the divergence

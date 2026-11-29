@@ -1416,8 +1416,24 @@ static int meshlog_wanted(int i)
 }
 static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
 {
-    static unsigned s_draw;
+    static unsigned s_draw, s_framesdraw;
+    /* ★ FRAME GATE (finding p1-third-paint-binds-a-different-texture.md §5, probe #2):
+     * `s_draw` is CUMULATIVE across the whole run, so a filtered MESHLOG row cannot be aligned with
+     * a frame-gated probe (the watch fires at frame N; MESHLOG counts from 0).
+     * TUROK_NATIVE_MESHLOG_FRAME=<n> restricts the rows to that native frame ordinal (the same
+     * counter `tgfx_native_frame_no()` the watch uses), and prints the IN-FRAME ordinal `f#` so two
+     * rows of one frame can be compared in order. */
+    static int s_frame = -2;
     if (!meshlog_wanted(i) || !mp) return;
+    {
+        extern unsigned tgfx_native_frame_no(void);
+        if (s_frame == -2) { const char *v = getenv("TUROK_NATIVE_MESHLOG_FRAME");
+                             s_frame = (v && *v) ? atoi(v) : -1; }
+        if (s_frame >= 0 && (int) tgfx_native_frame_no() != s_frame) return;
+        {   static int s_lastfr = -1;
+            if ((int) tgfx_native_frame_no() != s_lastfr) { s_lastfr = (int) tgfx_native_frame_no(); s_framesdraw = 0; }
+        }
+    }
     {
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, wmin = 1e30f, zw1 = -1e30f;
         for (int c = 0; c < 8; c++) {
@@ -1519,14 +1535,19 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
                 }
             }
         }
-        fprintf(stderr, "[mesh] d=%u mesh=%d hash=%016llx vbo=%u ni=%d nv=%d cc=%u rm=%u tex=%u"
+        fprintf(stderr, "[mesh] d=%u f#%u mesh=%d hash=%016llx vbo=%u ni=%d nv=%d cc=%u rm=%u"
+                        " prim=%02x%02x%02x%02x env=%02x%02x%02x%02x tex=%u"
                         " depth=%d,%d,%d,%d zm=%d ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zwmax=%.6f"
                         " aabb_re=((%.1f,%.1f,%.1f)..(%.1f,%.1f,%.1f))"
                         " ndc_v=(%.2f..%.2f, %.2f..%.2f) wbehind=%d maxidx=%d nbadidx=%d vbodiff=%d"
                         " vbo_ndc=(%.2f..%.2f, %.2f..%.2f) vbo_src=%d\n",
-                s_draw++, i, (unsigned long long) s_meshes[i].hash,
+                s_draw++, s_framesdraw++, i, (unsigned long long) s_meshes[i].hash,
                 (unsigned) s_meshes[i].vbo, (int) s_meshes[i].index_count, s_meshes[i].nverts,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->prim[0] : 0u, mat ? mat->prim[1] : 0u,
+                mat ? mat->prim[2] : 0u, mat ? mat->prim[3] : 0u,
+                mat ? mat->env[0] : 0u, mat ? mat->env[1] : 0u,
+                mat ? mat->env[2] : 0u, mat ? mat->env[3] : 0u,
                 mat ? mat->tex : 0u,
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
                 (double) x0, (double) x1, (double) y0, (double) y1, (double) wmin, (double) zw1,
@@ -1639,9 +1660,18 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat)
             }
         }
         { GLint dfn = 0; glGetIntegerv(GL_DEPTH_FUNC, &dfn);
-        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
+        /* ★ prim/env in the SAME RGBA8 form the reference arm prints (finding
+         * p1-third-paint-binds-a-different-texture.md §5, probe #1): the two arms' cc/rm share no
+         * key space, so prim/env and the texture identity are the only directly comparable
+         * material fields — and prim ALPHA is a blend input, which a "different texel" reading has
+         * to exclude before it can be believed. */
+        fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
                 watch_nlog++, kind, id,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->prim[0] : 0u, mat ? mat->prim[1] : 0u,
+                mat ? mat->prim[2] : 0u, mat ? mat->prim[3] : 0u,
+                mat ? mat->env[0] : 0u, mat ? mat->env[1] : 0u,
+                mat ? mat->env[2] : 0u, mat ? mat->env[3] : 0u,
                 mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
                 tw, th, thash,
                 mat ? mat->tex_scale_s : 0.0f, mat ? mat->tex_scale_t : 0.0f,

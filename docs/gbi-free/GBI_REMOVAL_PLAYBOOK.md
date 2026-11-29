@@ -1506,3 +1506,17 @@ which fields are actually comparable (`prim`/`env`/texture identity here); (3) *
 frame-gated cannot be aligned with a frame-gated one** — `MESHLOG`'s draw ordinal is cumulative across the
 run, which is why it could not answer the one question it was reached for.
 Finding: [findings/p1-third-paint-binds-a-different-texture.md](findings/p1-third-paint-binds-a-different-texture.md)
+
+**Iter 68 — "missing material" vs "covering a different pixel" (findings/p1-shadow-already-covers-the-third-paint.md).**
+Retracted iter 67's texture-binding reading with a *frame-gated census of every native draw* (`MESHLOG=-1` +
+the new `TUROK_NATIVE_MESHLOG_FRAME`): the reference's third-paint material (`prim=ffffff96` α=150, 16×16 IA16)
+**is** in the native frame — 16 copies of it, all `mesh=36` = the S7 blob shadow — and none of them covers the
+watched pixel, whose native owner is an opaque S2 world mesh (`prim`α=255). The two arms land different draws on
+a pixel chosen *because it differs*; that is a **coverage** disagreement, not a material one. To compare state you
+must pick a pixel **both** arms paint with the same material: at `(320,399)` both arms stack three α-150 shadow
+quads at the same depth (S7 coverage parity confirmed) and the native shadow darkens ~15 LSB less (effective first
+blend `0.679` vs `0.473` against a nominal `0.412`) — the native shadow's source rgb is brighter than black, i.e.
+a **fog-term** difference on the S7 material, the seam's known open art question. Rules: (1) "missing from the
+frame" and "present but covering a different pixel" are different bugs — only an all-draws census separates them;
+(2) a blend factor is not the framebuffer alpha channel (read the colour delta of the first blend in the stack);
+(3) frame-gate every probe you intend to align with another probe (a cumulative draw ordinal cannot be aligned).
