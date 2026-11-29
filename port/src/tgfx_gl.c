@@ -2544,9 +2544,26 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
  * against). */
 static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, const float *mp)
 {
-    static int s_on = -1; static int s_n = 0;
-    if (s_on < 0) s_on = getenv("TUROK_NATIVE_DYNLOG") ? 1 : 0;
-    if (!s_on || s_n++ > 40 || !mp) return;
+    extern unsigned tgfx_native_frame_no(void);
+    static int s_on = -1; static int s_n = 0; static long s_frame = -1; static int s_open = 0;
+    if (s_on < 0) {
+        s_on = getenv("TUROK_NATIVE_DYNLOG") ? 1 : 0;
+        /* ★ FRAME-GATE THE CENSUS (2026-11-30). The old hard cap of 40 lines covered only the FIRST 40
+         * dynamic draws of the whole run — i.e. the first few frames — so a question of the form
+         * "what does the CAPTURE frame stage?" was unanswerable from this log (the same "the
+         * instrument cannot reach the frame being asserted about" defect as iter 87's per-triangle
+         * accumulator reset). TUROK_NATIVE_DYNFRAME=<n> logs ONLY frame n, uncapped; unset keeps the
+         * first-40 behaviour for the per-draw debugging use. */
+        /* "N"  = only frame N;  "N-" = frame N and every frame after (a sweep in ONE run). */
+        { const char *fs = getenv("TUROK_NATIVE_DYNFRAME");
+          if (fs) { char *end = NULL; s_frame = strtol(fs, &end, 10); s_open = (end && *end == '-'); } }
+    }
+    if (!s_on || !mp) return;
+    if (s_frame >= 0) {
+        const long f = (long) tgfx_native_frame_no();
+        if (s_open ? (f < s_frame) : (f != s_frame)) return;
+    }
+    else if (s_n++ > 40) return;
     {
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
         float zmin = 1e30f, zmax = -1e30f, wmin = 1e30f, amin = 1e30f, amax = -1e30f;
@@ -2574,10 +2591,10 @@ static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, co
                 tamin = s_textures[ti].amin; tamax = s_textures[ti].amax;
             }
         }
-        fprintf(stderr, "[dyn] nv=%d tex=%u %dx%d texA=%d..%d shadeA=%.0f..%.0f cc=%u rm=%u fl=%08x"
+        fprintf(stderr, "[dyn] f=%u nv=%d tex=%u %dx%d texA=%d..%d shadeA=%.0f..%.0f cc=%u rm=%u fl=%08x"
                         " env=%u,%u,%u,%u depth=%d,%d,%d,%d,%d blend=%d opaque=%d"
                         " ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zw=(%.6f..%.6f)\n",
-                nv, mat ? mat->tex : 0u, tw, th, tamin, tamax, (double) amin, (double) amax,
+                tgfx_native_frame_no(), nv, mat ? mat->tex : 0u, tw, th, tamin, tamax, (double) amin, (double) amax,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
                 mat ? mat->key.flags : 0u,
                 mat ? mat->env[0] : 0, mat ? mat->env[1] : 0,

@@ -234,7 +234,7 @@
 ## Phase 3 — Dynamic geometry (S8, S9)
 - [x] S8 Particles (`CParticle__Draw`, `CParticleSystem__Draw`, `CScene__DrawParticles`): `tgfx_dyn_*` ring buffer, batched per texture/preset.
   - PARTIAL (iter 42): **the per-particle native draw landed on the EXISTING S2 dynamic marker transport — no new
-  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md)
+  - → detail: [s8-particle-dynamic-draw-seam.md](findings/s8-particle-dynamic-draw-seam.md), [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md) (iter 98: the seam-ablation ownership test + the `pflame` oracle), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md)
 - [x] S9 FX/swooshes/water (`CFxSystem__Draw`, `CFxSystem__DrawSwoosh`): same dynamic path.
   - PARTIAL (iter 43): **the swoosh ribbon is the whole FX content, and it needed no new transport either** — it rode
   - → detail: [s9-fx-swoosh-native-seam.md](findings/s9-fx-swoosh-native-seam.md)
@@ -245,7 +245,24 @@
     gate), `bad_pct 0.5804 %` (**outside** the 0.5 % gate), `max_delta 120`. The gate population is not S8:
     1032 of 1783 differing px (58 %) are **five ~20x31 blobs evenly spaced 65.7 px apart on the vertical
     centre line**, absent (not recoloured) in the native arm, and their producer is `COnScreen__DrawParticleLensFlares`
-  - → detail: [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md), [p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md](findings/p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md)
+  - ★ RETRACTED (iter 98): **iter 75's "the oracle scene now exists and the seam is no longer vacuous" is
+    false for S8, and it was never checked.** A seam **ablation** (`TUROK_NATIVE=all` vs
+    `TUROK_NATIVE=<all minus s8>`, same binary, same frame — no code needed) on `particles` f200 differs by
+    **0 pixels**: the billboards in that scene paint nothing in *either* arm, because at every pixel they cover
+    the world/mesh depth is nearer (`0.9919..0.9927`) than the billboard (`zw 0.9994`). The scene's turnover
+    from `bad_pct 0.5804 % → 0.0000 %` was the **M101 torch mesh's** additive pass (a world prop:
+    `mat cc=d000d00001088000 rm=c8112478 prim=e3f517ff`, covering triangle `z24=2749452752`, byte-identical in
+    both arms), i.e. an S2/M101 fix credited to S8 by proximity. Census (`TUROK_NATIVE_DYNFRAME`, frame-gated —
+    the probe's old 41-line cap could not reach a named frame at all): every on-screen particle at warps
+    0/2000/3000/5000 is `wmin 450..3000`, `zw 0.983..0.9999`, so no warp-0 scene can falsify S8 at any frame.
+  - ★ NEW ORACLE (iter 98): `pflame|64|90|TUROK_WARP=6000` added — the first scene where a billboard **owns**
+    pixels (the same ablation moves **73 px**, all inside a 25x15 billboard). A/B `--mask all`:
+    **`mae 0.05`, `bad_pct 0.0010 %`, `max_delta 41.88` → PASS**, and the remaining 73-px residual (16 px
+    >10/255, 3 px >40, scattered through the sprite body at dark values 30–60) is the open P3 lead: candidate
+    is the particle's hand-built material — per-particle ENV staging (`env = m_BlackColor` for `CI4_IA`,
+    `particle.c:3015-3022`) vs the combiner's real ENV operand — not the sampler (refuted for the mesh path,
+    iter 92, and the wrong family for a scattered 16-px residual).
+  - → detail: [s8-particle-oracle-was-vacuous.md](findings/s8-particle-oracle-was-vacuous.md), [p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md](findings/p3-the-blobs-are-s8-particles-depth-compared-where-the-reference-does-not.md), [p3-particles-paint-once-the-world-is-out-of-the-way.md](findings/p3-particles-paint-once-the-world-is-out-of-the-way.md), [p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md](findings/p3-particle-scene-lands-and-the-residual-is-a-flare-ghost-chain.md), [p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md](findings/p3-m101-is-the-torch-and-the-native-arm-omits-an-additive-pass.md)
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.

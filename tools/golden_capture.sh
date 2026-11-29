@@ -85,6 +85,14 @@ fi
 # scene table: name | capture_frame | max_frames | extra env (space-separated K=V, may be empty)
 # frames chosen so a) the level is fully loaded, b) the feature is on screen, c) the state is settled.
 #
+# ★ `pflame` is the SEAM-OWNERSHIP scene for S8 (particle billboards), and it exists because the
+# `particles` scene is VACUOUS for S8. Measured with the frame-gated `[dyn]` census (TUROK_NATIVE_DYNFRAME):
+# every particle draw at warp 0/3000/5000 sits 450-3000 units from the camera (zw 0.983..0.9999) and lands
+# BEHIND the world geometry at its own pixels, so the billboard paints nothing in EITHER arm — and the
+# ablation `TUROK_NATIVE=all` vs `all-minus-s8` on that scene is 0 differing pixels. At warp 6000 frame 64 a
+# billboard owns a real 25x15 px patch and the same ablation moves 73 px, so this scene CAN falsify the seam.
+# See findings/s8-particle-oracle-was-vacuous.md.
+#
 # `fx6000` is the SEAM-OWNERSHIP scene for S9 (FX swooshes, src/PR/tengine/fx.c CFxSystem__DrawSwoosh):
 # at warp 6000 the Campaigner's hand ribbon rasterises from ~frame 170 and owns ~0.22% of the frame at
 # 190 (verified with TUROK_NATIVE_FXTINT=1, which flattens the ribbon to magenta — the dynamic-draw
@@ -115,6 +123,7 @@ particles|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=5
 fxtotrans|120|200|TUROK_WARP=0 TUROK_FXFORCE=1
 fxtocolor|120|200|TUROK_WARP=0 TUROK_FXFORCE=3
 fxglare|120|200|TUROK_WARP=0 TUROK_FXFORCE=7
+pflame|64|90|TUROK_WARP=6000
 "
 
 # is $1 in the comma list $ONLY?  (empty ONLY = all)

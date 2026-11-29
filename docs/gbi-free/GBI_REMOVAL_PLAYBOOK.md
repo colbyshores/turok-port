@@ -2197,3 +2197,43 @@ dissolve would hit. Say that in the finding instead of quietly ticking the box; 
 byte-identical at 0.0 and 0.5) because this material has no edge bit (`fl=0x1431`). A null result from a
 lever whose precondition is absent is not a falsification — check the precondition (`u_edge == 0`) before
 counting it as one, or the next iteration will "retest" a knob that cannot move.
+
+## Iter 98 — choose a seam's oracle by ABLATION; a probe's line cap decides which frames it can talk about
+
+`particles` has been S8's oracle since iter 75 on the strength of one sentence ("particles at `zw ≈ 0.95` in
+frustum"). It is not one, and the check that settles it costs **no code**: mask tokens are OR-only, so
+"everything except this seam" is spelled out —
+
+```bash
+NOS8=s1,s2,s3,s4,s5,s6,s7,s9,s10,s11,s12,s13,s14
+TUROK_NATIVE=all            ... -> a.png
+TUROK_NATIVE=$NOS8          ... -> b.png      # the seam's draws go back to the GBI path
+compare -metric AE a.png b.png null:          # 0 px  => this scene cannot falsify the seam
+```
+
+`particles`: **0 differing px**. Warp 6000 frame 64: **73 px, all inside one 25x15 billboard**. That single
+number is the ownership test the full A/B cannot give you (in a full A/B the residual is dominated by whatever
+population is largest, which is how an M101 torch-mesh fix got credited to S8 for twenty iterations).
+
+**Rule 1 — run the ablation before spending a turn on a seam's residual.** It has no new code, no new lever
+and no build; a 0 result means "not falsifiable here" (never "correct"), and a non-zero result *localises the
+residual to the seam's own pixels* — the opposite of the usual situation where you must first prove the
+population belongs to the seam you are investigating.
+
+**Rule 2 — `zw`, an on-screen bbox, or a pixel watch row is NOT ownership.** Three separate near-misses this
+iteration: a billboard at warp 3000 measured **3e-4 in front** of a translucent world surface and still changed
+no pixel (an alpha-0 texel is indistinguishable from a depth rejection by pixel watch); the `[watch]`/`[gbiwatch]`
+rows for `cc=29` print the *pixel's* depth readback, not the draw's own; and the pixel the scene *did* move was
+owned by a mesh (`M101`, `prim=e3f517ff`, additive) whose covering triangle and `z24` were byte-identical in
+both arms. Compare **depth at the pixel** against **the draw's own projected depth**, and prefer the ablation.
+
+**Rule 3 — a probe with a fixed per-run line cap answers questions about the first N draws of the process,
+not about the frame you name.** `TUROK_NATIVE_DYNLOG` stopped at 41 lines, i.e. frames 0–3; the census that
+"proved" the oracle was decidable in fact said nothing about frame 200. Fix these by **gating on the frame
+number** (`TUROK_NATIVE_DYNFRAME=<n>` / `<n>-` for a sweep, `f=` in the line so a sweep is attributable), not
+by raising the cap — this is the iter-87 family (population ≠ measurement), and it will recur in every new probe.
+
+**Rule 4 — a scene can be *both* passing and silent.** `particles` still reports `mae 1.13 / bad_pct 0.0000 %`,
+and `pflame` — the scene that actually exercises S8 — reports `mae 0.05 / bad_pct 0.0010 %`. A seam that owns
+0.0010 % of the frame will never be *gated* by `bad_pct ≤ 0.5 %`; the gate tells you the frame matches, the
+ablation tells you whether the seam was in it. Use both, and keep the second number with the first.
