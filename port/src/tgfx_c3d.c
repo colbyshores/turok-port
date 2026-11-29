@@ -1558,13 +1558,30 @@ void tgfx_c3d_hw_selftest(void)
  * and NOT a re-derived copy of `tf`'s rows.
  * ★ WHAT THE RE-DERIVED COPY COST (found here, not in the probe): this function used to hardcode
  *     out.x = G.row1, out.y = -G.row0, out.z = (G.row2 - G.row3) * 0.5, out.w = G.row3
- * — a snapshot of buildTransform(eyeSign 0, zoom 1) taken when the native path had no stereo. That copy
- * had ALREADY DRIFTED on two axes it could not see: (1) DEPTH — gfx_pc now emits the FINAL pre-perspective
- * `z = (z_orig - w)/2` itself for PLATFORM_3DS (gfx_pc.cpp:2132-2138, the f24 far-plane cancellation fix),
- * so tf.r[2] is a PASS-THROUGH and the old `0.5*(row2-row3)` applied that remap a SECOND time (native
- * depth would have been compressed; the 3DS-3b/3DS-4 probes both ran with the depth test OFF, so nothing
- * ever exercised it); (2) the stereo shear and the warp zoom had no terms at all. Passing `tf` in removes
- * the whole class: there is one definition of the transform, in the file that owns the frame.
+ * — a snapshot of buildTransform(eyeSign 0, zoom 1) taken when the native path had no stereo. It had
+ * DRIFTED on shear and warp zoom, which it carried no terms for at all, and that is what passing `tf` in
+ * removes: there is one definition of the transform, in the file that owns the frame.
+ *
+ * ★★ 3DS-6 CORRECTION — THE DEPTH TERM IT ALSO DROPPED WAS NOT REDUNDANT, AND THAT COST THE WHOLE WORLD.
+ * 3DS-5a removed `0.5*(row2-row3)` on the reasoning that gfx_pc already emits the FINAL pre-perspective
+ * `z = (z_orig - w)/2` on the CPU for PLATFORM_3DS (gfx_pc.cpp:2132-2138) and tf.r[2] is a pass-through,
+ * so re-applying it would compress native depth twice. That holds for the vertices Fast3D's OWN shader
+ * receives — they are the CPU-remapped ones. The native arm receives the opposite input: gfx_citro3d
+ * replays a queued native cmd with the RAW object/world-space mesh vertices plus `mp`, and the shader does
+ * `dp4 mvp[i], inpos` (tgfx_native.v.pica:97-100), so its `c.z` is GL-range `z_orig` in [-w, +w], NOT
+ * PICA-range. Feed that to a pass-through tf and z/w lands in [-1, +1] while PICA's clip volume is [-1, 0]:
+ * the hardware depth-clips everything past the mid-plane. At Turok's near=4/far=1024 (the draw-distance
+ * slider's 1x setting) the mid-plane is about 8 world units out, so essentially the entire level is clipped
+ * away and the native world arm draws nothing — the measured 3DS-6 residual (mae 13.71 / bad_pct 51.09 %,
+ * 7396 colours collapsing to 485). The probes did not catch it because a probe quad sits at z = 0, i.e.
+ * exactly on the far clip edge, where it still rasterizes.
+ *
+ * THE FIX IS ONE STAGE EARLIER THAN THE OLD COPY HAD IT: remap the INTERPRETER's clip z to PICA range on the
+ * INPUT to `tf`, not on the output. `tf` is not only a rotation — its r[1].z carries the stereo shear
+ * coefficient, which multiplies `c.z`, and Fast3D's own shader multiplies it by the ALREADY-remapped z
+ * (gfx_citro3d.cpp:2497 `m->r[1].z = eyeSign * sEyeSwap * sShearZ * level`). Remapping after the multiply
+ * would shear by the un-remapped depth and desync the two eyes' parallax; remapping `g[2]` before the
+ * compose makes the native arm bit-for-bit the Fast3D arm's arithmetic.
  *
  * ★ WHY THIS IS ALSO THE REPLAY-SAFETY ANSWER (3DS-5a, vault
  * `citro3d-display-list-stereo-replay-non-fast3d`): the queued native cmd stores RAW object-space
@@ -1577,6 +1594,11 @@ static void c3d_native_mvp(C3D_Mtx *out, const float *mp, const C3D_Mtx *tf)
     int i, j;
     for (i = 0; i < 4; i++)
         for (j = 0; j < 4; j++) g[i][j] = mp[j * 4 + i];
+    /* ★★ 3DS-6: the interpreter's clip z -> PICA clip z, on the INPUT side of `tf` (see the header note).
+     * c.z' = (c.z - c.w)/2 is the same expression gfx_pc.cpp:2132-2138 evaluates per vertex for the Fast3D
+     * arm; here it folds into row 2 of G, so the vertex shader still costs one dp4 per row. c.w is
+     * untouched and rows 0/1 are untouched, which is what keeps the shear term exact. */
+    for (j = 0; j < 4; j++) g[2][j] = 0.5f * (g[2][j] - g[3][j]);
     Mtx_Zeros(out);
     /* out = tf * g: out row i, COMPONENT j (the one multiplying v[j]) = sum_m tf.r[i].m * g[m][j].
      * Checked by tgfx_c3d_stereo_selftest — which caught this composition being written the other way
@@ -1594,9 +1616,11 @@ static void c3d_native_mvp(C3D_Mtx *out, const float *mp, const C3D_Mtx *tf)
     }
 }
 
-/* buildTransform(eyeSign 0, level 0, zoom 1) as a constant — gfx_citro3d.cpp:2461 with the two
- * normalised fullscreen remap constants (kGX/kGY = -1..1, so sxf=syf=1 and oxf=oyf=0) folded in, and
- * `r[2].z = 1` because gfx_pc already emitted PICA-range z (see the note above).
+/* buildTransform(eyeSign 0, level 0, zoom 1) as a constant — gfx_citro3d.cpp:2481 with the two
+ * normalised fullscreen remap constants (kGX/kGY = -1..1, so sxf=syf=1 and oxf=oyf=0) folded in.
+ * `r[2]` stays a pass-through because the PICA depth remap now happens to the interpreter's clip z on the
+ * INPUT side of the compose (see the note above c3d_native_mvp) — so this constant matches the frame's own
+ * `tf` row for row, and the two cannot drift.
  * ★ 3DS-3c: the ONLY callers now are `tgfx_c3d_apply_native_draw`'s `tfm == NULL` fallback and the
  * selftest below. The replay path is HANDED the frame's own `tf`, so a drift between this matrix and
  * buildTransform can never reach the GPU on the path that actually renders. */
@@ -1605,7 +1629,7 @@ static void c3d_native_tf_mono(C3D_Mtx *m)
     Mtx_Zeros(m);
     m->r[0].y = 1.0f;      /* out.x =  c.y   (270 deg panel rotation) */
     m->r[1].x = -1.0f;     /* out.y = -c.x */
-    m->r[2].z = 1.0f;      /* out.z =  c.z   (already PICA-range)   */
+    m->r[2].z = 1.0f;      /* out.z =  c.z   (PICA-range on the way in, see c3d_native_mvp) */
     m->r[3].w = 1.0f;      /* out.w =  c.w                          */
 }
 
@@ -1619,7 +1643,14 @@ static void c3d_native_tf_mono(C3D_Mtx *m)
  * places each component in the slot the hardware reads it from.
  *
  * ★ lights[] is NINE vec4s but C3D_Mtx holds four rows, so it is uploaded from a C3D_FVec[9] through
- * the Nx4 form (contiguous C3D_FVecs == the register block the GPU expects); the same for tgv[2]. */
+ * the Nx4 form (contiguous C3D_FVecs == the register block the GPU expects); the same for tgv[2].
+ *
+ * ★★ 3DS-6 — THE FOG UNIFORMS ARE IN THE SHADER'S OWN DEPTH UNITS, NOT THE PLAN'S. `fog_mul`/`fog_off`
+ * arrive RAW (the N64's `fm`/`fo`, and the reference expression `clamp(zw*fm + fo, 0, 255)/255` is indexed
+ * by the GL/N64-range `zw` in [-1,+1]). Since 3DS-6 the shader's `r0.z/r0.w` is PICA-range [-1,0] — the
+ * range the hardware needs — so `zw_pica = (zw_gl - 1)/2` and the same factor is `fm*(2*zw_pica + 1) + fo`
+ * = `(2*fm)*zw_pica + (fm + fo)`. The conversion lives HERE rather than in the shader so the plan keeps
+ * carrying the reference's units and `tgfx_c3d_fog_selftest` keeps scoring the reference expression. */
 static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
                               int uv_quant, int texgen_en, int light_en, int fog_en)
@@ -1633,7 +1664,7 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
     C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
     for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
     C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, fog_mul, fog_off, 0.0f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fog_mul, fog_mul + fog_off, 0.0f, 0.0f);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
@@ -1764,7 +1795,10 @@ static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
         float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
         float cz = mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w;
         if (cw == 0.0f) continue;
-        sum += c3d_fog_factor(cz / cw) * 255.0f;
+        /* ★ 3DS-6: c3d_native_mvp now yields PICA-range z/w ([-1,0]); c3d_fog_factor is the REFERENCE
+         * expression, which indexes fog with the GL/N64-range z/w ([-1,+1], near=-1 far=+1). Convert
+         * back so this per-draw reduction scores the same factor the per-vertex Fast3D arm bakes. */
+        sum += c3d_fog_factor(2.0f * (cz / cw) + 1.0f) * 255.0f;
         cnt++;
     }
     if (!cnt) return -1;
@@ -1900,6 +1934,84 @@ static float *s_exp;
 static int    s_exp_cap;
 static int    s_exp_bad;
 
+/* ==================== 3DS-6 CLIP-SPACE CENSUS ====================
+ *
+ * The device's native world arm draws nothing the eye can see (findings/3ds6-native-world-emits-no-visible-
+ * fragments.md), and the only question that matters is WHICH side of the rasterizer the vertices die on.
+ * This scores that on the CPU, with the SAME compose the shader executes (`c3d_native_mvp` with the mono
+ * eye transform), so one boot splits "transform/clip" from "depth/cull/material":
+ *
+ *   * `w<=0`      — behind the eye: the clipper removes the triangle regardless of anything else.
+ *   * `|x/w|>1`  — outside the panel horizontally; `|y/w|>1` vertically.
+ *   * `z/w` not in [-1, 0] — outside PICA's depth volume. This is the term 3DS-6 just fixed: the native arm
+ *     computes `mp` in the shader, so unlike the Fast3D arm it never receives gfx_pc's CPU-side
+ *     `z = (z_orig - w)/2`. The census reports z BEFORE and AFTER that remap so the two are separable in a
+ *     single run.
+ *
+ * Per-frame counters are printed once a second (60 frames) so a long run reports the steady state instead of
+ * the first, possibly-empty, frame. `debug 1` only: a play build computes nothing. */
+static struct {
+    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw;
+} s_cen;
+
+static void c3d_census_draw(const float *v, int n, const float *mp)
+{
+    C3D_Mtx mvp, mono;
+    int in_panel = 0, i, step, nv = 0;
+    if (!v || n <= 0 || !mp) return;
+    c3d_native_tf_mono(&mono);
+    c3d_native_mvp(&mvp, mp, &mono);
+    if (n > 512) { step = n / 512; } else { step = 1; }
+    for (i = 0; i < n; i += step) {
+        const float *p = &v[i * 10];
+        float x = p[0], y = p[1], z = p[2];
+        float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
+        float cz = mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w;
+        /* the raw (un-remapped) clip z, i.e. what this arm would have produced before 3DS-6 */
+        float raw = 2.0f * cz + cw;      /* inverse of z' = (z - w)/2  ->  z = 2z' + w */
+        nv++;
+        s_cen.verts++;
+        if (cw <= 0.0f) { s_cen.wneg++; continue; }
+        {
+            float nx = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
+            float ny = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
+            float nz = cz / cw;
+            int ok = 1;
+            if (nx < -1.0f || nx > 1.0f) { s_cen.xout++; ok = 0; }
+            if (ny < -1.0f || ny > 1.0f) { s_cen.yout++; ok = 0; }
+            if (nz < -1.0f) { s_cen.znear++; ok = 0; }
+            else if (nz > 0.0f) { s_cen.zfar++; ok = 0; }
+            {   float rz = raw / cw;
+                if (rz < -1.0f) s_cen.znear_raw++;
+                else if (rz > 0.0f) s_cen.zfar_raw++; }
+            if (ok) in_panel = 1;
+        }
+    }
+    s_cen.draws++;
+    if (in_panel) s_cen.partial++; else s_cen.fully_out++;
+}
+
+static void c3d_census_report(void)
+{
+    static int s_calls;
+    char line[224];
+    int f = ++s_calls;          /* report cadence = 60 stager calls (~1 s at 30 fps, several draws/call) */
+    if (f % 60 != 0) return;
+    if (!s_cen.draws) return;
+    snprintf(line, sizeof line,
+             "[tgfx3ds] census f=%d draws=%d fullyOut=%d inPanel=%d verts=%d w<=0=%.1f%% "
+             "|x/w|>1=%.1f%% |y/w|>1=%.1f%% zNear=%.1f%% zFar=%.1f%% (raw zFar=%.1f%%)",
+             f, s_cen.draws, s_cen.fully_out, s_cen.partial, s_cen.verts,
+             s_cen.verts ? 100.0 * s_cen.wneg / s_cen.verts : 0.0,
+             s_cen.verts ? 100.0 * s_cen.xout / s_cen.verts : 0.0,
+             s_cen.verts ? 100.0 * s_cen.yout / s_cen.verts : 0.0,
+             s_cen.verts ? 100.0 * s_cen.znear / s_cen.verts : 0.0,
+             s_cen.verts ? 100.0 * s_cen.zfar / s_cen.verts : 0.0,
+             s_cen.verts ? 100.0 * s_cen.zfar_raw / s_cen.verts : 0.0);
+    plat3dsBootLog(line);
+    memset(&s_cen, 0, sizeof s_cen);
+}
+
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
 {
     int idx = (int)m - 1, mi, ni, k;
@@ -1952,6 +2064,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           plat3dsBootLog(lb); s_mplog++;
       } }
     mi = c3d_native_stage_mat(mat, s_exp, ni, mp);
+    { extern int g_cfg_debug;
+      if (g_cfg_debug) { c3d_census_draw(s_exp, ni, mp); c3d_census_report(); } }
     if (!mi) {
         static int s_nomat;
         extern int g_cfg_debug;
@@ -2097,11 +2211,15 @@ void tgfx_c3d_stereo_selftest(void)
     c3d_fvec_apply(&ms, v, os);
     c3d_fvec_apply(&ml, v, ol);
 
-    /* A — mono: rotation on x/y, pass-through on z/w. */
+    /* A — mono: rotation on x/y, the PICA depth remap on z, pass-through on w. The remap is asserted
+     * here (3DS-6): the native arm applies `mp` to raw mesh vertices in the shader, so it never sees
+     * gfx_pc's CPU-side `z = (z_orig - w)/2`, and without it PICA's [-w, 0] depth clip removes the world. */
+    const float czp = 0.5f * (c[2] - c[3]);   /* the interpreter's clip z, in PICA range */
     dA = fabsf(os[0] - om[0]) + fabsf(os[2] - om[2]) + fabsf(os[3] - om[3]);
-    dA += fabsf(om[0] - c[1]) + fabsf(om[1] + c[0]) + fabsf(om[2] - c[2]) + fabsf(om[3] - c[3]);
-    /* B — the shear moves out.y by sz*c.z + sw*c.w, and only out.y. */
-    want = sz * c[2] + sw * c[3];
+    dA += fabsf(om[0] - c[1]) + fabsf(om[1] + c[0]) + fabsf(om[2] - czp) + fabsf(om[3] - c[3]);
+    /* B — the shear moves out.y by sz*c.z + sw*c.w read from the REMAPPED z (the same lane Fast3D's
+     * own shader multiplies), and only out.y. */
+    want = sz * czp + sw * c[3];
     dB = fabsf((os[1] - om[1]) - want) + fabsf(os[0] - om[0]) + fabsf(os[2] - om[2])
        + fabsf(os[3] - om[3]);
     /* C — the other eye is the exact mirror of that delta. */

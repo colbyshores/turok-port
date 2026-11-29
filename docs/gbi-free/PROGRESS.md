@@ -1273,3 +1273,39 @@ open.
 - Build: PC green (`/tmp/turok_iter125_pc`), 3DS green (`build_3ds/turok.3dsx`), four emulator arms `BOOT_OK`.
 - **NEXT:** attribute the 13.71 by seam/draw with the frame-locked arms, then the scissored viewport
   (`port/src/tgfx_c3d.c:1931`); real-hardware 3DS-6 acceptance still needs the device.
+
+### Iter 126 — 3DS-6: the native arm never got the PICA depth remap, plus the clip census that rules the transform out
+
+**No box ticked** (the world is still invisible). Two things changed. First, a real bug in the native
+transform: the queued native cmd applies `mp` in the vertex shader, so unlike the Fast3D arm it never
+receives `gfx_pc`'s CPU-side `z = (z_orig - w)/2`; with `buildTransform`'s pass-through row 2
+(`port/fast3d/gfx_citro3d.cpp:2501`) every native vertex outside GL's near half was depth-clipped by the PICA.
+Fixed by folding the remap into row 2 of the **input** matrix before the compose
+(`port/src/tgfx_c3d.c`, `c3d_native_mvp`) — input-side so the stereo shear (`:2499`) still reads the same
+lane Fast3D's shader does — with the fog uniforms converted to the shader's new range
+(`c3d_native_upload`: `2*fm, fm+fo`) and the per-draw factor reduction converted back
+(`c3d_nat_fog_alpha`). `tgfx_c3d_stereo_selftest` now asserts the remap and the sheared lane; it PASSES on
+device.
+
+Second, the clip-space census the prior finding named (`c3d_census_draw`, `port/src/tgfx_c3d.c:1957`),
+`debug 1` only, printed once per 60 stager calls:
+
+```
+[tgfx3ds] census f=420 draws=60 fullyOut=23 inPanel=37 verts=6912 w<=0=1.3%
+          |x/w|>1=52.5% |y/w|>1=20.7% zNear=0.0% zFar=18.0% (raw zFar=98.7%)
+```
+
+`raw zFar 98.7 % → 18.0 %` measures the fix; `w<=0` 1.3 % and 37/60 draws in-panel measure the transform as
+sane. The frame did **not** improve (mae 13.7997 / bad_pct 51.86 % vs Fast3D, 483 vs 7396 unique colours),
+so 3DS-6 is now a **state** problem with a three-item surface, each one state print away: the native path
+never programs `C3D_DepthMap` (only `applyCmdState` at `port/fast3d/gfx_citro3d.cpp:2614` and the clear-depth
+quad at `:2989` do), the plan's forced `C3D_AlphaTest(true, GPU_GREATER, 0)` discards every fragment if a
+world material's alpha pipe resolves to 0, and `zero_cov` makes a 0-alpha blended plan invisible by design.
+
+- → detail: [findings/3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md)
+- Build: PC green (`/tmp/turok_iter126_pc`), 3DS green (`build_3ds/turok.3dsx`), two emulator arms `BOOT_OK`
+  (remap, then census; the two captures are pixel-identical, so the census is diagnostic only).
+- **NEXT:** one boot that separates plan-state from everything else — print the resolved plan for the first
+  three native draws (combine id, `nstages`, blend src/dst, `depth_test`/`depth_write`, `at_ref`, fog mode,
+  resolved texture handle) and add a forced-flat native arm (probe TEV + no depth/blend/alpha) driven by
+  `turok.cfg`; then the scissored viewport (`port/src/tgfx_c3d.c` `tgfx_draw_mesh_mvp` vp args).

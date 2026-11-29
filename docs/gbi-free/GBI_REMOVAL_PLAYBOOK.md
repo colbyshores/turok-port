@@ -2891,3 +2891,31 @@ Two implementation rules made that measurement trustworthy:
 **Generalize:** before any console parity number is admissible, include a same-arm A/A run. If it is not
 zero (or below the gate), the harness is measuring its own timing, not the renderer. A frame-locked capture
 is cheap once it lives in the guest; the screenshot path is the thing that lies.
+
+### Iter 126 — a GPU-space remap that the interpreter does on the CPU is not applied to a shader-side MVP
+
+`gfx_pc` converts every Fast3D vertex's clip z to PICA's `[-w, 0]` volume on the CPU for `PLATFORM_3DS`
+(`z = (z_orig - w)/2`, `port/fast3d/gfx_pc.cpp:2138`), so `buildTransform`'s row 2 is a pass-through
+(`port/fast3d/gfx_citro3d.cpp:2501`). A native draw is not in that path: the queued cmd carries raw mesh
+vertices plus `mp`, the vertex shader applies `mp` itself (`port/fast3d/shaders/tgfx_native.v.pica:97`), and
+its `c.z` is plain GL range. Passed through a pass-through transform, `z/w ∈ [-1,+1]` and the PICA clips at
+`[-w, 0]` — at near 4 / far 1024 that is everything beyond ~8 world units.
+
+**So: an interpreter that remaps a coordinate range on the CPU must also remap it in the transform it hands
+a shader-side path.** And remap on the **input** side of the transform, not the output: the stereo shear
+lives in `tf.r[1].z` and multiplies `c.z` (`port/fast3d/gfx_citro3d.cpp:2499`), so a post-multiply remap
+shears by the wrong depth and desyncs the eyes. Folding `g[2] = 0.5*(g[2]-g[3])` before the compose is both
+correct and free (still one `dp4` per row).
+
+Anything else derived from that range moves with it: fog is `clamp(zw*fm + fo, 0, 255)/255` over the
+reference's `[-1,+1]` `zw`, so once the shader sees `[-1,0]` the uniforms become `(2*fm, fm+fo)` and the
+per-draw factor reduction converts back before scoring the reference expression. When you change a
+coordinate convention, grep for every consumer of that coordinate in the same commit.
+
+**When a whole class of geometry disappears, count the clip predicates instead of reasoning about them.**
+The census (`port/src/tgfx_c3d.c:1957`) composes the same matrix the shader executes and reports `w<=0`,
+`|x/w|>1`, `|y/w|>1`, and `z/w` outside `[-1,0]` — including the *raw*, pre-fix z so both regimes separate in
+one run. Measured at warp 2000: `zFar` 98.7 % → 18.0 % (the remap was real and load-bearing), `w<=0` 1.3 %,
+37 of 60 staged draws with a vertex in the panel (the transform is sane). That is a two-way split of the
+whole search space for one boot, and it is what moved this from "parity is bad" to "the state is wrong".
+Build the census before the next theory.
