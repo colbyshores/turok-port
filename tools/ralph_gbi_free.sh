@@ -73,6 +73,7 @@ DONE_FILE="$DOCS/DONE"
 STATE="$LOOPDIR/state.env"
 LEDGER="$DOCS/LEDGER.md"
 REVIEWS="$DOCS/reviews"
+PROGRESS_COMPACT_BYTES="${RALPH_PROGRESS_COMPACT_BYTES:-49152}"   # compact PROGRESS.md above this size
 LOCK="$LOOPDIR/.ralph.lock"
 
 # runtime flags
@@ -300,6 +301,26 @@ mirror_findings() {
 # every finding checked for its vault copy, every iteration commit checked for unrelated files,
 # and the A/B report checked for an unreachable threshold. It NEVER edits the agent's work.
 REVIEW_VERDICT="PASS"; REVIEW_ISSUES=""
+# Keep the checklist compact — LOSSLESS: the pre-compaction file is archived verbatim and every
+# note that is not kept inline is relocated to a finding note, so nothing is lost. The checklist
+# had reached ~107 KB and is injected into every prompt; left alone it grows without bound and
+# eventually breaks the turn (it once exceeded the 128 KB single-argv limit).
+run_progress_compaction() {
+  local sz; sz="$(wc -c < "$REPO/$PROGRESS" 2>/dev/null || echo 0)"
+  [ "$sz" -gt "$PROGRESS_COMPACT_BYTES" ] || return 0
+  log "compacting PROGRESS.md ($sz bytes > $PROGRESS_COMPACT_BYTES) — lossless"
+  if ! ( cd "$REPO" && python3 tools/progress_compact.py --file "$PROGRESS" --quiet ); then
+    warn "progress compaction failed — leaving PROGRESS.md as is"
+    return 0
+  fi
+  git_r add -- "$PROGRESS" "$DOCS/findings" "$DOCS/progress-archive" 2>/dev/null || true
+  if git_r diff --cached --quiet 2>/dev/null; then
+    return 0
+  fi
+  git_r commit -q -m "ralph(gbi-free): compact PROGRESS.md (lossless — detail relocated to findings + verbatim archive)" 2>/dev/null \
+    && log "compaction committed" || warn "could not commit the compaction"
+}
+
 run_review_gate() {
   local out rc
   out="$(cd "$REPO" && tools/ralph_review.sh --no-write 2>&1)"; rc=$?
@@ -596,6 +617,9 @@ while : ; do
     git_r commit -q -m "ralph(gbi-free): ledger iter $ITER — $COMMIT" -- "$LEDGER" 2>/dev/null \
       || warn "could not commit the ledger row for iter $ITER"
   fi
+
+  # ---- keep the checklist compact (lossless) ----
+  run_progress_compaction
 
   # ---- knowledge base: mirror repo findings into the vault (no-clobber) ----
   mirror_findings
