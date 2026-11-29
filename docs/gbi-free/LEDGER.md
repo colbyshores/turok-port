@@ -48,3 +48,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-29T03:22:51Z | 38 | deepseek-v4.1-flash-th | done | green | b98b873 | 4 | S3+S5 (subsumed by the marker protocol, measured) + Combiner-fidelity close-out — done — build green [emu:LAUNCH_FAIL] |
 | 2026-11-29T03:29:11Z | 39 | deepseek-v4.1-flash-th | done | green | b95d28a | 4 | S6 sky verification + half-texel UV centre offset (world `mae` 3.6x better) — done — build green [emu:LAUNCH_FAIL] |
 | 2026-11-29T03:44:25Z | 40 | deepseek-v4.1-flash-th | done | green | 1fad450 | 6 | S7 shadows — done — build green [emu:LAUNCH_FAIL] |
+| 2026-11-29T03:52:15Z | 41 | deepseek-v4.1-flash-th | done | green | afcd67e | 3 | S2 fx_mode prim/env publication (P2 partial) — done — build green [emu:LAUNCH_FAIL] |
