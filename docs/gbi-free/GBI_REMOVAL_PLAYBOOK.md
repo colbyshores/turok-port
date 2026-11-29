@@ -251,6 +251,29 @@ releases logged), so absence of a log line is not evidence of zero leaks.
 
 _(ralph appends here)_
 
+### S2 native draw — GL state ownership + the per-mesh A/B instrument (iter 16)
+
+**A native draw must hand the GL context back exactly as it found it, not merely "invalidate" the
+interpreter's shadows.** Fast3D's GL backend binds its VAO once (`gfx_opengl.cpp:1088`) and uploads
+the per-program attribute pointers once (`gfx_opengl.cpp:88`); its draws never re-bind it. The S2
+native draw ended with `glBindVertexArray(0)`, so **every later Fast3D draw in the frame rendered
+nothing** — invisible while the whole world is native, catastrophic in a mixed frame (one native
+section ⇒ a fully black world). Fixed by saving/restoring `GL_VERTEX_ARRAY_BINDING`,
+`GL_ARRAY_BUFFER_BINDING` and the scissor box/enable around the draw (`port/src/tgfx_gl.c`).
+Whole-frame effect at warp 0: `mae` 0.0976 → **0.0439**; the GBI default path stays byte-identical.
+
+New instruments (env-gated, default off): `TUROK_NATIVE_ALPHALOG` (per-draw texel-alpha range +
+prim/env + the applied opacity/alphaRef/fog), `TUROK_FOGLOG` (per-batch interpreter fog-factor
+range + fog colour/mul/off, the other side of the same comparison) and `TUROK_NATIVE_ONLYMESH`
+(stage native draws for only the listed mesh handles, everything else on `gSPDisplayList`) — a
+**per-mesh** native-vs-GBI A/B (warp 0: mesh idx 0 → 36 202 px, 6 → 22 880, 7 → 108 481,
+47 → 0). Use it to rank combiner work instead of chasing whole-frame `diff_pct`.
+
+Measured-and-refuted, do not re-chase: the iter-15 "alpha-card wedge" is not the dominant error
+(that family's texel alpha decodes correctly at `0..255`; skipping it moves ~790 px), and the fog
+colour/factor are already interpreter-exact (`fogMul=25600 fogOff=-25344 fogCol=72,88,120` on both
+paths). See [findings/native-gl-state-ownership-and-per-mesh-ab.md](findings/native-gl-state-ownership-and-per-mesh-ab.md)._
+
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a

@@ -313,6 +313,10 @@ int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a st
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4) */
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
+/* TUROK_NATIVE_ONLYMESH="a,b" filter: returns 0 (-> fall back to the GBI path for this section)
+ * for meshes not listed, so a single mesh's native draw can be A/B-ed against the interpreter's
+ * rendering of the SAME mesh with the rest of the frame held identical. 1 = selected/unset. */
+int tgfx_native_mesh_selected(TGfxMesh m);
 void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
 
 /* GBI-free S2 — per-draw light + fog state handed to the backend by the interpreter at

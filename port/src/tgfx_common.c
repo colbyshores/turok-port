@@ -444,9 +444,32 @@ void tgfx_native_end_frame(void)
     }
 }
 
+/* Per-draw parity isolation (TUROK_NATIVE_ONLYMESH="185,195"): stage native draws ONLY for the
+ * listed mesh handles and let every other section fall through to its `gSPDisplayList`, so the
+ * interpreter renders the whole frame except the probed meshes. Diffing that frame against the
+ * pure-interpreter frame isolates ONE mesh's native-vs-GBI rendering with everything else held
+ * identical (PD `44_kill_the_gbi_log.md` per-subject instrumenting; gdx-3ds `gdx3ds_verify.h`).
+ * Empty/unset = every section is native-capable (the normal S2 behaviour). */
+int tgfx_native_mesh_selected(TGfxMesh m)
+{
+    static char s_list[1024]; static int s_on = -1;
+    char buf[1024], *p;
+    if (s_on < 0) {
+        const char *v = getenv("TUROK_NATIVE_ONLYMESH");
+        s_on = 0;
+        if (v && *v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; }
+    }
+    if (!s_on) return 1;
+    snprintf(buf, sizeof buf, "%s", s_list);
+    for (p = strtok(buf, ","); p; p = strtok(NULL, ","))
+        if (atoi(p) == (int) m) return 1;
+    return 0;
+}
+
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
 {
     if (m == TGFX_NULL || mat == NULL) return 0;
+    if (!tgfx_native_mesh_selected(m)) return 0;
     if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
     s_native_draws[s_native_count].mesh = m;
     s_native_draws[s_native_count].mat  = *mat;

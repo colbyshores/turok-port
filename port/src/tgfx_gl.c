@@ -30,7 +30,11 @@ typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used;
                  int refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
                  /* PD-revision 3: object-space AABB, for the near-plane straddle test. */
                  float mn[3], mx[3]; } GlMesh;
-typedef struct { GLuint tex; int w, h; uint64_t hash; int used; int refs; } GlTex;
+typedef struct { GLuint tex; int w, h; uint64_t hash; int used; int refs;
+                 /* GBI-free S2 alpha audit (TUROK_NATIVE_ALPHALOG): the decoded texel-alpha
+                  * range, so a "card renders opaque" artifact can be attributed to the decode
+                  * path (alpha arrives 255 everywhere) vs the shader's alpha pipe. */
+                 int amin, amax; } GlTex;
 
 static GlMesh *s_meshes; static int s_nmesh, s_capmesh;
 static GlTex  *s_textures; static int s_ntex, s_captex;
@@ -456,6 +460,15 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
             s_textures[id].tex = tex; s_textures[id].w = w; s_textures[id].h = h;
             s_textures[id].hash = content_hash; s_textures[id].used = 1; s_textures[id].refs = 1;
+            {   /* alpha range of the decoded texels (RGBA32: one alpha byte per texel) */
+                const unsigned char *b = (const unsigned char *) texels;
+                int mn = 255, mx = 0;
+                if (b && (fmt == TGFX_TF_RGBA32)) {
+                    for (int i = 0; i < w * h; i++) { int a = b[i * 4 + 3];
+                        if (a < mn) mn = a; if (a > mx) mx = a; }
+                } else { mn = mx = 255; }
+                s_textures[id].amin = mn; s_textures[id].amax = mx;
+            }
         }
         tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
         return (TGfxTex)(id + 1);
@@ -829,6 +842,56 @@ static int mesh_skipped(int i)
     return 0;
 }
 
+/* GBI-free S2 alpha audit (TUROK_NATIVE_ALPHALOG=1): one line per native draw with the
+ * material key, the PRIM/env alphas of the material, the decoded texel-alpha range of the
+ * bound texture, and the render-state decisions the backend will apply. Answers "is this
+ * draw's coverage transparency supplied by the texture, by PRIM alpha, or by neither?" */
+static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
+{
+    static int s_on = -1; static long s_n = 0;
+    if (s_on < 0) s_on = getenv("TUROK_NATIVE_ALPHALOG") ? 1 : 0;
+    if (!s_on) return;
+    if (s_n++ > 4000) return;
+    {
+        int amin = -1, amax = -1, tw = 0, th = 0;
+        float fogc = -1.0f;
+        if (mat && mat->tex != TGFX_NULL) {
+            int ti = (int) mat->tex - 1;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+                amin = s_textures[ti].amin; amax = s_textures[ti].amax;
+                tw = s_textures[ti].w; th = s_textures[ti].h;
+            }
+        }
+        if (mp && i >= 0 && i < s_nmesh) {   /* fog factor range over the AABB corners (shader v_fog) */
+            float fmn = 1e30f, fmx = -1e30f;
+            for (int c = 0; c < 8; c++) {
+                const float q[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
+                                     (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
+                                     (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
+                const float z = q[0]*mp[2] + q[1]*mp[6] + q[2]*mp[10] + mp[14];
+                const float w = q[0]*mp[3] + q[1]*mp[7] + q[2]*mp[11] + mp[15];
+                if (w > 1e-6f) { float f = z / w * (float) s_fog_mul + (float) s_fog_off;
+                                 if (f < 0) f = 0; if (f > 255) f = 255;
+                                 if (f < fmn) fmn = f; if (f > fmx) fmx = f; }
+            }
+            if (fmn <= fmx) fogc = (fmn + fmx) * 0.5f;
+        }
+        fprintf(stderr, "[alpha] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u %dx%d texA=%d..%d"
+                        " prim=%u,%u,%u,%u env=%u,%u,%u,%u opaque=%d ref=%.2f useTex=%d"
+                        " fogMul=%d fogOff=%d fogA=%.0f fogCol=%u,%u,%u\n",
+                i, (int) s_meshes[i].index_count / 3,
+                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
+                mat ? mat->key.flags : 0u, mat ? mat->tex : 0u, tw, th, amin, amax,
+                mat ? mat->prim[0] : 0, mat ? mat->prim[1] : 0,
+                mat ? mat->prim[2] : 0, mat ? mat->prim[3] : 0,
+                mat ? mat->env[0] : 0, mat ? mat->env[1] : 0,
+                mat ? mat->env[2] : 0, mat ? mat->env[3] : 0,
+                s_opaque, (double) s_alphaRef, mat && mat->tex != TGFX_NULL ? 1 : 0,
+                (int) s_fog_mul, (int) s_fog_off, (double) fogc,
+                (unsigned) s_fog_rgba[0], (unsigned) s_fog_rgba[1], (unsigned) s_fog_rgba[2]);
+    }
+}
+
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
     if (!s_inited) tgfx_init();
@@ -836,26 +899,48 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (mesh_skipped(i)) return;
     if (i >= 0 && i < s_nmesh && s_meshes[i].used) boxlog_draw(i, mat, mp);
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
+    alphalog_draw(i, mat, mp);          /* after bind: reports THIS material's applied state */
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
     if (s_u_mvp >= 0 && mp) glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, mp);
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);
-    /* GBI-free S4: own the clip rect (the stored rect equals what Fast3D would apply, so Fast3D's
-     * own shadow stays in sync and it re-asserts its state before its next draw as usual). */
-    if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
-    if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
-    else glDisable(GL_SCISSOR_TEST);
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
-    glBindVertexArray(s_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
-    attribs_static();
-    if (s_meshes[i].ibo) {
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
-        glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
+    /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
+     * ONCE and uploads the vertex attribute pointers when each shader program is created
+     * (gfx_opengl.cpp:94 `gfx_opengl_vertex_array_set_attribs`, :1088 `glBindVertexArray(opengl_vao)`);
+     * its draws never re-bind it. If the native path leaves VAO 0 (or its own s_vao) bound, EVERY
+     * later Fast3D draw in the frame has no attribute state and silently emits nothing — measured:
+     * one native mesh staged + the rest on the GBI path = a fully BLACK world, while all-native
+     * looked fine. So the native draw must give the context back exactly as it found it, the same
+     * contract PD enforces with cmdStateInvalidate (../perfect_dark/port/fast3d/gfx_citro3d.cpp).
+     * Save/restore covers any interpreter VAO, not just this port's. */
+    {
+        GLint prev_vao = 0, prev_abuf = 0, box[4];
+        GLboolean prev_sc;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abuf);
+        glGetIntegerv(GL_SCISSOR_BOX, box);
+        prev_sc = glIsEnabled(GL_SCISSOR_TEST);
+        /* GBI-free S4: own the clip rect (the stored rect equals what Fast3D would apply, so
+         * Fast3D's own shadow stays in sync and it re-asserts its state before its next draw). */
+        if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
+        if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
+        else glDisable(GL_SCISSOR_TEST);
+        glBindVertexArray(s_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+        attribs_static();
+        if (s_meshes[i].ibo) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
+            glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
+        }
+        /* hand the context back (VAO restore also restores the element-buffer binding) */
+        glScissor(box[0], box[1], box[2], box[3]);
+        if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+        glBindVertexArray((GLuint) prev_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);
     }
-    glBindVertexArray(0);
 }
 
 /* ============================ dynamic geometry ============================ */

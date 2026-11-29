@@ -323,9 +323,35 @@ static constexpr float clampf(const float x, const float min, const float max) {
 }
 
 size_t g_turok_tris = 0;   /* PORT: per-frame triangle count probe (turok_gfx.c reads+resets) */
+
+#ifdef PLATFORM_PORT
+/* TUROK_FOGLOG: per-batch fog-factor range (see gfx_flush). The interpreter's own factor, so the
+ * native path's shader v_fog can be compared against it on the same geometry/MVP. */
+float g_foglog_mn = 1e9f, g_foglog_mx = -1e9f;
+long  g_foglog_n = 0;
+#endif
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
         g_turok_tris += buf_vbo_num_tris;
+#ifdef PLATFORM_PORT
+        /* TUROK_FOGLOG — per-frame fog-factor distribution, accumulated at the vertex decode
+         * below and reported here. The native (GBI-free) path derives the same factor from the
+         * same MVP (tgfx_gl.c [alpha] fogA), so an A/B fog mismatch shows as two different
+         * distributions. Env-gated, debug only. */
+        {
+            extern float g_foglog_mn, g_foglog_mx; extern long g_foglog_n;
+            static int s_on = -1;
+            if (s_on < 0) s_on = getenv("TUROK_FOGLOG") ? 1 : 0;
+            if (s_on && g_foglog_n > 0) {
+                fprintf(stderr, "[foglog] verts=%ld fog=%.3f..%.3f col=%u,%u,%u geoFog=%d mul=%d off=%d\n",
+                        g_foglog_n, (double) g_foglog_mn, (double) g_foglog_mx,
+                        (unsigned) rdp.fog_color.r, (unsigned) rdp.fog_color.g,
+                        (unsigned) rdp.fog_color.b, (rsp.geometry_mode & G_FOG) ? 1 : 0,
+                        (int) rsp.fog_mul, (int) rsp.fog_offset);
+            }
+            g_foglog_mn = 1e9f; g_foglog_mx = -1e9f; g_foglog_n = 0;
+        }
+#endif
         // FOG (backends with a fixed-function fog unit, i.e. 3DS — NULL on GL, which fogs in the
         // fragment shader from the buf_vbo fog floats). Pass this batch's N64 fog state; the backend
         // builds a depth FogLut from mul/offset. (CLAUDE.md §3.3/§20.12.)
@@ -1611,6 +1637,11 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
 
             float fog_z = z * winv * rsp.fog_mul + rsp.fog_offset;
             d->fog = clampf(fog_z, 0.f, 255.f);
+#ifdef PLATFORM_PORT
+            g_foglog_n++;
+            if (d->fog < g_foglog_mn) g_foglog_mn = d->fog;
+            if (d->fog > g_foglog_mx) g_foglog_mx = d->fog;
+#endif
         } else {
             d->fog = rdp.fog_color.a;
         }
