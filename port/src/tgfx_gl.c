@@ -578,6 +578,60 @@ void tgfx_set_geom_fog(int on)
 static int s_cycle_2cyc = 1;
 void tgfx_set_cycle_2cyc(int on) { s_cycle_2cyc = on ? 1 : 0; }
 
+/* ---- GBI-free combiner fidelity: the interpreter's per-draw DEPTH state (see turok_gfx.h) ----
+ * The native draw must NOT infer depth test/compare/write from the render-mode id: Fast3D reads them
+ * out of `other_mode_l`/`geometry_mode` (gfx_pc.cpp:1818-1822) and derives the GL DEPTH FUNC from
+ * ZMODE (gfx_opengl.cpp:796-817). Two of those have no render-id equivalent at all — the `G_ZBUFFER`
+ * bit (the 2D/sky/UI passes CLEAR it, e.g. scene.c:3982) and ZMODE — so mirroring the interpreter's
+ * own decision is the only way the two paths agree. Defaults reproduce the pre-existing opaque
+ * behaviour, so a frame that never publishes keeps working. */
+static int s_depth_test = 1, s_depth_update = 1, s_depth_compare = 1, s_depth_src_prim = 0;
+static TGfxZMode s_zmode = TGFX_ZMODE_OPA;
+void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZMode zmode)
+{
+    s_depth_test = test ? 1 : 0;
+    s_depth_update = update ? 1 : 0;
+    s_depth_compare = compare ? 1 : 0;
+    s_depth_src_prim = src_prim ? 1 : 0;
+    if ((int) zmode < (int) TGFX_ZMODE_OPA || (int) zmode > (int) TGFX_ZMODE_DEC) zmode = TGFX_ZMODE_OPA;
+    s_zmode = zmode;
+}
+
+/* Verbatim `gfx_opengl.cpp:789-820` (the reference's own set_depth_mode) so the two paths program
+ * identical GL state. Applied per DRAW, not per material bind: the state is per-draw, and
+ * tgfx_bind_material() de-dups on the material key, so a bind-time apply would leave a de-duped
+ * draw running with the previous draw's depth func (the same hazard iter 12/21 hit for the texture
+ * bind and the TEX_EDGE uniform). */
+static void apply_depth_state(void)
+{
+    if (!s_depth_test) { glDisable(GL_DEPTH_TEST); return; }
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(s_depth_update ? GL_TRUE : GL_FALSE);
+    if (!s_depth_compare) {
+        glDepthFunc(GL_ALWAYS);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0, 0);
+        return;
+    }
+    switch (s_zmode) {
+        case TGFX_ZMODE_DEC:
+            glDepthFunc(GL_LEQUAL);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(-2, -2);
+            break;
+        case TGFX_ZMODE_INTER:
+            glDepthFunc(GL_LEQUAL);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(0, 0);
+            break;
+        default:   /* OPA / XLU: GL_LESS, unless the draw sources depth from prim (Z_ZS_PRIM) */
+            glDepthFunc(s_depth_src_prim ? GL_LEQUAL : GL_LESS);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(0, 0);
+            break;
+    }
+}
+
 static int s_draw_fog = 1;
 void tgfx_set_draw_fog(int on)
 {
@@ -1362,6 +1416,10 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (mesh_skipped(i)) return;
     if (i >= 0 && i < s_nmesh && s_meshes[i].used) boxlog_draw(i, mat, mp);
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
+    /* The interpreter's per-draw depth decision, applied per DRAW (not per bind) — see
+     * tgfx_set_depth_state in turok_gfx.h. The bind path's depth guess from the render-mode id is
+     * then overridden by the reference's own answer (ZMODE/Z_BUFFER are not expressible there). */
+    apply_depth_state();
     alphalog_draw(i, mat, mp);          /* after bind: reports THIS material's applied state */
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */

@@ -122,3 +122,8 @@ without touching Fast3D's.
   section `gSPDisplayList`), plus the texture-loader seam (`CTextureLoader__LoadTexture` →
   `tgfx_tex_create`) — all world content is textured, so a visible native pixel needs both.
 * **Viewport/scissor** mirroring, applied at draw time (see above).
+
+## Referenced artifacts (paths)
+
+* `../perfect_dark/port/src/pdgfx_c3d.cpp` (PD's native draw: matrices are read inside the interpreter)
+* `../perfect_dark/docs/gbi_removal/SPEC.md` (the four gates)

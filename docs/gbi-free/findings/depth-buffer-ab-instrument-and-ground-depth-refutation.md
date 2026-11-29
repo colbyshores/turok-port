@@ -3,7 +3,7 @@ title: "A depth-buffer A/B instrument, and the ground's depth is already EXACT �
 type: finding
 status: active
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 source: ralph
 confidence: high
 project: turok
@@ -66,7 +66,21 @@ tags: [finding, gbi-free]
   the frame where the layer you care about is complete — for Turok that is the mid-frame z-clear,
   not end of frame.
 * Ports that clear depth mid-frame for a viewmodel (Turok, Perfect Dark `G_CLEAR_DEPTH_EXT`): an
-  end-of-frame depth readback measures **only the viewmodel**.
+  end-of-frame depth readback measures **only the viewmodel**. PD's own clear is the opcode
+  handler `case G_CLEAR_DEPTH_EXT:` (`../perfect_dark/port/fast3d/gfx_pc.cpp:24406`), whose comment
+  names the two clears in a PD gameplay frame — the frame-start `viPrepareZbuf` and
+  `bondgun.c`'s mid-frame one "that is the entire gun-on-top mechanism" (`:24411-24412`) — i.e. the
+  same mid-frame-z-clear shape Turok has (`gfx_pc.cpp:2882`), so the "read the depth at the LAST
+  depth-only clear" rule transfers unchanged.
+* **Refines, does not contradict, the vault's depth-clamp pattern.**
+  `30-architecture/patterns/gl-depth-clamp-parity-is-n64-wrong-for-cutscene-cameras.md` argues that
+  emulating `GL_DEPTH_CLAMP` at the geometry stage is N64-wrong for cutscene cameras (§44.299:
+  drop all-**behind**-near triangles in cutscenes). This finding measures the *other* half of that
+  rule on Turok and finds it already exact: for **straddling** geometry the port's CPU clip lands
+  the same depth as the interpreter's depth-clamp path (`max |Δd| = 0.000000` on the ground band),
+  so only the `BEHIND ⇒ skip` leg is a behavioural discontinuity worth scoping — the straddle leg
+  needs no scoping. Keeping both claims side by side: theirs scopes the *behind* case per context,
+  ours shows the *straddle* case needs no scope at all.
 
 ## Implications
 

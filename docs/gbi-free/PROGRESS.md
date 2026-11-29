@@ -233,6 +233,22 @@
     depth must match the interpreter's `GL_DEPTH_CLAMP` path) — then the TRILERP/`MM16RGBA` detail
     residual (`mae 9.85` fog-free), which is only measurable once the ground owns its own pixels. See
     [findings/draw-id-attribution-and-fog-factor-maps.md](findings/draw-id-attribution-and-fog-factor-maps.md).
+  - **iter 31 — DEPTH is now published from the interpreter, not inferred from the render-mode id
+    (closes column B of the vault-reconciliation note for depth).** `apply_render_state` derived depth
+    from `TGfxRender` and never set a depth FUNC, so the native draw ran with whatever function Fast3D
+    last left bound — and two of the reference's inputs (`G_ZBUFFER` in `geometry_mode`, and `ZMODE`)
+    have no render-id counterpart at all. Landed: `gfx_compute_depth_state()` in
+    `port/fast3d/gfx_pc.cpp` is now the ONE implementation of the interpreter's decision, used by both
+    its own `set_depth_mode` site and the S2 marker (`tgfx_set_depth_state`); `port/src/tgfx_gl.c`
+    `apply_depth_state()` is a verbatim `gfx_opengl.cpp:789-820` copy applied per DRAW inside
+    `tgfx_draw_mesh_mvp` (per-draw, not per-bind, because the bind de-dups on the material key);
+    `port/src/tgfx_c3d.c` stubs it (native C3D draw still absent). **A/B (`--mask s1,s2`, EGL,
+    frame 120): w0 `mae 4.81 → 4.46`, `max_delta 103 → 87`; w2000 `3.63` unchanged** — the win is
+    exactly where the worst staged mesh is `rm=9` = `G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_INTER2`
+    (`ZMODE_INTER` ⇒ `GL_LEQUAL`). PC EGL build green; 3DS `ralph_emu_check.sh` **BOOT_OK**. See
+    [findings/native-depth-state-seam.md](findings/native-depth-state-seam.md). Still open in this box:
+    the `Z_ZS_PRIM` depth SOURCE (published, unused — no Turok draw needs it), the CFB-alpha term of
+    the `INTER2` blend family, S6 sky, morph-section staleness, TRILERP detail.
   - **iter 22 — TEXTURE SAMPLER PARITY landed (one real gap in this item closed).** `tgfx_tex_create`
     (`port/src/tgfx_gl.c`) uploaded world textures as a single level with `GL_LINEAR` min
     filtering, while the GBI reference uploads mipmaps and samples `GL_LINEAR_MIPMAP_LINEAR`

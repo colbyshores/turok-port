@@ -118,3 +118,7 @@ env -u DISPLAY $E TUROK_GBI_FOGVIS=1          TUROK_CAPTURE_PATH=/tmp/fg.png  /t
 ⚠ `TUROK_NATIVE_ONLYMESH` takes the **mesh handle** (`tgfx_common.c:592`, compared against
 `TGfxMesh`), while `BOXLOG` prints the **array index** = handle−1. `ONLYMESH=7` therefore isolates
 `mesh=6`. Getting this backwards makes an "inert" measurement look real (it cost one iteration here).
+
+## Referenced artifacts (paths)
+
+* PD-revision 2 — `findings/pd-revision-2-end-of-frame-rewind.md`

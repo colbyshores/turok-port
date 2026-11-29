@@ -173,6 +173,11 @@ void tgfx_set_geom_fog(int on) { (void)on; }
  * gfx_pc.cpp's publication links on 3DS. */
 void tgfx_set_draw_fog(int on) { (void)on; }
 void tgfx_set_cycle_2cyc(int on) { (void)on; }
+/* The interpreter's live per-draw DEPTH state (see turok_gfx.h). Same reasoning as tgfx_set_geom_fog:
+ * the native C3D draw must program depth from the interpreter's decision, not from the render-mode id.
+ * Record-only for now — the native C3D draw does not exist (tgfx_native_draw_supported() = 0). */
+void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZMode zmode)
+{ (void)test; (void)update; (void)compare; (void)src_prim; (void)zmode; }
 
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {

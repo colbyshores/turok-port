@@ -3,7 +3,7 @@ title: "The near-clip consumer landed, and it is NOT the worst-mesh error: bare-
 type: finding
 status: active
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 source: ralph
 confidence: high
 project: turok
@@ -59,7 +59,17 @@ Warp 0, `TUROK_TICK_FPS=0 TUROK_FPS=0`, 640x480, EGL/GBM, frame 120, retail ROM,
 - PD-revision 3 / S2 native draw in any Fast3D→native port: the clipper must be consumed where the draw is
   submitted, and an AABB near-state is conservative in BOTH directions — a straddling AABB with no straddling
   triangle costs a CPU clip pass that produces identical output, so an unchanged image after landing the
-  clipper is expected, not a bug in the clipper.
+  clipper is expected, not a bug in the clipper. PD states the reason the seam exists at all
+  (`../perfect_dark/port/src/pdgfx_c3d.cpp:562-566`): a *retained, cull-free* native mesh is the whole room,
+  so it submits straddling triangles "the INTERPRETER never does — gfx_sp_tri1 software-near-clips them first
+  (§29, which exists because the PICA has no GL_DEPTH_CLAMP)". Our clipper restores that interpreter-side
+  property inside the native draw, which is why landing it changes nothing where the geometry was already
+  clean and only matters for meshes that really straddle (warp 6000).
+- PD-revision 3 / S2 in any Fast3D→native port: keep the `BEHIND ⇒ skip` leg and treat the straddle leg as
+  parity work, per
+  `30-architecture/patterns/gl-depth-clamp-parity-is-n64-wrong-for-cutscene-cameras.md` — the vault scopes the
+  all-behind-near fall-through to gameplay (cutscene cameras are *meant* to pass through geometry); Turok's
+  measurement below is about the straddle leg only and does not speak to that scoping rule.
 - **Parity instruments**: a percentage-of-differing-pixels metric is unusable as a seam gate for this port.
   Turok's render modes are `AA`/`RA` (random-dither / coverage-AA) variants and the port's N64 emulation of the
   coverage bits is not bit-exact, so nearly every pixel differs by 1-6 LSB while the mean absolute error is
@@ -71,8 +81,8 @@ Warp 0, `TUROK_TICK_FPS=0 TUROK_FPS=0`, 640x480, EGL/GBM, frame 120, retail ROM,
   surface seen edge-on, and `rm=9` is `FOG_SHADE_A + G_RM_RA_ZB_OPA_INTER2`, the *interpenetrating* mode whose
   N64 blend is `FORCE_BL | (A_IN, 1MA)` (blend enabled against the CFB alpha) rather than plain opaque. The
   native backend maps every `OPA_*` to "no blend, alpha = 1". If the CFB alpha in that band is not 1 (the
-  interpreter leaves coverage there), the two paths legitimately disagree — that is the next thing to measure,
-  per-draw, not a transform bug.
+  interpreter leaves coverage there), the two arms' pixels will differ in exactly that band — a measurable
+  prediction about a per-draw blend term, not a transform defect — and that is the next thing to instrument.
 
 ## Implications
 

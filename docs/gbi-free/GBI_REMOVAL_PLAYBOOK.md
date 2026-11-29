@@ -757,3 +757,15 @@ wrong for every mode whose cycle 2 is not `G_CC_PASS2` (identity) — mode 12 `T
 `TEXEL0*SHADE`. Now published per draw (`tgfx_set_cycle_2cyc`, `u_2cyc`) from the interpreter's own
 expression. Measured inert on w0/w2000/w6000 (`mae 4.81/3.63/4.01`), so the remaining residual is not this;
 finding: [findings/cycle-type-cycle2-combiner-gate.md](findings/cycle-type-cycle2-combiner-gate.md).
+
+### Depth state is the interpreter's, not the render-mode id's (iter 31)
+
+The native S2 draw inferred depth from the render-mode id and never programmed a depth *function*, so it
+inherited whatever Fast3D left bound. Fast3D never derives depth from the render id at all: `G_ZBUFFER`
+(geometry_mode), `Z_UPD`/`Z_CMP`/`Z_PS_PRIM` (other_mode_l) and `ZMODE` (which selects GL_LEQUAL vs
+GL_LESS, plus DEC's polygon offset — `gfx_opengl.cpp:796-817`) are STATE, and two of them cannot be
+expressed by a render id. Factor the interpreter's expression into ONE helper used by both its own
+`set_depth_mode` site and the native marker, and apply the result **per draw** (a material bind de-dups
+on the key, so a bind-time apply leaves a de-duped draw with the previous draw's func). Measured at warp 0
+(`--mask s1,s2`, EGL, frame 120): `mae 4.81 → 4.46`, `max_delta 103 → 87`; w2000 unchanged. Full note:
+[findings/native-depth-state-seam.md](findings/native-depth-state-seam.md).

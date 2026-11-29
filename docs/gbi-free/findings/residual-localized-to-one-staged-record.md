@@ -92,3 +92,8 @@ Two results, both measured, one of them a refutation of my own working hypothesi
   of the uncut triangle** (or simply re-submit a straddling triangle with `GL_DEPTH_CLAMP` semantics
   disabled only for depth) so the ground's depth ramp matches Fast3D's, which is what decides whether
   later geometry covers it.
+
+## Referenced artifacts (paths)
+
+* PD-revision 3 — `findings/pd-revision-3-native-near-clip.md`
+* `../perfect_dark/port/src/pdgfx_c3d.cpp:4493` (PD's near-clip helpers, §44.100)

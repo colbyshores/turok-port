@@ -98,3 +98,8 @@ Instrumentation added this turn (all env-gated, default off, keep them):
 3. Next parity work should use `TUROK_NATIVE_ONLYMESH` to rank meshes by per-mesh AE and fix the
    worst material/combiner family first (idx 7 is the current worst at 108 k px). Keep the whole-
    frame `golden_ab.sh` numbers as the headline, but drive the work per mesh.
+
+## Referenced artifacts (paths)
+
+* PD-revision 1 — `findings/pd-revision-1-shared-state-invalidation.md`
+* `../perfect_dark/port/fast3d/gfx_citro3d.cpp` (`cmdStateInvalidate`)

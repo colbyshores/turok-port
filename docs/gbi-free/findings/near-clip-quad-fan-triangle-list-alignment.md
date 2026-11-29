@@ -109,3 +109,8 @@ open questions from `near-clip-consumer-and-ae-vs-mae.md` (a straddling mesh's *
 improvement means the C3D native draw can now be built on the same fan (the helper is already in
 `tgfx_common.c`) without inheriting this class. One straddling draw at w0/w2000 each also
 improved, so the fix is not scene-specific.
+
+## Referenced artifacts (paths)
+
+* PD-revision 3 — `findings/pd-revision-3-native-near-clip.md`
+* `../perfect_dark/port/src/pdgfx_c3d.cpp:4493` (PD's near-clip helpers, §44.100)

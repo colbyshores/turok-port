@@ -292,6 +292,20 @@ void tgfx_set_draw_fog(int on);
  * cycle-2 combiner only for 2-cycle draws; Turok's world is 1-cycle (dlists.c:42). Published per draw
  * from the interpreter's live other_mode_h at the S2 marker. */
 void tgfx_set_cycle_2cyc(int on);
+/* ---- GBI-free combiner fidelity: the draw's DEPTH state, published from the interpreter ----
+ * Fast3D does not take depth test/compare/write from the render-mode id at all — it reads them out of
+ * `other_mode_l`/`geometry_mode` per draw (`gfx_pc.cpp:1818-1822`): `test = (G_ZBUFFER || Z_ZS_PRIM)
+ * && (cycle is 1 or 2)`, `update = Z_UPD`, `compare = Z_CMP`, and `zmode = other_mode_l & ZMODE_DEC`
+ * which selects the GL DEPTH FUNC (`gfx_opengl.cpp:796-817`: INTER/OPA-with-prim-depth/DEC =>
+ * GL_LEQUAL, plain OPA/XLU => GL_LESS, DEC additionally enables polygon offset -2,-2). Two of those
+ * are not expressible at all in the render-mode id we mirror (the `G_ZBUFFER` bit and ZMODE), so a
+ * render-id-only backend silently disagrees with the reference: at warp 0 the worst staged draw is
+ * `rm=9` = `G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_INTER2`, whose ZMODE_INTER requires LEQUAL while the
+ * native path left whatever depth func the interpreter last set. Publish the interpreter's OWN
+ * expression at the S2 marker (one implementation, `gfx_compute_depth_state`) so the paths cannot
+ * drift — the same mechanism the fog/cycle seams use. */
+typedef enum { TGFX_ZMODE_OPA = 0, TGFX_ZMODE_INTER = 1, TGFX_ZMODE_XLU = 2, TGFX_ZMODE_DEC = 3 } TGfxZMode;
+void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZMode zmode);
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;

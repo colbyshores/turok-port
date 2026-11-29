@@ -1202,6 +1202,7 @@ extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_set_draw_fog(int on);
 extern "C" void tgfx_set_cycle_2cyc(int on);
+extern "C" void tgfx_set_depth_state(int test, int update, int compare, int src_prim, int zmode);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 #endif
@@ -1694,6 +1695,20 @@ static void gfx_lerp_vtx(struct LoadedVertex* out, const struct LoadedVertex* a,
 #endif
 
 size_t g_turok_tri_calls = 0, g_turok_tri_cliprej = 0;   /* PORT draw-path probe */
+
+/* ONE implementation of the interpreter's per-draw DEPTH decision. Called from gfx_sp_tri1's
+ * set_depth_mode site (below) AND from the native S2 marker, so the native path cannot drift from
+ * the reference. Fast3D reads these out of geometry_mode/other_mode_l, NOT out of the render-mode
+ * id; see turok_gfx.h for why the native backend must publish them. */
+static void gfx_compute_depth_state(bool *test, bool *update, bool *compare, bool *src_prim, uint16_t *zmode) {
+    *test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
+            ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
+    *update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
+    *compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
+    *src_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
+    *zmode = rdp.other_mode_l & ZMODE_DEC;
+}
+
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     g_turok_tri_calls++;
     struct LoadedVertex* v1 = &rsp.loaded_vertices[vtx1_idx];
@@ -1812,14 +1827,10 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         }
     }
 
-    bool depth_test = ((rsp.geometry_mode & G_ZBUFFER) == G_ZBUFFER || (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM) &&
-                      ((rdp.other_mode_h & G_CYC_1CYCLE) == G_CYC_1CYCLE || (rdp.other_mode_h & G_CYC_2CYCLE) == G_CYC_2CYCLE);
-    bool depth_update = (rdp.other_mode_l & Z_UPD) == Z_UPD;
-    bool depth_compare = (rdp.other_mode_l & Z_CMP) == Z_CMP;
-    bool depth_source_prim = (rdp.other_mode_l & G_ZS_PRIM) == G_ZS_PRIM /* && gDP.primDepth.z == 1.0f */;
-    uint16_t zmode = rdp.other_mode_l & ZMODE_DEC;
+    bool depth_test, depth_update, depth_compare, depth_source_prim;
+    uint16_t zmode;
+    gfx_compute_depth_state(&depth_test, &depth_update, &depth_compare, &depth_source_prim, &zmode);
     uint8_t depth_mode = (depth_test ? 1 : 0) | (depth_update ? 2 : 0) | (depth_compare ? 4 : 0) | (depth_source_prim ? 8 : 0) | (zmode >> 6);
-
     if (!rendering_state.valid || depth_mode != rendering_state.depth_mode) {
         gfx_flush();
         gfx_rapi->set_depth_mode(depth_test, depth_update, depth_compare, depth_source_prim, zmode);
@@ -3161,6 +3172,19 @@ static void gfx_run_dl(Gfx* cmd) {
                      * evaluates both cycles applies a cycle the reference skips. Publish the
                      * interpreter's own expression (gfx_pc.cpp:1858) so the two paths cannot drift. */
                     tgfx_set_cycle_2cyc(((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE) ? 1 : 0);
+                    /* The FOURTH state fact: DEPTH. Fast3D never derives depth from the render-mode id --
+                     * it reads test/compare/update out of geometry_mode+other_mode_l and the GL DEPTH
+                     * FUNC out of ZMODE (`gfx_pc.cpp gfx_compute_depth_state`, `gfx_opengl.cpp:796-817`).
+                     * The native path cannot recover the `G_ZBUFFER` bit or ZMODE from the render id at
+                     * all, so without this the worst staged draw at warp 0 (`rm=9` =
+                     * G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_INTER2, ZMODE_INTER => LEQUAL) ran with whatever
+                     * depth func the interpreter happened to leave bound. Published through the SAME
+                     * helper the interpreter's own set_depth_mode uses. ZMODE_* >> 10 == TGFX_ZMODE_*. */
+                    {
+                        bool dt, du, dc, dsp; uint16_t zm;
+                        gfx_compute_depth_state(&dt, &du, &dc, &dsp, &zm);
+                        tgfx_set_depth_state(dt ? 1 : 0, du ? 1 : 0, dc ? 1 : 0, dsp ? 1 : 0, (int)(zm >> 10));
+                    }
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */

@@ -84,3 +84,7 @@ Method (reusable, now built into the tree — all env-gated, default off):
    but it means a per-mesh skip is a very sharp bisect tool — keep it.
 3. Do **not** chase the `wmin<0` draw as the cause of the wedge on GL; keep the near-clip work
    scoped to the C3D draw where PICA cannot clip it.
+
+## Referenced artifacts (paths)
+
+* PD-revision 3 — `findings/pd-revision-3-native-near-clip.md`

@@ -87,3 +87,8 @@ cross-backend C3D-state fight with Fast3D today.
 - **`glad` here is a reduced loader** — before using any GL entry point, check it's declared;
   the Fast3D backend works around the missing alpha-test with shader `discard`, and the HAL
   does the same.
+
+## Referenced artifacts (paths)
+
+* `../perfect_dark/port/include/pdgfx.h:100` (PD's `PdMaterial` owns the precompiled TEV chain)
+* the live-interpreter + native pattern: `30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md`
