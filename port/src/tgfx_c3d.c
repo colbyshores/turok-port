@@ -35,6 +35,14 @@
 #include <3ds.h>
 #include <citro3d.h>
 
+/* The on-hardware trace channel (sys_3ds.c; gated on turok.cfg `debug 1`). Declared here rather
+ * than pulling in the whole 3DS port header — this file only needs the one symbol. */
+extern void plat3dsBootLog(const char *msg);
+
+/* The native (retained-mesh) PICA vertex shader, embedded by picasso+bin2s from
+ * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
+#include "tgfx_native_shbin.h"
+
 /* ============================ handle tables ============================ */
 typedef struct {
     TGfxVtxN64 *verts; int nv;
@@ -63,6 +71,87 @@ static void mat_identity(float *m) {
     m[0] = m[5] = m[10] = m[15] = 1.0f;
 }
 
+/* ==================== 3DS-1: the native PICA vertex shader ====================
+ *
+ * One program, four uniform-conditional variants (`ifu texgen_en` / `uv_quant` / `light_en` /
+ * `fog_en`) rather than one program per material — see the header block in tgfx_native.v.pica for
+ * why: `ifu` is resolved ONCE PER DRAW by the shader unit, so the OFF arms cost a bool test, while
+ * four programs would each occupy a shader-cache slot and force a program switch per material
+ * change. The PC leg is also a single program (tgfx_gl.c `s_prog`), so this keeps the two arms
+ * structurally comparable, which is what makes an A/B meaningful.
+ *
+ * ★ Init is at tgfx_init(), which the 3DS path reaches lazily AFTER gfx_init() has run
+ * gfx_3ds_init()'s C3D_Init() — shaderProgramInit/DVLB_ParseFile need a live C3D context.
+ *
+ * ★ EVERY location is LOGGED with its raw value and the init bails to "not ready" on any negative
+ * one, because a uniform that silently resolves to -1 makes every later C3D_Unif*Set a no-op and
+ * the whole native path then reads as "the feature does not work" with no error anywhere. That is
+ * PD's §44.384/§44.30 lesson (a probe must be able to fail), and it is cheap here: one boot line.
+ *
+ * ★ BOOL uniforms resolve to a BOOLEAN-register id in 0x68..0x77 (NOT 0..15) — C3D_BoolUnifSet
+ * subtracts 0x68 itself, so the RAW returned id is what it wants. A `< 16` range check rejects
+ * every valid value and silently drops every bool write (measured on PD: texgen_en = 104 = b0).
+ * The range test below is therefore 0x68..0x77 and the log prints the hex id. */
+typedef struct {
+    int mvp, uvx, tgv, lights, fogv;              /* float vector register bases */
+    int uv_quant, texgen_en, light_en, fog_en;    /* boolean register ids (raw, 0x68..0x77) */
+} C3dNativeUniforms;
+
+static DVLB_s           *s_nat_dvlb;
+static shaderProgram_s   s_nat_prog;
+static C3dNativeUniforms s_nat_u;
+static int               s_nat_ready;
+
+#define C3D_BOOL_LOC_OK(l) ((l) >= 0x68 && (l) < 0x68 + 16)
+
+static void c3d_native_shader_init(void) {
+    if (s_nat_ready) return;
+    s_nat_dvlb = DVLB_ParseFile((u32 *) tgfx_native_shbin, tgfx_native_shbin_size);
+    if (!s_nat_dvlb) {
+        plat3dsBootLog("[tgfx3ds] native vshader: DVLB_ParseFile FAILED");
+        return;
+    }
+    if (R_FAILED(shaderProgramInit(&s_nat_prog))) {
+        plat3dsBootLog("[tgfx3ds] native vshader: shaderProgramInit FAILED");
+        return;
+    }
+    shaderProgramSetVsh(&s_nat_prog, &s_nat_dvlb->DVLE[0]);
+    s_nat_u.mvp       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "mvp");
+    s_nat_u.uvx       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "uvx");
+    s_nat_u.tgv       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "tgv");
+    s_nat_u.lights    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "lights");
+    s_nat_u.fogv      = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fogv");
+    s_nat_u.uv_quant  = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "uv_quant");
+    s_nat_u.texgen_en = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "texgen_en");
+    s_nat_u.light_en  = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "light_en");
+    s_nat_u.fog_en    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fog_en");
+    {
+        char line[192];
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d "
+                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x",
+                 (unsigned) tgfx_native_shbin_size,
+                 s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv,
+                 (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
+                 (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff));
+        plat3dsBootLog(line);
+    }
+    if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
+        || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
+        || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)) {
+        /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
+         * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
+         * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
+        plat3dsBootLog("[tgfx3ds] native vshader: uniform resolve FAILED - native draw disabled");
+        return;
+    }
+    s_nat_ready = 1;
+    plat3dsBootLog("[tgfx3ds] native vshader ready (3DS-1)");
+}
+
+/* Readiness query: 3DS-3's draw must not submit geometry before the program exists. */
+int tgfx_c3d_native_shader_ready(void) { return s_nat_ready; }
+
 /* ============================ lifecycle ============================ */
 const char *tgfx_backend_name(void) { return "Citro3D"; }
 
@@ -72,9 +161,11 @@ void tgfx_init(void) {
     mat_identity(s_proj);
     mat_identity(s_mvstack[0]);
     s_mvdepth = 0;
-    /* TODO(S3DS): build the native PICA vertex shader programs here (one per material
-     * variant) once S2 defines the material set. No shader is needed yet — the native
-     * draw path is a no-op until then. */
+    /* 3DS-1: parse the native PICA vertex program + resolve every uniform. This is the ONLY
+     * 3DS-side consumer of the shader today (the draw lands with 3DS-3); it makes the seam
+     * measurable — a shader that failed to assemble, or a renamed uniform, shows up as a boot
+     * line here instead of as a silently-unlit frame three phases later. */
+    c3d_native_shader_init();
 }
 
 void tgfx_shutdown(void) {
@@ -86,6 +177,12 @@ void tgfx_shutdown(void) {
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
         if (s_textures[i].data) linearFree(s_textures[i].data);
         s_textures[i].used = 0;
+    }
+    if (s_nat_dvlb) {
+        if (s_nat_ready) shaderProgramFree(&s_nat_prog);
+        DVLB_Free(s_nat_dvlb);
+        s_nat_dvlb = NULL;
+        s_nat_ready = 0;
     }
     s_inited = 0;
 }

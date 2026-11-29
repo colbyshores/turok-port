@@ -1,0 +1,217 @@
+; tgfx_native.v.pica — GBI-free native (retained-mesh) vertex shader for the Citro3D path.
+;
+; 3DS-1 of the GBI-free spec. This is the PICA200 twin of the GL vertex stage in
+; port/src/tgfx_gl.c (the `VS` string, ~line 287), transliterated so every term the PC leg
+; settled is computed HERE instead of on the CPU / in a fragment shader:
+;
+;   * object -> clip            : one mvp[4] uniform  (PD's `projection[4]` role; the per-eye
+;                                 PICA depth remap + panel rotation + stereo shear are folded
+;                                 into it on the CPU in f32, exactly like pdgfx.v.pica)
+;   * uv scale / bias / quantize: uvx[0] / uvx[1] + bool uv_quant
+;   * G_TEXTURE_GEN reflect map : tgv[2] + uvx[2] + bool texgen_en
+;   * per-vertex LIGHTING       : lights[9] + bool light_en   (Turok's MAX_LIGHTS = 4 + ambient)
+;   * the fog factor            : fogv[1] + bool fog_en, ridden out on the SHADE ALPHA
+;   * the u8 colour attribute   : `mul outclr, inv255, incn`  (see §44.57 below — NOT optional)
+;
+; ★ WHY ONE PROGRAM WITH UNIFORM-CONDITIONAL BRANCHES, NOT "one program per material" (the
+; 3DS-1 box wording): the PICA200 vshader has ~96 instruction slots total and `ifu` is a
+; UNIFORM-conditional branch resolved once per draw call by the shader unit, not per vertex.
+; Four programs would each pay the full instruction footprint in the shader cache and force a
+; program switch per material change; one program with four `ifu` gates costs the OFF arms one
+; bool test each. This mirrors BOTH references: pdgfx.v.pica (texgen_en / light_en / tc1_fix
+; are all `ifu`) and the PC leg, which is also a SINGLE GL program driven by uniforms (tgfx_gl.c
+; has one `s_prog`; the combiner there is fragment-side, and on PICA becomes TEV stages in 3DS-2).
+;
+; ★★ PICA OPERAND ORDER — the rule that shapes every line below. On the PICA200 vertex shader a
+; UNIFORM (`.fvec`) or CONSTANT (`.constf`) register can only appear in the **source1** slot;
+; a float-constant/uniform in source2 is not encodable and picasso rejects it ("invalid source2
+; register"). Attributes and temp registers may be either. So every line touching a uniform or a
+; constant is written with that operand FIRST — which is why this reads `dp3 r5.x, lights[1], r3`
+; and not `dp3 r5.x, r3, lights[1]`, and why the reference shader's `max`/`min` always carry the
+; constant first. It is also why `mad` (src3) is avoided here: src3 has its own encoding limits,
+; so the two-step `mul` + `add` form pdgfx.v.pica uses is kept.
+;
+; ★★ AND: NEVER READ AN OUTPUT REGISTER AS A SOURCE. picasso encodes an out-register read at
+; source1 ids 0x00-0x0F — the SAME id space the vertex ATTRIBUTES are read at — so `mov r, outpos`
+; silently fetches the attribute, not what you wrote (PD §44.801d7aq: a `mov outtc1, outtc0`
+; sampled the stored normal and measured black). The clip position is therefore kept in a TEMP
+; (r0) and only copied to `outpos` once, so the fog block can legitimately use its z and w.
+;
+; ★ WHAT THIS SHADER DOES NOT DO (and must not be assumed to):
+;   - No combiner. The 16-selector N64 combiner is TEV (6 stages), i.e. 3DS-2's
+;     C3D_TexEnv work, not a vertex-shader term.
+;   - No alpha test / blend / depth. Those are fixed-function state (3DS-2).
+;   - No morph (the PC leg keeps morph sections on Fast3D; finding morph-sections-are-not-static-meshes).
+;
+; ★ ATTRIBUTE FORMATS (PICA200 does NOT normalise integer attributes — vault
+; 30-architecture/patterns/pica200-integer-vertex-attributes-are-not-normalised.md):
+;     v0  GPU_SHORT          x3   TGfxVtxN64.x/y/z      (object space, raw s16)
+;     v1  GPU_SHORT          x2   TGfxVtxN64.s/t        (raw 10.5 fixed; SCALED HERE by uvx)
+;     v2  GPU_UNSIGNED_BYTE  x4   TGfxVtxN64.cn         (0..255 !! scaled by inv255 below)
+;   The GL arm binds v2 with `GL_TRUE` normalisation (tgfx_gl.c attribs_static), so the 1/255
+;   below is what makes the two arms agree; without it every component >= 1 clamps to 1.0 and
+;   the interpolated colour is WHITE (the cyan-floor class — cost Perfect Dark weeks).
+;
+; Inputs:  v0=pos, v1=uv(s16 raw), v2=cn(u8: colour, or the int8 NORMAL when lit/texgen)
+; Outputs: outpos, outtc0, outtc1 (both tiles sample the same uv, as the RDP does), outclr
+
+; ---------------- uniforms ----------------
+.fvec mvp[4]        ; object -> clip, per-eye, per-draw (CPU f32; depth remap + shear folded in)
+.fvec uvx[4]        ; [0]=(scaleU, scaleV, biasU, biasV)  — the ordinary texcoord path
+                    ; [1]=(qU, qV, stepU, stepV)          — the integer-texel UV quantizer
+                    ; [2]=(tgKs, tgKt, tgBs, tgBt)        — the reflect-map affine (Ks/Kt + intercept)
+.fvec tgv[2]        ; [0]=lookat0.xyz  [1]=lookat1.xyz    — object-space unit axes (see tgfx_gl.c)
+.fvec lights[9]     ; [0]=ambient rgb (0..255)
+                    ; [1..4]=dir0..dir3 (object-space, already /127-scaled on the CPU)
+                    ; [5..8]=col0..col3 (0..255; an absent light carries col 0)
+.fvec fogv[1]       ; (fog_mul, fog_off, 0, 0) — the RAW G_MOVEMEM values
+.bool uv_quant      ; true => reproduce the interpreter's integer-texel UV truncation
+.bool texgen_en     ; true => spherical reflect-map uv from the vertex normal
+.bool light_en      ; true => cn is an int8 normal and outclr.rgb is the computed SHADE
+.bool fog_en        ; true => outclr.a carries the fog factor instead of the vertex alpha
+
+; ---------------- constants ----------------
+.constf inv255(0.003921569, 0.003921569, 0.003921569, 0.003921569) ; 1/255: u8 attr -> 0..1
+.constf inv127(0.007874016, 0.007874016, 0.007874016, 0.007874016) ; 1/127: n.l divisor
+.constf c127(127.0, 127.0, 127.0, 127.0)
+.constf cneg256(-256.0, -256.0, -256.0, -256.0)
+.constf c255(255.0, 255.0, 255.0, 255.0)
+.constf onevec(1.0, 1.0, 1.0, 1.0)
+.constf zerovec(0.0, 0.0, 0.0, 0.0)
+.constf tgneg(-1.0, -1.0, -1.0, -1.0)
+
+.out outpos position
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.out outclr color
+
+.alias inpos v0      ; object-space s16×3; .w defaults to 1.0 (PICA fills unused components)
+.alias intex v1      ; raw s16 s/t (10.5 fixed) — SCALED by uvx, never sampled directly
+.alias incn  v2      ; u8×4 — colour, or the int8 normal when light_en/texgen_en
+
+.proc main
+	; ---------- object -> clip (into a TEMP; outpos is written once, at the end) ----------
+	; inpos.w defaults to (0,0,0,1), so a straight dp4 folds the translation in. No bone
+	; palette: Turok's world sections are static and each animated part issues its own
+	; modelview, so one mvp per draw is the whole transform.
+	dp4 r0.x, mvp[0], inpos
+	dp4 r0.y, mvp[1], inpos
+	dp4 r0.z, mvp[2], inpos
+	dp4 r0.w, mvp[3], inpos
+	mov outpos, r0
+
+	; ---------- cn -> int8 normal (only when a NORMAL is what cn holds) ----------
+	; A LIT or TEXGEN vertex stores a SIGNED int8 normal in cn, but the attribute arrives as
+	; 0..255 (an int8 of -1 is byte 0xFF = 255.0). Reinterpret: n = cn - 256*(cn >= 128).
+	; `slt` is SET-LT (1.0 when a < b), so the predicate is `127 < cn`, i.e. cn >= 128 for
+	; integer input — the exact int8 sign boundary. A naive (cn*255-128) would map byte 0x7F
+	; (normal +127) to -1, rotating every normal 180°.
+	ifu light_en
+		slt r1, c127.xxxx, incn          ; 1.0 where cn >= 128
+		mul r1, cneg256, r1
+		add r2, incn, r1                 ; r2 = signed normal, -128..127
+		mul r3, inv127, r2               ; r3 = n/127 — the divisor gfx_sp_vertex uses
+	.else
+		ifu texgen_en
+			slt r1, c127.xxxx, incn
+			mul r1, cneg256, r1
+			add r2, incn, r1
+			mul r3, inv127, r2
+		.end
+	.end
+
+	; ---------- texcoord0 / texcoord1 ----------
+	; Both tiles sample the SAME coordinate: the RDP drives tile0 and tile1 from one s/t, and
+	; the two-tile Turok combiners (TGFX_MF_TEX1) rely on it (turok_gfx.h).
+	ifu texgen_en
+		; Spherical environment map, mirroring gfx_sp_vertex: dot the int8 normal against the
+		; object-space lookat axis, /127, clamp, (d+1), then the material's Ks/Kt and the
+		; affine intercept (which carries the tile origin, the linear-filter half-texel and the
+		; V flip, exactly as the PC leg folds them into tex_scale + uvBias).
+		mov r9, zerovec
+		dp3 r8.x, tgv[0], r3
+		dp3 r8.y, tgv[1], r3
+		max r8, tgneg, r8
+		min r8, onevec, r8
+		add r8, onevec, r8               ; (dot + 1)
+		mul r8.x, uvx[2].x, r8.x         ; * Ks   (= 0.25 * multU / texW, folded on the CPU)
+		mul r8.y, uvx[2].y, r8.y         ; * Kt
+		add r9.x, uvx[2].z, r8.x         ; + Bs
+		add r9.y, uvx[2].w, r8.y         ; + Bt
+	.else
+		mov r9, zerovec
+		ifu uv_quant
+			; Reproduce `U = (tc * factor) >> 16` — floor() into integer texel units, then
+			; multiplied by 1/(32*width). The PC leg measured this as net-positive and it is
+			; ON by default there (tgfx_gl.c quant_mask bit 4); a native draw that skips it
+			; lands up to 1/32 texel away from the reference sample.
+			mul r8.x, uvx[1].x, intex.x
+			mul r8.y, uvx[1].y, intex.y
+			flr r8.x, r8.x
+			flr r8.y, r8.y
+			mul r8.x, uvx[1].z, r8.x
+			mul r8.y, uvx[1].w, r8.y
+			add r9.x, uvx[0].z, r8.x         ; + bias (the half-texel centre offset)
+			add r9.y, uvx[0].w, r8.y
+		.else
+			mul r9.x, uvx[0].x, intex.x
+			mul r9.y, uvx[0].y, intex.y
+			add r9.x, uvx[0].z, r9.x
+			add r9.y, uvx[0].w, r9.y
+		.end
+	.end
+	mov outtc0, r9
+	mov outtc1, r9
+
+	; ---------- vertex colour / SHADE ----------
+	; gfx_sp_vertex, term for term (gfx_pc.cpp:1541-1554): an INT accumulates
+	;   r = ambient;  for each light: if (n.l > 0) r += (n.l/127) * col;   clamp to 255
+	; with `(int)` truncation after every light. The truncation is gated on the PC leg's
+	; quant_mask bit 1, which is OFF by default (measured worse), so this arm keeps the plain
+	; float accumulation that bit-0-off selects — the same function the default PC arm runs.
+	ifu light_en
+		mov r4, lights[0]                ; r = ambient (0..255)
+		dp3 r5.x, lights[1], r3
+		max r5.x, zerovec.x, r5.x        ; if (n.l > 0)
+		mul r6, lights[5], r5.xxxx
+		add r4, r4, r6
+		dp3 r5.x, lights[2], r3
+		max r5.x, zerovec.x, r5.x
+		mul r6, lights[6], r5.xxxx
+		add r4, r4, r6
+		dp3 r5.x, lights[3], r3
+		max r5.x, zerovec.x, r5.x
+		mul r6, lights[7], r5.xxxx
+		add r4, r4, r6
+		dp3 r5.x, lights[4], r3
+		max r5.x, zerovec.x, r5.x
+		mul r6, lights[8], r5.xxxx
+		add r4, r4, r6
+		min r4, c255, r4                 ; r > 255 ? 255 : r   (nothing can go below 0)
+		mul r4.xyz, inv255, r4
+	.else
+		mul r4, inv255, incn             ; the plain vertex colour (0..255 -> 0..1)
+	.end
+
+	; ---------- alpha: fog factor, or the vertex's own alpha ----------
+	; ★ THE FOG FACTOR RIDES THE SHADE ALPHA. The PICA gives the TEV exactly ONE interpolated
+	; per-vertex value (GPU_PRIMARY_COLOR); all three texture units are spoken for on this game
+	; (unit 2 is the load-bearing constant-1.0 source), so there is no free varying. Same
+	; conclusion, same mechanism, as the Fast3D backends here and PD — see CLAUDE.md's
+	; perVertexFog/perDrawFog split: this lane is only valid for draws whose output alpha does
+	; not depend on the shade, so 3DS-2 must route shade-alpha materials to a per-DRAW factor in
+	; a TEV stage constant instead of relying on it.
+	ifu fog_en
+		rcp r7.x, r0.w                   ; 1/w
+		mul r7.x, r0.z, r7.x             ; z/w
+		mul r7.x, fogv[0].x, r7.x        ; * fog_mul
+		add r7.x, fogv[0].y, r7.x        ; + fog_off
+		max r7.x, zerovec.x, r7.x
+		min r7.x, c255.x, r7.x
+		mul r4.w, inv255.x, r7.x         ; the reference stores the factor in a uint8
+	.else
+		mul r4.w, inv255.w, incn.w
+	.end
+	mov outclr, r4
+	end
+.end

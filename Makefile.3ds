@@ -134,6 +134,7 @@ GU_O   := $(GU_C:%=$(OBJDIR)/%.o)
 PORT_O := $(PORT_C:%=$(OBJDIR)/%.o)
 PCXX_O := $(PORT_CXX:%=$(OBJDIR)/%.o)
 SHADER_O := $(OBJDIR)/shaders/gfx_citro3d_shbin.o
+NATIVE_SHADER_O := $(OBJDIR)/shaders/tgfx_native_shbin.o
 
 ALL_O := $(GAME_O) $(TSND_O) $(GU_O) $(PORT_O) $(PCXX_O)
 
@@ -162,14 +163,25 @@ $(OBJDIR)/port/src/%.c.o: port/src/%.c
 	@mkdir -p $(@D)
 	$(CC) $(PORT_CFLAGS) -c $< -o $@
 
+# tgfx_c3d.c #includes the GENERATED shader header, so in a parallel cold build it must not start
+# compiling before picasso+bin2s has written it (same latent ordering hazard the committed
+# gfx_citro3d_shbin.h masks for the Fast3D backend).
+$(OBJDIR)/port/src/tgfx_c3d.c.o: port/fast3d/shaders/tgfx_native_shbin.h
+
 # PICA200 vertex shader: picasso .v.pica -> .shbin, bin2s embeds it (+ regenerates the header).
 $(SHADER_O): port/fast3d/shaders/gfx_citro3d.v.pica
 	@mkdir -p $(@D)
 	$(PICASSO) -o $(BUILD)/gfx_citro3d.shbin $<
 	$(BIN2S) -a 4 -H port/fast3d/shaders/gfx_citro3d_shbin.h $(BUILD)/gfx_citro3d.shbin | $(CC) $(ARCH) -x assembler -c - -o $@
 
-$(OUTPUT).elf: $(ALL_O) $(SHADER_O)
-	$(LD) $(LDFLAGS) $(ALL_O) $(SHADER_O) $(LIBS) -o $@
+# GBI-free 3DS-1: the native (retained-mesh) vertex shader, same picasso+bin2s pipeline.
+$(NATIVE_SHADER_O): port/fast3d/shaders/tgfx_native.v.pica
+	@mkdir -p $(@D)
+	$(PICASSO) -o $(BUILD)/tgfx_native.shbin $<
+	$(BIN2S) -a 4 -H port/fast3d/shaders/tgfx_native_shbin.h $(BUILD)/tgfx_native.shbin | $(CC) $(ARCH) -x assembler -c - -o $@
+
+$(OUTPUT).elf: $(ALL_O) $(SHADER_O) $(NATIVE_SHADER_O)
+	$(LD) $(LDFLAGS) $(ALL_O) $(SHADER_O) $(NATIVE_SHADER_O) $(LIBS) -o $@
 $(OUTPUT).3dsx: $(OUTPUT).elf
 	$(TDSXTOOL) $< $@
 	@echo "[3ds] built $@"
@@ -204,7 +216,7 @@ $(OUTPUT).cia: $(OUTPUT).elf $(CIA_DIR)/icon.smdh $(CIA_DIR)/banner.bnr $(CIA_RO
 	@echo "[3ds] built $@"
 
 clean:
-	rm -rf $(OBJDIR) $(OUTPUT).elf $(OUTPUT).3dsx $(OUTPUT).cia $(CIA_DIR) $(OUTPUT).map $(BUILD)/gfx_citro3d.shbin
+	rm -rf $(OBJDIR) $(OUTPUT).elf $(OUTPUT).3dsx $(OUTPUT).cia $(CIA_DIR) $(OUTPUT).map $(BUILD)/gfx_citro3d.shbin $(BUILD)/tgfx_native.shbin
 
 # ─── archive.org release pipeline (mirrors ../forsaken Makefile.3ds `release`) ───────
 #

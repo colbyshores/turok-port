@@ -89,6 +89,15 @@ void turokGfxInit(int w, int h)
      * isn't blitted to the OSMesa buffer, giving a black capture. */
     gfx_framebuffers_enabled = 0;
     s_inited = 1;
+    /* ★ GBI-free HAL init is EAGER, right after gfx_init() has created the backend context.
+     * It used to be purely lazy (the first tgfx_mesh_create / tgfx_begin_frame), which meant a
+     * backend that failed to build its program (a picasso error baked into the .shbin, a renamed
+     * PICA uniform, a missing GL uniform) surfaced only once a level loaded — and on the 3DS, only
+     * once someone ARMED the seam, because with `native 0` nothing touches the HAL at all. Arming
+     * the HAL here makes "the native renderer initialised" a boot-time fact on every platform, and
+     * its failure a boot-log line: the rule that a probe must be able to fail (§44.30).
+     * Rendering is unchanged — both backends' tgfx_init only allocates programs/buffers. */
+    tgfx_init();
     /* PD-revision 4: the resource-ownership contract self-test (needs the backend context, which
      * gfx_init just created). Falsifiable with no capture and no device: TUROK_NATIVE_OWNERTEST=1. */
     if (getenv("TUROK_NATIVE_OWNERTEST")) tgfx_owner_selftest();

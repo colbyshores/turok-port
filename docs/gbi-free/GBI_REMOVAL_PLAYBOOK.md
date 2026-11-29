@@ -2573,3 +2573,43 @@ Two cheap checks that would have reframed 3DS-0 before a line of backend code wa
    consumer yet, the instrument is also the first half of the 3DS-3 budget measurement — the linear heap is
    the tightest FCRAM slice, so arming `native all` on a device before the draw exists is a documented
    footgun, not a neutral experiment.
+
+## Iter 110 — a GLSL-shaped shader does not port; the PICA's *operand encoding* is the first wall
+
+`tgfx_native.v.pica` is the PICA200 twin of the PC leg's single GL vertex stage. It assembled only after four
+rules replaced GL intuition. Three of them are already vault patterns; the first is the one that costs the
+most time and had no note:
+
+1. **A `.fvec` (uniform) or `.constf` (constant) is encodable ONLY in the source1 slot.** Source2 must be a
+   temp register or an attribute. So `dp3 r5.x, r3, lights[1]` is illegal and `dp3 r5.x, lights[1], r3` is the
+   form (dp3 is symmetric — free); `add r9.x, r9.x, uvx[0].z` must be `add r9.x, uvx[0].z, r9.x`. This is why
+   every `max`/`min` in `pdgfx.v.pica` already carries the constant first — it is encoding, not style. `mad`
+   is avoided too (src3 has its own limits), so PD's two-step `mul`+`add` is kept. ★ The failure is
+   *misleading*: picasso reports `invalid source2 register: tgv` and the eye reads "tgv doesn't exist" when it
+   exists and is `mvp[0]`-class. Read every 3-operand line as
+   `op dst, uniform_or_const_or_temp, temp_or_attr`.
+2. **Never read an output register as a source** — picasso encodes out-reads at source1 ids `0x00..0x0F`, the
+   *attribute* id space (PD measured a `mov outtc1, outtc0` sampling the stored normal = black). Accumulate the
+   clip position in a temp and copy to `outpos` once.
+3. **A u8 vertex attribute arrives 0..255**, no normalised-integer format
+   (`pica200-integer-vertex-attributes-are-not-normalised`). `mul outclr, inv255, incn` is load-bearing; an
+   int8 normal in the same slot needs `cn - 256*(cn>=128)` (`slt`→`mul -256`→`add`), not `cn*255-128`.
+4. **The TEV gets exactly ONE interpolated per-vertex value**, so the fog factor rides the shade alpha — legal
+   only where the draw's alpha doesn't depend on the shade; shade-alpha materials need a per-draw TEV constant.
+
+**Two process results worth more than the shader.** First, the 3DS-1 box said "one program per material"; that
+is a GL-ism. `ifu` is a *uniform*-conditional branch resolved once per draw, the vshader has ~96 instruction
+slots and a small program cache, and Turok changes material per geometry section — so one program with four
+`ifu` gates beats N programs on both cache and switches, and it matches both references (PD's shader and the
+PC leg's single program). Deviating from a checklist item is fine when the item encodes another platform's
+cost model; **say so in the note and in the box.** Second, **init belongs at boot, not at first use**: the
+HAL init was lazy, and with `native 0` (the 3DS default) *nothing* touched the HAL, so an assembly failure or
+a `-1` uniform stayed invisible until someone armed the seam *and* loaded a level. `tgfx_init()` is now eager
+from `turokGfxInit`, which turns "the native renderer initialised" into two boot.log lines — and its
+render-neutrality was *measured* (`w0` vs golden, MAE 0.035/255), not argued.
+
+**And the instrument must print the numbers, not just "ok".** The log line reports the resolved uniform
+bases (`mvp=0 uvx=4 tgv=8 lights=10 fogv=19`) and the raw boolean ids (`0x68..0x6b`). Both are
+load-bearing facts for the next two seams: the bases are the declaration-order allocation 3DS-2/3DS-3 will
+write to, and a bool id outside `0x68..0x77` means `C3D_BoolUnifSet` (which subtracts `0x68` itself) silently
+writes nothing — the check that must fail is the one on the *raw* id, not a `< 16` guess.
