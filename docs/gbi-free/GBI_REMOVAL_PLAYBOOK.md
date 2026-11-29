@@ -1793,3 +1793,22 @@ the pair you analyse, and check its timestamp against the binary you just built.
   the UV span), and a 6-pixel dump said so more cheaply than any census. **When a texture path is
   suspected, look for the structural signature of magnification (pairs/flats) before computing statistics:
   the presence or absence of the pattern is a binary test, an MAE is not.**
+
+* **★ CORRECTION to the "nearest and bilinear are the same filter at 2:1" entry above — the arithmetic is
+  right and the PREMISE was wrong (iter 83).** The argument assumed corner-exact UVs put every fragment
+  centre on a texel centre. They do not: a 32-texel block stretched over 64 output pixels samples at
+  `u*32 = i/2 + 0.25`, so GL_LINEAR's weights are `0.75/0.25`, not `1,0` — and the two arms therefore
+  differ over **6.20 % of the frame** (`mae 1.11`), measured twice per arm on a byte-deterministic harness.
+  The published "identical (`mae 2.50 / bad_pct 5.1338`)" was a **collapsed arm**, not a physical result:
+  before concluding a lever is inert, prove the arms differ *somewhere* (a `md5sum` of the two PNGs is one
+  command). Retraction recorded in `findings/s10-the-sampler-is-live-*.md` §1.
+  What survives from that entry is the *use* of the structural test, now with a sharper reading: with
+  nearest ON, the native pairs and its **R and G** channels match the reference to the LSB
+  (`ref (41,41,49)(41,41,49) … (57,57,65)(57,57,65)` vs `native nearest (41,41,156)(41,41,156) … (57,57,165)(57,57,165)`)
+  while **only blue** is wrong, by ~90 and non-monotonically. That single dump simultaneously (a) clears
+  the rect, the UV span and the texel index, (b) clears the RGBA16 unpack (the precombine at
+  `onscrn.c:3097-3105` and Fast3D's `import_texture_rgba16`, `gfx_pc.cpp:984-992`, are the same
+  arithmetic), and (c) points at the two inputs that are blue-only: the low source byte
+  (`img[k*2+1]` bits 5..1) and the folded alpha. **A per-channel match is a stronger result than any
+  whole-frame metric: three of four channels agreeing to the LSB localizes the fault to the fourth, and
+  the whole-frame MAE never would have.**

@@ -211,6 +211,26 @@
     not the sampler. Also: `TUROK_NATIVE_HUDLOG=1` on the real scene row
     (`TUROK_WARP=0 TUROK_FAKEINPUT=9`, frame 90 — the table lives in `tools/golden_capture.sh`) shows
     **9 staged blocks/frame**, so the staged path is live and the residual is real.
+  - iter 83 — **retraction + one narrowed lead; NO behaviour change (comment correction only).**
+    (a) *RETRACTED: the sampler lever is live.* iter 82's "nearest and bilinear give the same gate to 4
+    decimals" was a collapsed arm. Re-measured on a byte-deterministic harness (each arm md5'd twice,
+    identical): bilinear `mae 2.50 / bad_pct 7.8190 %`, nearest `2.47 / 7.6520 %`, **arms differ over
+    6.20 % of the frame** (`mae 1.11`). The arithmetic in the playbook was right; its premise (corner-exact
+    UVs ⇒ bilinear weights `1,0`) was wrong — a 32-texel block over 64 px samples at `i/2 + 0.25`.
+    (b) *The structure now localizes the fault to ONE channel.* With nearest on, the native pairs and
+    **R and G match the reference to the LSB** (`ref (41,41,49)(41,41,49)…(57,57,65)(57,57,65)` vs native
+    `(41,41,156)(41,41,156)…(57,57,165)(57,57,165)`); **only blue is wrong** (~90 off, non-monotonic). So
+    rect, UV span and texel index are cleared, and so is the RGBA16 unpack (the precombine and Fast3D's
+    `import_texture_rgba16` are the same arithmetic) — the residual is blue-only: the low source byte
+    (`img[k*2+1]` bits 5..1) or the folded alpha, not the filter.
+    (c) *Instrument defect found:* the stored `golden/pause.png` no longer reproduces (`mae 3.72 /
+    13.97 %` vs a fresh reference, while two fresh references are identical) — the golden set predates
+    ~10 committed Fast3D-side iterations. The gate is unaffected (`golden_ab.sh` re-captures its
+    reference every run), but the stored goldens are not usable as an oracle until regenerated.
+    Default stays `s_on16_tex_point = 0` (nearest is better frame-wide, worse on the block band — 0.03 mae
+    is not a basis to flip a default); the declaration comment was corrected to say so.
+    **Next: dump `s_on16_pix` inside `on16_tex` for one staged block vs a hand decode of the same source
+    bytes — if they agree, the residual is alpha/blend; if not, the `s_on16_pix` write is the seam.**
   - → detail: [s10-the-sampler-is-inert-and-the-census-was-stale.md](findings/s10-the-sampler-is-inert-and-the-census-was-stale.md), [s10-hud-2d-seam-design.md](findings/s10-hud-2d-seam-design.md), [s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md](findings/s10-native-hud-quads-land-and-the-divisor-was-half-the-screen.md), [s10-hud-opaque-alpha-and-the-point-filter-refutation.md](findings/s10-hud-opaque-alpha-and-the-point-filter-refutation.md)
 - [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
     **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow

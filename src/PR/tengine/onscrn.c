@@ -192,12 +192,19 @@ static t_WeaponInfo pWeaponIcons[] =
  * magnification is a per-pixel difference against a bilinear+mip sample. Latched here and
  * published as TGFX_MF_TEX_POINT on the staged quad.
  *
- * ★ DEFAULT 0 (bilinear) — MEASURED, not assumed (iter 81). Forcing the G_TF_POINT arm (nearest on
- * both filters) made the staged blocks WORSE, not better: `pause` staged-block mean error went
- * 43.5 -> 57.5 /255 and the frame gate 4.92 % -> 5.54 %, i.e. this reference samples closer to a
- * bilinear filter than to nearest. So point-vs-bilinear is NOT the S10 residual; the lever stays
- * (the flag, the latch, the per-draw sampler) for the glyph path, which is the one that emits
- * G_TF_BILERP and has not been migrated yet. */
+ * ★ DEFAULT 0 (bilinear) — but NOT because the reference is bilinear. `COnScreen__Init16BitDraw`
+ * emits gDPSetTextureFilter(G_TF_POINT) (:3218), so the GBI arm samples NEAREST here; the native
+ * path cannot, because `s_on16_tex_point` is 0.
+ * MEASURED twice, in opposite directions, so this is deliberately left as the status quo (iter 83):
+ *   - frame-wide, nearest is better: `pause` mae 2.47 / bad_pct 7.652 % vs bilinear 2.50 / 7.819 %,
+ *     and the arms differ over 6.20 % of the frame (so the lever is live — an iter-82 report of
+ *     "identical" arms was a collapsed arm, retracted);
+ *   - on the staged-block band (crop 640x200+0+240) bilinear is better: 403.87 vs 407.88 (iter 81
+ *     saw the same direction, 43.5 -> 57.5).
+ * A 0.03-mae frame-wide lever with contrary local measurements is not a basis to flip a default.
+ * What IS settled (findings/s10-the-sampler-is-live-*.md §2): with nearest the pairs and the R/G
+ * channels match the reference to the LSB, so the texel index/UV/rect are right and the residual is
+ * the BLUE channel alone — a per-texel byte or alpha effect, not the filter. */
 static int			s_on16_tex_point = 0;
 
 /* Reproducible A/B for the refutation above: TUROK_NATIVE_HUDPOINT=1 forces the G_TF_POINT sample
