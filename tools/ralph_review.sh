@@ -162,16 +162,68 @@ check_ledger() {
 
 # ---------------------------------------------------------------- 3. vault parity (the flywheel)
 check_vault_parity() {
-  local f base miss=0 n=0
+  local f base miss=0 n=0 stale=0
   for f in docs/gbi-free/findings/*.md; do
     [ -e "$f" ] || continue
     base="$(basename "$f")"; n=$((n+1))
     if [ ! -e "$VAULT/10-projects/turok/findings/$base" ]; then
       fail "finding not published to the vault: $base (expected $VAULT/10-projects/turok/findings/$base)"
-      miss=$((miss+1))
+      miss=$((miss+1)); continue
+    fi
+    # the vault copy must not be STALE relative to the repo copy (the mirror is no-clobber, so a
+    # later repo edit does not propagate) — a stale vault copy misleads the next project.
+    if [ "$(sha256sum "$f" | cut -d' ' -f1)" != "$(sha256sum "$VAULT/10-projects/turok/findings/$base" | cut -d' ' -f1)" ]; then
+      stale=$((stale+1))
+      warn "vault copy of $base differs from the repo copy — the published note may be stale (re-publish, or append the delta to the vault note)"
     fi
   done
-  echo "findings: $n (unpublished: $miss)"
+  echo "findings: $n (unpublished: $miss, stale vault copies: $stale)"
+}
+
+# ---------------------------------------------------------------- 3b. the vault is shared: read-only
+# outside 10-projects/turok/. Attribution-free check: if any vault note OUTSIDE our project has
+# the same content as one of OUR findings, the ralph wrote its note into another project's space.
+check_vault_shared_untouched() {
+  local f b ours outside
+  ours="$(mktemp)"; outside="$(mktemp)"
+  for f in docs/gbi-free/findings/*.md; do [ -e "$f" ] && sha256sum "$f" | cut -d' ' -f1 >> "$ours"; done
+  [ -d "$VAULT" ] || { rm -f "$ours" "$outside"; return; }
+  ( cd "$VAULT" && find . -type f -name '*.md' ! -path './10-projects/turok/*' -print0 2>/dev/null \
+      | xargs -0 -r sha256sum 2>/dev/null | cut -d' ' -f1 ) > "$outside"
+  local hit; hit="$(LC_ALL=C comm -12 <(LC_ALL=C sort -u "$ours") <(LC_ALL=C sort -u "$outside") | wc -l)"
+  if [ "$hit" -gt 0 ]; then
+    fail "$hit vault note(s) OUTSIDE 10-projects/turok/ have the same content as one of our findings — the ralph wrote into another project's space (other projects' notes are read-only here)"
+  fi
+  rm -f "$ours" "$outside"
+  echo "shared vault: no writes outside 10-projects/turok/"
+}
+
+# ---------------------------------------------------------------- 3c. references must carry a path
+# The rule that actually matters for a shared knowledge base: when a note REFERENCES a documented
+# artifact (a PD revision, a vault pattern, a PD finding, the master pattern, "the vault warns"),
+# it must name that artifact's PATH — otherwise the next reader cannot find the claim they are
+# being compared against, which is exactly how PD's own review went wrong ("I cited a builder
+# that no longer handles this code").
+#
+# PRECISION MATTER: an earlier version of this check looked for contradiction LANGUAGE, which
+# false-positived on measurement disagreements ("the two paths disagree", "1.12% of pixels
+# disagree") and on our own "PD-revision N" artifacts. This version keys on the REFERENCE, not
+# on the prose, and only fires when the note cites no path at all.
+check_contradiction_citations() {
+  local f n=0 bad=0 ext=0
+  for f in docs/gbi-free/findings/*.md docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md; do
+    [ -e "$f" ] || continue
+    # does it reference a documented artifact?
+    grep -qiE 'PD-revision|perfect_dark|perfect dark|the vault|the (master )?pattern|gbi_removal|44_kill_the_gbi|PD'"'"'s [a-z-]+ pattern' "$f" || continue
+    n=$((n+1))
+    # does it cite a path somewhere?
+    if grep -qiE 'findings/[A-Za-z0-9_.-]+\.md|30-architecture/patterns/[A-Za-z0-9_.-]+\.md|10-projects/perfect-dark/findings/[A-Za-z0-9_.-]+\.md|perfect_dark/docs/gbi_removal/[A-Za-z0-9_.-]+\.md|perfect_dark/port/[A-Za-z0-9_./-]+\.(h|c|cpp)|docs/gbi_removal/[A-Za-z0-9_.-]+\.md|44_kill_the_gbi_log\.md' "$f"; then
+      continue
+    fi
+    fail "references a documented artifact but cites no PATH for it: $f — a reader cannot find the note/pattern this claim is compared against. Add the path (e.g. 30-architecture/patterns/<slug>.md, 10-projects/perfect-dark/findings/<slug>.md, or findings/<slug>.md for our own PD revisions)."
+    bad=$((bad+1))
+  done
+  echo "notes referencing a documented artifact: $n (without a path pointer: $bad)"
 }
 
 # ---------------------------------------------------------------- 4. commit hygiene
@@ -212,6 +264,8 @@ echo "=== ralph adversarial review ==="
 check_citations
 check_ledger
 check_vault_parity
+check_vault_shared_untouched
+check_contradiction_citations
 check_commit_hygiene
 check_ab_report
 
