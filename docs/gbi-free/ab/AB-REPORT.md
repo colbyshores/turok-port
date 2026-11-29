@@ -7,7 +7,6 @@
 
 | scene | diff_pct | max_delta | mae | verdict |
 |---|---|---|---|---|
-| w0 | 57.7946% | 87.00 | 1.23 | FAIL |
-| w8000 | 83.7744% | 28.00 | 1.50 | PASS |
+| sun | 67.6058% | 93.00 | 4.00 | FAIL |
 
-generated: 2026-11-29T05:09:07Z  mask=s1,s2,s3,s5,s6,s7  gate(mae<=2.0, max_delta<=32)  diff_pct diagnostic only
+generated: 2026-11-29T05:12:34Z  mask=s1,s2,s3,s5,s6,s7  gate(mae<=2.0, max_delta<=32)  diff_pct diagnostic only
