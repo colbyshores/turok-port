@@ -315,7 +315,18 @@
 - [x] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
   - **DONE (iter 106) as predicted — no S14-specific transport was needed** (`DrawTITLE` is a legal-screen-style
   - → detail: [s14-the-front-end-never-reached-mode-title.md](findings/s14-the-front-end-never-reached-mode-title.md)
-- [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
+- [x] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
+  - **CLOSED (iter 108), PC leg.** `pause` **0.88 / 0.0000 %** and `map` **1.08 / 0.0000 %** (were 0.3633 %
+    and 0.5690 %); full 16-scene suite PASS, 14/16 at `0.0000 %`, worst `mae` 1.14. The residual was NOT
+    the staged draw's render mode (iter 106/107's hypothesis) — it was `mat.key.flags` **never initialised**
+    in `on16_stage_uv` (`onscrn.c:3577`): iter 106 replaced the field's only assignment (CLAMP) with a
+    `NO_MIP`-refutation comment, leaving `flags |= TEX_POINT` / `|= TEX1` OR-ing into stack garbage, so 4 of
+    the 9 staged blocks took the TEXGEN uv path (uv from the vertex normal → one texel, alpha 0 → the block
+    draws as the background). Isolated by a new lever that dumps the *precombined texel block* and compares
+    it to the reference's pixel for the same rect — texture bytes were right, state was garbage. Menu text
+    is now per-texel exact (all 9 quads `mism=0 worst=0`); `title`'s large font is 0 px above the 10/255
+    visible threshold (peak 6/255 = reference fixed-point vs GL float bilinear).
+  - → detail: [p4-the-residual-was-an-uninitialised-material-key-flags.md](findings/p4-the-residual-was-an-uninitialised-material-key-flags.md), [p4-residual-is-one-consumer-the-staged-hud-block.md](findings/p4-residual-is-one-consumer-the-staged-hud-block.md), [p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md](findings/p4-acceptance-not-met-s10-2d-residual-and-a-dead-font-lever.md)
   - **NOT MET (iter 106), and the committed evidence is stale.** A from-scratch build of HEAD (`9f8e962`,
     `rm -rf` out dir) A/Bs at **`map` 0.5596 %** visible coverage (gate 0.5 %) and **`pause` 0.3633 %**, where
     `docs/gbi-free/ab/AB-REPORT.md` records `0.0000 %` for both — that report was generated from the 06:46

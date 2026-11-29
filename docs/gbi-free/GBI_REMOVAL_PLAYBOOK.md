@@ -2404,3 +2404,56 @@ Operational rules:
 4. **A front-end scene needs a content probe, not just an A/B.** The first `title` scene PASSed
    (`mae 0.51`) while rendering no menu at all — its crop was byte-identical to the intro frame. The gate
    is now font-colour pixels in the menu rect (`0 → 287`).
+
+## Rule: prove the lever is live before you trust an exact match
+
+The Phase-4 text-parity claim rested on `TUROK_NATIVE_FONT=0` vs `=2` producing **identical**
+frames at `pause`, which was read as "the staged glyph is byte-identical to the GBI draw it
+replaces". On a fresh build the same comparison still gives `AE 0` — because the lever now changes
+**nothing** at all in that scene: the reference-arm census (`TUROK_GBI_TEXRECT=90`) shows `pause`
+frame 90 emits **9 rects, all `fmt=0 siz=2` RGBA16 blocks, no `fmt=4 siz=4b` font tile**. The menu
+text is not drawn at that frame any more, so the two arms were the same arm. `AE 0` from a dead
+lever is indistinguishable from perfect parity, and it is the *likelier* of the two.
+
+Operational rules:
+1. **Assert `AE > 0` between the extremes of the lever before using `AE` to claim parity.** One
+   line, and it converts "identical" from evidence into a precondition. Same family as
+   `vault: 30-architecture/patterns/a-diagnostic-flag-that-quietly-does-nothing.md`.
+2. **A lever's liveness is scene-specific and can rot.** A frame index is not a contract: the
+   retrace-timing fix (S14) moved `pause`'s menu text off frame 90. Re-census (count the reference
+   draws the lever is supposed to remove) every time the scene's frame is reused.
+3. **Bisect a scene residual by SEAM MASK, not by scene.** `--mask s1,s2` gave 0.0000 % on both
+   failing scenes and `--mask s10` reproduced the whole `bad_pct`, which is what says "the world is
+   at parity and the 2-D seam owns this" in two runs instead of an afternoon of guessing.
+4. **The number has a shape; read it.** `mae 0.19` with `bad_pct 0.36 %` and `max_delta 189` is a
+   few high-contrast pixels scattered frame-wide (an edge/rounding defect in one consumer), not a
+   surface tint (which would raise `mae` and move every pixel). Report the shape with the number.
+5. **Regenerate the report or mark it stale.** `docs/gbi-free/ab/AB-REPORT.md` is a build artifact;
+   the loop quoted a 06:46 build's `0.0000 %` rows for three commits while HEAD measured
+   `0.3633 %`/`0.5596 %`. A gate whose evidence is an old build is not a gate.
+
+## Rule: a seam MASK names the layer; only a per-CONSUMER arm names the draw
+
+`--mask s10` said "the whole residual is the 2-D seam" and stopped there, which left three candidate
+draws (block fills, glyphs, solid boxes) and an iteration spent on the wrong one. `TUROK_NATIVE_BLOCK=0`
+— one env var that leaves *only* the `C16BitGraphic` blocks on the GBI draw — took `pause` from
+`0.3633 %` to **`0.0000 %`** and `map` from `0.5596 %` to **`0.0000 %`** with nothing else changed, and
+`max_delta` 189/179 → 18/17.68. The residual had exactly one owner all along.
+
+Operational rules:
+1. **Give every consumer of a seam its own arm.** A mask bit that fronts three draws is a
+   layer-attribution instrument, not a defect-attribution one. The cost is one `getenv` per consumer and
+   it converts "somewhere in S10" into "this call family" in a single A/B pair.
+2. **A single-consumer arm that removes the residual also pins the regression window** — because the
+   remaining arm's numbers are the *old build's* numbers when the untouched consumers were already
+   correct. Here the `BLOCK=0` rows reproduced `AB-REPORT.md`'s `0.0000 %` exactly, which is the
+   strongest available statement that the code that regressed is inside the consumer that was removed.
+3. **Census the draw before theorising about its pixels.** `TUROK_GBI_TEXRECT` reports the *source tile*
+   size next to the destination rect (`wh=`), which is what proved these are **1:1** copies — retiring
+   the magnification, mip and filter hypotheses in one line of output. A residual on a 1:1 point-sampled
+   copy can only be content or blend state.
+4. **A shift test is two runs and kills the placement hypothesis.** Rolling one arm by ±1 px *raised*
+   the visible difference from 1116 px to 6724-7285 px: the quad is where the rect is.
+5. **When the engine hands you the mode, do not re-derive it.** The box stager copies
+   `current_combine_mode`/`current_render_mode`; the block stager hardcodes a `_PASS2` (two-cycle) pair
+   while the reference draws these blocks **`cyc=1`**. Same rule as S2/S12 — one decision tree.

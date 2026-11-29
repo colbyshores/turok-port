@@ -241,6 +241,25 @@ static int on16_force_point(void)
 	return s_v;              /* 1 = point, 0 = bilinear, -1 = no override (use the latch) */
 }
 
+/* ★★ iter 107 — CONSUMER ATTRIBUTION LEVER (`TUROK_NATIVE_BLOCK=0`). The S10 seam has three
+ * separate 2-D consumers sharing one mask bit: the C16BitGraphic BLOCKS (`COnScreen__Draw16Bit
+ * Graphic` -> `on16_tex`/`on16_stage`, onscrn.c:4016), the solid box FILLS (`onbox_stage`), and
+ * the glyphs (`TUROK_NATIVE_FONT`). Measuring which one owns a residual needs a per-consumer arm;
+ * with only the whole-seam mask, "--mask s10 reproduces the bad_pct" says the residual is 2-D but
+ * not WHICH draw. `TUROK_NATIVE_BLOCK=0` leaves the blocks on the GBI draw (the staged path's own
+ * escape hatch, exactly like `TUROK_NATIVE_FONT=0` for glyphs) so a single-consumer A/B is one env
+ * var away. Default 1 = staged, i.e. byte-identical behaviour to before this lever existed. */
+static int on16_block_on(void)
+{
+	extern char *getenv(const char *);
+	static int	s_v = -1;
+	if (s_v < 0) {
+		const char *e = getenv("TUROK_NATIVE_BLOCK");
+		s_v = (e && e[0] == '0') ? 0 : 1;
+	}
+	return s_v;
+}
+
 /* ★★ iter 95 — the font path's PRIM is DL state too, and unlike ENV it is NOT a tint of the
  * same value. `G_CC_MULTIBIT_ALPHA` (geometry.h:102-104) is `(a-b)*c+d` on BOTH rows:
  *   RGB = (ENV - PRIM) * TEXEL1 + PRIM   -> a ramp-indexed gradient from PRIM (bottom) to ENV (top)
@@ -3319,6 +3338,34 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env
 			d[3] = (uint8_t) ((n4 * 17u * ea) / 255u);
 		}
 	}
+	{   /* TEMP PROBE (TUROK_NATIVE_TEXDUMP=<dir>): write the precombined texel block out as
+	     * raw RGBA32 (row-major, w*h*4 bytes) so the native texture CONTENT can be compared
+	     * against the block the GBI arm draws on screen. The A/B residual for `pause` is a
+	     * per-texel disagreement (some texels match, some show the background), which cannot
+	     * be told apart from a draw-state/blend problem in the final PNG — this can. */
+		extern char *getenv(const char *);
+		extern void *fopen(const char *, const char *);
+		extern int fwrite(const void *, int, int, void *);
+		extern int fclose(void *);
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+		const char *dir = getenv("TUROK_NATIVE_TEXDUMP");
+		static int s_seq = 0;
+		if (dir != 0 && dir[0] != 0)
+		{
+			char path[256];
+			void *fp;
+			sprintf(path, "%s/on16_%03d_%dx%d.rgba", dir, s_seq++, w, h);
+			fp = fopen(path, "wb");
+			if (fp != 0)
+			{
+				fwrite(s_on16_pix, 1, w * h * 4, fp);
+				fclose(fp);
+				fprintf(stderr, "[texdump] %s hash=%llu envA=%d\n", path,
+						(unsigned long long) hash, env[3]);
+			}
+		}
+	}
 	t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
 	if (t == TGFX_NULL)
 		return TGFX_NULL;
@@ -3584,6 +3631,20 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	 * Reference combiner: G_CC_16RGBA_4A = TEXEL0*ENV rgb + TEXEL1.a*ENV.a alpha (geometry.h:97-99). */
 	mat.key.combine = (uint16_t) TGFX_CC_MODULATERGBA;   /* TEXEL0 * SHADE, rgb AND alpha */
 	mat.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;
+	/* ★ INITIALISE `flags` — it is OR-ed into below, so it must not start as stack garbage.
+	 * Iter 106 deleted the `mat.key.flags = (TGFX_MF_CLAMP_S|TGFX_MF_CLAMP_T)` assignment while
+	 * replacing its body with the NO_MIP refutation comment, so `flags` became UNINITIALISED and the
+	 * `flags |= TGFX_MF_TEX_POINT` below then OR-ed into whatever the stack held. That is invisible
+	 * in a diff and deterministic on a given build (the same call site always inherits the same
+	 * leftovers), and it is the WHOLE `pause`/`map` residual: with garbage bits set, individual
+	 * blocks take the TEXGEN uv path (uv from the vertex NORMAL, so the quad collapses onto one
+	 * texel — alpha 0, i.e. the block renders as the background behind it), or the TEX1 path (a
+	 * second texture unit is sampled with no tile bound), or lose CLAMP. MEASURED on the `pause`
+	 * frame: quads 43/46/47 draw the background instead of the block while 44/45/48/49/50 are
+	 * pixel-exact against the reference; `TUROK_NATIVE_TEXDUMP` proves the precombined texture
+	 * bytes themselves match the reference block. Restoring the assignment takes both scenes to
+	 * 0.0000 % coverage. findings/p4-the-residual-was-an-uninitialised-material-key-flags.md */
+	mat.key.flags = (uint32_t) (TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T);
 	/* ★ NO UV CENTRE BIAS — already handled downstream, not here: the TGFX_PRIM_QUADS_NDC branch
 	 * of tgfx_draw_dyn_mvp forces `u_uvBias = 0` (port/src/tgfx_gl.c:2417), which is the right
 	 * answer for a gSPTextureRectangle twin (the interpreter's `u += 0.5f` sits inside `if
@@ -3593,7 +3654,8 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	{
 		int pt = on16_force_point();
 		if (pt < 0) pt = s_on16_tex_point;   /* the DL-state latch (Init16BitDraw = point, InitFontDraw = bilerp) */
-		/* ★ CLAMP, because the DL says so and the default is REPEAT. Every onscreen block is loaded
+		/* ★ CLAMP is set above (in the flags initialiser) because the DL says so and the default is
+		 * REPEAT. Every onscreen block is loaded
 		 * with `G_TX_CLAMP, G_TX_CLAMP` — the font glyph tile (onscrn.c:2936-2944, and the large-font
 		 * `font_texture_load_16x16_dl` at onscrn.c:2803) and the 16-bit graphic blocks alike — while
 		 * `apply_wrap` (port/src/tgfx_gl.c:1457-1465) maps "no flag" to GL_REPEAT. The staged quad's uv
@@ -3602,7 +3664,14 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 		 * the same draw is CLAMPed and does not. That asymmetry is identical for both staged glyph arms
 		 * (precombine and two-unit), which is exactly the "common to every staged 2-D quad" shape the
 		 * iter-103 residual had. */
-		mat.key.flags = (uint32_t) (TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T);
+		/* ★ REFUTED (iter 106): adding `TGFX_MF_NO_MIP` here, on the theory that the large font's
+		 * 16x16 -> 16x12 rect (YScale 0.75, `[texrect] … rect=196,193..212,205 wh=16x16`) makes the
+		 * staged POT texture pick a mip level the reference does not, was MEASURED and made parity
+		 * WORSE: the font lever (`TUROK_NATIVE_FONT=0` vs `=2`, same binary, `title` frame 1500) went
+		 * from AE 13932 / max 6 to AE 17999 / max 10 per channel, with the two staged arms still
+		 * agreeing to +-1. So the staged sampler's default (mip-capable, tgfx_gl.c:1500-1505) is the
+		 * arm that matches the interpreter here and the min filter is NOT this residual. Left unset.
+		 * findings/p4-acceptance-text-parity-is-measured.md. */
 		if (pt) mat.key.flags |= (uint32_t) TGFX_MF_TEX_POINT;
 	}
 	mat.tex         = tex;
@@ -3997,7 +4066,7 @@ void COnScreen__Draw16BitGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, INT16 X, I
 			image = ((C16BitPart *)Part)->m_pData ;
 			opacity = ((C16BitPart *)Part)->m_pData + (width*height*2);
 #ifdef PLATFORM_PORT
-			if (on16_native_on())
+			if (on16_native_on() && on16_block_on())
 			{
 				/* the native twin of the COnScreen__Draw16BitTexture texrect: same block, same
 				 * pixel rect, staged instead of emitted (see the S10 note above). */
