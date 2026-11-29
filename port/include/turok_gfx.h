@@ -479,6 +479,31 @@ int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for TH
  * PRIM/ENV constant come from the material's own plan. The probe flags above stay for the device
  * instruments that answer narrower questions; this one is the world path. */
 #define TGFX3DS_NATF_WORLD 0x4u
+/* ★ GBI-free 3DS-6 probe mode 6 — a WORLD draw whose PLAN is applied in full but whose TEV chain is then
+ * replaced by a flat REPLACE(CONSTANT) (see tgfx_c3d_flat_tev). Mode 5 proved the world's vertices /
+ * transform / viewport / queue reach the rasterizer under a probe state that also disabled the plan's
+ * depth/blend/alpha; mode 6 keeps the plan's state + uniforms and changes only the TEV chain, which is
+ * the one split mode 5 could not make. Always OR-ed with TGFX3DS_NATF_WORLD. */
+#define TGFX3DS_NATF_PROBE_PLANFLAT 0x8u
+/* ★ GBI-free 3DS-6 probe mode 7 — mode 6 with ONE state variable changed: the plan's CULL FACE is
+ * relaxed to GPU_CULL_NONE after the plan is applied (depth/blend/alpha stay the plan's own). The native
+ * mesh keeps the game's own index winding and the PC/GL arm culls with it successfully, but PICA's
+ * screen-space winding is not GL's (the port rotates the panel in the vertex transform and PICA's
+ * framebuffer y runs the other way), so "cull this triangle set" is the one state the native arm has never
+ * exercised on real silicon — the 3DS-6 TEMP (`cull = GPU_CULL_NONE`) masked it for every capture so far.
+ * Mode 7 separates "cull removes the world" from "the plan's uniform path removes it" in one boot. */
+#define TGFX3DS_NATF_PROBE_NOCULL 0x10u
+/* ★ GBI-free 3DS-6 probe mode 8 — mode 7 plus the plan's DEPTH TEST relaxed. With the cull face already
+ * eliminated by mode 7, this is the last fixed-function state that can reject a fragment a flat TEV would
+ * paint: PICA's compare is GEQUAL here and the native vertex stage remaps clip z into PICA's [-w,0] range,
+ * so a depth buffer cleared to FAR rejects every native fragment before the TEV runs. */
+#define TGFX3DS_NATF_PROBE_NODEPTH 0x20u
+/* 3DS-6 mode 6's TEV-only override, called by the replay after the world plan has been applied. */
+void     tgfx_c3d_flat_tev(uint32_t abgr);
+/* 3DS-6 mode 7's single-variable override: drop the plan's cull face, keep everything else. */
+void     tgfx_c3d_relax_cull(void);
+/* 3DS-6 mode 8's: drop the plan's depth test, keep everything else. */
+void     tgfx_c3d_relax_depth(void);
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */

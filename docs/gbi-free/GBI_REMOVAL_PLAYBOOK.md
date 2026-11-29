@@ -2976,3 +2976,28 @@ turned "the plan might be unsupported" into a fact (`cc=12 nst=3 unsup=0 oob=0 �
 and moved the search from "is it the plan?" to "which part of the plan programs it?". And when an
 experiment leaves a TEMP in the shipped planner (`depth_test = 0`, `cull = GPU_CULL_NONE`), restore it
 before quoting a parity number — a residual measured through a disabled test is not the shipping residual.
+
+## 3DS-6 — a requeued probe at the end of the stream answers a different question
+
+The instrument that attributed the native world (re-submit the world's own draw with one thing swapped)
+is appended to the **end** of the frame's command list. That is what makes it cheap, and it also silently
+changes the state the draw sees: by the end of the frame the target's depth buffer has been written by all
+of the arm's *other* content, so a probe that leaves the depth test enabled loses to geometry the real draw
+never had to pass.
+
+Measured, in this order: mode 6 (world plan, flat `REPLACE(red)` TEV) painted **0.00 %**; mode 7 (+cull
+relaxed) **0.00 %**; mode 8 (+depth relaxed) **80.32 %** blue. Read naively that says "the depth test
+rejects the world" — and it is wrong, because the same arm with the depth test *on* and no probe renders
+exactly the failure it always did, and an earlier iteration had already measured the same arm with depth
+*off*.
+
+**Rule: a probe appended to the end of the stream can only answer questions that are independent of what
+the stream has already written.** When the state under test interacts with the target (depth, stencil,
+blend-over), the probe has to be asked *where the real draw happens*: mode 9 armed a cfg lever that makes
+the replay flatten the TEV of the **world's own** `NATF_WORLD` draws — same stream position, same plan, same
+uniforms, same texture bind — and one boot returned the answer the three end-of-frame probes could not:
+**79.13 % of the panel pure red**. Everything but the TEV chain is healthy in stream order.
+
+**Corollary that keeps paying:** make every diagnostic say it fired. Each of these modes writes one boot-log
+line, so "0.00 % of the probe colour" can never be confused with "the probe was never replayed" — the same
+class of error as reading an absent instrument as a zero measurement.

@@ -492,10 +492,20 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md)
-  - iter 127: fixed a real defect and KILLED the fog theory with a measurement. `replayRange` opened with
-    `sCurFogOn = false`, a claim about hardware that was not true: nothing disarmed the PICA fog unit, so a
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
+  - **iter 127 (ATTRIBUTED): the plan's TEV chain is what erases the world; everything else is exonerated in
+    stream order.** The two 3DS-6 TEMPs (`depth_test = 0`, `cull = GPU_CULL_NONE`) are restored, so every
+    number is about the shipped plan. Four probes, each a copy-pointer requeue that changes one thing:
+    mode 6 (plan + flat `REPLACE(red)` TEV) 0.00 % red; mode 7 (+cull relaxed) 0.00 %; mode 8 (+depth relaxed)
+    **80.32 %** blue; and mode 9 — the same flattening applied to the **world's own draws in stream order** —
+    **79.13 % red**. So the plan's depth/cull/blend/alpha, its uniform block (MVP, uv, lights, texgen, fog)
+    and its texture bind all reach the GPU; what `c3d_mat_apply` programs into the six TEV stages is what
+    produces the flat 66.6 % backdrop. ★ Mode 7-vs-8 is a trap worth the ink: an end-of-frame probe with the
+    depth test ON loses to the arm's own already-drawn Fast3D depth, so "relaxing depth fixed it" describes
+    the instrument, not the world (the shipped arm with no probe is unchanged at `dep=1/1`). Next: dump the
+    resolved per-stage state (sources/ops/constant word) for `cc=12`/`cc=13` and read it against
+    `g_turok_cc_selectors` — `fog=2`'s per-draw factor riding `GPU_CONSTANT.alpha` is the first suspect.
+  - → detail: [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -1330,3 +1340,36 @@ world material's alpha pipe resolves to 0, and `zero_cov` makes a 0-alpha blende
   three native draws (combine id, `nstages`, blend src/dst, `depth_test`/`depth_write`, `at_ref`, fog mode,
   resolved texture handle) and add a forced-flat native arm (probe TEV + no depth/blend/alpha) driven by
   `turok.cfg`; then the scissored viewport (`port/src/tgfx_c3d.c` `tgfx_draw_mesh_mvp` vp args).
+
+### Iter 127 — 3DS-6 attributed: the TEV chain erases the world, and an end-of-frame probe answers the wrong question
+
+**No box ticked** (the world is still invisible), but 3DS-6's open question is now answered. Iter 126 left
+"material plan vs state/uniform path??". Built the probe that separates them — a requeue that copy-points at
+the world's own vertex span, `mp`, viewport and `matIdx`, applies the **real** plan and then replaces only
+the six TEV stages — and ran it four ways. The first three answers were wrong because the probe draws at the
+**end** of the frame; the fourth asked it in stream order and settled it.
+
+* **TEMPs restored.** `c3d_plan_build`'s `depth_test = 0` / `cull = GPU_CULL_NONE` experiment arms are back
+  to the shipped decisions (`dep=1/1 cull=2` in the boot log). Every number below is about the shipped plan.
+* **New device instruments**, all `turok.cfg nativedrawprobe` modes, each logging that it fired (so a null
+  capture can never be read as "the probe never ran"): mode 6 = world plan + flat `REPLACE(red)` TEV
+  (`tgfx_c3d_flat_tev`, `NATF_PROBE_PLANFLAT`); mode 7 = 6 + `NATF_PROBE_NOCULL`; mode 8 = 7 +
+  `NATF_PROBE_NODEPTH`; mode 9 = the same flattening applied to the world's **own** draws in stream order.
+* **Result** (`warp 2000`, `capture_frame 300`, top 240×400, five `BOOT_OK` arms): mode 6 **0.00 %** red,
+  mode 7 **0.00 %** yellow, mode 8 **80.32 %** blue, mode 9 **79.13 %** red — against Fast3D's 80.9 % world
+  coverage and iter 126's mode 5 **80.3 %** green. ⇒ the plan's state, its uniform block and its texture bind
+  reach the GPU; **the TEV stages it programs are what produce the flat 66.6 % backdrop.**
+* **★ The trap, kept for the record:** mode 7→8 reads like "the depth test rejects the world", but the
+  shipped arm with no probe (`nativedrawprobe 0`) is byte-for-byte the old failure, and iter 126 measured the
+  same arm with depth off — so depth is not the stream-order eraser. A requeued probe drawn at the end of the
+  frame loses the depth test to the arm's *own* already-drawn Fast3D content, i.e. mode 8 measured the
+  instrument. **A probe appended to the end of the command list cannot answer a state question that interacts
+  with what is already in the target.**
+
+- → detail: [findings/3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
+- Build: PC green (`/tmp/turok_iter_pc1201`), 3DS green (`build_3ds/turok.3dsx`), five emulator arms `BOOT_OK`.
+- **NEXT (one boot):** dump the resolved per-stage state for `cc=12`/`cc=13` — `rgb_func`/`rgb_src[0..2]`/
+  `rgb_op[0..2]`/`alpha` equivalents and the folded `C3D_TexEnvColor` word — and read it against
+  `g_turok_cc_selectors[12]`. First suspect: the appended fog stage (`fog=2`), whose factor rides
+  `GPU_CONSTANT.alpha`; a wrong operand there writes the fog colour everywhere, which on a fog-coloured
+  backdrop is exactly the flat frame this arm produces.

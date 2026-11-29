@@ -1179,7 +1179,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
             p->blend = 0; p->depth_write = 1; break;
     }
     p->blend_src = GPU_SRC_ALPHA; p->blend_dst = GPU_ONE_MINUS_SRC_ALPHA;
-    p->depth_test  = 0;   /* TEMP 3DS-6: test whether depth rejection removes the world */
+    p->depth_test  = dp_test;
     if (!dp_write) p->depth_write = 0;               /* the interpreter's word wins over the id */
     /* PICA compare is a GL-style LEqual/Gequal; the port's z-mode is GEQUAL everywhere (the depth
      * clamp in tgfx_gl's apply_depth_state), so LEQUAL from N64 LESS is the only flip. */
@@ -1200,7 +1200,65 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * sets GPU_CULL_NONE and culls on the CPU (gfx_citro3d.cpp:2967) — the native path has no CPU
      * cull stage, hence a real CULL_BACK here. TGFX_MF_CULL_BACK is measured on the PC arm
      * (tgfx_gl.c:2388), so trusting it on PICA is the same decision, not a new one. */
-    p->cull = GPU_CULL_NONE;   /* TEMP 3DS-6: test whether PICA winding/cull is removing the world */
+    p->cull = (m->key.flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE;
+}
+
+/* ★ 3DS-6 probe mode 6 — replace ONLY the TEV chain of the plan that was just applied.
+ *
+ * Mode 5 (`gfx_citro3d_native_requeue_world`) painted the world's own silhouette (80.3 % of the panel
+ * vs the Fast3D arm's 80.9 %) under a probe state that ALSO disabled the plan's depth/blend/alpha —
+ * so it exonerated the vertices/transform/viewport/queue and left two things indistinguishable: the
+ * plan's STATE + UNIFORM path, and its TEV chain. Mode 6 applies the plan exactly as the world does
+ * (`c3d_mat_apply` + the texture bind + the vertex uniforms — i.e. all of `tgfx_c3d_apply_native_draw`)
+ * and then overwrites the six TEV stages with REPLACE(CONSTANT)/pass-through, leaving blend, depth,
+ * cull and alpha-test exactly as the plan set them. One capture then answers the last split:
+ *
+ *   red silhouette  -> the plan's state + uniforms are intact, and the TEV chain is what erases it;
+ *   still backdrop  -> the plan's state/uniform path itself is the surface.
+ *
+ * The stage shadow is dropped because these writes deliberately bypass it: `c3d_mat_apply`'s dedup
+ * would otherwise believe the GPU still holds the previous plan's stages and skip re-issuing them.
+ * ★ Restoring the two 3DS-6 TEMPs in `c3d_plan_build` (depth test, real cull) is what makes this arm
+ * interesting: it now carries the SHIPPED plan, so a pass here is a statement about the shipped plan. */
+void tgfx_c3d_flat_tev(uint32_t abgr)
+{
+    int i;
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvColor(env, abgr);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    for (i = 1; i < 6; i++) {
+        env = C3D_GetTexEnv(i);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    }
+    tgfx_mat_invalidate();
+}
+
+/* ★ 3DS-6 probe mode 7 — the ONE-VARIABLE companion to `tgfx_c3d_flat_tev`: drop the plan's cull face
+ * and nothing else. `c3d_mat_apply` sets CULL_BACK/CCW from the material's own TGFX_MF_CULL_BACK bit, which
+ * is a decision the PC/GL arm validated — but GL's clip->window transform and PICA's framebuffer both flip
+ * one axis, so "same winding" is not a free assumption across the two backends. This is the measurement
+ * that makes it an observation. The material shadow is dropped because this writes state behind it. */
+void tgfx_c3d_relax_cull(void)
+{
+    C3D_CullFace(GPU_CULL_NONE);
+    tgfx_mat_invalidate();
+}
+
+/* ★ 3DS-6 probe mode 8 — the other single variable: the plan's DEPTH TEST. Mode 7 eliminated the cull
+ * face with the depth test still on, so this is the last fixed-function state that can reject a fragment
+ * the flat TEV would otherwise paint solid. It is a real question on this backend and not a formality:
+ * PICA's depth compare here is GEQUAL (the port's z-mode everywhere) while the native vertex stage
+ * remaps the interpreter's clip z into PICA's [-w,0] range — if the target's depth buffer is cleared to
+ * the FAR value, a GEQUAL test against it rejects every native fragment before the TEV runs, and no probe
+ * that leaves the depth test enabled can ever paint. Dropping it (and only it) makes that measurable. */
+void tgfx_c3d_relax_depth(void)
+{
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
+    tgfx_mat_invalidate();
 }
 
 /* Apply a plan. ★ Per-draw state DEDUP, deliberately: re-issuing the SAME TEV/blend/depth register
@@ -2139,6 +2197,7 @@ extern int g_cfg_nativedrawprobe;   /* turok.cfg `nativedrawprobe`: 0 off, 1 fla
  * the panel in flat green, the transform + vertex stream are good and the plan is the surface; if the panel
  * stays backdrop, the vertices are the surface. Returns the number of draws requeued. */
 extern int gfx_citro3d_native_requeue_world(uint32_t abgr);
+extern int gfx_citro3d_native_requeue_world_plan(uint32_t abgr, uint32_t extra);
 
 /* ★ THE QUEUED ENTRY POINT (gfx_citro3d.cpp). Appends `nverts` vertices to the backend's streaming VBO
  * in its own 10-float layout (pos4 + uv2 + rgba4) and records a DrawCmd that `replayRange` executes in
@@ -2522,6 +2581,59 @@ static void c3d_probe_fog_queue(void)
 void tgfx_c3d_probe_queue(void)
 {
     static int s_runs, s_ok, s_bad;
+    /* 3DS-6 mode 9 = NO probe draw at all: the lever lives in the replay instead, where it can flatten the
+     * TEV chain of the WORLD'S OWN draws IN STREAM ORDER (see the NATF_WORLD branch of replayRange). The
+     * requeued modes 6-8 append their probe at the END of the frame, where the depth buffer has already been
+     * written by the arm's own Fast3D content — mode 8 vs 7 measured exactly that (relaxing the depth test
+     * turned a null capture into an 80.3 % silhouette), which makes an end-of-frame probe unable to answer
+     * a stream-order question. */
+    if (g_cfg_nativedrawprobe >= 9) return;
+    /* 3DS-6: mode 6 = the WORLD's own geometry AND its own plan state, TEV chain flattened (see
+     * tgfx_c3d_flat_tev + gfx_citro3d_native_requeue_world_plan). Red, so it cannot be confused with
+     * mode 5's green or a stale frame. */
+    if (g_cfg_nativedrawprobe >= 8) {
+        int n = gfx_citro3d_native_requeue_world_plan(0xFFFF0000u,
+                    TGFX3DS_NATF_PROBE_NOCULL | TGFX3DS_NATF_PROBE_NODEPTH);   /* ABGR8 blue */
+        static int s_logged8;
+        if (s_logged8++ == 0) {
+            char lb[208];
+            if (n > 0)
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode8: requeued %d world draws with their own "
+                         "plan, flat REPLACE(blue) TEV, CULL+DEPTH relaxed \u2014 is depth the eraser", n);
+            else
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode8: NO world native draw queued this frame");
+            plat3dsBootLog(lb);
+        }
+        return;
+    }
+    if (g_cfg_nativedrawprobe >= 7) {
+        int n = gfx_citro3d_native_requeue_world_plan(0xFF00FFFFu, TGFX3DS_NATF_PROBE_NOCULL);   /* ABGR8 yellow */
+        static int s_logged7;
+        if (s_logged7++ == 0) {
+            char lb[208];
+            if (n > 0)
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode7: requeued %d world draws with their own "
+                         "plan, flat REPLACE(yellow) TEV, CULL RELAXED \u2014 is cull the eraser", n);
+            else
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode7: NO world native draw queued this frame");
+            plat3dsBootLog(lb);
+        }
+        return;
+    }
+    if (g_cfg_nativedrawprobe >= 6) {
+        int n = gfx_citro3d_native_requeue_world_plan(0xFF0000FFu, 0);   /* ABGR8 red */
+        static int s_logged6;
+        if (s_logged6++ == 0) {
+            char lb[208];
+            if (n > 0)
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode6: requeued %d world draws with their own "
+                         "plan state + flat REPLACE(red) TEV \u2014 TEV chain vs the state/uniform path", n);
+            else
+                snprintf(lb, sizeof lb, "[tgfx3ds] worldprobe (3DS-6) mode6: NO world native draw queued this frame");
+            plat3dsBootLog(lb);
+        }
+        return;
+    }
     /* 3DS-6: mode 5 = the WORLD's own geometry under a flat fill (see gfx_citro3d_native_requeue_world). */
     if (g_cfg_nativedrawprobe >= 5) {
         int n = gfx_citro3d_native_requeue_world(0xFF00FF00u);   /* ABGR8 green */
