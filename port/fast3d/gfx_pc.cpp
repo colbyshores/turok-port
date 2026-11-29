@@ -3007,6 +3007,20 @@ uintptr_t clearMtx;
 // already recorded this frame (the room-transition corruption scenario). 0 in normal play.
 int g_gfx_test_force_clear = 0;
 
+#ifdef PLATFORM_PORT
+/* ★ GBI-free metric: DISPLAY-LIST WORDS DISPATCHED PER FRAME.
+ * The vault's master seam pattern ends with the warning "NATIVE SUBMISSION IS NOT NATIVE
+ * ORDERING" (30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md, 2026-11-10):
+ * a marker seam can move the TRANSFORM/EMIT off the interpreter while still walking every DL
+ * word of the frame, so "75% of triangles native" and "100% of the DL walked" are the same
+ * frame. That note's rule is to count dispatched DL words as a first-class metric from day one.
+ * Set TUROK_NATIVE_DLCOUNT=1 to print the census once a second. See
+ * docs/gbi-free/findings/vault-master-pattern-reconciliation.md. */
+unsigned long g_turok_dl_cmds = 0, g_turok_dl_words = 0;
+unsigned long g_turok_dl_op[256];      /* per-opcode histogram of the frame's dispatch */
+static int s_dlcount_env = -1;
+#endif
+
 static void gfx_run_dl(Gfx* cmd) {
     // puts("dl");
     int dummy = 0;
@@ -3026,6 +3040,8 @@ static void gfx_run_dl(Gfx* cmd) {
 
     for (;;) {
 #ifdef PLATFORM_PORT
+        ++g_turok_dl_cmds;
+        g_turok_dl_words += 2;
         if (++_port_cmdcount > 300000UL) {
             fprintf(stderr,
                 "[gfx] RUNAWAY DL: start=%p now=%p op=%02x w0=%08x w1=%08x after %lu cmds — bailing\n",
@@ -3038,6 +3054,9 @@ static void gfx_run_dl(Gfx* cmd) {
         if (g_gfx_test_force_clear > 0 && --g_gfx_test_force_clear == 0) gfx_texture_cache_clear();
 #endif
         uint32_t opcode = cmd->words.w0 >> 24;
+#ifdef PLATFORM_PORT
+        ++g_turok_dl_op[opcode & 0xffu];
+#endif
         // gfx_print_cmd(cmd);
 #ifdef BK_GFX_TRACE
         { static int _cc = 0; if (_cc++ < 80) fprintf(stderr,
@@ -3498,6 +3517,9 @@ static bool s_bk_frame_clear_pending = true;
 extern "C" void gfx_start_frame(void) {
 #ifdef PLATFORM_PORT
     s_bk_frame_clear_pending = true;
+    g_turok_dl_cmds = 0;
+    g_turok_dl_words = 0;
+    { int _i; for (_i = 0; _i < 256; _i++) g_turok_dl_op[_i] = 0; }
 #endif
     gfx_wapi->handle_events();
     gfx_wapi->get_dimensions(&gfx_current_window_dimensions.width, &gfx_current_window_dimensions.height,
@@ -3741,6 +3763,23 @@ extern "C" void gfx_run_dl_facade_register(Gfx* commands) {
 
 extern "C" void gfx_end_frame(void) {
     BK_TR(BK_TR_PRESENT, "gfx_end_frame dropped=%d dls_this_frame=%u", (int)dropped_frame, num_dls);
+#ifdef PLATFORM_PORT
+    if (s_dlcount_env < 0) { const char *e = getenv("TUROK_NATIVE_DLCOUNT"); s_dlcount_env = (e && e[0] && e[0] != '0') ? 1 : 0; }
+    if (s_dlcount_env) {
+        static unsigned s_dl_frames = 0;
+        if ((s_dl_frames++ % 60) == 0) {
+            char ops[512]; int i, n = 0;
+            ops[0] = '\0';
+            for (i = 0; i < 256 && n < (int)sizeof(ops) - 16; i++) {
+                if (g_turok_dl_op[i])
+                    n += snprintf(ops + n, sizeof(ops) - (size_t)n, "%s%02x:%lu", n ? " " : "",
+                        (unsigned)i, g_turok_dl_op[i]);
+            }
+            fprintf(stderr, "[dlcount] frame %u: dls=%u cmds=%lu words=%lu | %s\n",
+                s_dl_frames, num_dls, g_turok_dl_cmds, g_turok_dl_words, ops);
+        }
+    }
+#endif
     if (!dropped_frame && num_dls > 0) {   /* num_dls: don't present a frame no gfx_run rendered (boot-path direct osViSwapBuffer) */
 #ifdef PLATFORM_PORT
         /* ★ THE PRESENT — once per presented frame, after ALL of the frame's gfx_runs (world DL,

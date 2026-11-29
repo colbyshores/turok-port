@@ -38,6 +38,25 @@ alpha is a real-time function (`turok_render_alpha()`), so the SAME command yiel
 every run — verified. With tick=0 the logic steps once per render frame and the frames are
 bit-identical. One scene ~5s. Overlay scenes need capture-only QA hooks (documented in the finding).
 Full detail: [findings/golden-capture-determinism.md](findings/golden-capture-determinism.md).
+
+**P0.4 vault master-pattern reconciliation + the DISPLAY-LIST-WORDS-PER-FRAME census — DONE.** Every
+GBI-removal port reinvents the same four seams; the vault has them written down
+(`30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md`), so read it BEFORE designing
+a marker bridge. Ours conform on Seam 1 (NOOP-marker, and keyed by draw INSTANCE not by subject) and
+Seam 2 (frame-local record arrays reset AFTER replay), deliberately diverge on Seam 3 (we compile meshes
+from the game's polystream + its already-resolved numeric combine/render mode ids instead of teeing the
+interpreter — which structurally immunises us against the pattern's view-dependent-cull-freeze and
+folded-constant/chainSel classes, at the price that any per-draw state we do not mirror is simply
+absent), and have not started Seam 4 (per-material dedup → u16 indices; today one draw per section).
+**The pattern's closing warning — "native submission is not native ordering" — is the important one and
+it is now measured here:** new `TUROK_NATIVE_DLCOUNT` prints cmds/words + a per-opcode histogram per
+frame, and at warp 0 the GBI path dispatches **3528 commands**, the native world seam only **3326**
+(−5.7 %). The section sub-DLs are just 202 of those; ~2300 are 2-D tex-rect state churn
+(`e4:348 f5:755 fd:386 f3:368 f2:369 e6:386 e7:394`), and `TUROK_HUD=0` does not remove a single one, so
+the tex-rect emitter is NOT `COnScreen__Draw`. **Rank the next seam by this census, not by how much of
+the screen looks native.** Also: `diff_pct ≤ 0.5 %` is an unreachable parity gate (AA/RA coverage
+dither) — gate on `mae`/`max_delta`. Full detail:
+[findings/vault-master-pattern-reconciliation.md](findings/vault-master-pattern-reconciliation.md).
 P0.2 (device PROF) is hardware-blocked until Phase 1's `TUROK_NATIVE` stub exists.
 
 **PD reuse table — DONE (spec §7 REFERENCE, the gate that had to precede further code).**
