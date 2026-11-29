@@ -98,6 +98,19 @@
     wrong in company. New instrument `TUROK_NATIVE_WATCH="x,y"` (+ `_WATCH_FRAME`/`_WATCH_SIZE`;
   - → detail: [p1-map-residual-is-a-depth-tie-not-a-shade-defect.md](findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md), [s2-fx-mode-prim-env-publication.md](findings/s2-fx-mode-prim-env-publication.md)
 
+  - **NOTE (iter 65) — the interpreter's X aspect adjust is now mirrored on the native CPU projection, and it
+    measures EXACTLY ZERO: the iter-64 "missing `gfx_adjust_x_for_aspect_ratio` costs an ULP and flips a
+    shared-edge pixel" hypothesis is refuted.** `tgfx_native_set_aspect()` publishes
+    `aspect_ofs`/`aspect_scale`/`aspect_ratio`/`fbActive` at the native marker and `aspect_adjust_x()` applies
+    the interpreter's expression (`gfx_pc.cpp:1458-1461`) in `build_projected`, the dynamic projection, and
+    `build_clipped` (before `clipv_tri`). `map` 0.92 mae / 0.9775% bad / 102 max_delta and `w0` 1.23 /
+    0.1898% / 87 — identical to iter 64 to every printed digit, because at 4:3 the factors are `(0,a,a)` for
+    the same float `a` and `fl(fl(x*a)/a) == x` here. So the `map` residual is now known to be neither depth
+    computation, nor depth function, nor x coverage. **The next instrument is the two-sided one: a GBI-arm
+    pixel watch in `gfx_sp_tri1`** (every existing watch fires only inside the native draw
+    `tgfx_draw_mesh_mvp`/`tgfx_draw_dyn_mvp`, so the reference arm is inferred from the PNG, not observed).
+  - → detail: [p1-aspect-x-parity.md](findings/p1-aspect-x-parity.md)
+
 
   - ★ iter 50: **the S7-under-a-native-world regression is CLOSED** — it was never this seam: `tgfx_mesh_create`
     left the new VBO bound to `GL_ARRAY_BUFFER`, so Fast3D (which uploads on the *ambient* binding,

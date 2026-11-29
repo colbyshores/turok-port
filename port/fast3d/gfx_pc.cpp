@@ -1198,6 +1198,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
+extern "C" void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_set_draw_fog(int on);
@@ -3207,6 +3208,13 @@ static void gfx_run_dl(Gfx* cmd) {
                         gfx_compute_depth_state(&dt, &du, &dc, &dsp, &zm);
                         tgfx_set_depth_state(dt ? 1 : 0, du ? 1 : 0, dc ? 1 : 0, dsp ? 1 : 0, (int)(zm >> 10));
                     }
+                    /* P1 depth parity: the interpreter's own X aspect adjustment. Fast3D applies
+                     * `x = (aspect_ofs*w + x) * aspect_scale / aspect_ratio` (gfx_pc.cpp:1458-1461)
+                     * to every transformed vertex; the native CPU pre-projection must use the same
+                     * operands to land on the same float, or a depth tie with another draw resolves
+                     * differently on the two paths (findings/p1-depth-parity-preprojection). */
+                    tgfx_native_set_aspect(rsp.aspect_ofs, rsp.aspect_scale,
+                                           gfx_current_dimensions.aspect_ratio, fbActive ? 1 : 0);
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */

@@ -705,6 +705,27 @@ void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
     s_tg_valid = 1;
 }
 
+/* ---- GBI-free P1 depth parity: the interpreter's X aspect adjustment (see turok_gfx.h) ----
+ * An exact transcription of gfx_pc.cpp `gfx_adjust_x_for_aspect_ratio` — same operands, same
+ * association, same division — evaluated on the values we just projected. At a 4:3 output the
+ * three factors are (ofs 0, scale a, ratio a) for the SAME float a, so the expression reduces to
+ * `x*a/a`, which is NOT bitwise `x`: it can differ by 1 ULP for some x. That 1 ULP is all a depth
+ * tie needs to flip its winner against another draw, which is exactly the `map` residual. Because
+ * the multiply/divide is a no-op VALUE-wise it cannot change a non-tie pixel; it only makes the
+ * numbers actually handed to the rasteriser identical to the reference's. */
+static float s_ar_ofs = 0.0f, s_ar_scale = 1.0f, s_ar_ratio = 1.0f;
+static int   s_ar_fb = 0;
+void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active) {
+    s_ar_ofs = ofs; s_ar_scale = scale;
+    s_ar_ratio = (ratio != 0.0f) ? ratio : 1.0f;   /* the interpreter divides by it; never 0 there */
+    s_ar_fb = fb_active ? 1 : 0;
+}
+/* gfx_pc.cpp:1458-1461 verbatim (a render-to-texture pass skips it). */
+static inline float aspect_adjust_x(float x, float w) {
+    if (s_ar_fb) return x;
+    return (s_ar_ofs * w + x) * s_ar_scale / s_ar_ratio;
+}
+
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
     /* s_fog_rgba is a float[4]; copy COMPONENT-WISE. A memcpy(s_fog_rgba, rgba, 4) only writes
      * the first float's bytes (r,g,b,a reinterpreted as an IEEE float -> a huge/negative number)
@@ -1835,10 +1856,13 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         const TGfxVtxN64 *v = &gm->verts[k];
         const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
         ClipVtx *o = &s_tv[k];
+        /* P1 depth parity: apply the interpreter's own X aspect adjustment before clipping, so the
+         * clip and the depth are computed on the identical x the reference stores. */
         o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
         o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
+        o->x = aspect_adjust_x(o->x, o->w);
         clipv_uv(o, v, mat, ts, tt, qs, qt, steps, stept, biasS, biasT);
         memcpy(o->c, v->cn.rgba, 4);
     }
@@ -1925,11 +1949,13 @@ static int build_projected(int i, const TGfxMaterial *mat, const float *mp, Clip
         const TGfxVtxN64 *v = &gm->verts[k];
         const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
         ClipVtx *o = &s_tv[k];
-        /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters). */
+        /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters), then the reference's
+         * own X aspect adjustment (gfx_pc.cpp:1458) — x = (ofs*w + x) * scale / ratio. */
         o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
         o->w = px * mp[3] + py * mp[7] + pz * mp[11] + mp[15];
+        o->x = aspect_adjust_x(o->x, o->w);
         clipv_uv(o, v, mat, ts, tt, qs, qt, steps, stept, biasS, biasT);
         memcpy(o->c, v->cn.rgba, 4);
     }
@@ -2300,11 +2326,13 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
             for (int k = 0; k < nv; k++) {
                 const TGfxVtxDyn *q = &v[k];
                 ClipVtx *o = &s_dclip[k];
-                /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters). */
+                /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters), then the
+                 * reference's X aspect adjustment — see aspect_adjust_x above. */
                 o->x = q->x * mp[0] + q->y * mp[4] + q->z * mp[8]  + mp[12];
                 o->y = q->x * mp[1] + q->y * mp[5] + q->z * mp[9]  + mp[13];
                 o->z = q->x * mp[2] + q->y * mp[6] + q->z * mp[10] + mp[14];
                 o->w = q->x * mp[3] + q->y * mp[7] + q->z * mp[11] + mp[15];
+                o->x = aspect_adjust_x(o->x, o->w);
                 o->u = ((qs != 0.0f) ? floorf(q->u * qs) * steps : q->u * ts) + biasS;
                 o->v = ((qt != 0.0f) ? floorf(q->v * qt) * stept : q->v * tt) + biasT;
                 memcpy(o->c, q->rgba, 4);

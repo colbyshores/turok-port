@@ -345,6 +345,11 @@ void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char 
 void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
     (void)enabled; (void)coeffs;
 }
+/* Same: the C3D native draw (which will own a CPU pre-projection) lands with the rest of the C3D
+ * consumer; nothing here projects, so the aspect mirror has no consumer yet. */
+void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active) {
+    (void)ofs; (void)scale; (void)ratio; (void)fb_active;
+}
 
 /* ============================ dynamic geometry ============================ */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }

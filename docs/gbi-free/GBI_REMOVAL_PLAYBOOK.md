@@ -1448,3 +1448,31 @@ values it now bypasses; (3) a landed fix that refutes its own motivating hypothe
 keeping when it is measurably neutral-or-better and is where the architecture has to go anyway — but
 write the refutation down, or the next iteration re-derives it.
 Finding: [findings/p1-depth-parity-preprojection.md](findings/p1-depth-parity-preprojection.md)
+
+### iter 65 — the interpreter's X aspect adjust, mirrored and measured inert (`p1-aspect-x-parity.md`)
+
+Iter 64's named next probe was landed: Fast3D x-adjusts every transformed vertex
+(`gfx_pc.cpp:1458-1461`) and the native CPU pre-projection did not, so the theory was an ULP on x flipping
+the fill rule for a shared-edge pixel. `tgfx_native_set_aspect()` now publishes
+`aspect_ofs`/`aspect_scale`/`gfx_current_dimensions.aspect_ratio`/`fbActive` at the native marker (the
+same channel as `MP_matrix`, lookat and depth) and `aspect_adjust_x()` applies it in **all three** CPU
+projection sites — `build_projected`, the dynamic projection, and `build_clipped` (before `clipv_tri`, so
+the near plane is tested against the same x the reference stored).
+
+**Measured: `map` mae 0.92 / bad_pct 0.9775% / max_delta 102 — identical to iter 64 to every printed
+digit**, and `w0` 1.23 / 0.1898% / 87 unchanged. At a 4:3 output the factors are `(0, a, a)` for the same
+float `a`, so the expression is `x*a/a` and `fl(fl(x*a)/a) == x` for every vertex here. The two paths
+already agreed on x bit-for-bit: **the shared-edge coverage theory is refuted**, and the `map` residual is
+now known to be *neither* depth computation, *nor* depth function, *nor* x coverage.
+
+**Rules to carry forward:** (1) land publish-and-apply parity state even when it measures zero — it is the
+architecture the PICA path needs and it closed a latent divergence inside `build_clipped` — but report it
+as a negative result, never as a fix; (2) a predicted 1-ULP difference needs a measurement that can see 1
+ULP (a raw bit compare), not an inference from "float maths is inexact" — this one was exactly zero;
+(3) **when successive single-sided probes each refute their own hypothesis (iters 63/64/65), the harness
+is the problem: instrument the other arm.** Every watch in the tree fires inside the native draw
+(`pixwatch_draw` in `tgfx_draw_mesh_mvp`/`tgfx_draw_dyn_mvp`); nothing reports what Fast3D did to the
+watched pixel, so "the reference's pixel is D-1's colour" is inferred from the PNG rather than observed.
+Build the GBI-arm pixel watch in `gfx_sp_tri1` (draw ordinal + covering triangle + interpolated z/w)
+before the next hypothesis.
+Finding: [findings/p1-aspect-x-parity.md](findings/p1-aspect-x-parity.md)

@@ -432,6 +432,17 @@ void     tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned c
  * mesh's stored texcoords (the only case today is before the first G_MOVEMEM lookat). */
 void     tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
 
+/* GBI-free P1 depth parity — the interpreter's own X aspect adjustment.
+ * Fast3D applies `x = (aspect_ofs*w + x) * aspect_scale / aspect_ratio` to EVERY vertex it
+ * transforms (gfx_pc.cpp gfx_adjust_x_for_aspect_ratio) AFTER the MVP and BEFORE the vertex is
+ * stored/clipped. The native CPU pre-projection must evaluate the SAME expression on the SAME
+ * numbers, or its vertex lands ~1 ULP from the reference's — and a depth TIE between two draws
+ * (the `map` residual: D-1 vs mesh 101 at z/w = 0.995425) then resolves differently on the two
+ * paths, which no combiner/blend/cull work can reach (findings/p1-depth-parity-preprojection).
+ * Published per marker from the live rsp state; the defaults (0,1,1,0) are the exact identity.
+ * `fb_active` mirrors `fbActive`, which SKIPS the adjustment entirely (a render-to-texture pass). */
+void     tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active);
+
 /* ---------- PD-revision 3: native near-clip ----------
  * PICA200 has no `GL_DEPTH_CLAMP`, and it clips x/y BEFORE the eye plane, so a triangle with
  * a vertex behind the camera dies whole (a hole) instead of being cut — the interpreter avoids
