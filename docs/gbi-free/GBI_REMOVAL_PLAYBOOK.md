@@ -2034,3 +2034,28 @@ A lever whose optimum is the reference's value is how you retire a hypothesis pr
 Instrument note for the pixel watches: the frame you name is `TUROK_CAPTURE_FRAME`'s value, and any
 frame past the capture never runs (the capture path exits), so a watch armed at `capture+1` logs
 nothing at all — silence there is the harness, not the pixel.
+
+### A lever must be attached where the state is OWNED, not where the state is CREATED
+
+Three iterations in a row (the HUD point sampler, iter 90's `TGFX_MF_CULL_BACK`, and this one) ended in
+"the lever changed nothing ⇒ hypothesis refuted" when the truth was "the lever changed nothing ⇒ the lever
+is not wired". The `map` case is the cleanest specimen: `TUROK_NATIVE_MAGFILTER` wrote
+`glTexParameteri` at *texture create* time, but `tgfx_bind_material` re-derives **both** filters from the
+material key on **every draw**, so the create-time write was dead before the texture's first use — four
+lever arms came back byte-identical (`diff_pct` equal to 4 decimals) while a control lever read in the
+shader uniform path moved the scene in one run.
+
+Two habits follow, and both are cheap:
+
+1. **Warn when armed, and warn from the site that applies it.** Every diagnostic lever here now prints one
+   line on stderr as it takes effect. A lever that is set but silent in the log is indistinguishable from a
+   hypothesis that is wrong, and the log line costs one `fprintf`.
+2. **Before believing a null result, run a positive control** — a lever of the same kind (draw-time
+   uniform vs create-time GL state) that is known to move the pixel. If the control moves and the
+   candidate does not, the candidate is a wiring bug, not a refuted hypothesis. This is the same rule the
+   playbook already states for seam arms ("a byte-identical pair falsifies nothing unless the arms render
+   differently"), applied one level down: to the *instrument* rather than the feature.
+
+And the payoff is worth recording too: with the lever live, the very first measurement
+(minification point, no mip) put the last failing scene **under** the gate — the hypothesis had been right
+the whole time, and two prior iterations had recorded it as refuted.
