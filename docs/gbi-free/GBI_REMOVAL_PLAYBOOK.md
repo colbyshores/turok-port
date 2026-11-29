@@ -3131,3 +3131,27 @@ alone (the band is maximally magnified ground, where the mip selector does not e
 prediction `interior 5.66 → ↓, band 10.49 → unchanged` is what turns the next A/B into evidence rather than a
 number that moved. Write the prediction down before the change; a residual with two signatures needs two
 verdicts.
+
+**Rule: build the lever to the population you counted, gate it, and score it per region — a prediction written
+before the change is what makes the number evidence.** Iter 135 counted the mip population (1–24 of 60 world
+draws/frame, one class) and wrote the prediction down: *the interior mae drops, the band does not move*. Iter
+136 built exactly that chain — `C3D_TexInitMipmap` + a box-filter of level 0 (Fast3D's own build, reused rather
+than reinvented) + the flag consumed per draw as the texture's LOD **ceiling** (`tex.maxLevel = plan.mip ?
+maxlevel : 0`, asserted *before* `C3D_TexBind` and *per draw*, because the `C3D_Tex` is shared by content hash —
+the iter-130 wrap rule applied to the LOD range). Measured on the device, same binary, one cfg line apart:
+`mae 6.0475 → 5.9146` (`bad_pct` 27.39 → 26.52 %), and the decomposition split exactly as predicted — interior
+`5.6613 → 5.5237` (**−2.4 %**), band `10.4885 → 10.4092` (−0.8 %), i.e. the interior moves ~3× as much and the
+band keeps its magnification-regime signature untouched. Three transferable parts. **(1) Cost first, in the unit
+the platform actually spends.** A chain is ~33 % more of *whatever* the texture already costs; here the whole
+scene's 36 chains took the 3DS **linear heap from 39723 KB to 39212 KB — 0.5 MB**, which is what makes a knob
+the right ship state instead of a default. Print the platform's budget counter beside the population
+(`natmipc … chains=… linFreeKB=…`) in the same line that prints the population, so cost and coverage can never
+drift apart in the report. **(2) A default-off arm is a measurement, not a feature.** `nativemip 0` is
+`cmp`-identical to the previous iteration's capture (neutrality) and `nativemip 1` differs (attribution); the
+recording-only build was `cmp`-identical to its own arm (instrument neutrality, asserted twice). An emulator is
+not a hardware oracle, so the *shipped* default stays the old path until the arm is A/B'd on silicon — the
+toggle is the deliverable. **(3) A partial win is a classification, not a failure.** −2.2 % mae with the
+predicted 3:1 region split says the mip selector explains *part* of the interior's per-pixel decorrelation and
+none of the band's; the band is now exonerated from the entire sampling class (wrap, cull, viewport, plan, mip)
+and the next hypothesis there is the magnification path itself (half-texel bias in padded UV space), with the
+band-restricted mae as its ready-made verdict metric.

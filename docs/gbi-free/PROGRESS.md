@@ -1622,3 +1622,41 @@ iter 132's). Two candidates from iter 133's §5 died by measurement, and the res
 - **NEXT:** consume `TGFX_MF_NO_MIP` at plan time (`tgfx_c3d.c`, plan field + re-assert before the bind, the
   iter-130 wrap pattern), tally `[tgfx3ds] natmip mip=0/1 of N`, and A/B **the band-restricted mae**; if the mip
   arm is null, the next lever is the near-field half-texel/UV quantiser, then `cc=12/13` stage precision.
+
+### Iter 135 — 3DS-6: the mip chain is built, and it drops the interior while leaving the band alone
+
+**Box NOT ticked** (the arm's residual is `mae 5.9146`, nowhere near parity), but the one sampling lever iter 134
+handed over is now measured instead of hypothesised — and the **prediction written before the change held in
+shape**: *interior drops, band does not move*.
+
+* **Built, behind `turok.cfg nativemip` (default 0 = the shipped single-level upload).** `c3d_tex_upload` gains
+  `C3D_TexInitMipmap` + a box-filtered chain — deliberately Fast3D's own build (`gfx_citro3d.cpp`'s `wantMips`
+  arm): linear POT level 0 with the source wrapped into the pad, area-average per level, each level through the
+  *same* `c3d_tile_rgba8` bijection, `C3D_TexLoadImage` per level + `C3D_TexFlush`. 256² cap (3 CPU scratch
+  buffers, 768 KB main heap, lazily allocated); over-cap, OOM and `C3D_TexInitMipmap`-failed each log once and
+  fall back to the single-level upload — never a half-built `C3D_Tex`.
+* **The flag is now obeyed per draw, which is what iter 135 could not do.** `C3dMatPlan.mip` becomes the
+  texture's LOD **ceiling** at the bind site (`tex.maxLevel = plan.mip ? maxlevel : 0`, plus
+  `C3D_TexSetFilterMipmap`), asserted **before** `C3D_TexBind` and **per draw** because the `C3D_Tex` is shared
+  by content hash across materials — the iter-130 wrap rule applied to the LOD range. `maxLevel = 0` clamps to
+  level 0 for a draw that must not see the chain, which is the reference's `min_filters[mipmaps ? …]`.
+* **Numbers, same binary, one cfg line apart** (`warp 2000`, frame 300, `tools/ppm_ab.py`): arm A/B
+  `mae 0.3149 / bad_pct 0.0427 % / 15`; vs the Fast3D reference `6.0475 → 5.9146` (`bad_pct` 27.39 → 26.52 %).
+  Decomposition: **interior (rows 0..207) 5.6613 → 5.5237 (−2.4 %)**, **band (bottom 32 rows) 10.4885 →
+  10.4092 (−0.8 %)** — a ~3:1 split, so the mip selector explains part of the interior's per-pixel
+  decorrelation and **none** of the band's magnification signature. The band is now exonerated from the whole
+  sampling class (wrap 130, viewport 132, cull 133, plan 134, mip here).
+* **Cost, in the unit the platform spends:** `natmipc … chains=36 uploads 34 tex slots linFreeKB=39212` — the
+  scene's 36 chains cost **511 KB** of 3DS linear heap (39723 → 39212 KB free), which is why the knob ships
+  **off** rather than as a new default.
+* **Neutrality asserted twice** (the vault's byte-identical-pair rule, both directions): `nativemip 0` is
+  `cmp`-identical to iter 134's capture, and the instrument-only build (the `chains=`/`linFreeKB=` fields) is
+  `cmp`-identical to its own arm — so the one pair that *did* differ is attributable to the chain alone.
+
+- → detail: [findings/3ds6-the-mip-chain-drops-the-interior-and-leaves-the-band.md](findings/3ds6-the-mip-chain-drops-the-interior-and-leaves-the-band.md)
+- Build: PC green (`/tmp/turok_ralph`), 3DS green (`build_3ds/turok.3dsx`), three device arms `BOOT_OK`
+  (`nativemip` 0 / 1 / 1+instrument, `native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`).
+- **NEXT:** the band's own lever — the **magnification path**, i.e. the half-texel bias in padded UV space
+  (`tgfx_c3d.c`'s `uvx[0]` block currently centres with `0.5/pw`), scored by the band-restricted mae
+  (`10.4092`) with the prediction *band drops, interior does not*; then the interior's remaining per-draw min
+  FILTER (`TGFX_MF_TEX_POINT` is still create-time on this backend), and `cc=12/13` stage precision.

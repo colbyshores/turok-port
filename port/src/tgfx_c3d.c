@@ -85,6 +85,16 @@ typedef struct {
     int     ok;
     int     pw, ph;
     float   us, vs;
+    /* ★ 3DS-6 (iter 135) — THE MIP CHAIN, and the reason it is optional. `hasmips` is set only by the
+     * `nativemip 1` upload path (`c3d_mip_build`); `maxlevel` is that chain's last level. The plan's
+     * `mip` bit (the reference's `rdp.tex_lod`) is then expressed per draw as the texture's own LOD
+     * range: full chain when the material asked for mips AND a chain exists, level 0 otherwise. The
+     * texture object is shared by content hash across materials, so — exactly like the wrap pair — this
+     * is re-asserted before every bind rather than set once at create (see the bind site).
+     * ★ Why a knob and not unconditional: a chain is ~33 % more LINEAR heap per world texture, and the
+     * 3DS linear heap is the budget this port has already run out of once (CLAUDE.md`s texture-OOM). */
+    int     hasmips;
+    int     maxlevel;
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -533,6 +543,83 @@ static void c3d_untile_rgba8(const uint32_t *src, uint32_t *dst, uint32_t pw, ui
         }
 }
 
+/* ★ 3DS-6 (iter 135) — THE MIP CHAIN (`nativemip 1` only; default off = the shipped single-level upload).
+ *
+ * Why this exists at all: the reference samples the MIP CHAIN for an `MM16RGBA` section and LEVEL 0 for every
+ * other texture (`geometry.c:903-906` publishes `TGFX_MF_NO_MIP`, `gfx_pc.cpp:3200` realises it as
+ * `min_filters[mipmaps ? MIPMAP_LINEAR : 0]`). This backend has never had a chain — `C3D_TexInit` allocates
+ * one level — so *both* classes of draw sampled level 0 and the flag was recorded (iter 135's `C3dMatPlan.mip`)
+ * but unopenable. Measured population: 1–24 of 60 world draws per frame ask for the chain (~22 %, one class,
+ * `cc=12 flags=0x5` = the world's alpha-textured MM16RGBA sections).
+ *
+ * The build is Fast3D's own (`gfx_citro3d.cpp`'s `wantMips` arm), deliberately not a second invention: linear
+ * POT level 0 with the source WRAPPED into the pad (so GPU_REPEAT is correct past the real dimensions), then a
+ * box-filter of level 0 into each level (area average, alpha included), each level tiled through the SAME
+ * `c3d_tile_rgba8` bijection the single-level path uses, and `C3D_TexLoadImage` per level.
+ *
+ * Cost: three level-0-sized scratch buffers on the MAIN heap (CPU side; not LINEAR), capped at 256² so a
+ * level's texture set cannot blow the heap: 3 × 256 KB = 768 KB total, allocated on first use. The texture
+ * itself costs ~33 % more LINEAR, which is what `linFreeKB` in the upload census is there to report. */
+#define C3D_MIP_MAX_TEXELS  (256u * 256u)
+#define C3D_MIP_MAX_DIM     256u
+static uint32_t *s_mip_l0, *s_mip_l1, *s_mip_tile;
+static size_t    s_mip_cap;          /* texels the three scratch buffers hold */
+static int       s_nmipchain;        /* textures uploaded WITH a chain (the census reports it) */
+
+static int c3d_mip_scratch(size_t ntexels)
+{
+    if (s_mip_cap >= ntexels) return 1;
+    free(s_mip_l0); free(s_mip_l1); free(s_mip_tile);
+    s_mip_l0 = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
+    s_mip_l1 = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
+    s_mip_tile = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
+    s_mip_cap = (s_mip_l0 && s_mip_l1 && s_mip_tile) ? ntexels : 0;
+    if (!s_mip_cap) {
+        free(s_mip_l0); free(s_mip_l1); free(s_mip_tile);
+        s_mip_l0 = s_mip_l1 = s_mip_tile = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+static int c3d_mip_build(C3dTex *t, const uint32_t *src, uint32_t pw, uint32_t ph)
+{
+    const uint32_t w = (uint32_t) t->w, h = (uint32_t) t->h;
+    uint32_t x, y;
+    int lv, maxlevel = C3D_TexCalcMaxLevel(pw, ph);
+    if (!c3d_mip_scratch((size_t) pw * ph)) return 0;
+    for (y = 0; y < ph; y++)
+        for (x = 0; x < pw; x++)
+            s_mip_l0[y * pw + x] = src[(y % h) * w + (x % w)]; /* wrap into the pad, like c3d_tile_rgba8's clamp */
+    if (!C3D_TexInitMipmap(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) return 0;
+    for (lv = 0; lv <= maxlevel; lv++) {
+        const uint32_t lw = pw >> lv, lh = ph >> lv, box = 1u << lv, nn = box * box;
+        const uint32_t *lin = s_mip_l0;
+        if (lv > 0) {
+            uint32_t lx, ly, bx, by;
+            for (ly = 0; ly < lh; ly++)
+                for (lx = 0; lx < lw; lx++) {
+                    uint32_t ar = 0, ag = 0, ab = 0, aa = 0;
+                    for (by = 0; by < box; by++)
+                        for (bx = 0; bx < box; bx++) {
+                            uint32_t c = s_mip_l0[(ly * box + by) * pw + (lx * box + bx)];
+                            ar += c & 0xffu; ag += (c >> 8) & 0xffu;
+                            ab += (c >> 16) & 0xffu; aa += (c >> 24) & 0xffu;
+                        }
+                    s_mip_l1[ly * lw + lx] = (ar / nn) | ((ag / nn) << 8) | ((ab / nn) << 16) | ((aa / nn) << 24);
+                }
+            lin = s_mip_l1;
+        }
+        c3d_tile_rgba8(lin, s_mip_tile, lw, lh, lw, lh);
+        C3D_TexLoadImage(&t->tex, s_mip_tile, GPU_TEXFACE_2D, lv);
+    }
+    C3D_TexFlush(&t->tex);
+    t->hasmips = 1; t->maxlevel = maxlevel;
+    s_nmipchain++;
+    return 1;
+}
+
+
 /* Set for the duration of the 3DS-4 probe's texture create: the probe must be able to upload a
  * texture with NO seam armed, or the probe could never report on a build where nothing consumes a
  * native texture handle yet. */
@@ -574,16 +661,52 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
         }
         return;
     }
-    if (!C3D_TexInit(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) {
-        /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
-         * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
-         * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
-        static int s_oom_logged;
-        if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
-        return;
+    t->hasmips = 0; t->maxlevel = 0;
+    {
+        extern int g_cfg_nativemip;
+        int built = 0;
+        if (g_cfg_nativemip) {
+            if (pw < 8 || ph < 8 || (size_t) pw * ph > C3D_MIP_MAX_TEXELS) {
+                /* Over the chain cap (or too small to have a level 1 worth building): stay single-level and
+                 * say so ONCE, so "the chain did not help" and "the chain was never built here" stay
+                 * distinguishable — the vault pattern this port keeps re-learning. */
+                static int s_cap_logged;
+                if (s_cap_logged++ == 0) {
+                    char line[128];
+                    snprintf(line, sizeof line, "[tgfx3ds] natmipchain: %dx%d over the %ux%u cap - single level",
+                             t->w, t->h, (unsigned) C3D_MIP_MAX_DIM, (unsigned) C3D_MIP_MAX_DIM);
+                    plat3dsBootLog(line);
+                }
+            } else {
+                built = c3d_mip_build(t, src, (uint32_t) pw, (uint32_t) ph);
+                if (built) {
+                    static int s_chain_logged;
+                    if (s_chain_logged++ == 0) {
+                        char line[128];
+                        snprintf(line, sizeof line, "[tgfx3ds] natmipchain: %dx%d -> %dx%d levels 0..%d build OK",
+                                 t->w, t->h, pw, ph, t->maxlevel);
+                        plat3dsBootLog(line);
+                    }
+                } else {
+                    static int s_cfail_logged;
+                    if (s_cfail_logged++ == 0)
+                        plat3dsBootLog("[tgfx3ds] natmipchain: C3D_TexInitMipmap FAILED (linear heap) - single level");
+                }
+            }
+        }
+        if (!built) {
+            if (!C3D_TexInit(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) {
+                /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
+                 * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
+                 * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
+                static int s_oom_logged;
+                if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
+                return;
+            }
+            c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
+                           (uint32_t) pw, (uint32_t) ph);
+        }
     }
-    c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
-                   (uint32_t) pw, (uint32_t) ph);
     /* Sampler policy mirrors the GL arm's default (tgfx_gl.c): bilinear magnification and a
      * repeat wrap. ★ OPEN, unchanged from the GL arm: the per-draw G_TF_POINT bit (TGFX_MF_TEX_POINT)
      * is a MATERIAL flag and the sampler is a TEXTURE property, so a point-sampled draw still gets
@@ -591,6 +714,11 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
      * `fast3d-cache-node-default-sampler-is-a-no-op-before-upload` is the hazard being avoided by
      * setting this AFTER C3D_TexInit (before the upload the param block does not exist). */
     C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
+    /* ★ 3DS-6 (iter 135) — the MIP FILTER, set at create because the param word must be complete before
+     * the first `C3D_TexBind` copies it to the command list. The per-draw half is the LOD RANGE
+     * (`tex.maxLevel` at the bind site): this line says "when a chain is sampled, blend between levels
+     * bilinearly"; the bind site says "which level is the ceiling for THIS draw". */
+    if (t->hasmips) C3D_TexSetFilterMipmap(&t->tex, GPU_LINEAR);
     C3D_TexSetWrap(&t->tex, GPU_REPEAT, GPU_REPEAT);
     t->pw = pw; t->ph = ph;
     t->us = (float) t->w / (float) pw;
@@ -604,8 +732,8 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
         static int s_nup, s_nlog;
         if ((++s_nup % 128) == 0 || s_nlog++ == 0) {
             char line[160];
-            snprintf(line, sizeof line, "[tgfx3ds] tex: %d uploaded, last %dx%d -> %dx%d, linFreeKB=%u",
-                     s_nup, t->w, t->h, pw, ph, (unsigned) (linearSpaceFree() / 1024));
+            snprintf(line, sizeof line, "[tgfx3ds] tex: %d uploaded (%d with a mip chain), last %dx%d -> %dx%d, linFreeKB=%u",
+                     s_nup, s_nmipchain, t->w, t->h, pw, ph, (unsigned) (linearSpaceFree() / 1024));
             plat3dsBootLog(line);
         }
     }
@@ -1028,15 +1156,16 @@ typedef struct {
      * `4510566`; `port/fast3d/gfx_citro3d.cpp:2616-2633`). `zero_cov` records that this plan carries
      * the discard so `tgfx_c3d_hw_selftest` can assert it is on EVERY blended plan. */
     int zero_cov;
-    /* ★ 3DS-6 (iter 135) — THE LAST UNMODELLED SAMPLING LEVER, RECORDED BUT NOT YET ASSERTABLE.
-     * `TGFX_MF_NO_MIP` is the material's mirror of the reference's per-draw `rdp.tex_lod`
-     * (turok_gfx.h:229-236): the reference samples the MIP CHAIN for an MM16RGBA section and level 0
-     * for everything else (geometry.c:903-906 + gfx_pc.cpp:3200). This backend has never modelled it
-     * because it has never had a chain to sample: the upload is `C3D_TexInit` (single level,
-     * tgfx_c3d.c, c3d_tex_upload), so level 0 is the only level that EXISTS for either class of draw.
-     * Recording the bit is therefore the honest first step and NOT a behaviour change: consuming it
-     * (a `C3D_TexSetFilterMipmap` assert + a per-draw LOD range) is inert until the chain is built, and
-     * the tally this field feeds is what says whether building one can move a pixel at all. */
+    /* ★ 3DS-6 (iter 135) — THE LOD BIT, CONSUMED. `TGFX_MF_NO_MIP` is the material's mirror of the
+     * reference's per-draw `rdp.tex_lod` (turok_gfx.h:229-236): the reference samples the MIP CHAIN for
+     * an MM16RGBA section and level 0 for everything else (geometry.c:903-906 + gfx_pc.cpp:3200). It is
+     * resolved here for the same reason as the wrap pair (replay must not read live material state) and
+     * it is expressed at the bind site as the texture's LOD ceiling (`maxLevel`), because the ceiling is a
+     * property of the shared C3D_Tex object and has to be re-asserted per draw. When the upload built no
+     * chain (`nativemip 0`, the shipped default) every texture's `maxLevel` is 0 from `C3D_TexInit`, so
+     * both classes of draw still sample level 0 and this field is inert — measured behaviour-neutral
+     * (iter 135: capture `cmp`-identical to iter 134's). Population it drives: 1–24 of 60 world draws per
+     * frame, one class (`cc=12 flags=0x5`, the world's MM16RGBA sections). */
     int mip;            /* 1 = the reference samples mips for this draw (NO_MIP clear) */
 } C3dMatPlan;
 
@@ -2219,6 +2348,20 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     ti = (int) nm->mat.tex - 1;
     if (nm->mat.tex > TGFX_NULL) tgfx_c3d_tex_gpu(nm->mat.tex, &gtex, &us, &vs);
     if (gtex) {
+        /* ★ 3DS-6 (iter 135) — THE PER-DRAW LOD RANGE (`TGFX_MF_NO_MIP` / `plan.mip`), asserted for the
+         * same reason as the wrap pair below and in the same place: the `C3D_Tex` object is shared by
+         * content hash across materials, so whichever sampler the LAST create or draw wrote is what this
+         * draw would otherwise get. `maxLevel` is the ceiling of the mip pyramid this draw may sample:
+         * the full chain when the reference samples mips here (`MM16RGBA` sections, plan.mip==1), level 0
+         * when it does not — which is exactly `min_filters[mipmaps ? MIPMAP_LINEAR : 0]` on the GL arm.
+         * A texture with no chain keeps `maxLevel == 0` from C3D_TexInit, so the two agree by construction
+         * and this block is inert on a build without `nativemip`.
+         * ★ BEFORE the bind, not after: `C3D_TexBind` copies the param word into the command list. */
+        if (ti >= 0 && ti < s_ntex && s_textures[ti].hasmips) {
+            C3dTex *ct = &s_textures[ti];
+            ct->tex.maxLevel = (u8) (nm->plan.mip ? ct->maxlevel : 0);
+            if (nm->plan.mip) C3D_TexSetFilterMipmap(&ct->tex, GPU_LINEAR);
+        }
         /* ★ 3DS-6 (iter 130) — re-assert THIS draw's wrap BEFORE the bind, because the parameter lives on
          * the shared (content-hash keyed) texture object and the previous draw may have left its own
          * there. Unconditional rather than deduped, exactly like the Fast3D arm's replay re-assert
@@ -2456,7 +2599,9 @@ static void c3d_census_report(void)
     snprintf(line, sizeof line, "[tgfx3ds] wrapc f=%d nonrepeat=%d of %d native draws", f, s_wrap_nr, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 135: the mip population (see s_mip_nr). */
-    snprintf(line, sizeof line, "[tgfx3ds] natmipc f=%d mip=%d of %d native draws", f, s_mip_nr, s_cen.draws);
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natmipc f=%d mip=%d of %d native draws chains=%d uploads %d tex slots linFreeKB=%u",
+             f, s_mip_nr, s_cen.draws, s_nmipchain, s_ntex, (unsigned) (linearSpaceFree() / 1024));
     plat3dsBootLog(line);
     /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are

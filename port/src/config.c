@@ -127,6 +127,15 @@ int   g_cfg_natcull      = 0;        /* turok.cfg `natcull <0|1|2>` — 3DS-6 A/
                                         winding question this port measured wrong ONCE already (while the depth
                                         compare was inverted, iter 127), so both windings are arms rather than a
                                         guess: 0 = NONE (shipped default, unchanged), 1 = BACK/CCW, 2 = BACK/CW. */
+int   g_cfg_nativemip    = 0;        /* turok.cfg `nativemip <0|1>` — 3DS-6 A/B for the ONE sampling lever the
+                                        native 3DS arm never modelled: `TGFX_MF_NO_MIP` is the material's mirror of
+                                        the reference's per-draw `rdp.tex_lod` (mip chain for MM16RGBA sections,
+                                        level 0 for everything else, gfx_pc.cpp:3200), but `c3d_tex_upload` allocates
+                                        with `C3D_TexInit` (one level) so both classes already sampled level 0. 0 =
+                                        the shipped single-level upload; 1 = `C3D_TexInitMipmap` + a box-filtered chain
+                                        and a per-draw LOD range (plan.mip ? full chain : level 0 only). Costs ~33 % of
+                                        the linear heap per world texture, which is why it is a knob and why the
+                                        upload census prints linFreeKB beside the chain count. */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -414,6 +423,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
+        else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -488,6 +498,7 @@ void turokConfigSave(void)
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);
+    fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);
