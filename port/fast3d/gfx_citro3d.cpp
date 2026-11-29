@@ -58,7 +58,10 @@ extern "C" int g_cfg_fog;                         // config.c — turok.cfg `fog
 extern "C" int g_cfg_renderstub;                  // config.c — turok.cfg `renderstub`; 1 = suppress ALL GPU
 extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nativedrawprobe`; 1 = draw the GBI-free
                                                    // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
-extern "C" void tgfx_c3d_probe_draw(void);         // port/src/tgfx_c3d.c (PLATFORM_3DS)
+extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
+                                                   // probe as a native cmd (drawn by replayRange, in stream order)
+extern "C" void tgfx_c3d_apply_native(const float *mp); // port/src/tgfx_c3d.c — bind the native program + its
+                                                   // vertex uniforms for the native cmd being replayed
                                                    // rendering (draw recording, draw replay, texture upload)
                                                    // while the game logic keeps running. PROF instrument for
                                                    // spec P0.2: capture with and without it and the difference
@@ -318,10 +321,29 @@ typedef struct {
     bool     bottom;           // ★ 3DS: this draw is BOTTOM-screen content (the gamepad-rebind touch buttons),
                                // bracketed by the game's G_NOOP 0xB077 marker. Routed to sBottom in end_frame
                                // (replayBottom) and SKIPPED on every top-screen pass so it never shows up top.
+    uint16_t natIdx;           // ★ GBI-free 3DS-3b: 0 = an ordinary Fast3D clip-space draw; else 1+sNatDraws[] —
+                               // a NATIVE (object-space attributes, own program) draw. Recorded during the record
+                               // phase and executed by replayRange IN STREAM ORDER (that ordering is the whole
+                               // point: gfx_citro3d is record/replay, so drawing at record time would put the
+                               // native world under the sky/HUD). NOTE: this is the one DrawCmd field a plain
+                               // `memset` in a record site does not describe — draw_triangles must clear it.
 } DrawCmd;
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
+
+// ---------------------------------------------------------------------------
+// ★ GBI-free 3DS-3b — the native draw QUEUE.
+// ---------------------------------------------------------------------------
+// One entry per queued native draw. `mp` is the interpreter's MP_matrix (column-major, the SAME matrix
+// tgfx_gl.c hands its GL program); the object->PICA-clip compose (panel rotation + depth remap) happens
+// at REPLAY time in tgfx_c3d.c c3d_native_mvp, so the transform contract has exactly one definition.
+// `flags` bit0 = the 3DS-3 probe (flat-fill TEV), `color` = its ABGR8 fill.
+enum { NATF_PROBE_REPLACE = 0x1 };   // keep in sync with TGFX3DS_NATF_PROBE_REPLACE (port/include/turok_gfx.h)
+typedef struct { float mp[16]; uint32_t color; uint32_t flags; } NatDraw;
+#define MAX_NAT_DRAWS 256
+static NatDraw sNatDraws[MAX_NAT_DRAWS];
+static int sNatDrawCount = 0;
 
 static float *sVbo = NULL;     // linearAlloc streaming VBO
 static uint32_t sVboIdx = 0;   // verts written this frame
@@ -2246,6 +2268,7 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
     DrawCmd *cmd = &sCmds[sCmdCount++];
     cmd->vboOffset = sVboIdx;
     cmd->vertCount = emitted;
+    cmd->natIdx = 0;                        // ★ not a native draw (sCmds[] is recycled, see the field's note)
     cmd->prg = prg;
     memcpy(cmd->stageConst, stageConst, sizeof(stageConst));
     cmd->tex0 = (int16_t)tex0;
@@ -2816,6 +2839,76 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
 // disparity (flat/readable) even under strong world stereo. Same in both eyes by construction.
 static C3D_Mtx sMonoTf;
 
+// ---------------------------------------------------------------------------
+// ★ GBI-free 3DS-3b — record a NATIVE draw into the command stream.
+// ---------------------------------------------------------------------------
+// Called from tgfx_c3d.c (the HAL's 3DS backend) during the RECORD phase. It writes `nverts` vertices
+// into the SAME streaming VBO the Fast3D route uses, in the SAME 10-float layout (pos4 + uv2 + rgba4),
+// and records a DrawCmd that replayRange executes in stream order.
+//
+// ★ WHY THE SHARED VBO AND NOT A PRIVATE ONE. 3DS-3a drew through a retained per-mesh C3D_BufInfo and
+// measurably rasterized only when it ran AFTER the bottom-screen pass; swapping citro3d's global
+// AttrInfo/BufInfo mid-frame was one of the two surviving suspects (vault
+// citro3d-bufinfo-edits-after-the-first-draw-are-never-sent). Writing into sVbo instead means the native
+// draw runs against the single global AttrInfo/BufInfo that gfx_citro3d_init installed once, so that
+// suspect is REMOVED from the experiment rather than debugged.
+//
+// ★ UNITS DIFFER PER DRAW BECAUSE THE PROGRAM DIFFERS. Vertices in this range carry RAW object-space
+// attribute values (s16 position, s16 10.5 texcoord, u8 colour as 0..255 floats) because the native
+// vshader is the stage that knows about them (it applies mvp / inv255 / uvx). Fast3D ranges of the same
+// buffer carry clip-space positions for its own program. A draw never mixes the two.
+//
+// ★ NO INDEX BUFFER. The native mesh has one, but DrawElements' index list is per-draw and would have to
+// be rebased onto this frame's VBO offset (u16, and sVbo holds far more than 64K verts), so the queued
+// path is DrawArrays like every other draw in this backend — the caller expands.
+extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+                                      uint32_t color, uint32_t flags,
+                                      int vpX, int vpY, int vpW, int vpH) {
+    DrawCmd *c; NatDraw *nd;
+    if (!v || !mp || nverts <= 0) return 0;
+    if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) return 0;
+    if (sVboIdx + (uint32_t)nverts > VBO_MAX_VERTS) { sVboOverflow = true; return 0; }
+    memcpy(&sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX], v,
+           (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
+    nd = &sNatDraws[sNatDrawCount];
+    memcpy(nd->mp, mp, 16 * sizeof(float));
+    nd->color = color; nd->flags = flags;
+    c = &sCmds[sCmdCount++];
+    memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
+    c->vboOffset = sVboIdx;
+    c->vertCount = (uint32_t)nverts;
+    c->tex0 = c->tex1 = -1;
+    c->natIdx = (uint16_t)(sNatDrawCount + 1);
+    c->vpX = (int16_t)vpX; c->vpY = (int16_t)vpY; c->vpW = (int16_t)vpW; c->vpH = (int16_t)vpH;
+    c->scissorOn = false;
+    sNatDrawCount++; sVboIdx += (uint32_t)nverts;
+    return 1;
+}
+
+// Flat-fill + no fixed-function state, for the 3DS-3 probe: stage 0 = REPLACE(CONSTANT), every later
+// stage PASS-THROUGH. ★ The pass-through stages are not optional: citro3d's default stage is
+// MODULATE(TEXTURE0, PREVIOUS) and on the TOP target unit 0 still holds scene content, so the tag colour
+// gets multiplied into the scenery and reads as "no probe" (measured, iter 114).
+// ★ An ARGB/ABGR colour mix-up here is a false negative waiting to happen: C3D_TexEnvColor takes ABGR8,
+// so 0xFFFF00FF is magenta and 0xFF00FFFF would be yellow.
+static void nativeProbeState(uint32_t abgr) {
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvColor(env, abgr);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    for (int i = 1; i < 6; i++) {
+        env = C3D_GetTexEnv(i);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    }
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
+    C3D_CullFace(GPU_CULL_NONE);
+}
+
 static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     /* ★ 3DS RENDER STUB: nothing is recorded when it is on, but a command list can still be
      * replayed (e.g. a list captured before the switch was flipped). Skip the GPU draw. */
@@ -2843,6 +2936,26 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             cmdStateInvalidate(); // this path wrote depth state directly → next applyCmdState must re-apply
+            continue;
+        }
+        if (cmd->natIdx) {
+            /* ★ GBI-free 3DS-3b — a NATIVE draw, executed here so it lands in stream order (the reason
+             * 3DS-3a could not simply draw at record time). The viewport is this cmd's own; the vertex
+             * fetch uses the global AttrInfo/BufInfo over sVbo, which is exactly what the vertices were
+             * written for; the PROGRAM + its vertex uniforms come from tgfx_c3d.c. Nothing global is
+             * swapped, so the Fast3D path's state is untouched — but its shadows are dropped afterwards
+             * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
+            const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
+            applyViewport(cmd);
+            if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
+            tgfx_c3d_apply_native(nd->mp);
+            C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+            /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
+             * native cmd must put it back or every later Fast3D draw in the stream would run the
+             * native vertex stage. Harmless today (the probe is recorded last), load-bearing as soon
+             * as a native cmd interleaves with Fast3D ones. */
+            C3D_BindProgram(&sShaderProg);
+            cmdStateInvalidate();
             continue;
         }
         if (cmd->is2d != curMono) {               // ★ flatten the HUD: mono transform for 2D, eye transform for 3D
@@ -3260,6 +3373,7 @@ static void gfx_citro3d_start_frame(void) {
 #endif
     sVboIdx = 0;
     sCmdCount = 0;
+    sNatDrawCount = 0;
     sVboOverflow = false;
     sBakeThisFrame = 0; // reset per-frame new-bake budget (BAKE_PERFRAME)
     memset(sFbCopiedInStream, 0, sizeof(sFbCopiedInStream)); // cheap; unconditional so toggling effects OFF
@@ -3320,6 +3434,11 @@ static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copy
 
 static void gfx_citro3d_end_frame(void) {
     g_turok_phase = "gpu_replayL";                    /* watchdog: submitting the left/main eye's draws */
+    /* ★ GBI-free 3DS-3b: the native-draw probe is RECORDED here — sCmdCount is final and the replay has not
+     * started, so replayRange draws it in stream order like every other command. That in-stream execution is
+     * precisely the mechanism 3DS-3a could not test: it drew the probe DIRECTLY (after the top-screen pass,
+     * where it measurably landed on the BOTTOM screen). Armed only by `turok.cfg nativedrawprobe 1`. */
+    if (g_cfg_nativedrawprobe) tgfx_c3d_probe_queue();
 #if PD_DEBUG3DS
     sProfEFStart = svcGetSystemTick();
     if (sProfStart) sProfInterp += sProfEFStart - sProfStart;  // start_frame→here = gfx_run_dl (gfx_pc)
@@ -3394,15 +3513,6 @@ static void gfx_citro3d_end_frame(void) {
     // Bottom screen: normally just cleared (Turok's HUD is all top-screen). During a gamepad rebind the game
     // draws two touch buttons (cancel / clear) here — cmd->bottom draws routed via replayBottom. Its backlight
     // is lit only while capturing (gfx_3ds.c), so the clear-to-black is invisible the rest of the time.
-    /* ★ GBI-free 3DS-3: the native-draw probe. Placed HERE — after the top-screen replay pass(es), BEFORE the
-     * bottom-screen pass — because that is where the TOP render target is still the bound one. The first cut
-     * hooked finish_render (after everything): the probe measurably landed on the BOTTOM screen (a 256x256
-     * magenta square in the lower band), i.e. the draw worked but into the wrong target. Same reason the world
-     * path cannot draw at record time (see tgfx_c3d.c tgfx_draw_mesh_mvp): the native draw has to execute when
-     * the right target and the frame's ordering are in force.
-     * No-op unless turok.cfg `nativedrawprobe 1`. */
-    if (g_cfg_nativedrawprobe) tgfx_c3d_probe_draw();
-
     C3D_RenderTarget *bottom = (C3D_RenderTarget *)gfx3dsBottomTarget();
     if (bottom) {
         C3D_RenderTargetClear(bottom, C3D_CLEAR_ALL, 0x000000FF, 0xFFFFFFFF);
@@ -3420,7 +3530,7 @@ static void gfx_citro3d_finish_render(void) {
           sCmdCount, sVboIdx, (int)sVboOverflow);
     if (sInFrame) {
         g_turok_phase = "gpu_frameend";                  /* watchdog: BLOCKED in C3D_FrameEnd = GPU sync/present wedge */
-        /* ★ GBI-free 3DS-3: the probe now lives in end_frame (top target bound) — see the note there. */
+        /* ★ GBI-free 3DS-3b: the probe is recorded in end_frame's head now, so there is nothing to draw here. */
 #if PD_DEBUG3DS
         u64 _p = svcGetSystemTick();
 #endif

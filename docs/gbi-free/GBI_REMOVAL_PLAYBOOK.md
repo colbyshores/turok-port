@@ -2658,3 +2658,24 @@ on this class of port deserves a re-read of the sibling measurement first; (2) w
 varying is scarce, the honest design is "one channel, plus a per-draw fallback for exactly the
 materials that consume that channel" — and the size of that fallback class is a number you can print
 before the first pixel.
+
+**A "draws nothing" probe is often a units question, and a "where does it land" derivation is only half done at
+clip space (iter 115).** 3DS-3a's native draw rasterized when issued after the bottom-screen pass and measured
+zero fragments when issued inside the frame, and the surviving hypothesis was citro3d's global
+`AttrInfo`/`BufInfo` swap. Removing that hypothesis from the design (queue the draw as a `DrawCmd` so the replay
+pass issues it in stream order, and write the vertices into the backend's own streaming VBO so the single global
+attribute state is reused) did not, by itself, produce pixels. The actual cause was one number: the probe's
+`z_obj = -1000` with `w = 1`. With an identity `mp`, the composed mvp is a rotation plus the N64→PICA depth
+remap, so **the clip volume expressed in the units the vertex shader receives is `|x|,|y| ≤ w` and
+`z_obj ∈ [-w, +w]`** — the x/y overshoot is absorbed by the guard band (that is exactly how a two-triangle
+full-screen band works), but a z overshoot deletes the primitive before any TEV stage runs, so the failure looks
+identical to "the program/state/binding is wrong". When a native probe draws nothing, print the *clip-space*
+position it produces and compare it to `[-w, w]`, not the CPU-authored geometry. Second half of the same lesson:
+the placement derivation stopped at GL clip space (+y is up, so `x_obj ∈ [-1,0]` must be the top half) and never
+applied the panel rotation the viewport remap performs — it appeared on the LEFT. Measure the mapping with a
+shape that can express it: a **quadrant, not a half-screen band**, pins both axes and both signs in one run
+(`display_x = 0.5 − 0.5·out.y`, `display_y = 0.5 − 0.5·out.x` here), and a half band is symmetric about one of
+them. Third, a small one that will bite soon: this backend installs its program ONCE per frame
+(`setupPipeline`), not per draw, so any draw that binds a different program must bind the old one back or the
+rest of the stream silently runs the wrong vertex stage — harmless while the foreign draw is last, load-bearing
+the moment it interleaves.

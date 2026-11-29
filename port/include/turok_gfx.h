@@ -454,6 +454,13 @@ void     tgfx_note_pipeline_lost(void);
  * caller keeps the Fast3D gSPDisplayList. */
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
 int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
+
+/* ★ GBI-free 3DS-3b — the 3DS native-draw QUEUE flag word (shared constant: the recorder lives in
+ * port/fast3d/gfx_citro3d.cpp and the backend half in port/src/tgfx_c3d.c).
+ * bit0 = this queued draw is the 3DS-3 probe: flat-fill TEV (stage0 REPLACE(CONSTANT), stages 1..5
+ * pass-through) + no depth/blend/alpha. Once 3DS-3c records the material's C3dMatPlan per cmd the flag
+ * goes away — a real draw carries its material, not a probe tag. */
+#define TGFX3DS_NATF_PROBE_REPLACE 0x1u
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */

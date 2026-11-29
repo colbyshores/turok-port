@@ -1170,109 +1170,115 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
  * out.y = -x_obj, so a triangle written at x=-0.7..-0.3, y=+0.2..+0.6 lands at NDC x=+0.2..+0.6,
  * y=+0.3..+0.7 — the upper right quadrant, well clear of the HUD corner the game draws. */
 extern int g_cfg_nativedrawprobe;
-/* gfx_3ds.c — the actual on-screen render targets. Binding the top target explicitly inside the probe is
- * not redundant: whatever the replay pass left bound is not guaranteed to be the top screen (an indirect /
- * framebuffer-effect pass renders the scene into sGameFbRT and then blits, and the bottom-screen pass binds
- * sBottom), so a native draw that assumes "the eye target is still bound" can land somewhere that is never
- * presented. Measured: the same probe was visible on the bottom target and invisible on the top one. */
-extern void *gfx3dsTopTarget(int eye);
 
-static uint64_t s_probe_hash = 0x3344535033ULL;   /* '3DSP3' — a hash the game can never produce */
+/* ★ THE QUEUED ENTRY POINT (gfx_citro3d.cpp). Appends `nverts` vertices to the backend's streaming VBO
+ * in its own 10-float layout (pos4 + uv2 + rgba4) and records a DrawCmd that `replayRange` executes in
+ * STREAM ORDER. The vertices in a native range carry RAW object-space attribute values — s16 position,
+ * s16 10.5 texcoord, u8 colour as 0..255 floats — because THIS program, unlike Fast3D's, applies mvp /
+ * inv255 / uvx itself. `mp` is the interpreter's MP_matrix; the object->PICA-clip compose is applied at
+ * replay time (c3d_native_mvp), so the transform contract keeps one definition. */
+extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+                                   uint32_t color, uint32_t flags,
+                                   int vpX, int vpY, int vpW, int vpH);
 
-void tgfx_c3d_probe_draw(void)
+/* Bind the native program + upload this draw's vertex uniforms. Called by `replayRange` at REPLAY time,
+ * i.e. with the frame's render target bound and the cmd's viewport already set — which is the whole point
+ * of 3DS-3b: the draw happens where the frame's ordering puts it, not where the record call happens.
+ *
+ * ★ It touches NOTHING global: no C3D_SetAttrInfo / C3D_SetBufInfo. The queued vertices were written for
+ * the single global attribute layout `gfx_citro3d_init` installs once, so the mid-frame state-block swap
+ * that 3DS-3a suspected (vault citro3d-bufinfo-edits-after-the-first-draw-are-never-sent) is gone from
+ * the path entirely. TEV/blend/depth stay whatever the replay pass set — 3DS-3c will record the material
+ * plan per cmd; the probe path sets its own flat fill before calling this. */
+void tgfx_c3d_apply_native(const float *mp)
 {
-    static TGfxMesh s_probe;
+    C3D_Mtx mvp;
+    float uvx[3][4], tgv[2][4], lights[9][4];
+    if (!s_nat_ready || !mp) return;
+    memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
+    /* Identity uv scale/bias: until 3DS-4 owns the sampler the texcoord lanes are unused by every
+     * REPLACE/MODULATE combiner that does not name TEXEL0 — and any that does is 3DS-4's problem. */
+    uvx[0][0] = uvx[0][1] = 1.0f;
+    c3d_native_mvp(&mvp, mp);
+    C3D_BindProgram(&s_nat_prog);
+    c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
+                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);
+}
+
+/* ==================== 3DS-3 DEVICE PROBE — now a QUEUED draw ====================
+ *
+ * A draw that can FAIL. Everything the world draw needs is exercised — the native PICA program, the
+ * attribute layout, the object->PICA-clip compose (fed the SAME identity MP_matrix the world gets), a TEV
+ * REPLACE stage, and the vertex stream — but with fixed inputs and a known on-screen result, so "the
+ * native draw works" is an observation instead of an assumption.
+ *
+ * ★ 3DS-3a drew this DIRECTLY from finish_render() and again between the top replay and the bottom pass:
+ * the first landed on the BOTTOM screen (65,536 fragments of the tag colour), the second measured ZERO
+ * fragments. Two differences were left standing — the render target / frame position, and the mid-frame
+ * swap of citro3d's global AttrInfo/BufInfo. 3DS-3b removes BOTH: the probe is RECORDED (end_frame's
+ * head, sCmdCount final) so replayRange draws it in stream order against the single global attribute
+ * state. What this run therefore separates is exactly the remaining variable: does a native draw executed
+ * IN the replay stream land on the top screen?
+ *
+ * ★ PLACEMENT IS DERIVED AND MEASURED (iter 115), NOT TUNED. With mp = identity the compose leaves
+ * out.x = y_obj, out.y = -x_obj, and the viewport remap then applies the 270 degree panel rotation, so the
+ * DISPLAY mapping is display_x = 0.5 - 0.5*out.y (+out.y -> LEFT) and display_y = 0.5 - 0.5*out.x
+ * (+out.x -> UP). Measured in Mandarine: the quadrant below covers exactly 27,264 px = one quarter of the
+ * 427x256 window, lower-left; the triangle 2,181 px, upper-right.
+ * ★ A QUADRANT, not a half-screen band: a band is symmetric about one axis and so cannot test the panel
+ * ROTATION's direction or the second axis. 3DS-3a's band was derived in GL clip terms only and appeared on the
+ * LEFT half, not the top — a derivation that stops at clip space is half a derivation.
+ * ★ z_obj = 0 -> z' = -0.5. THAT NUMBER WAS THE BUG in 3DS-3a: with w = 1, PICA's clip volume in OBJECT
+ * units is |x|,|y| <= w and z_obj in [-w, +w]; the x/y overshoot is absorbed by the guard band, but z_obj = -1000
+ * deleted every vertex before any TEV stage ran — which reads exactly like "program/state/binding wrong".
+ * The depth test is off as well: the top target carries the scene's depth buffer.
+ *
+ * Armed only by `turok.cfg nativedrawprobe 1`, so a normal frame is byte-identical. */
+void tgfx_c3d_probe_queue(void)
+{
     static int s_runs, s_ok, s_bad;
+    /* Nine vertices, NO index buffer: the queued path is DrawArrays over the shared VBO (this backend's
+     * contract for every draw), so the probe's 2 triangles arrive expanded. */
+    /* ★ OBJECT-SPACE UNITS, and this is the trap that cost 3DS-3b a run: with an identity mp the
+     * composed mvp is a pure rotation + depth remap, so PICA's clip volume in OBJECT coordinates is
+     * |x|,|y| <= w = 1 and z_obj in [-1, +1] (z' = 0.5*(z_obj - w) maps that to PICA's [-w, 0]).
+     * The previous probe used +-1024 / z = -1000, i.e. 1000 clip units outside the depth volume: the
+     * x/y overshoot is harmless (the guard band clips a huge quad to the viewport, which is how a
+     * 2-tri full-screen band works), but the z overshoot puts every vertex outside the depth clip
+     * range, and the primitive is rejected before any TEV stage runs. z_obj = 0 -> z' = -0.5. */
+    static const float xy[9][3] = {
+        { -1.0f, -1.0f, 0.0f }, {  0.0f, -1.0f, 0.0f }, {  0.0f,  0.0f, 0.0f },
+        { -1.0f, -1.0f, 0.0f }, {  0.0f,  0.0f, 0.0f }, { -1.0f,  0.0f, 0.0f },
+        {  0.2f,  0.6f, 0.0f }, {  0.6f,  0.6f, 0.0f }, {  0.4f,  0.2f, 0.0f },
+    };
+    float v[9 * 10];
+    float id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    int i, ok;
+
     if (!g_cfg_nativedrawprobe) return;
-    if (!s_nat_ready || !s_nat_ai_ok) {
+    if (!s_nat_ready) {
         if (s_runs++ == 0) plat3dsBootLog("[tgfx3ds] nativedrawprobe: SKIPPED (native program not ready)");
         return;
     }
-    if (s_probe == TGFX_NULL) {
-        /* Object-space s16 with the canonical stride. z = 0 -> after the depth remap z' = -0.5, which
-         * is PICA's mid-depth: inside [-w, 0] and in front of nothing that matters.
-         *
-         * ★ TWO SHAPES, deliberately, in ONE draw: a full-screen quad (0..3) and the small triangle
-         * (4..6). They answer different questions with one run. Quad absent  => the native draw is not
-         * producing fragments at all (program / state / fetch), so the transform is not even in
-         * question. Quad present but triangle absent => the pipeline works and the object->NDC compose
-         * is misplacing/undoing the geometry, which is then a pure matrix conversation. */
-        TGfxVtxN64 v[7];
-        uint16_t  ix[9] = { 0, 1, 2, 0, 2, 3,   4, 5, 6 };
-        memset(v, 0, sizeof v);
-        /* HALF-SCREEN RECT, in object space. out.x = y_obj and out.y = -x_obj, so x_obj in [-1,0]
-         * maps to out.y in [0,1] (the TOP half) and y_obj in [-1,1] maps across the full width. A
-         * half-screen band is rotation-DIRECTION sensitive (a full-screen quad is not: it maps onto
-         * itself under any 90 degree rotation), so this single shape tests the compose, not just the
-         * rasterizer. z is placed just inside the PICA NEAR plane (z' = 0.5*(z_gl - w) -> -0.988): the
-         * top target carries the scene's depth buffer, so a probe at mid-depth is behind the world. */
-        v[0].x = -1024; v[0].y = -1024; v[0].z = -1000;
-        v[1].x =     0; v[1].y = -1024; v[1].z = -1000;
-        v[2].x =     0; v[2].y =  1024; v[2].z = -1000;
-        v[3].x = -1024; v[3].y =  1024; v[3].z = -1000;
-        /* the derived-placement triangle: NDC x +0.2..+0.6, y +0.3..+0.7 (upper right) */
-        v[4].x = -716; v[4].y =  205; v[4].z = -1000;
-        v[5].x = -307; v[5].y =  205; v[5].z = -1000;
-        v[6].x = -512; v[6].y =  614; v[6].z = -1000;
-        for (int k = 0; k < 7; k++) v[k].cn.rgba[0] = v[k].cn.rgba[3] = 0xFF;
-        s_probe = tgfx_mesh_create(v, 7, ix, 9, s_probe_hash);
-        /* Deliberately NOT released: the probe is drawn every frame while armed, so its retained
-         * mesh lives for the session (112 bytes of linearAlloc). Releasing would drop the last ref and
-         * free the mesh the very next line wants to draw. */
+    for (i = 0; i < 9; i++) {
+        float *d = &v[i * 10];
+        d[0] = xy[i][0]; d[1] = xy[i][1]; d[2] = xy[i][2];
+        d[3] = 1.0f;                                  /* w = 1 (object space; the dp4 folds it in) */
+        d[4] = 0.0f; d[5] = 0.0f;                     /* uv — the probe's TEV replaces, so unused */
+        d[6] = 255.0f; d[7] = 255.0f;                 /* cn as 0..255 floats: the shader applies inv255 */
+        d[8] = 255.0f; d[9] = 255.0f;
     }
-    if (s_probe == TGFX_NULL) { if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: mesh create FAILED"); return; }
-    {
-        int idx = (int)s_probe - 1;
-        float id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-        C3D_TexEnv *env;
-        int i;
-        if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].bi_ok) {
-            if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: BufInfo build FAILED");
-            return;
-        }
-        /* A flat fill: stage 0 = REPLACE(CONSTANT), every later stage off, so the probe's visibility
-         * cannot be confused with a combiner or texture problem. ★ TAG COLOUR = ABGR8, so
-         * 0xFFFF00FF is A=FF B=FF G=00 R=FF (magenta) — the first cut passed 0xFF00FFFF, which is
-         * YELLOW, and a "no magenta pixels" check would then have been a false negative. */
-        env = C3D_GetTexEnv(0);
-        C3D_TexEnvInit(env);
-        C3D_TexEnvColor(env, 0xFFFF00FFu);
-        C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
-        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-        /* ★ Stages 1..5 must be PASS-THROUGH, not just "initialised". citro3d's default stage is
-         * MODULATE(TEXTURE0, PREVIOUS, ...), so on a target whose texture unit 0 still holds scene
-         * content (the TOP screen) the magenta got multiplied down into the scenery and read as "no
-         * probe" — while on the bottom screen (nothing bound) it survived at full strength. That was a
-         * real, misleading measurement: the draw was landing the whole time. */
-        for (i = 1; i < 6; i++) {
-            env = C3D_GetTexEnv(i);
-            C3D_TexEnvInit(env);
-            C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
-            C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-        }
-        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-        C3D_AlphaTest(false, GPU_ALWAYS, 0);
-        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-        C3D_CullFace(GPU_CULL_NONE);
-        {
-            /* Explicitly target the TOP screen, then set the viewport that belongs to it. */
-            C3D_RenderTarget *top = (C3D_RenderTarget *)gfx3dsTopTarget(0);
-            if (!top) return;
-            C3D_FrameDrawOn(top);
-        }
-        C3D_SetViewport(0, 0, 400, 240);
-        C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-        c3d_native_draw_mesh(idx, id);
-        if (s_ok++ == 0) {
-            char line[160];
-            snprintf(line, sizeof line,
-                     "[tgfx3ds] nativedrawprobe: drew %d indices through the native program "
-                     "(v0 s16x3 @0, v1 s16x2 @8, v2 u8x4 @12, stride %u)",
-                     s_meshes[idx].ni, (unsigned) sizeof(TGfxVtxN64));
-            plat3dsBootLog(line);
-        }
-    }
+    /* Tag colour: ABGR8, so 0xFFFF00FF is magenta. A probe that cannot be found must be able to say why
+     * — the first cut passed 0xFF00FFFF (yellow) and a "no magenta" check would have been a false
+     * negative on a draw that was working. */
+    ok = gfx_citro3d_native_queue(v, 9, id, 0xFFFF00FFu, TGFX3DS_NATF_PROBE_REPLACE, 0, 0, 400, 240);
+    s_runs++;
+    if (!ok) { if (s_bad++ < 1) plat3dsBootLog("[tgfx3ds] nativedrawprobe: QUEUE REJECTED (cmd/vbo budget)"); return; }
+    if (s_ok++ == 0)
+        plat3dsBootLog("[tgfx3ds] nativedrawprobe: queued 9 verts as a native DrawCmd "
+                       "(stream order; global AttrInfo/BufInfo; no state-block swap)");
 }
+
 /* The native C3D draw is not written yet, so the interpreter's live light set is unused here.
  * Defined so the shared gfx_pc.cpp marker path links on 3DS. */
 void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols) {

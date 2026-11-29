@@ -410,7 +410,25 @@
 - [x] **3DS-2 — `C3D_TexEnv` + blend/depth from the material key.** (DONE iter 112.) Map the material key (combine mode, render mode, texel counter, blend) onto `C3D_TexEnv` (6 stages), alpha blend and depth test/write. This is where the *combiner fidelity* work done on PC has to be expressed in TEXENV instead of a GL shader. Reference: PD's `pdgfxMaterialCreate` / `pdgfxMaterialSetPrimEnv` (`../perfect_dark/port/include/pdgfx.h`).
   - **DONE — planned, not applied-only, because that is what can be measured before the draw exists.** `tgfx_bind_material` (`port/src/tgfx_c3d.c`) now builds a `C3dMatPlan` from the key: one TEV stage per N64 cycle …
   - → detail: [3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md](findings/3ds2-tev-plan-fits-6-stages-but-14-combines-collide-on-one-constant.md)
-- [ ] **3DS-3 — `C3D_BufInfo` + the draw.** Submit the native mesh with a `C3D_BufInfo` (attributes + index buffer) and `C3D_DrawArrays`. Vault hazards: `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent.md` (a BufInfo edited after its first draw is never re-sent), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic.md` (command-buffer overflow panics silently — size the buffer), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite.md` (the GPU reads the VBO lazily — do not overwrite a buffer mid-frame).
+- [x] **3DS-3 — `C3D_BufInfo` + the draw.** (DONE iter 115, with one documented deviation.) The draw executes IN
+  STREAM ORDER and lands on the top screen at a derived, pixel-exact place. Deviation: it does **not** install a
+  private `C3D_BufInfo`/`AttrInfo` — the vertices go into the backend's own streaming VBO and reuse the single
+  GLOBAL attribute state (the vault's `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent` hazard is removed
+  from the path rather than debugged), and the retained mesh's index list is expanded because `DrawElements`'
+  indices would have to be rebased onto a u16 range `sVbo` exceeds. `tgfx_native_draw_supported()` stays 0: the
+  world path is now blocked only on the MATERIAL being recorded per cmd (3DS-3c), not on the draw.
+  → detail: [3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md](findings/3ds3b-a-native-draw-rasterizes-in-the-replay-stream.md)
+  - Vault hazards this box was opened with, all three now RESOLVED by the queued-into-`sVbo` design:
+    `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent` (no BufInfo is ever created or edited — the
+    global one from `init` is reused), `citro3d-command-buffer-overflow-is-a-silent-svcbreak-panic` (the queue is
+    bounded: `MAX_NAT_DRAWS`/`MAX_DRAW_CMDS`/`VBO_MAX_VERTS`, a rejected queue logs once and returns 0 instead of
+    overflowing), `citro3d-vertex-buffer-lazy-read-no-mid-frame-overwrite` (vertices are appended to the frame's
+    streaming VBO and never rewritten during the frame; `sVbo` is reset only in `start_frame`).
+  - **Still open under this box (3DS-3c): record the MATERIAL per native cmd.** `NatDraw` carries 3DS-2's `C3dMatPlan` + its texture ids so
+  `replayRange` applies TEV/blend/depth at replay time (today only the probe's flat fill does). Then
+  `tgfx_draw_mesh_mvp` records instead of drawing, `tgfx_native_draw_supported()` → 1, and `nativedrawprobe` is
+  retired. Open sub-questions: mesh verts → float layout (expand at create vs de-index at record — measure on the
+  ARM11), and the per-draw uniforms (mp is already queued).
 - [ ] **3DS-4 — texture decode + PICA swizzle + `C3D_TexInit`.** Decode the N64 texture, apply the PICA swizzle (Turok's own `port/fast3d/gfx_citro3d.cpp` already has the swizzle path for the Fast3D route) and upload with `C3D_TexInit`/`C3D_TexInitMipmap` + `C3D_TexBind`. Vault: `3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md` (every linearAlloc caller must take the same lock), `fast3d-cache-node-default-sampler-is-a-no-op-before-upload.md` (the default sampler is a no-op until the texture is uploaded).
 - [ ] **3DS-5 — the 3DS-specific hazards the PC leg never had.** (a) **Stereo**: the 3DS replays the display list per eye, so the native draw must be replay-safe — vault `citro3d-display-list-stereo-replay-non-fast3d.md` and `3ds-stereo-needs-off-axis-convergence-not-parallel-eyes.md`; (b) **linear memory discipline** per the linearalloc pattern; (c) **the emulator is not a hardware oracle** — `3ds-emulator-masks-real-hardware-bugs.md`; every 3DS claim needs a real-device confirmation.
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
@@ -935,3 +953,48 @@ there lands before every replayed Fast3D command). `tgfx_native_draw_supported()
 - Not closed: 3DS-3 acceptance (top-screen pixels), 3DS-4, 3DS-5, 3DS-6.
 - **NEXT:** 3DS-3b — a native draw entry inside `DrawCmd` (`replayRange`), fed from the same VBO and
   the global AttrInfo/BufInfo. Then retire `nativedrawprobe`.
+
+### Iter 115 — 3DS-3 CLOSED: the queued native draw lands on the top screen, and "zero fragments" was a units bug
+
+**Box TICKED.** The native draw is now recorded as a `DrawCmd` and executed by `replayRange`, i.e. in stream
+order, against the single GLOBAL `AttrInfo`/`BufInfo` over the backend's own streaming VBO — no private state
+block is installed or swapped anywhere. Measured in Mandarine: a quadrant authored at
+`x_obj ∈ [-1,0], y_obj ∈ [-1,0]` covers **27,264 px = 213 × 128 of the 427 × 256 window**, one quarter, in the
+lower-left; a triangle at `x_obj, y_obj ∈ [0.2,0.6]` covers **2,181 px** in the upper-right. Two shapes, opposite
+corners, one run, both places DERIVED.
+
+**★ The reusable finding is not "the draw works" — it is what the 3DS-3a zero-fragment result actually was.** Its
+`z_obj = -1000` with `w = 1` sat 1000 PICA clip units outside the depth clip volume: with an identity `mp` the
+composed mvp is a rotation + the N64→PICA depth remap, so **PICA's clip volume in OBJECT units is
+`|x|,|y| ≤ w`, `z_obj ∈ [-w, +w]`**. The x/y overshoot is harmless (the guard band clips a huge quad down to the
+viewport), the z overshoot kills the primitive before any TEV stage runs. `z_obj = 0` → `z' = -0.5`. The state-block
+swap 3DS-3a suspected was never the cause; removing it was still the right design (it deletes a whole hazard class
+from the world path), but it was not the bug.
+
+**★ And the placement derivation 3DS-3a used was half a derivation.** It reasoned in GL clip space (+y up, a half
+band must be the top half) and never applied the 270° panel rotation that the viewport remap performs — the band
+appeared on the LEFT. Measured mapping, now recorded:
+
+```
+display_x = 0.5 - 0.5 * out.y      ( +out.y -> LEFT )
+display_y = 0.5 - 0.5 * out.x      ( +out.x -> UP   )
+```
+
+A **quadrant**, not a half-screen band, is the shape that measures both axes and both signs in one run (a half band
+is symmetric about one of them). Consequence: the native path and the Fast3D path agree on the mapping and differ
+only in WHERE the transform is computed (CPU clip-space vs one GPU `dp4`), which is what will let 3DS-6 compare the
+two arms on the console.
+
+**One latent breakage fixed while here:** the Fast3D program is installed ONCE per frame (`setupPipeline`), not per
+draw — a native cmd must `C3D_BindProgram(&sShaderProg)` after its draw or every later Fast3D draw in the same
+stream runs the native vertex stage. Harmless while the probe is recorded last, load-bearing the moment a native cmd
+interleaves.
+
+- Build: 3DS green (`build_3ds/turok.3dsx`), emu verdict BOOT_OK on all four arms; world intact (8,059 distinct
+  colours — the probe's state does not leak).
+- **Not closed:** 3DS-3c (the material plan must be recorded per cmd before `tgfx_native_draw_supported()` can
+  return 1), 3DS-4 (real textures), 3DS-5 (stereo/memory/hardware-oracle), 3DS-6 (device parity).
+- **NEXT:** 3DS-3c — `NatDraw` carries `C3dMatPlan` + texture ids so `replayRange` applies TEV/blend/depth from
+  the material instead of the probe's flat fill; then `tgfx_draw_mesh_mvp` records instead of drawing. Open
+  question to MEASURE, not guess: queued mesh vertices need the float layout — expand at `tgfx_mesh_create` vs
+  de-index at record time, decided by an ARM11 cost measurement.
