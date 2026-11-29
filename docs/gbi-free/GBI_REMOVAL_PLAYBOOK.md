@@ -404,6 +404,23 @@ matrix mirror becomes real work; (3) an inert mirror is a trap: `tgfx_load_n64mt
 `romstruc.c:2535` feeds a stack no backend reads, so it looks like S3 is "done" in a way no test can confirm.
 Full write-up: [findings/s3-s5-subsumed-by-marker-protocol.md](findings/s3-s5-subsumed-by-marker-protocol.md).
 
+### ★ iter 51 — a screen-filling sky hides its own parity failure; split a golden scene's QA levers
+The P1 box carried "the last scene above the gate is `sun` (S12)" for six iterations. Re-measuring the
+`sun` golden scene on the current tree gave `mae 4.00` (not 35.39 — that number predated the half-texel UV
+fix, the S6 texture publish and the S7 VBO fix), and splitting the scene's two QA levers showed the
+attribution was simply wrong: `TUROK_QA_SUN=1` at pitch 0 is **at parity (`mae 1.21`)** while
+`TUROK_QA_PITCH=1.0` with no sun carries the whole 4.00. A mask bisect (`s1` 0 → `s1,s2` 0.47 → `+s3` 0.47
+→ `+s5` 0.47 → **`+s6` 4.00** → `+s7` 4.00) pins it to S6: the native sky fan, at the one camera angle no
+existing golden scene samples (looking up; `TUROK_QA_PITCH=0.5` costs only 0.80, which is why w2000's sky
+looked finished at `mae 0.77`). The signed error is a smooth vertical gradient across the two stacked sky
+levels (`TOP_OPAC 200`/`BOTTOM_OPAC 127`), horizontally centred and exactly zero below the horizon — a
+per-vertex colour/alpha story, not coverage or fetch noise. Two harness rules: (1) a golden scene that
+bundles two QA levers (`SUN` + `PITCH`) cannot attribute a failure — split it before believing either;
+(2) an arm that mixes seams (`--mask s6` with the world still on the GBI, `mae 7.25`, worse than the full
+native mask) is not a parity arm at all when the seam's draw is `Z_CMP`-tested against the other arm's
+world — the same "a seam measured alone is not a seam measured in the mask" rule as iter 44's S7.
+Full write-up: [findings/p1-tail-is-sky-at-high-pitch-not-s12.md](findings/p1-tail-is-sky-at-high-pitch-not-s12.md).
+
 ## Phase 3 — dynamic geometry (S8/S9)
 **PD-revision 4 — resource ownership across cart-cache eviction** ([finding](findings/pd-revision-4-resource-ownership.md)).
 Removing the interpreter puts the LIFETIME of the GPU objects on the port: Fast3D owned nothing, but a
@@ -491,6 +508,24 @@ that a PC run does NOT exercise the release leg (the 32MB pool never evicted in 
 releases logged), so absence of a log line is not evidence of zero leaks.
 
 _(ralph appends here)_
+
+**S1–S11 together (iter 51) — `mae` is solved; the gate has to move to localized clusters.** With every
+implemented seam armed on one binary, all ten golden scenes are at `mae <= 2.86` (six at `<= 1.74`) and the
+only failures are `max_delta` on a handful of pixels: `>64` deltas cover at most 1.34% of a frame, `>32` at
+most 2.31%. The productive next step is therefore **cluster attribution** — `scipy.ndimage.label` on
+`max_channel(|ref-native|) > 40`, then the blob's bounding box + mean colour in each arm — which separates
+"one draw is wrong" from "the shading model is wrong" in a way no diffuse metric can. Run it, then confirm
+ownership with a one-seam arm (`--mask s6`, `--mask s11`, …); a seam that is not armed logging `mae 0.00` is
+the vacuity control. This iteration's owners: S1/S2 = a single 132-px object blob whose *screen position is
+identical* in both arms and only its colour differs (a lit section resolving to its prelit/env colour, not a
+transform bug); S6 = the sky band of the `sun` scene, where three UV/transform hypotheses were measured
+negative (no shift, no scale, means within 0.94 LSB) leaving fan overdraw/shading; S11 = one dropped
+`[200,200,0]` line pixel owning `max_delta 184` on the whole `map` scene. Two traps this settles: (a) a scene
+named after an unimplemented seam measures *something else* — the `sun` scene cannot be measuring S12, whose
+readback is still stubbed to the far value (`src/PR/tengine/sun.c:150-160`), and the attribution proves it
+(`--mask s6` alone reproduces the residual, `--mask s11` is 0.00); (b) leftover per-frame debug prints
+(`sun.c:61`, `sun.c:129`) ride the hot path and belong on the Phase-6 strip list.
+See [findings/all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md).
 
 ## Cross-cutting lessons
 - **Determinism before parity.** A renderer-parity diff is meaningless if the reference frame is

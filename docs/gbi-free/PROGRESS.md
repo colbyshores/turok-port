@@ -64,9 +64,42 @@
     now `mae 1.23` (w0) / `1.29` (w2000) / `0.67` (w6000) after the half-texel UV fix (iter 39), and the only
     scenes above `mae 2` are `map` (S11) and `sun` (S12) — both unmigrated seams. So this box is waiting on two
     specific seams plus a device, not on the world pass.
+  - NOTE (iter 51): **`mae` is solved across all ten scenes; `max_delta` is the only remaining failure and it is
+    LOCALIZED, not a floor.** `TUROK_NATIVE=all`, one binary, 640x480 EGL (`docs/gbi-free/ab/AB-REPORT.md`):
+    w0 1.23 / w0-nohud 1.27 / w2000 1.65 / w6000 0.67 / w8000 1.50(PASS) / pause 0.84 / map 1.74 / sun 2.86 /
+    tint 0.45 / fx6000 0.51 — i.e. `mae <= 2.86` everywhere, ≤1.74 in six scenes. `>64` max-channel deltas cover
+    at most 1.34% of any frame. Per-seam attribution (`--mask <one seam>`) names the owners: **S1/S2** = w0's whole
+    residual (one 132-px object blob at x[143,167] y[212,246], ref grey `[83,88,92]` vs native green `[44,62,40]`,
+    same screen position ⇒ colour/combine source, not transform); **S6** = the `sun` scene (s6 alone mae 2.41,
+    max 48.95; s1,s2 only 0.46 — so the sun scene is NOT measuring S12, which is unimplemented); **S11** = the
+    `map` scene (s11 alone mae 0.82 but max_delta **184** = ONE missing yellow `[200,200,0]` line pixel);
+    s3/s5/s7/s8,s9 = 0.00 on w0, the vacuity control. S6 falsified three hypotheses by measurement (no
+    translation, no UV scale, mean within 0.94 LSB) ⇒ sky *overdraw/shading* of the single staged fan, not
+    UV/geometry.
+    See [findings/all-seam-parity-baseline-and-residual-localisation.md](findings/all-seam-parity-baseline-and-residual-localisation.md).
+    **Still open:** the three named pixel classes above; the 3DS PROF leg stays `BLOCKED: needs a real 3DS`.
   - NOTE (iter 50): **★ THE WEDGE IS FIXED — it was a shared-GL-context BINDING leak in the mesh CREATE path, not a
     shading/geometry bug.** `tgfx_mesh_create` bound its new VBO to `GL_ARRAY_BUFFER` and never restored the
   - → detail: [s7-wedge-is-a-foreign-vbo-upload.md](findings/s7-wedge-is-a-foreign-vbo-upload.md), [s7-wedge-attribution-contradiction.md](findings/s7-wedge-attribution-contradiction.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md)
+  - **NOTE (iter 51) — the `sun` = S12 lead is RETRACTED; the P1 tail is the S6 sky when the camera looks UP.**
+    Fresh A/B on the current tree (`--mask s1,s2,s3,s5,s6,s7`, EGL 640x480): the `sun` golden scene is
+    **`mae 4.00 / max_delta 93`**, not the 35.39 carried above (that number predates the half-texel UV fix,
+    the S6 texture publish and the S7 VBO fix). Splitting the scene's two QA levers: `TUROK_QA_SUN=1` at
+    pitch 0 → **mae 1.21 (at parity — S12's sun-disc/flare path is fine)**; `TUROK_QA_PITCH=1.0` with no sun
+    → **mae 4.00 (the whole failure)**. Mask bisect at pitch 1.0: `s1` 0, `s1,s2` 0.47, `+s3` 0.47, `+s5`
+    0.47, **`+s6` 4.00**, `+s7` 4.00 → it is entirely **S6**, i.e. a Phase-2 seam, not Phase-5/S12.
+    `TUROK_QA_PITCH=0.5` costs only 0.80, which is why the earlier sky work (w2000 `mae 0.77`) looked done.
+    Signed block map: a smooth vertical gradient (`y0 -5.8` → `y120 +6.6` → `y320 ≈ 0`), horizontally
+    centred — the signature of a per-vertex quantity on the two stacked sky levels (`TOP_OPAC 200` /
+    `BOTTOM_OPAC 127`, `src/PR/tengine/scene.c:4308-4309`) being blended/interpolated differently, not texture
+    speckle. Negative results: `TUROK_NATIVE_UVBIAS=0` → 6.46 (worse), `TUROK_NATIVE_QUANT=7` → 7.65
+    (worse), and **`--mask s6` alone → 7.25, which is NOT a valid parity arm** (the sky is `Z_CMP`-tested
+    against a world the other arm drew with different depth semantics — same "a seam measured alone is not a
+    seam measured in the mask" rule as iter 44's S7). Next instrument named in the finding: compare the
+    **decoded alpha range of the sky texture** on both arms (`TUROK_NATIVE_DYNLOG=1` already prints
+    `texA=lo..hi` for the staged draw; the GBI side needs the same range added to `TUROK_GBI_TEXCEN`),
+    then the `TEXTURE_FORMAT_CI4_IA` decode (`cc=32` = `SHADE.a * TEXEL0.a`, `src/PR/tengine/scene.c:4024`).
+    See [findings/p1-tail-is-sky-at-high-pitch-not-s12.md](findings/p1-tail-is-sky-at-high-pitch-not-s12.md).
 - [x] A/B parity instrument `tools/golden_ab.sh`: capture the same scene twice from the same binary (`TUROK_NATIVE=0` = the GBI/Fast3D path, `TUROK_NATIVE=<mask>` = the native path) and report per-scene `diff_pct` / `max_delta` / `mae` + PASS/FAIL vs a threshold, writing `docs/gbi-free/ab/AB-REPORT.md`.
   - DONE: `tools/golden_ab.sh` captures both arms (scene table read from `tools/golden_capture.sh` so there is one source of truth), forces 8-bit captures (ImageMagick 6 is a Q16 build, so PAE/MAE are normalised x255), …
   - → detail: [progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md](findings/progress-a-b-parity-instrument-tools-golden-ab-sh-capture-the-same-sc.md)
@@ -81,6 +114,19 @@
 - [x] S6 Sky (`CScene__DrawSky`): preset `SKY` material, depth-test off.
   - **DONE (iter 39) — sky verified across FIVE golden-class scenes; the box's "depth-test off" wording is
   - → detail: [s6-sky-texture-publish.md](findings/s6-sky-texture-publish.md), [dynamic-staged-draw-transport.md](findings/dynamic-staged-draw-transport.md)
+  - NOTE (iter 51): the S6 sky is now the **largest single-seam residual** in the set — `--mask s6 --only sun`
+    gives `mae 2.41 max_delta 48.95` (w0/w2000's sky band hides it). Falsified by direct measurement: no
+    translation (best shift = identity), no UV scale (0.94..1.065 sweep finds nothing), no global gain (means
+    agree to 0.94 LSB) — so it is the *overdraw/shading* of the one staged fan draw (`scene.c:4403-4440`)
+    vs the reference's per-group `gSP1Triangle` emission (`scene.c:4357-4361`), not UV/geometry. Next
+    instrument: split the staged fan per `(even_odd, level, side)` group and re-measure.
+  - **REOPENED AS A RESIDUAL (iter 51):** the seam is faithful at horizon-ish views but the sky fan is
+    the ONE remaining P1 scene above the gate when the camera looks UP — `TUROK_QA_PITCH=1.0` costs `mae
+    4.00` while the same tree at `s1,s2` is `0.47` and the mask bisect pins it to `+s6`. It is a smooth
+    vertical gradient across the two stacked levels (`TOP_OPAC 200`/`BOTTOM_OPAC 127`), so the suspect is
+    the per-vertex colour/alpha path (and the `TEXTURE_FORMAT_CI4_IA` decode + `cc=32` alpha) rather than
+    coverage. Do NOT tick the P1 box until this is measured down. See
+    [findings/p1-tail-is-sky-at-high-pitch-not-s12.md](findings/p1-tail-is-sky-at-high-pitch-not-s12.md).
 - [x] **S7 Shadows** (`CGeometry__DrawShadow`, `CGameSimpleInstance__DrawShadow`): preset `SHADOW_DECAL`
   (depth bias). Landed as a **constant-draw** seam — the quad (`shadow_vtxs`), the texture (`shadow_texture`
   - → detail: [s7-shadow-decal-seam.md](findings/s7-shadow-decal-seam.md), [s7-shadow-seam-breaks-under-native-world.md](findings/s7-shadow-seam-breaks-under-native-world.md), [s7-under-native-world-is-one-staged-record.md](findings/s7-under-native-world-is-one-staged-record.md)
@@ -111,7 +157,11 @@
 
 ## Phase 4 — 2D & map (S10, S11, S14)
 - [ ] S10 HUD/text/menus (`COnScreen__*` in onscrn.c, gfx16bit.c, `CPause__*`, options.c): 2D sprite batcher `tgfx_2d_quad`/`tgfx_2d_fill`, ortho pass.
-- [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`). See [findings/s11-automap-line-seam.md](findings/s11-automap-line-seam.md). The 3DS C3D consumer needs the same expansion when its native draw lands (it has none yet, so `TGFX_PRIM_LINES` is inert there).
+- [x] S11 Automap (`CEngineApp__DrawMap`, `DoDrawMap`): `gspL3DEX` lines → `TGFX_PRIM_LINES` segments staged per matrix scope (two scopes: `mMap` region/player/enemy lines, `mIdent` compass), expanded to screen-space quads in the backend with the interpreter's own `gfx_sp_line3d` formula. `map` scene **`mae 0.82`** (was `22.08`).
+    **iter 51: `mae 0.82` is confirmed but `max_delta 184` remains — ONE reference pixel of saturated yellow
+    `[200,200,0]` that the native arm drops, plus 3-px horizontal line bands that differ in colour ⇒ a
+    line *coverage/width* bug in the `gfx_sp_line3d`-style quad expansion (a dropped end pixel owns the whole
+    scene's `max_delta`). 5,769 px total across 531 clusters = region/line blobs, not the world. See [findings/s11-automap-line-seam.md](findings/s11-automap-line-seam.md). The 3DS C3D consumer needs the same expansion when its native draw lands (it has none yet, so `TGFX_PRIM_LINES` is inert there).
 - [ ] S14 Title/attract (`CEngineApp__DrawTITLE`, `DrawGAME`, attract.c, frontend.c): falls out of S4+S10.
 - [ ] P4 acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
 
