@@ -60,8 +60,17 @@ static int16_t s_fog_mul, s_fog_off;
 static int s_vp[4];
 static int s_sc[4];
 
-/* material state dedup (perf item Q1 + the §16 style state-shadow) */
+/* material state dedup (perf item Q1 + the §16 style state-shadow).
+ * ★ The shadow must cover EVERYTHING the bind touches, not just the render-state key: a section's
+ * texture handle + texcoord scale vary independently of (combine, render, flags), so comparing the
+ * key alone made the second and every later section skip the texture rebind and sample the FIRST
+ * section's texture for the whole frame (uniform "one texel" colour, shade-only variation).
+ * PD models this correctly by owning the texture refs inside the material, see
+ * ../perfect_dark/port/include/pdgfx.h:100 "PdMaterial owns a precompiled TEV chain + texture refs +
+ * state" - PD never dedups a material whose texture differs. */
 static TGfxMaterialKey s_bound_key;
+static TGfxTex s_bound_tex;
+static float   s_bound_ts, s_bound_tt;
 static int s_bound_valid;
 
 /* PD-revision 1: is the native shader program currently the one bound on the GL context?
@@ -368,7 +377,12 @@ void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) {
     (void)l; (void)n; (void)ambient;
 }
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo) {
-    memcpy(s_fog_rgba, rgba, 4);
+    /* s_fog_rgba is a float[4]; copy COMPONENT-WISE. A memcpy(s_fog_rgba, rgba, 4) only writes
+     * the first float's bytes (r,g,b,a reinterpreted as an IEEE float -> a huge/negative number)
+     * and leaves the rest zero, so u_fogColor became garbage and every fogged vertex mixed
+     * toward it: the whole world rendered black. (This is the kind of unit bug a
+     * "distinct colours > 1" smoke test cannot see - measure a mean/a frame, not a count.) */
+    for (int i = 0; i < 4; i++) s_fog_rgba[i] = (float) rgba[i];
     s_fog_mul = fm; s_fog_off = fo;
 }
 
@@ -609,6 +623,12 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
         if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
     }
     int fog = (m && (m->key.flags & TGFX_MF_FOG)) ? 1 : 0;
+    {   /* TEMP diagnostic: TUROK_TGFX_NOFOG=1 disables fog on the native path to separate a
+         * transform bug from a fog-factor bug (both show as a uniform fog-coloured frame). */
+        static int s_nofog = -1;
+        if (s_nofog < 0) s_nofog = getenv("TUROK_TGFX_NOFOG") ? 1 : 0;
+        if (s_nofog) fog = 0;
+    }
     if (s_u_alphaRef >= 0) glUniform1f(s_u_alphaRef, s_alphaRef);
     if (s_u_opaque >= 0) glUniform1i(s_u_opaque, s_opaque);
     if (s_u_useFog >= 0) glUniform1i(s_u_useFog, fog);
@@ -621,10 +641,27 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     }
 }
 
+/* N64 tile wrap -> GL. Mirrors what the interpreter's texture cache keeps per (cms, cmt)
+ * (gfx_pc.cpp import_texture: G_TX_CLAMP -> clamp, G_TX_MIRROR -> mirror, else repeat). */
+static void apply_wrap(const TGfxMaterial *m) {
+    GLint ws = (m->key.flags & TGFX_MF_MIRROR_S) ? GL_MIRRORED_REPEAT
+             : (m->key.flags & TGFX_MF_CLAMP_S)  ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    GLint wt = (m->key.flags & TGFX_MF_MIRROR_T) ? GL_MIRRORED_REPEAT
+             : (m->key.flags & TGFX_MF_CLAMP_T)  ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, ws);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wt);
+}
+
 void tgfx_bind_material(const TGfxMaterial *m) {
     if (!m) return;
-    if (s_bound_valid && memcmp(&s_bound_key, &m->key, sizeof(TGfxMaterialKey)) == 0) return;
+    if (s_bound_valid
+        && memcmp(&s_bound_key, &m->key, sizeof(TGfxMaterialKey)) == 0
+        && s_bound_tex == m->tex
+        && s_bound_ts == m->tex_scale_s && s_bound_tt == m->tex_scale_t) return;
     s_bound_key = m->key;
+    s_bound_tex = m->tex;
+    s_bound_ts = m->tex_scale_s;
+    s_bound_tt = m->tex_scale_t;
     s_bound_valid = 1;
     apply_render_state((TGfxRender)m->key.render);
     GLuint tex = 0;
@@ -635,6 +672,7 @@ void tgfx_bind_material(const TGfxMaterial *m) {
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, tex);
+    if (tex) apply_wrap(m);
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
     set_frame_uniforms(m, m->tex_scale_s, m->tex_scale_t, use_tex);
     upload_material_uniforms(m);

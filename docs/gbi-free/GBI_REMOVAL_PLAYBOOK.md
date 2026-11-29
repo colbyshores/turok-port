@@ -190,6 +190,28 @@ fill-rects, so they land with the C3D native frame or Phase 5).
   contract change is cheap now and becomes load-bearing the moment a record carries GPU-referenced
   state (PD snapshots projection/palette/fog/texgen per record). See
   [findings/pd-revision-2-end-of-frame-rewind.md](findings/pd-revision-2-end-of-frame-rewind.md).
+- **iter 12 — "the native frame is one (wrong) colour" is a UNITS or a SHADOW bug, not a transform
+  bug.** Three independent defects hid behind the same symptom at w0; each was one line and none was
+  fixed by touching the MVP or the clip pipeline. (1) A HAL boundary taking `unsigned char rgba[4]`
+  and feeding a `vec4` is a conversion site — `memcpy` compiles, warns nothing, writes 4 bytes into
+  `float[4]` (component 0 only, as one IEEE float) and produces a *uniform* garbage colour; the
+  fingerprint of a broken colour *vector* is "the entire frame is one colour" (a broken transform
+  instead culls everything). (2) When the HAL replaces an interpreter step, port the **whole unit
+  chain**: `m_MultU` is the RSP's 16.16 texture scale and `a_uv` is a 10.5-fixed texcoord, so Fast3D
+  computes `((s*MultU)>>16)/32/tex_width` (`gfx_pc.cpp:1493` + `:1997-2033`) — carrying `MultU` alone
+  gives UV ≈ 1e6, and with wrap that is "one texel everywhere", indistinguishable from a shading bug.
+  (3) A per-draw state shadow must cover **everything the call mutates**: deduping on the game's
+  material *preset* key `{combine, render, flags}` while also binding the texture/uniforms means the
+  first section of a frame wins for every later section that shares the preset (i.e. the whole world
+  samples one texture). Perfect Dark is immune because `PdMaterial` owns the texture refs as part of
+  material identity (`../perfect_dark/port/include/pdgfx.h:100`); the fix is the same idea — put
+  `tex` + texcoord scale in the shadow, and apply tile wrap at bind. **Diagnostics worth keeping in
+  the toolbox:** a magenta `fragColor` probe answers "does the native geometry rasterize/cover the
+  screen at all?" in one build (here: 100 % of the frame — so per-fragment state, not culling); and
+  `diff_pct` vs `mae` carry different information (a bogus *flat* frame scored `diff_pct=91` while the
+  correct-ish structured frame scored `99.7` with half the `mae`) — use mae/per-channel mean for
+  "getting closer", `diff_pct` only for "is it right yet". Also: re-measure the mask after stripping
+  instrumentation, because an instrumented binary's number is not the tree's number.
 _(ralph appends here)_
 
 ## Phase 2 — actors & scene passes (S3/S5/S6/S7)

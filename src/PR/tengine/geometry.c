@@ -624,8 +624,40 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 		pOut->env[i]  = pGameSect->m_BlackColor[i];
 	}
 	pOut->prim_lod = hasTexture ? (BYTE) pTexInfo->m_pFormat->m_Effect : 0;
-	pOut->tex_scale_s = (float) pGameSect->m_MultU;
-	pOut->tex_scale_t = (float) pGameSect->m_MultV;
+
+	/* GBI-free S2 — TEXCOORD NORMALIZATION (this was rendering every world surface as a
+	 * single flat texel colour). Fast3D does NOT feed the RSP's raw 10.5 texcoords to the
+	 * sampler; it normalizes them (gfx_pc.cpp:1493 + :1997-2033):
+	 *
+	 *     U = (s * rsp.texture_scaling_factor.s) >> 16      (integer texel-ish units)
+	 *     u = U / 32.0f / tex_width                          (normalized [0,1] per repeat)
+	 *
+	 * `m_MultU/m_MultV` ARE that `texture_scaling_factor` — they are exactly what
+	 * DrawSection passes to gSPTexture (textload.c:556/563), i.e. a 16.16 RSP scale. The HAL
+	 * backends multiply the RAW int16 s,t by `tex_scale`, so the multiplier must carry all
+	 * three factors: /65536 (16.16 -> float), /32 (the 10.5 fixed texcoord), /texture width.
+	 * Without this the sample UV is ~4e6 and the texture collapses to one texel. */
+	if (hasTexture && pTexInfo && pTexInfo->m_pFormat)
+	{
+		DWORD	multU = pGameSect->m_MultU,
+				multV = pGameSect->m_MultV;
+		float	texW = (float) (1 << pTexInfo->m_pFormat->m_WidthShift),
+				texH = (float) (1 << pTexInfo->m_pFormat->m_HeightShift);
+
+		/* DrawSection overrides the scale for reflection mapping (geometry.c:825-833); mirror it. */
+		if (pGameSect->m_dwMatFlags & MATERIAL_REFLECT_MAP)
+		{
+			multU = (1 << (6 + pTexInfo->m_pFormat->m_WidthShift));
+			multV = (1 << (6 + pTexInfo->m_pFormat->m_HeightShift));
+		}
+		pOut->tex_scale_s = ((float) multU / 65536.0f) / 32.0f / texW;
+		pOut->tex_scale_t = ((float) multV / 65536.0f) / 32.0f / texH;
+	}
+	else
+	{
+		pOut->tex_scale_s = 0.0f;
+		pOut->tex_scale_t = 0.0f;
+	}
 	pOut->tex = TGFX_NULL;
 
 	pOut->key.combine = (uint16_t) current_combine_mode;
