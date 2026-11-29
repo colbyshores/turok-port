@@ -36,6 +36,14 @@
 ## Phase 1 — HAL skeleton + world meshes (S1, S2, S4 partial)
 - [x] S1 `CGeometry__Decompress` (geometry.c): under `TUROK_NATIVE & S1`, decode polystream → `uint16_t` index list + byteswapped `TGfxVtxN64`; `tgfx_mesh_create` w/ content hash. Keep Gfx DL until Phase 5.
   - DONE: `turokNativeBuildSectionMesh` (`src/PR/tengine/geometry.c`, the build pass after the DL loop) builds a `TGfxMesh` per section from the already-decoded polystream and stores it in the new `CGameSection::m_tgfxMesh` (`src/PR/tengine/romstruc.h`, `PLATFORM_PORT`-gated). **Key finding:** the facet's 5-bit vertex fields are RSP vertex-cache SLOTS, not absolute vertices — the cache is half-reloaded, so a later run can reference an earlier-loaded vertex; a persistent 32-slot map resolves them (0 uninit / 0 OOB over all 3670 retail sections). Index count is exactly `3*nFacets`. Verified: PC `build_port.sh` green; `TUROK_NATIVE=s1` vs `=0` gives byte-identical PC golden frames at warps 0/2000/6000/8000 (S1 builds but does not draw); 3DS `ralph_emu_check.sh` BOOT_OK (foggy-temple frame renders). Still open: S2 must consume the handle to draw; mesh handles not freed on cache-entry eviction (content-hash dedup reuses them); morph sections mutate verts in place so a morph VBO would be stale. See [findings/polystream-vertex-cache-slot-map.md](findings/polystream-vertex-cache-slot-map.md).
+  - **iter 34 — the "morph sections stale" half is CLOSED (by capability, not by a dynamic VBO).** The mesh
+    build is now SKIPPED for morph-capable nodes (`nParts >= 3` — the gate `CGeometry__Morph` itself uses,
+    `geometry.c:2268`), so warp-portal / `AI_IsMorph` sections keep their `gSPDisplayList` instead of drawing
+    a VBO that is both stale and built from a *different* part than the one being morphed
+    (`romstruc.c:1746-1749`). Sites: `geometry.c:2113-2136` + `turokNativeMorphSectionSkipped()` (census
+    `TUROK_NATIVE_MORPHLOG=1`). A/B parity-neutral (w0 `mae 4.46`, w6000 `3.65`), 3DS BOOT_OK. Perf
+    follow-up: `tgfx_mesh_update_verts()`. See
+    [findings/morph-sections-are-not-static-meshes.md](findings/morph-sections-are-not-static-meshes.md).
 - [x] S2 `CGeometry__DrawSection`/`SetCombineMode`/`SetRenderMode`/`ResetDrawModes` + `CTextureLoader__LoadTexture`: `turok_material_from_section()` mirroring DrawSection's decision tree; fill full `TGfxCombine`/`TGfxRender` enums; `tgfx_bind_material`+`tgfx_draw_mesh`.
   - PARTIAL (iter 4): MATERIAL half landed, DRAW still open. `TGfxCombine`/`TGfxRender` (`port/include/turok_gfx.h`) are now the full 1:1 enums (35 combine / 27 render) matching the numeric mode ids in `geometry.h`, asserted equal via `_Static_assert` at the top of `geometry.c`. `turokMaterialFromSection()` copies the game's already-chosen `current_combine_mode`/`current_render_mode` straight into `TGfxMaterialKey` (one decision tree, no drift) and derives flags/prim/env/texscale from `CGameSection.m_dwMatFlags` (+ `m_Color`/`m_BlackColor`/`m_MultU`/`m_MultV`). `tgfx_gl.c apply_render_state` rewired to the new render enum. Verified with `TUROK_MAT_CENSUS=1`: warps 0/2000/3000/6000/8000 all map in-range, **zero UNMAPPED**; golden captures w0/w6000 pixel-identical; 3DS BOOT_OK. **Still open = `tgfx_bind_material`+`tgfx_draw_mesh`:** blocked on the transform, not the material — see note below + [findings/material-mapper-mode-ids.md](findings/material-mapper-mode-ids.md).
   - NOTE (iter 4): Turok builds the whole frame's display list *first* and runs Fast3D over it *after* (`turokGfxRun`→`gfx_run`), so at `CGeometry__DrawSection` (build phase) `gfx_pc`'s modelview/projection are from the *previous* frame — the `gSPMatrix` for this section is still only in the buffer. A native `tgfx_draw_mesh` emitted from `DrawSection` therefore has no correct MVP. The native draw needs either (a) an interpreter-recorded retained draw reading live matrices inside `gfx_pc.cpp` (PD/gdx-3ds style, needs a small off-limits-file handoff) or (b) the spec's game-fed `tgfx_*mtx` mirror at the camera.c/romstruc.c `gSPMatrix` emit sites (the S3/S4 seam). Decision + implementation = next turn.
@@ -300,6 +308,18 @@
     `mae 3.63 / 55`. Next: one "per-vertex quantity parity" change for those three, then close this box on
     the coverage floor if `mae` does not move. See
     [findings/texture-set-parity-and-residual-quantization.md](findings/texture-set-parity-and-residual-quantization.md).
+  - **iter 34 — "morph sections stale" CLOSED as an S1 CAPABILITY fix (not a combiner issue, and worse
+    than "stale").** `CGeometry__Morph` (`src/PR/tengine/geometry.c:2220`) blends a node's frame parts
+    (`2..nParts-1`) into the destination part `isParts[even_odd]` **in place**, and its callers submit
+    exactly that destination part (`src/PR/tengine/romstruc.c:1746-1749`, `:10042` — warp portals +
+    `AI_IsMorph` props), so a VBO baked once at decompress is stale **and built from a different part**.
+    `nParts >= 3` is the marker (it is `CGeometry__Morph`'s own gate), so those sections now keep their
+    `gSPDisplayList` (`geometry.c:2113-2136` + `turokNativeMorphSectionSkipped()`; census lever
+    `TUROK_NATIVE_MORPHLOG=1` → 32+ sections at warp 0). A/B **parity-neutral** (w0 `mae 4.46`/87,
+    w6000 `3.65`/143 — the shipped-default baseline, unchanged: no morph geometry is on screen there), so
+    it is a correctness fix awaiting a **portal capture**; 3DS `ralph_emu_check.sh` **BOOT_OK**. Remaining
+    in this box: S6 sky, TRILERP detail, `TEXTFILT == G_TF_POINT` (S10). See
+    [findings/morph-sections-are-not-static-meshes.md](findings/morph-sections-are-not-static-meshes.md).
   - **iter 33 — the iter-32 "number format" hypothesis is IMPLEMENTED AND REFUTED (and two real bugs fell out).**
     All three interpreter quantizations now exist behind one A/B lever (`TUROK_NATIVE_QUANT`, `port/src/tgfx_gl.c`
     `quant_mask()`/`upload_uv_uniforms()`; quantizer carried on `TGfxMaterial.tex_q_s/t` filled in

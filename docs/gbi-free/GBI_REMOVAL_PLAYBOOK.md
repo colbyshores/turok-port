@@ -807,3 +807,19 @@ following draw whose material key matched de-duped inside `tgfx_bind_material` a
 `set_frame_uniforms`, inheriting that override — a raw-texcoord scale on a whole mesh. Fixing it (re-assert
 per draw) is `mae 4.01 → 3.65` at warp 6000. Finding:
 [findings/per-vertex-quantization-parity-refuted.md](findings/per-vertex-quantization-parity-refuted.md).
+
+### iter 34 — "morph sections stale" (S1/S2): a morph node is not a static mesh, and the gate is `nParts >= 3`
+
+The combiner box listed "morph sections stale" as an open fidelity gap; it is really an **S1 capability**
+bug, and a stronger one than "stale". `CGeometry__Morph` (`src/PR/tengine/geometry.c:2220`) blends a node's
+frame parts (`2 .. nParts-1`) into the *destination* part `isParts[even_odd]` **in place**, and its callers
+submit exactly that destination part (`src/PR/tengine/romstruc.c:1746-1749`, `:10042` — warp portals and
+`AI_IsMorph` props). So a VBO baked once at decompress is stale **and** belongs to a different part than the
+one being morphed. `nParts >= 3` is the structural marker (it is `CGeometry__Morph`'s own gate), so those
+sections now keep their `gSPDisplayList` (`geometry.c:2113-2136`, `turokNativeMorphSectionSkipped()`), which
+is the same by-capability native-vs-GBI decision PD makes at the emit site (§43.26). Census: 32+ sections at
+warp 0 (`TUROK_NATIVE_MORPHLOG=1`). A/B is **parity-neutral** (w0 `mae 4.46`, w6000 `3.65` — unchanged; no
+morph geometry is on screen in those scenes), so this is a correctness fix awaiting a portal capture, not a
+parity win. ★ Transferable: **any load-time mesh bake is invalid for a section with an in-place vertex
+writer** — find the writer and gate by its own predicate, instead of hoping the snapshot is fresh. Finding:
+[findings/morph-sections-are-not-static-meshes.md](findings/morph-sections-are-not-static-meshes.md).

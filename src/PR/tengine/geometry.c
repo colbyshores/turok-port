@@ -1479,6 +1479,28 @@ static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newV
 	free(idx);
 	return mesh;
 }
+
+/* GBI-free S1 capability census: sections belonging to a MORPH node (nParts >= 3) keep their
+ * Gfx display list instead of a static VBO — see the build site in CGeometry__Decompress. Count
+ * them so "how much geometry does this cost us" is measured, not guessed (TUROK_NATIVE_MORPHLOG). */
+void turokNativeMorphSectionSkipped(void)
+{
+	static int s_sections = 0;
+	static int s_log = -1;
+
+	s_sections++;
+	if (s_log < 0)
+	{
+		extern char *getenv(const char*);
+		s_log = (getenv("TUROK_NATIVE_MORPHLOG") != NULL) ? 1 : 0;
+	}
+	if (s_log && (s_sections & 31) == 0)
+	{
+		extern int fprintf(void *, const char *, ...);
+		extern void *stderr;
+		fprintf(stderr, "[native] morph sections kept on the GBI path: %d\n", s_sections);
+	}
+}
 #endif /* PLATFORM_PORT */
 
 void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
@@ -2114,12 +2136,28 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				/* GBI-free S1: build the native HAL mesh from the same decoded stream.
 				 * PD-revision 4: the mesh is owned by THIS cache entry — when the cart cache drops the
 				 * block (it re-decompresses at a new address by design) the handle is released at
-				 * end of frame instead of leaking for the session. */
+				 * end of frame instead of leaking for the session.
+				 * ★ MORPH NODES ARE NOT STATIC (iter 34): CGeometry__Morph (below, ~2240) overwrites a
+				 * section's Vtx array IN PLACE every frame — it blends this node's frame parts
+				 * (parts 2..nParts-1) into the DESTINATION part (index `even_odd`), and
+				 * CGameSimpleInstance__Draw / the animated draw alternate which part they submit
+				 * (romstruc.c:1743/1746, :10042 — warp portals and AI_IsMorph objects). A VBO built
+				 * once at decompress is therefore stale *and* built from a different part than the
+				 * one the engine is morphing. The structural marker for "this node can morph" is
+				 * exactly CGeometry__Morph's own gate, `nParts >= 3`, so those sections keep their
+				 * Gfx display list (Fast3D fallback by capability, the same native-vs-GBI decision PD
+				 * makes at the emit site — ../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md
+				 * §43.26). A dynamic-vertex mesh (tgfx_mesh_update_verts) is the perf follow-up. */
 				if (g_turok_native & TGFX_SEAM_S1) {
-					tgfx_owner_begin(*ppceTarget);
-					pbNewGameSection->m_tgfxMesh =
-						(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices);
-					tgfx_owner_end();
+					if (nParts >= 3) {
+						turokNativeMorphSectionSkipped();
+					}
+					else {
+						tgfx_owner_begin(*ppceTarget);
+						pbNewGameSection->m_tgfxMesh =
+							(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices);
+						tgfx_owner_end();
+					}
 				}
 #endif
 
