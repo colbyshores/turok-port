@@ -264,6 +264,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T200858Z.md`
 > sha256 of the pre-compaction file: `558a579c3ae834f9fc8505070ace22b9b9e6ae2d2512ba97fdac914abf27a33d`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261129T203645Z.md`
+> sha256 of the pre-compaction file: `4d52c211ccb5081bd1f25d2cab491b01cbffd7beea6deb0945a65b51acb23d2b`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -500,30 +506,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 127 (ATTRIBUTED): the plan's TEV chain is what erases the world; everything else is exonerated in
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
-  - **iter 128 (ATTRIBUTED, and it WITHDRAWS iter 127): the erasers were the write mask and an inverted
-    depth compare in `c3d_mat_apply` — not the TEV chain.** Two one-token defects in
-    `port/src/tgfx_c3d.c`, each independently fatal. (1) `GPU_WRITEMASK` is a BITFIELD, so
-    `depth_write ? GPU_WRITE_DEPTH : GPU_WRITE_COLOR` masked the **colour** off every depth-writing draw:
-    the world was transformed/clipped/depth-tested/TEV-evaluated and dropped at the framebuffer merge
-    (`/opt/devkitpro/libctru/include/3ds/gpu/enums.h:227-231`; Fast3D's own rule is `GPU_WRITE_ALL`,
-    `gfx_citro3d.cpp:2614`). (2) The compare was `GEQUAL` against a far-cleared target with `window=z+1`
-    (`gfx_citro3d.cpp:3667`, `:2626`) — `GEQUAL` appears nowhere in the Fast3D 3DS path, which uses
-    `LESS` (`gfx_citro3d.cpp:2606-2616`). **Measured at `warp 2000`, frame 300, top panel:** reference
-    7396 colours / native **483 → 4390** after the fix (the terrain silhouette; reproduced twice this
-    iteration, byte-identical across boots). Parity is still **NOT** met — `mae 19.8918`, `max_delta 156`,
-    `bad_pct 78.50 %` vs the gate (`mae<=2.0`, coverage `<=0.5 %`) — so **the box stays unchecked**; what
-    the iteration bought is that the comparison is now meaningful at all. Cull is now `GPU_CULL_NONE`
-    (matching every other draw path, `gfx_citro3d.cpp:3321`; its independent necessity is *unmeasured* and
-    recorded as probe mode 13). **Next defects, all named and measured (§6 of the finding):** the fog stage
-    mixes toward **black** (`fog=000000`, `cv=bf000000` ⇒ `out = 0.25 * prev`) where the reference backdrop
-    is `(82,82,65)` — instrument `rdp.fog_color` + `rsp.fog_mul/offset` at the marker, do not guess a colour;
-    `lit=0` on all draws; and `cc=12`'s stage 0 samples unit 1 while the native path only binds unit 0.
-    **Method that carried it:** probe mode 11 (written to test the compare) reproduced defect 1 to
-    `mae 0.0006` by accident, and mode 12 (mask correct, compare back to `GEQUAL`) reproduced the flat
-    frame deliberately — two independent paths agreeing on one frame. Every probe logs one line, so an
-    absent probe colour can never be read as a zero measurement. PC + 3DS builds green.
-  - → detail: [3ds6-the-write-mask-and-the-inverted-compare.md](findings/3ds6-the-write-mask-and-the-inverted-compare.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+2 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
