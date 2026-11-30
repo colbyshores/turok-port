@@ -835,7 +835,7 @@
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md) (iter 180: in-frame control + high-pass split)
-  - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md), [3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md](findings/3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md), [3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md](findings/3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md), [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md) … (+1 more in findings/)
+  - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md), [3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md](findings/3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md), [3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md](findings/3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md), [3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md](findings/3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md), [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md) … (+1 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -3424,3 +3424,39 @@ keyed on `TGFX_MF_TEX_POINT`, default off so the shipped frame stays byte-identi
   baseline, because its existing guard only catches A == B (mask did nothing), not "the lever did nothing".
 - Finding: `docs/gbi-free/findings/3ds6-the-filter-family-is-dead-by-population-and-the-lod-ceiling-owns-2-2-percent.md`
   (published to the vault). Box **not** ticked; no default changed.
+
+### Iter 184 — 3DS-6: the reference arm gets a per-draw binding census, and the two arms finally share ONE text identity
+
+Implemented the *reference-side* half of the instrument iter 183 built the native half of. Two of iter-183's own
+§5 pointers were wrong for a 3DS *device* pair and are corrected here:
+
+- **The reference arm is `gfx_citro3d.cpp`, not `gfx_opengl.cpp`.** The 3DS-6 reference arm is `native 0` = Fast3D
+  ON 3DS = [`gfx_citro3d_draw_triangles`](../port/fast3d/gfx_citro3d.cpp); `gfx_opengl.cpp` is the PC leg and is
+  not even in the 3DS build ([`Makefile.3ds:136`](../Makefile.3ds) `PORT_CXX`). Instrumenting it would edit a
+  binary the device never runs.
+- **`[gbitx]` prints byte SUMS, not a content hash** ([`gfx_citro3d.cpp:1596`](../port/fast3d/gfx_citro3d.cpp)) —
+  a sum cannot name a bound texture, so the reference had no per-draw identity comparable to `natdraw th=` at all.
+- **And the native `th=` could not be reused:** it is the loader's FNV over a key that folds the source FORMAT
+  (`m_Format`/shifts/`nBitmap`/`nPalette`) which the reference importer never receives — so an exact match was
+  impossible by construction. The shared identity has to be **bytes-only**.
+
+**Landed (both 3DS-only TUs compile clean on `arm-none-eabi`; no default changed; play build byte-identical):**
+- native `C3dTex.bhash` = `static uint64_t c3d_bytes_hash(w,h,texels)` (FNV-1a-64 over `w|h|w*h*4 RGBA32`,
+  returns 0 for a missing texture) [`../port/src/tgfx_c3d.c:931`](../port/src/tgfx_c3d.c); `natdraw` prints
+  `thb=%016llx` beside `th=` ([`:3067`](../port/src/tgfx_c3d.c)).
+- reference `static uint64_t sTexBHash[TEX_POOL_SIZE]` (cleared in `gfx_citro3d_new_texture`, `:1052`), computed at
+  upload in `gfx_citro3d_upload_texture` with the **same** FNV ([`:1635-1649`](../port/fast3d/gfx_citro3d.cpp),
+  `debug 1`-gated, not census-capped); new per-draw `[gbdraw] o= f= tex= tex1= thb= sh=` line in
+  `gfx_citro3d_draw_triangles` (`:1996-2016`, ≤24 lines/frame via `sGbDrawLog`, reset with `sCmdCount` at
+  [`:3742`](../port/fast3d/gfx_citro3d.cpp)).
+- iter 170/171 already proved both arms decode the retail cart to byte-identical RGBA32, so a shared bytes-only
+  FNV is equal **iff both arms bound the same decoded content to a draw** — the direct test of iter 182's "56 %
+  fine-band is different content" split.
+
+- **NEXT (named, one device boot):** boot one frame-locked pair (`debug 1`, arm A `native 0`, arm B
+  `native s1..s7`, frame 300, `warp 2000`) and align `[gbdraw] o=k` against the native arm's k-th draw. Equal
+  `thb` ⇒ binding exonerated (residual is per-draw state/sampling — the undeclared `uv_quant`/quadratic-scale
+  interpolant from iter 181 §5 is the standing candidate); divergent `thb` ⇒ dump both censuses for that `thb`
+  and the fine-band mechanism becomes a named draw. **Also resolves an open question:** whether `sCmdCount` and
+  the native `matIdx` advance in lockstep (batch-vs-flush) or the comparison must be a per-frame multiset.
+- Finding: `docs/gbi-free/findings/3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md`.

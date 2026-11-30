@@ -75,6 +75,15 @@ typedef struct {
 } C3dMesh;
 typedef struct {
     int w, h; int fmt; uint64_t hash; int used; int refs;
+    /* 3DS-6 (iter 184): a BYTES-ONLY content hash over the decoded RGBA32 (w,h,then the
+     * w*h*4 texel bytes, FNV-1a 64). Unlike `hash` (the textload.c content_hash, which also
+     * folds the source FORMAT KEY: m_Format/m_WidthShift/m_HeightShift/nBitmap/nPalette — an
+     * identity the reference arm never receives), this one is computable IDENTICALLY on the
+     * reference (Fast3D) arm from the rgba32 it decodes, so `natdraw thb=` and the reference's
+     * `[gbdraw] thb=` are directly comparable: equal => the two arms BOUND the same decoded
+     * content to this draw; unequal => different content (or a different texture entirely).
+     * 0 = no texels / no texture bound (the one state the reference also prints as 0). */
+    uint64_t bhash;
     /* 3DS-4: the GPU's view of this texture. `ok` = C3D_TexInit succeeded and `tex.data` is a
      * PICA-TILED ABGR8 image; citro3d OWNS that allocation, so it is released with C3D_TexDelete
      * and must never be linearFree'd a second time here (C3D_TexDelete already does it).
@@ -915,6 +924,21 @@ void tgfx_c3d_tex_selftest(void)
     if (hodd) tgfx_tex_release(hodd);
 }
 
+/* 3DS-6 (iter 184): FNV-1a 64 over (w,h, the w*h*4 decoded RGBA32 bytes). Same function the
+ * reference arm applies to `rgba32` at upload (gfx_citro3d_upload_texture) so the two per-draw
+ * identity fields (`natdraw thb=` / `[gbdraw] thb=`) share one definition. Returns 0 for a
+ * missing/empty texture so "absent" and "content hash 0" cannot be confused for a real match. */
+static uint64_t c3d_bytes_hash(int w, int h, const void *texels) {
+    if (!texels || w <= 0 || h <= 0) return 0;
+    const unsigned char *bp = (const unsigned char *) texels;
+    uint64_t x = 1469598103934665603ULL;              /* FNV offset basis */
+    x ^= (uint64_t)(uint32_t) w;      x *= 1099511628211ULL;
+    x ^= (uint64_t)(uint32_t) h;      x *= 1099511628211ULL;
+    long n = (long) w * h * 4;
+    for (long k = 0; k < n; k++) { x ^= bp[k]; x *= 1099511628211ULL; }
+    return x;
+}
+
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
@@ -961,6 +985,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             memset(t, 0, sizeof *t);
             t->w = w; t->h = h; t->fmt = (int)fmt;
             t->hash = content_hash; t->used = 1; t->refs = 1;
+            t->bhash = c3d_bytes_hash(w, h, texels);
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
             if (texels && w > 0 && h > 0
                 && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS)))
@@ -3016,7 +3041,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
        * operand-substitution count and `ref` the reference's chain choice for this draw's batch. */
       if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 12 && s_plog12 < 6) ||
                           (nm->mat.key.combine == 13 && s_plog13 < 6))) {
-          char lb[264];
+          char lb[400];
           /* ★ 3DS-6 (iter 172) — `au`/`as` name the SAME two predicates the reference's `[gbreffog]` line
            * prints (`alphaUsed`, `alphaUsesShade`), evaluated by the native gate's own helpers, so a lane
            * disagreement between the arms is a pair of lines rather than an inference from two counts. */
@@ -3033,13 +3058,15 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
            * is diffed against. `th=0` means "a draw the reference's own sample would agree has no
            * texture" — the two states an absent instrument cannot tell apart (vault:
            * absence-must-not-read-as-zero). Guarded because `mat.tex` is `TGFX_NULL` on untextured draws. */
-          unsigned long long th = 0;
-          if (nm->mat.tex > TGFX_NULL && ti >= 0 && ti < s_ntex && s_textures[ti].used)
-              th = s_textures[ti].hash;
+          unsigned long long th = 0, thb = 0;
+          if (nm->mat.tex > TGFX_NULL && ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+              th  = s_textures[ti].hash;
+              thb = s_textures[ti].bhash;
+          }
           snprintf(lb, sizeof lb,
-                   "[tgfx3ds] natdraw mat=%d cc=%u th=%016llx nst=%d unsup=%d sub=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
+                   "[tgfx3ds] natdraw mat=%d cc=%u th=%016llx thb=%016llx nst=%d unsup=%d sub=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
                    "at=%d/%d zc=%d fog=%d tex=%d au=%d as=%d ref=%d lit=%d",
-                   matIdx, (unsigned) nm->mat.key.combine, th, nm->plan.nstages, nm->plan.unsupported,
+                   matIdx, (unsigned) nm->mat.key.combine, th, thb, nm->plan.nstages, nm->plan.unsupported,
                    nm->plan.subst,
                    nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
                    nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,

@@ -377,6 +377,7 @@ static int sRefFogPd, sRefFogPv, sRefFogHw, sRefFogEn, sRefFogN;
  * alpha_threshold) and `alphaUsesShade` — beside the combiner id, so the disagreement is located rather
  * than inferred. Reset with the population, so line `#k` always belongs to the frame the PPM captured. */
 static int sRefFogLog;
+static int sGbDrawLog;  // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
 extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n)
 {
     if (pd) *pd = sRefFogPd; if (pv) *pv = sRefFogPv;
@@ -453,6 +454,10 @@ static bool    sTexTilesS[TEX_POOL_SIZE]; // S axis wraps/mirrors (not pure clam
 static bool    sTexTilesT[TEX_POOL_SIZE]; // T axis wraps/mirrors
 static GPU_TEXTURE_WRAP_PARAM sTexWrapS[TEX_POOL_SIZE], sTexWrapT[TEX_POOL_SIZE]; // recorded wrap, re-applied per draw
 static uint8_t sTexFiltLinear[TEX_POOL_SIZE]; // §7.1.3-class: recorded min/mag filter (1=LINEAR/0=NEAREST), re-applied per draw
+static uint64_t sTexBHash[TEX_POOL_SIZE]; // 3DS-6 (iter 184): BYTES-ONLY decoded-content hash (FNV-1a 64 over
+                                          // w,h then the decoded RGBA32) computed identically to the native arm's
+                                          // `C3dTex.bhash`, so `[gbdraw] thb=` and `natdraw thb=` are directly
+                                          // comparable per draw. 0 = unbound / no texels (both arms print 0).
 static bool    sTexHasMips[TEX_POOL_SIZE]; // §21.11: this level texture got a real mip chain from the
                                             // game's N64 tex_lod bit → enable the PICA hardware LOD filter.
 static uint32_t sTexNext = 1; // 0 reserved as "none"
@@ -1044,6 +1049,7 @@ static uint32_t gfx_citro3d_new_texture(void) {
         id = 1; // pool exhausted: alias slot 1 (degrades gracefully)
     }
     sTexValid[id] = false;
+    sTexBHash[id] = 0;
     sTexScaleS[id] = 1.f; sTexScaleT[id] = 1.f;
     // Free only this slot's kept SOURCE (the registry bake is content-keyed and persists).
     if (sBakeSrc[id]) { free(sBakeSrc[id]); sBakeSrc[id] = NULL; sBakeSrcW[id] = 0; sBakeSrcH[id] = 0; }
@@ -1626,6 +1632,22 @@ static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, ui
     const bool isFacade = (sFacUpCu > 1 || sFacUpCv > 1); // armed by gfx_pc from the load-time table
     const int facCu = sFacUpCu, facCv = sFacUpCv;
     sTexSrcAddr[id] = sPendingUploadAddr; sPendingUploadAddr = 0; // remember this texid's source addr (seam)
+    /* 3DS-6 (iter 184): the BYTES-ONLY decoded-content hash — the SAME FNV-1a-64 the native arm
+     * computes over its `texels` (tgfx_c3d.c c3d_bytes_hash). Stored per pool slot so a draw can
+     * print it. Gated on `debug 1` (the same channel the per-draw `[gbdraw]` line uses), so a play
+     * build pays nothing for a hash no consumer reads. NOT capped by the census counter: every
+     * texture this arm binds must have its identity available to the per-draw line. */
+    { extern int g_cfg_debug;
+      if (g_cfg_debug && rgba32 && width && height) {
+        const unsigned char *bp = (const unsigned char *) rgba32;
+        uint64_t x = 1469598103934665603ULL;
+        x ^= (uint64_t) width;  x *= 1099511628211ULL;
+        x ^= (uint64_t) height; x *= 1099511628211ULL;
+        size_t nb = (size_t) width * height * 4;
+        for (size_t k = 0; k < nb; k++) { x ^= bp[k]; x *= 1099511628211ULL; }
+        sTexBHash[id] = x;
+      }
+    }
     sFacUpCu = sFacUpCv = 0; // consume the arm
 
     uint32_t pw = nextPOT(width), ph = nextPOT(height);
@@ -1970,6 +1992,31 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
     const int scaleTex = (tex0 > 0) ? tex0 : (tex1 > 0 ? tex1 : 0);
     const float su = scaleTex > 0 ? sTexScaleS[scaleTex] : 1.f;
     const float sv = scaleTex > 0 ? sTexScaleT[scaleTex] : 1.f;
+
+    /* ★★★ 3DS-6 (iter 184) — THE REFERENCE-SIDE PER-DRAW BINDING CENSUS (`[gbdraw]`).
+     * The reference arm (`native 0` = Fast3D ON 3DS) draws through THIS function; the native arm prints
+     * `natdraw ... thb=<bytes-only content hash>` on the same draws. Both `thb` values come from the SAME
+     * FNV-1a-64 over (w,h,decoded RGBA32) — `c3d_bytes_hash` on the native side, `sTexBHash[]` here — so
+     * a per-draw comparison is direct: equal thb => the two arms BOUND the same decoded content to this
+     * draw; different/none => a different texture (or an unbound one) reached this draw. Without a shared
+     * identity the reference arm could only offer byte SUMS ([gbitx]), which do not name a texture.
+     * Sampled to the first 24 reference draws of the frame. NOTE: this is NOT the same selection the
+     * native `natdraw` uses (first 3 + first 6 `cc=12` + first 6 `cc=13`), and the two arms' draw-ordinal
+     * clocks (`sCmdCount` here vs the native material's `matIdx`) are not proven to advance in lockstep
+     * (batch-vs-flush). So whether these logs line up draw-for-draw is the OPEN question the first boot
+     * answers — until then compare them as a per-frame multiset of `(thb, sh)` rather than by ordinal.
+     * `o` is this draw's ordinal within the frame, `f` the frame clock, so line k always belongs to the
+     * captured frame. Guarded so a play build pays nothing and the log cannot flood. */
+    { extern int g_cfg_debug;
+      if (g_cfg_debug && sGbDrawLog < 24) {
+        char lb[160];
+        unsigned long long thb = ((tex0 > 0 && tex0 < TEX_POOL_SIZE) ? sTexBHash[tex0] : 0);
+        snprintf(lb, sizeof lb, "[gbdraw] o=%d f=%u tex=%d tex1=%d thb=%016llx sh=%016llx",
+                 sCmdCount, (unsigned) sBakeFrame, tex0, tex1, thb, (unsigned long long) prg->shader_id0);
+        plat3dsBootLog(lb);
+        sGbDrawLog++;
+      }
+    }
 
     // LOAD-TIME pre-warm decode-only: NEVER record draws (no frame to replay them). The bake already
     // fired in upload_texture. In PASS 1 (sFacadeRegMode) we additionally REGISTER a heavily-tiled
@@ -3695,6 +3742,7 @@ static void gfx_citro3d_start_frame(void) {
     sVboIdx = 0;
     sCmdCount = 0;
     sNatDrawCount = 0;
+    sGbDrawLog = 0;   // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
     tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
     sVboOverflow = false;
     sBakeThisFrame = 0; // reset per-frame new-bake budget (BAKE_PERFRAME)
