@@ -522,3 +522,37 @@ diff.
   staged native 2-D PRIMITIVE cmd), exactly the discipline 3DS-7c/7d used.
 
 Detail: `docs/gbi-free/findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md`.
+| 2026-11-30T14:53Z | `native all` | 300 | 6.9673 | 29.4823 % | a1541468 | dfbbc1fb |
+
+## 3DS-7f (`native all`) — every transport present; the row is the standing 3DS-6 residual
+
+Row 14:53Z above is the capability-gate sweep: `native 0` vs `native all`, guest arm `warp 2000`,
+`capture_frame 300`, both arms `BOOT_OK`, captures differ (A `a1541468` / B `dfbbc1fb`).
+`mae 6.9673`, `bad_pct 29.4823 %`, `max_delta 193`.
+
+What makes it a verdict rather than a boot is the same-day control family, all sharing arm-A md5
+`a1541468` (so the reference frame is identical across the three):
+
+| arm B mask | mae | bad_pct | row |
+|---|---|---|---|
+| `s1,s2,s3,s4,s5,s7` (world only) | 6.0923 | 27.6052 % | 13:56Z |
+| `s1,s2,s3,s4,s5,s6,s7` (+ sky) | 6.9948 | 29.6438 % | 13:55Z |
+| `all` (this row) | 6.9673 | 29.4823 % | 14:53Z |
+
+`all` lands **on** the sky row, not above it: the seams the gate newly answers — S10 (HUD), S11,
+S12 (sun), S13, S14 — add no measurable residual of their own here. The whole delta over world-only
+is the parked 3DS-6 world-shading residual that the sky and HUD surface. That is 3DS-7f's bar (every
+transport exists, each carries a measured row), **not** 3DS-6's `mae ≤ 2` bar, which stays parked.
+
+Caveat on the newly-enabled bits, stated so the row is not over-read: **S4** cannot execute its
+clear (the applicator is gated on `tgfx_frame_owned()`, 0 while Fast3D owns clear+present) and
+**S14** is consulted by no code — both are truthful capability answers, not new pixels. **S12** is
+the only one that changes behaviour (it swaps the z-readback for the CPU region-graph ray), and at
+this scene the sun is not visible, so its contribution here is 0 by construction; its PC-leg row
+(`AB-REPORT.md`: `sun` `mae 0.32` at `mask=all`) is the parity evidence.
+
+Still open under the box: a whole-frame row **per scene**. This row covers `w2000`; `w0`, `w0-nohud`,
+`w6000`, `w8000`, `title`, `pause`, `map`, `sun` and `tint` each remain one `--mask all --set …`
+run.
+
+Detail: `docs/gbi-free/findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md`.

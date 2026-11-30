@@ -4555,3 +4555,31 @@ Two methodology pieces, both reusable:
    under the HUD, not appended at end-of-frame (the iter-127 trap)" — proved, not assumed.
 
 Finding: `docs/gbi-free/findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md`.
+
+## 3DS-7f — the gate is a truth claim, not a build step (iter 286)
+
+After 3DS-7a..7e the C3D backend owned a transport for eleven of fourteen seams. The last three
+needed **no new transport**: **S4** records projection/viewport/scissor/clear and its draw-time
+consumer is the already-written `tgfx_draw_mesh_mvp` (the clear applicator is gated on
+`tgfx_frame_owned()`, correctly 0 while Fast3D owns the frame); **S12** is the CPU region-graph ray
+(`Sun__NativeOpacity`), and the only reason it was withheld — "the sky arm it describes must be
+native first" — was satisfied by 3DS-7a; **S14** is S4+S10+S6 and nothing in the game consults the
+bit. So the whole change is three `case` labels in `tgfx_native_seam_supported()`
+(`port/src/tgfx_c3d.c`); `tgfx_native_draw_supported()` already returned
+`tgfx_native_seam_supported(TGFX_SEAM_S2)` = 1 and needed no re-point.
+
+**Measured, not assumed:** `tools/ralph_3ds_ab.sh --mask all` on the standard guest arm (`warp 2000`,
+frame 300) — both arms `BOOT_OK`, row 14:53Z in `ab/AB-3DS.md`, `mae 6.9673 / bad_pct 29.48 %`.
+The attribution is the same-day control family sharing arm-A md5 `a1541468`: world-only `s1..s7`
+`mae 6.0923`, world+sky `s1..s7,s6` `mae 6.9948`, `all` `6.9673` — the all-seam frame lands **on** the
+sky row, so the newly-enabled seams add no measurable residual; the whole delta is the parked
+3DS-6 world-shading residual that the sky/HUD surface. That is 3DS-7f's definition of done (every
+transport exists, each carries a row), not a parity pass.
+
+**Lesson for the next GBI-removal port:** classify each seam as *needs-a-new-GPU-transport* vs
+*record-only* vs *CPU-only* vs *composition*. Only the first is work; the others are capability
+claims, and leaving them at 0 makes a "native everything" arm silently measure a hybrid. Even then,
+pay for the device row — the control comparison (world-only / +sky / all) is what proves the newly
+enabled seams are inert rather than hidden in the residual.
+
+Detail: [findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md).

@@ -2567,8 +2567,19 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e — the tint rides the
  *                     S10 transport; the seam adds only its own material (PRIMITIVE + PASS_CLD_SURF_2D)
  *                     and the requirement that it replay at its DL marker, under the HUD)
- * S12 (sun/z-read) is CPU-side (`Sun__NativeOpacity`): it needs no GPU transport, but it is left out
- * of this set until the sky arm it describes is native too, so the mask cannot create a half-arm.
+ *   S4  frame setup -> no GPU transport of its own: it RECORDS (projection/viewport/scissor/frame clear/
+ *                     z-rect) and the applicator is gated on `tgfx_frame_owned()`, which stays 0 while
+ *                     Fast3D owns clear+present. The viewport/scissor/projection half is what a native
+ *                     draw CONSUMES (`tgfx_draw_mesh_mvp` re-applies it), so without it the native draw
+ *                     would inherit the interpreter's lazily-pushed clip rect (PD §43.30). Enabled in the
+ *                     3DS-7f sweep after every seam that draws was measured on device.
+ *   S12 sun/z-read -> CPU-side (`Sun__NativeOpacity`, a region-graph ray); it needs no GPU transport and
+ *                     the sky arm it describes (S6) is native as of 3DS-7a, so the mask can no longer
+ *                     create a half-arm. Enabled in the 3DS-7f sweep.
+ *   S14 title/attract -> no transport of its own: the title/attract frame is S4 (projection/clear) + S10
+ *                     (the 2-D sprite path) + S6 (the backdrop sky), all native above. Nothing in the
+ *                     game consults the S14 bit; it is answered here so the announced capability word
+ *                     means "every seam a frame can use", which is what a `native all` arm claims.
  * Returning 0 for a path is the FAIL-SAFE: the caller keeps the Fast3D gSPDisplayList. */
 int  tgfx_native_seam_supported(uint32_t seam)
 {
@@ -2576,6 +2587,7 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S1:   /* mesh build     — no GPU transport                */
         case TGFX_SEAM_S2:   /* world section  — tgfx_draw_mesh_mvp              */
         case TGFX_SEAM_S3:   /* node transforms — consumes the S2 transport      */
+        case TGFX_SEAM_S4:   /* frame setup    — records; draw-time viewport/scissor/proj (3DS-7f) */
         case TGFX_SEAM_S5:   /* orchestration  — no GPU transport                */
         case TGFX_SEAM_S6:   /* sky           — tgfx_draw_dyn_mvp (TRIS, 3DS-7a)  */
         case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
@@ -2583,7 +2595,9 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S9:   /* fx/swoosh     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
         case TGFX_SEAM_S10:  /* HUD/text/menus — tgfx_draw_dyn_mvp (QUADS_NDC, 3DS-7c) */
         case TGFX_SEAM_S11:  /* automap lines  — tgfx_draw_dyn_mvp (LINES -> NDC quads, 3DS-7d) */
+        case TGFX_SEAM_S12:  /* sun / lens flare — CPU ray (Sun__NativeOpacity), no GPU transport (3DS-7f) */
         case TGFX_SEAM_S13:  /* screen tint    — tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e) */
+        case TGFX_SEAM_S14:  /* title/attract  — S4 + S10 + S6, no transport of its own (3DS-7f) */
             return 1;
         default:
             return 0;
