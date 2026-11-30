@@ -3024,10 +3024,22 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
               int ncyc = s_cycle_2cyc ? 2 : 1;
               int au = c3d_plan_alpha_consumed(&nm->plan);
               int as = c3d_sel_alpha_uses_shade(sel, ncyc) || c3d_sel_rgb_uses_shade_alpha(sel, ncyc);
+          /* ★ 3DS-6 (iter 183) — THE BINDING CENSUS'S NATIVE HALF. iter 182 §3 promoted "which
+           * texel did each arm fetch for draw N" and observed that three iterations of census work
+           * compared uploaded CONTENTS (iter 170) and engine texture-change EVENTS (iter 171) but never
+           * the per-DRAW BINDING. The native draw knows the TGfxTex handle (`nm->mat.tex`, 1-based into
+           * `s_textures`) and every `C3dTex` carries its content hash, so the sampled draws can now
+           * print `th=<content-hash>`: the exact identity the reference's `[gbiwatch]`/`[gbitex]` pair
+           * is diffed against. `th=0` means "a draw the reference's own sample would agree has no
+           * texture" — the two states an absent instrument cannot tell apart (vault:
+           * absence-must-not-read-as-zero). Guarded because `mat.tex` is `TGFX_NULL` on untextured draws. */
+          unsigned long long th = 0;
+          if (nm->mat.tex > TGFX_NULL && ti >= 0 && ti < s_ntex && s_textures[ti].used)
+              th = s_textures[ti].hash;
           snprintf(lb, sizeof lb,
-                   "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d sub=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
+                   "[tgfx3ds] natdraw mat=%d cc=%u th=%016llx nst=%d unsup=%d sub=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
                    "at=%d/%d zc=%d fog=%d tex=%d au=%d as=%d ref=%d lit=%d",
-                   matIdx, (unsigned) nm->mat.key.combine, nm->plan.nstages, nm->plan.unsupported,
+                   matIdx, (unsigned) nm->mat.key.combine, th, nm->plan.nstages, nm->plan.unsupported,
                    nm->plan.subst,
                    nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
                    nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,

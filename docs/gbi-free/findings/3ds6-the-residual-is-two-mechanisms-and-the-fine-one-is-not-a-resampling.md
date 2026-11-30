@@ -26,7 +26,7 @@ named verdicts:
 | verdict | meaning | predictor |
 |---|---|---|
 | `POSITION` | B ≈ A displaced | the fine band decorrelates **and** a shift search removes >50 % of the low-band mae |
-| `RESAMPLING` | B ≈ A re-filtered | the fine band keeps correlating (≥0.5): a blur/LOD/filter/uv-phase change preserves the pattern |
+| `RESAMPLING` | B ≈ A re-filtered | the fine band keeps correlating (≥0.5): a blur/LOD/filter/uv-phase change preserves the fine structure |
 | `CONTENT` | B's fine band is a different image | fine correlation <0.5 **and** no shift explains the mae |
 
 Three statistics, two bands: `COARSE` = a 17×17 box low-pass + its affine fit (`slope`, `r²`); `FINE` =
