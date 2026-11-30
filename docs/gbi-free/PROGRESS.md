@@ -1194,6 +1194,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T135829Z.md`
 > sha256 of the pre-compaction file: `6b3084d720ccd3774477ea964844a4396386fe618a1695a7192132e853951335`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T140624Z.md`
+> sha256 of the pre-compaction file: `c6d3b2cdf2d968b0d8241f50e44ee625a446ce70a4c385d84bc3d88195d44999`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1446,7 +1452,8 @@
   - DONE (iter 282). `tgfx_draw_dyn_mvp` expands `TGfxVtxDyn` into the SAME 10-float VBO layout the retained-mesh path writes (pos4+uv2+rgba4), stages the SAME plan at the SAME record-time marker …
   - → detail: [3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md](findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md)
 - [x] **3DS-7b — S8/S9 particles + FX: the same dynamic transport.** `tgfx_draw_dyn_mvp` (`:4738`), staging already shared with the S2 path; includes `CFxSystem__DrawSwoosh`. Acceptance: the PC-leg oracle scenes (`particles`, `pflame`; PC `mae` 1.13 / 0.05) get device A/B rows.
-  - **DONE (iter 283).** The whole code change is two capability cases — `TGFX_SEAM_S8` and `TGFX_SEAM_S9` now return 1 from `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c:2559`), because both seams stage `TGFX_PRIM_TRIS` (`particle.c:3030` 6-vert quad; `fx.c:847` world-space ribbon), the shape 3DS-7a's dynamic transport already accepts. Device rows (`tools/ralph_3ds_ab.sh`, both arms `BOOT_OK`, guest cfg restored): **pflame** (w6000 f64) `mae 16.7766 / bad 46.14 %` (B `1db11100`) vs its **control** without s8 `mae 13.5434 / bad 40.23 %` (B `cd0f233f`) — control-B vs s8-B = `mae 3.4190 / bad 7.26 %` in two spatially-clustered blobs, so the seam EXECUTED (an inert lever reproduces the control md5); **fx6000** (w6000 f190) `mae 15.3083 / bad 45.83 %` (B `aa6dc0ac`). The `particles` scene is vacuous for S8 (`s8-particle-oracle-was-vacuous.md`), so the seam-ownership scene `pflame` was used. STILL OPEN: the frame-190 control (mask without `s9`) to attribute S9 the same way, and a `debug 1` `[tgfx3ds] native dyn QUEUED` population line. Detail: [findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md](findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md).
+  - **DONE (iter 283).** The whole code change is two capability cases — `TGFX_SEAM_S8` and `TGFX_SEAM_S9` now return 1 from `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c:2559`), because both seams stage …
+  - → detail: [3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md](findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md)
 - [ ] **3DS-7c — S10 HUD/text/menus: `tgfx_2d_quad` / `tgfx_2d_fill`.** Stubs `:4744` / `:4748`. Acceptance: the HUD and the pause menu render on the device arm, with the text target taken from the PC golden capture (pixel-exact on PC).
 - [ ] **3DS-7d — S11 automap: `tgfx_draw_lines`.** Stub `:4734` returns without drawing. Acceptance: the map scene gets a device A/B row (PC leg `map` measured `mae 0.82`), with both matrix scopes (region/player/enemy lines + compass) drawn.
 - [ ] **3DS-7e — S13 screen tint: `tgfx_native_stage_tint` → `QUADS_NDC`.** Declared `port/include/turok_gfx.h:627`; rides `tgfx_draw_dyn_mvp` (`:4738`). Acceptance: a tint scene device A/B row (PC leg `tint` measured `mae 0.45`), staged in the DL's stream position — not appended at the end of the frame (the iter-127 trap).
