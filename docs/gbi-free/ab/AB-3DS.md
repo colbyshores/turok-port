@@ -197,3 +197,27 @@ draws`; the eight `striped` owners are all `cc=12`/`cc=13` (mats 2,5,6,8,9,16 / 
 interior and both edge bands, so the four residual regions are one whole-world shading mechanism, not four.
 Detail: `docs/gbi-free/findings/3ds6-the-stripe-owners-are-the-same-world-combiner-family-as-the-bands.md`.
 Guest cfg carried `debug 1` + the standing mask; the run used the existing guest cfg unchanged.
+
+### iter 176 — the cross-leg control: the SAME mask costs 0.95 mae on the validated GL leg
+
+Not a device row — a **PC row**, run because every number above uses a seven-seam mask while every PC acceptance
+number in `AB-REPORT.md` used `--mask all`. Question: is the 6.05 the native arm, or is it the hole in the mask?
+Binary `GFX=egl TUROK_OUT=/tmp/iter176_egl tools/build_port.sh` (HEAD, rc=0), `w0` + `w2000` = the two scenes with
+device numbers. Verbatim report: [`iter176-pc-narrow-mask.md`](iter176-pc-narrow-mask.md).
+
+| scene | arm B mask | mae | bad_pct | max_delta | diff_pct |
+|---|---|---|---|---|---|
+| w0 | `s1,s2,s3,s4,s5,s7` (**the device arm**) | **0.90** | 0.0000 % | 18.00 | 47.8630 % |
+| w0 | `all` | 0.91 | 0.0000 % | 18.00 | 48.4326 % |
+| w2000 | `s1,s2,s3,s4,s5,s7` (**the device arm**) | **0.95** | 0.0000 % | 12.93 | 61.1650 % |
+| w2000 | `all` | 0.95 | 0.0000 % | 12.93 | 62.2048 % |
+
+**Verdict: the mask is not the mechanism.** The un-migrated seams (S6, S8-S14) are worth **≤0.01 mae** and
+**1.03 pp of `diff_pct`** on these two scenes, so a seven-seam mask cannot be the source of a 6-mae residual; and
+because the *same* engine-side bridge (mesh, material key, prim/env fold, texture decode) realises at <1 luma when
+consumed by `tgfx_gl.c`, the plan is exonerated too. `mae 6.0475` is produced by the Citro3D half alone —
+`port/src/tgfx_c3d.c` and/or `port/fast3d/gfx_citro3d.cpp` — which is a two-file, offline-decidable space
+(`tools/cc_const_compare.py`). Side effect: `AB-REPORT.md` was regenerated from that HEAD build (`mask=all`,
+16/16 PASS, worst `mae 1.14`); a first pass with the stale `/tmp/turok_golden_build/turok` read
+`pause 0.73 / map 0.32`, i.e. the *binary* was the variable, not the tree. Detail:
+`docs/gbi-free/findings/3ds6-the-mask-is-not-the-mechanism-the-same-material-key-realises-at-0-95-on-gl.md`.

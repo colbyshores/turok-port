@@ -3134,3 +3134,48 @@ standing native arm `md5 9a9100fa…` since iter 160, which is the inertness pro
   [`gfx_citro3d.cpp:929`](../../port/fast3d/gfx_citro3d.cpp)), with the single-texture `TEXEL1`→`TEXTURE0`
   collapse (iter 143) stated, not assumed — a lane that differs in SOURCE but coincides in VALUE would be the
   first such structure to survive every value lever, and it is the one field never compared token-for-token.
+
+### Iter 176 — the cross-leg control: the 3DS mask costs 0.95 mae on the validated GL leg, so the 6.05 is made by the Citro3D half
+
+Chosen instead of iter 175's named NEXT (the per-stage selector decode in `tools/cc_const_compare.py`) because
+that NEXT presupposes "the two Citro3D rule sets disagree and we must find which field" — and nothing had ever
+excluded a cheaper explanation of the same 6.05: **the device arm uses a seven-seam mask (`s1,s2,s3,s4,s5,s7`)
+while every PC acceptance number used `--mask all`.** If the un-migrated seams (S6, S8-S14) carried the residual,
+20 iterations of levers were chasing the hole in the mask. **3DS-6 stays open**; no device boot this iteration.
+
+- **Measurement** (PC, `GFX=egl TUROK_OUT=/tmp/iter176_egl tools/build_port.sh` rc=0, then
+  `tools/golden_ab.sh --no-build --bin /tmp/iter176_egl/turok --mask s1,s2,s3,s4,s5,s7 --only w0,w2000`, report
+  kept verbatim at [`ab/iter176-pc-narrow-mask.md`](ab/iter176-pc-narrow-mask.md)): the device mask gives
+  **w0 `mae 0.90` / w2000 `mae 0.95`**, `bad_pct 0.0000 %` on both; `--mask all` on the same binary gives
+  0.91 / 0.95. **Δ ≤ 0.01 mae**, and `diff_pct 61.17 %` (narrow) vs `62.20 %` (all) says the seven extra seams
+  move 1.03 pp of pixels more — the mask covers the frame.
+- **What it settles.** (1) Retired: "part of the residual is the missing seams." (2) Retired: "the plan/material
+  key is wrong" — the same engine-side bridge ([`geometry.c:1515`](../../src/PR/tengine/geometry.c) builds the
+  `TGfxMaterial`, `:1528` chooses marker-vs-GBI) realises at <1 luma under `port/src/tgfx_gl.c`
+  ([`tgfx_bind_material` `:1467`](../../port/src/tgfx_gl.c), [`tgfx_draw_mesh` `:1550`](../../port/src/tgfx_gl.c)),
+  so decompression, vertex/index layout, material classification, prim/env folding and texture decode are all
+  jointly exonerated. (3) Therefore `mae 6.0475` is produced by **two files only** — `port/src/tgfx_c3d.c` or
+  `port/fast3d/gfx_citro3d.cpp` — which is the space `tools/cc_const_compare.py` compares, offline, with no boot.
+- **One confound it does NOT retire:** the mixed frame on PICA. GL has no counterpart to per-draw TEV/state
+  submission, so cross-arm state interaction stays logically open on hardware only — but bounded by the two-file
+  split above, and the `natcull` arm (`natcull 1` bit-identical, `3ds6-the-cull-divergence-is-real-and-not-the-
+  residual.md` §3) says this port's PICA state programming is not wholesale wrong.
+- **Side effect, recorded because it changed a canonical artifact:** `docs/gbi-free/ab/AB-REPORT.md` was
+  regenerated from that HEAD build (`mask=all`, 16/16 PASS, worst `mae 1.14`: `title 0.27, w0 0.91, w0-nohud
+  0.93, w2000 0.95, w6000 0.05, w8000 1.14, pause 0.88, map 1.07, sun 0.32, tint 0.33, fx6000 0.04,
+  particles 1.13, fxtotrans 0.92, fxtocolor 0.91, fxglare 0.32, pflame 0.05`). A first pass used the stale
+  `/tmp/turok_golden_build/turok` and read `pause 0.73 / map 0.32`; the HEAD build reproduces the committed
+  report to ≤0.01 mae, so the stale binary was the variable, not the tree. The harness's "binary is OLDER than
+  the sources" warning is the only thing that distinguishes those two readings — do not run `--no-build` without
+  reading it.
+- Finding: `docs/gbi-free/findings/3ds6-the-mask-is-not-the-mechanism-the-same-material-key-realises-at-0-95-on-gl.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "before levering a masked A/B residual, run
+  the mask on the leg where the same mask is already accepted — a narrower mask bundles 'the native arm is wrong'
+  with 'the frame was never fully native', and those have opposite fixes."
+- **NEXT (named, unchanged and now strictly cheaper):** extend `tools/cc_const_compare.py` from the constant word
+  to the full per-stage selector decode (every `a/b/c/d` token of both cycles of `cc=12`
+  `G_CC_TRILERP`/`G_CC_MODULATERGB2` and `cc=13` `G_CC_ROB_LIGHTED_TEXTURE`), native
+  [`c3d_plan_stage` `:1309`](../../port/src/tgfx_c3d.c) against the reference decode
+  ([`gfx_cc.cpp:3`](../../port/fast3d/gfx_cc.cpp) consumed at [`gfx_citro3d.cpp:929`](../../port/fast3d/gfx_citro3d.cpp)),
+  with the iter-143 `TEXEL1`→`TEXTURE0` collapse stated rather than assumed. This iteration upgrades the prior
+  from "one plausible explanation among several" to "a divergence here is a defect in one of two files".
