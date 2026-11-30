@@ -4240,3 +4240,30 @@ RGBA32). Before reading any "different content" verdict out of it, two checks ar
 And a coverage caveat that turns a population diff into a per-surface one: a native census that counts draws
 whose triangles are all off-panel (`fullyOut`) includes bindings the reference's per-triangle clip never emits,
 so partition by panel coverage before calling a population difference a substitution.
+
+### iter 187 — partition a population before pricing it, and compare *ordered sequences*, not sets
+
+Iter 186 had a correct multiset (6 native-only / 3 reference-only world hashes) it could not act on, because 13
+of 32 native draws cannot produce a fragment. One return bit (`IN_PANEL` from the coverage walk the aggregate
+already computed) plus one per-draw line (`natcov`, record-time, carrying `pan=` beside `thb`) split the
+population, and the ambiguity evaporated: **3 of the 6 native-only hashes were merely off-panel** (exonerated —
+the reference's per-triangle clip never emits them) and **3 were bound to on-screen draws** the reference does
+not share. Two habits made the turn cheap and trustworthy:
+
+1. **Prove the census is complete before reading its rows as a set.** The reference's per-draw print is capped
+   at 24 lines/frame (`gfx_citro3d.cpp:2011`) and frame 300 recorded exactly 23 cmds, so "23 rows" is the tell
+   that *looks* complete in either direction. Cross-checking against an independent uncapped counter
+   (`natfogref … of N fast3d cmds`) took seconds and is the difference between a set and a truncated sample
+   (vault: `30-architecture/patterns/a-capped-diagnostic-print-is-not-the-event-count.md`).
+2. **Diff the ordered sequences, not just the sets.** "Three contents in, three out" could be read as three
+   random wrong bindings. Lining the two first-appearance sequences up shows a *single bijection that preserves
+   position*, with the two shared contents in the same slots — which excludes the entire binding-order family
+   (latched-texture lag, stale handle, off-by-one in the texture-event seam) in one line of arithmetic, because
+   any of those permutes the reference's contents instead of replacing them. A permutation test costs nothing
+   and is the strongest cheap discriminator between "wrong order" and "wrong content".
+
+And one that closes the *sources* question rather than leaving it as an alternative: the engine-side texture-
+change census (`[gbitex]`, `src/PR/tengine/textload.c:439`) is code **both** arms run, so identical token
+streams across the two boots (753 tokens here) prove the arms walked the same sections and the same texture
+set/bitmap/palette sequence. That converts "different content bound" from "maybe they drew different geometry"
+into "the same event produced two different bound contents" — which is a far smaller space.

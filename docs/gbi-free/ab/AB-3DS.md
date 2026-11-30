@@ -285,3 +285,30 @@ so the unequal ones are genuinely different bound content, and the two world pop
 0/0). Not a per-surface verdict yet: ordinals are unstable (iter 185) and `fullyOut=13` native draws are
 off-panel. **NEXT:** add a per-draw on-panel flag to `natdraw`, re-diff on-panel only. Detail:
 `docs/gbi-free/findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md`.
+
+### iter 187 — the binding census partitioned by PANEL COVERAGE (`warp 2000`, frame 300)
+
+| when | arm | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-12-05T00:10Z | A `native 0` (reference set) | 300 | — | — | d1faf4ce | — |
+| 2026-12-05T00:20Z | B `native s1,s2,s3,s4,s5,s7` + `natcov` | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
+
+Both arms `BOOT_OK`, both captures real 240×400 frames (arm A 95 888 / 96 000 non-black, arm B 96 000), and both
+md5s are the **standing** pair — so the new `natcov` line (record-time, one row per staged draw, carrying
+`pan=`/`band`/`vm`/`str` + NDC bbox + `thb`) is pixel-neutral. `natcov` at `f=300` = 32 rows, `pan=1` 19 /
+`pan=0` 13, which matches the aggregate `census … fullyOut=13 inPanel=19` exactly.
+
+**Reference-set completeness was checked this time:** `[gbdraw]` is capped at 24 lines/frame, so the arm-A set is
+only a set if the cap did not bite — frame 300 printed 23 rows for 23 recorded cmds (the independent uncapped
+`natfogref … of 23 fast3d cmds`).
+
+Open-panel read: the 6 "native-only" hashes of iter 186 split **3 off-panel** (`1f19eed1`, `75d76b98`,
+`d0199df5` — exonerated) + **3 on-panel** (`28c215a8`, `446630dd`, `fb38e716` — the divergence), while the
+reference's three world-only contents (`4bd95f5e`, `10b9d23f`, `ad1756b0`) never reach an on-panel native draw.
+The substitution **preserves order**: the two 5-slot first-appearance sequences align under one bijection
+(`4bd95f5e→28c215a8`, `10b9d23f→fb38e716`, `ad1756b0→446630dd`) with the two shared contents in the same slots,
+which excludes the binding-order family (lag / stale handle / off-by-one). And the engine's own texture-change
+token stream is identical across the arms (753 tokens, diff = 18 trailing events from arm B's later frames), so
+the arms walk the same sources — the divergence is in **how that event's texture is produced/bound**, not which
+sections were drawn. Detail:
+`docs/gbi-free/findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md`.

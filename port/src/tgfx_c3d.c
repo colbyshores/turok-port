@@ -3462,7 +3462,11 @@ static struct { int draws, lit; double s_shade, s_amb, s_dir; } s_shd;
 static float s_shd_dr_shade, s_shd_dr_amb, s_shd_dr_dir; static int s_shd_dr_lit;
 
 /* Returns 1 when the draw reaches the edge band, and fills `bb` with {nxLo,nxHi,nyLo,nyHi} in NDC so
- * the caller (which is the only place that knows the material and its resolved plan) can name it. */
+ * the caller (which is the only place that knows the material and its resolved plan) can name it.
+ * ★ 3DS-6 (iter 187) — bit 3 (8) is `IN_PANEL`: at least one projected vertex of the draw lands inside
+ * the clip cube, i.e. this draw can actually put a fragment on the panel. The census already computed it
+ * (`s_cen.partial` / `s_cen.fully_out`); it was just never handed to the caller, so the binding census
+ * could not tell an off-panel binding from an on-screen one (iter 186 §3.2). */
 static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, float *px)
 {
     C3D_Mtx mvp, mono;
@@ -3522,7 +3526,7 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, fl
         int stripe = 0;
         if (px && pxhi >= pxlo && pxlo <= C3D_STRIPE_PX1 && pxhi >= C3D_STRIPE_PX0 &&
             pylo <= C3D_STRIPE_PY1 && pyhi >= C3D_STRIPE_PY0) { stripe = 1; s_cen.stripe++; }
-        return band | (vm ? 2 : 0) | (stripe ? 4 : 0);
+        return band | (vm ? 2 : 0) | (stripe ? 4 : 0) | (in_panel ? 8 : 0);
     }
 }
 
@@ -4387,6 +4391,44 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
       if (g_cfg_debug) {
           float bb[4] = { 0, 0, 0, 0 }, pbb[4] = { 0, 0, 0, 0 };
           int flags = c3d_census_draw(s_exp, ni, mp, bb, pbb);
+          /* ★★★ 3DS-6 (iter 187) — THE COVERAGE-PARTITIONED BINDING CENSUS (`natcov`), one line per draw.
+           * iter 186 §3.2 named the defect in its own read: the exhaustive `natdraw` census (iter 186) counts
+           * every staged draw, including the 13 of 32 that project entirely OUTSIDE the panel — and the
+           * reference's per-triangle clip never emits those, so their content is legitimately absent from
+           * arm A. A multiset diff over all 32 therefore cannot tell "the native arm binds extra off-panel
+           * textures" (harmless) from "the native arm binds the wrong texture on screen" (the residual).
+           *
+           * The coverage classification already exists — `c3d_census_draw` is what computes `fullyOut` /
+           * `inPanel` for the aggregate `census` line ([`:4098`]) — and this is its per-draw consumer: the
+           * same walk returns the draw's NDC bbox and (new, bit 3) `IN_PANEL`, so this ONE line carries the
+           * two facts a per-surface verdict needs and which have never appeared together: the bytes-only
+           * content identity (`thb`, iter 184's shared FNV) and whether that draw can reach the panel.
+           *
+           * Printed at RECORD time (not beside `natdraw`, which is replay time) because that is where the
+           * draw's material index, projection and identity all exist, and because a material index can be
+           * reused by two staged draws — a field on the retained material would keep only the last one's
+           * coverage. `d=` is the per-frame draw ordinal (`didx`), so lines pair with `bandd`/`vmd`.
+           * `debug 1` only; a play build computes none of it. */
+          if (s_natcen_want && didx <= 64) {
+              char cl[256];
+              unsigned long long thb = 0;
+              unsigned cc = 0;
+              if (mi > 0 && mi <= s_nat_mat_count) {
+                  TGfxTex th = s_nat_mats[mi - 1].mat.tex;
+                  int ti2 = (int) th - 1;
+                  cc = (unsigned) s_nat_mats[mi - 1].mat.key.combine;
+                  if (th > TGFX_NULL && ti2 >= 0 && ti2 < s_ntex && s_textures[ti2].used)
+                      thb = s_textures[ti2].bhash;
+              }
+              snprintf(cl, sizeof cl,
+                       "[tgfx3ds] natcov f=%d d=%d mat=%d pan=%d band=%d vm=%d str=%d "
+                       "nx=%.2f..%.2f ny=%.2f..%.2f thb=%016llx cc=%u verts=%d",
+                       turokGfxRenderFrame(), didx, mi, (flags & 8) ? 1 : 0,
+                       flags & 1, (flags & 2) ? 1 : 0, (flags & 4) ? 1 : 0,
+                       (double) bb[0], (double) bb[1], (double) bb[2], (double) bb[3],
+                       thb, cc, ni);
+              plat3dsBootLog(cl);
+          }
           /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the
            * rect; this proves WHICH draw's triangle covers its centre and at what z (see C3D_PATCH_X0). */
           c3d_census_patch(s_exp, ni, mp, mi);

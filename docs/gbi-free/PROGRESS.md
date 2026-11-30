@@ -3514,3 +3514,49 @@ never binds. Both arms `BOOT_OK`; the play build is byte-identical (the exact st
   missing/substituted binding, then join `ownmat dim=` + the source-texture address against `[gbitex]` to
   split "wrong source selected" from "same source decoded differently."
 - Finding: [findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md](findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md).
+
+### Iter 187 — 3DS-6: partition the binding census by PANEL COVERAGE — the off-panel half is exonerated, the on-panel world is a three-way *substitution* that preserves order
+
+**No box ticked** (3DS-6 still needs a real-hardware verdict). This closes iter 186 §4's named unit and answers
+it in the harder of the two branches it named: the on-panel native set does **not** contain the reference's
+on-screen set. Debug-only change; the play frame is proven byte-identical (the exact standing md5s
+`d1faf4ce…` / `9a9100fa…`).
+
+- **The change (one return bit + one line, `port/src/tgfx_c3d.c`, a 3DS-only TU):**
+  `c3d_census_draw` already computed `IN_PANEL` for the aggregate `census` line and now reports it to its
+  caller as **bit 3** ([`../port/src/tgfx_c3d.c:3529`](../port/src/tgfx_c3d.c)); a new per-draw `natcov` line
+  ([`:4394-4432`](../port/src/tgfx_c3d.c)) prints, at **record** time and for every draw of the censused frame,
+  `d=` (frame draw ordinal) `mat= pan= band= vm= str=` + the NDC bbox + the bytes-only identity `thb` + `cc`.
+  Record time is where the material, projection and identity coexist — and a material index can be reused by
+  two staged draws, so a field on the retained material would keep only the last one's coverage. Gated
+  `debug 1` via the same `s_natcen_want` frame re-arm iter 185 added ([`:2811`](../port/src/tgfx_c3d.c)).
+- **The read (two frame-locked device boots, `warp 2000`, `capture_frame 300`, `debug 1`, both `BOOT_OK`):**
+  `natcov` = 32 rows, `pan=1` **19** / `pan=0` **13**, matching the aggregate `fullyOut=13 inPanel=19`. On-panel
+  distinct `thb` for the world (`mat≤27`) = **5**; the 13 fully-off-panel draws add **3** (`1f19eed1`,
+  `75d76b98`, `d0199df5`). Reference (arm A, `[gbdraw] o=2..12`) = 5 distinct. Shared = **2**; native-only
+  on-panel = **3**; reference-only = **3**.
+  **★ Truncation check (new, and the reason this read is admissible):** `[gbdraw]` is capped at 24
+  lines/frame ([`../port/fast3d/gfx_citro3d.cpp:2011`](../port/fast3d/gfx_citro3d.cpp)), and frame 300 printed
+  **23** rows for **23** recorded cmds (the independent uncapped `natfogref … of 23 fast3d cmds`), so the
+  reference set is complete, not a truncated sample.
+- **So iter 186's "6 native-only" splits 3+3:** three were merely off-panel (exonerated — the reference's
+  per-triangle clip never emits them) and three are bound to **on-screen** draws the reference does not share.
+  The substitution **preserves draw order**: the two 5-slot first-appearance sequences align under one
+  bijection (`4bd95f5e→28c215a8`, `10b9d23f→fb38e716`, `ad1756b0→446630dd`) with the two shared contents in the
+  same slots — which rules out the whole binding-order family (lag / stale handle / off-by-one), since any of
+  those would permute the reference's contents instead of replacing them.
+- **And the arms walk the same sources:** the engine-side change census `[gbitex]`
+  ([`../src/PR/tengine/textload.c:439`](../src/PR/tengine/textload.c)) is code both arms run; the two boots'
+  token streams are **identical for 753 tokens**, the only difference being 18 tokens arm B logged after its
+  capture. So this is not "different sections"; it is the **same event producing two different bound contents**.
+- **Not decided (honest):** which arm is wrong. The standing `mae 6.05` / 0.83-gain forces the pairs to be
+  near-identical variants (quantisation / palette / mip), and a *one-sided stale binding* is the live alternative
+  — the reference caches uploads by cart-cache **source address** ([`../port/fast3d/gfx_citro3d.cpp:1632`](../port/fast3d/gfx_citro3d.cpp))
+  while the native path keys by **content hash**.
+- **NEXT (named, one instrument + one boot):** put the reference's existing per-channel byte sums
+  (`[gbitx] … r= g= b= a=`, [`../port/fast3d/gfx_citro3d.cpp:1596`](../port/fast3d/gfx_citro3d.cpp)) on `natcov`
+  too, then price the three pairs: sums within a few LSB ⇒ the same image quantised differently (name the
+  quantiser — `v*255/31` at [`../src/PR/tengine/textload.c:204`](../src/PR/tengine/textload.c) is the suspect);
+  materially different sums ⇒ a different image reaches the draw, and the follow-up is the stale-address
+  question. Only then is a default changed.
+- Finding: [findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md](findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md).
