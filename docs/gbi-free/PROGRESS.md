@@ -2223,3 +2223,44 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   chooses which sections are drawn natively.
 - Playbook: "Put the discriminator in the table, not in a new hypothesis — a per-material per-channel column can
   overturn a whole-frame curve for the cost of a PPM pair you already have."
+
+### Iter 156 — 3DS-6: the live light set is refuted (0 of 4), the `cc=13` plan is correct, and the four lit materials are drawn TWICE with different texture handles
+
+Finding: [`findings/3ds6-the-light-set-is-refuted-and-the-cc13-plan-is-correct.md`](findings/3ds6-the-light-set-is-refuted-and-the-cc13-plan-is-correct.md).
+
+**No box ticked** (3DS-6 still needs the device). Two families closed, one seam fixed, one new lead measured.
+
+- **The light-set seam was a REAL modelview dependency, and a ZERO-population one.** Verified in the reference:
+  `calculate_normal_dir` ([`port/fast3d/gfx_pc.cpp:1435`](../port/fast3d/gfx_pc.cpp)) rotates `light->dir` by the
+  *current* modelview, recomputed lazily at the next lit vertex whenever any `G_MTX` sets `lights_changed`
+  ([`:1531`](../port/fast3d/gfx_pc.cpp), consumed [`:1646`](../port/fast3d/gfx_pc.cpp)) — so the coeffs are per-draw.
+  The GL leg consumes them inline ([`port/src/tgfx_common.c:902`](../port/src/tgfx_common.c)); the 3DS leg is
+  record/replay (`tgfx_c3d_apply_native_draw`, [`port/fast3d/gfx_citro3d.cpp:3139`](../port/fast3d/gfx_citro3d.cpp))
+  and was reading them live at end of frame. Froze them at record time (`C3dLitSet` in `port/src/tgfx_c3d.c`, filled by
+  `c3d_native_stage_mat`, used for the LIGHTS block *and* the TEXGEN lookat axes), then measured the population:
+  `natlitc f=300 litdraws=4 frozen_ne_live=0 lk_stale=0 of 32` — all four lit draws share the viewmodel's one
+  modelview, so the frozen set equals the live set and the capture is **byte-identical** (md5 `fea50491…`).
+  **Refuted as the residual, kept as a seam** (two lit objects with different modelviews in one frame — the mantis
+  boss — and the stereo second eye).
+- **iter 155 §5 retired:** the plan dump now samples `cc=13` draws. Decoded: `st0` `MODULATE(TEX0,PRIMARY)` +
+  alpha `MODULATE(TEX0.a, CONST=CPRIM=PRIM.a)`; `st1` `REPLACE(PREVIOUS)` both pipes with `cv=00000000` = the
+  `(0,0,0,COMBINED)` pass-through whose constant nothing reads; `st2` the fog `INTERPOLATE(CONST.rgb, PREVIOUS,
+  PRIMARY.a)`. No constant in the wrong lane.
+- **The residual re-characterized on 10–100× the probes:** mat 29's mean is **exact** (`d = −1.2,−0.7,−1.0` over
+  375 probes) while its `mae` is the frame's largest (25.59) — a mean-preserving residual, so the photometric
+  framing (and iter 154's two-outlier sign argument, which rested on 1 and 6 probes) does not hold; mat 30
+  `−22.4/−18.9/−17.7` (25 probes), mat 31 `+15.5/+12.6/+7.7` (150). **Not a registration offset:** shifting B by
+  ±1/±2 px *raises* the residual everywhere (viewmodel rect 15.67 at (0,0) → 15.9–17.8; world 3.36 → 3.56–3.73).
+  `--by-grad` shows the frame floor is a small detail-proportional contrast loss (`sdB/sdA` 0.83–0.93 in every
+  bucket, residual +0.06→+1.75 with detail).
+- **NEW LEAD:** the four lit materials appear **eight** times in the frame census — `vmd #0`/`#4` are both `mat=29`
+  (shade 0.606, `ndc` differing in the second decimal) with `t1=15242328` then `t1=0`. If those are two recorded
+  draws, the second samples *no* texture; on the N64/Fast3D `TEXEL0` samples whatever is **still bound**, so a
+  plan that reads `tex1==0` as `REPLACE(PRIMARY)` is a semantic error, and it would produce exactly §3's
+  mean-preserving, decorrelated overdraw of an already-textured part.
+- **NEXT (named, one boot):** log `(call#, rf, sNatDrawCount, s_nat_mat_count)` per census call and the **draw**
+  index (not just the material index) on `vmd`/`natdraw`. One report call with 8 draws ⇒ two draws per material
+  ⇒ inspect the second draw's `nd->flags` and `mat.tex1` provenance in `tgfx_c3d_apply_native_draw`'s bind; two
+  report calls ⇒ instrumentation duplicate, lead dead in one measurement.
+- Playbook: "A freeze that ablates to zero is still worth landing — but report the population" and "in an
+  aliasing port, absence of a texture *handle* is not absence of a texture."

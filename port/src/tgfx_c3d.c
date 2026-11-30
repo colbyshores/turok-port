@@ -2448,7 +2448,33 @@ typedef struct {
 } C3dUvDbg;
 
 #define MAX_NAT_MATS 256
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; } C3dNatMat;
+/* ★★★ 3DS-6 (iter 156) — THE LIGHT SET IS MODELVIEW-DEPENDENT, SO IT MUST BE FROZEN WITH THE DRAW.
+ * `tgfx_native_set_lights` publishes `rsp.current_lights_coeffs`, and those coeffs are NOT the light's
+ * stored direction: `calculate_normal_dir` transforms `light->dir` by the CURRENT modelview and
+ * normalises (gfx_pc.cpp:1435-1440), recomputed whenever a MODELVIEW matrix lands (:1534,
+ * `rsp.lights_changed = 1`). So the object-space light direction a draw must be shaded with belongs to
+ * THAT draw's transform, and it is published at the record-time marker.
+ * The two arms then differ in WHEN they consume it: the GL arm applies the staged draw inline, inside the
+ * `gfx_flush()` that follows the marker (tgfx_common.c:902 <- gfx_pc.cpp marker handler), so it reads the
+ * coeffs of its own draw; this backend is record/REPLAY, so `tgfx_c3d_apply_native_draw` runs at the end
+ * of the frame (gfx_citro3d.cpp:3139) and every native draw would read the LAST marker's coeffs — i.e. one
+ * object's rotation applied to every other object. With `thelight` = ambient 0x38 + white 0xFF directional
+ * (dlists.c:24), shade is `56 + 255*max(n.l,0)` clamped, so a wrongly-rotated direction does not perturb a
+ * lit part by a few levels: it flips it between the ambient-only 0.22 and 1.0 — a ±200-level step whose
+ * SIGN depends on which way that part's normals face. That is the measured shape of the `cc=13`
+ * (SHADE-using) outliers (findings/3ds6-the-covering-set-is-refuted-...-§4), and it is why the unlit
+ * `cc=12` world is not affected at all. Same argument for the reflect-map axes (TEXGEN), which the marker
+ * publishes from the same modelview.
+ * Frozen at RECORD like the plan, for the same reason the plan is (see the staging comment). */
+typedef struct {
+    int   n;              /* s_light_n at record (includes the ambient slot at n-1) */
+    float dir[4][3];      /* object-space direction coeffs, already /127 + normalised */
+    float col[4][3];      /* 0..255 */
+    float amb[3];         /* 0..255 */
+    int   lk_valid;       /* the reflect-map axes were live at record */
+    float lk[2][3];
+} C3dLitSet;
+typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
 /* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
@@ -2553,6 +2579,21 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     e = &s_nat_mats[s_nat_mat_count];
     e->plan = p;
     e->mat  = *m;
+    /* ★★★ 3DS-6 (iter 156) — freeze the light set with the draw (see C3dLitSet). Both arrays are the
+     * ones the marker just published for THIS draw's modelview; replay must not re-read the globals. */
+    {
+        int i;
+        e->lit.n = s_light_n;
+        e->lit.amb[0] = s_lit_amb[0]; e->lit.amb[1] = s_lit_amb[1]; e->lit.amb[2] = s_lit_amb[2];
+        for (i = 0; i < 4; i++) {
+            e->lit.dir[i][0] = s_lit_coeff[i][0]; e->lit.dir[i][1] = s_lit_coeff[i][1];
+            e->lit.dir[i][2] = s_lit_coeff[i][2];
+            e->lit.col[i][0] = s_lit_col[i][0];   e->lit.col[i][1] = s_lit_col[i][1];
+            e->lit.col[i][2] = s_lit_col[i][2];
+        }
+        e->lit.lk_valid = s_lookat_valid;
+        memcpy(e->lit.lk, s_lookat, sizeof e->lit.lk);
+    }
     s_nat_mat_count++;
     if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
     if (p.fog && p.fog_stage > 0) s_nfog_pre++;   /* moved off the appended end (nativefogpre) */
@@ -2657,8 +2698,14 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * blend src/dst, depth test/write, cull, alpha-test ref, zero-coverage, fog mode) and whether its
      * texture resolved to a GPU image (`tex`). A plan that is unsupported, over-budget, or alpha-tested
      * to nothing is then a named cause instead of an inference. */
-    { extern int g_cfg_debug; static int s_plog;
-      if (g_cfg_debug && s_plog < 3) {
+    { extern int g_cfg_debug; static int s_plog, s_plog13;
+      /* ★★★ 3DS-6 (iter 156) — THE `cc=13` OWNERS' OWN PLAN. The first-three-draws sample never contains
+       * one of them (iter 155 §5), and the four largest residuals in the owner table are exactly the four
+       * draws whose combiner reads SHADE (`cc=13` = `TUROK_CC(G_CC_ROB_LIGHTED_TEXTURE, G_CC_FXMODE_NONE)`,
+       * geometry.c:248, geometry.h:128 + :48). The same resolved-state dump is therefore emitted for those
+       * draws as well, which turns iter 155 §5's question (does cycle 1's `(0,0,0,COMBINED)` fold a
+       * constant the reference does not?) into numbers in the log instead of algebra on paper. */
+      if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 13 && s_plog13 < 6))) {
           char lb[232];
           snprintf(lb, sizeof lb,
                    "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
@@ -2700,7 +2747,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                   plat3dsBootLog(lb);
               }
           }
-          s_plog++;
+          if (s_plog < 3) s_plog++; else s_plog13++;
       } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----
@@ -2749,28 +2796,30 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * reflect path has no `>>16` in the interpreter — tgfx_gl.c:349-368). The PICA shader takes Ks/Kt and
      * the intercept as uvx[2].xyz/w, so K already carries the 0.25/65536/scale product and the padded
      * correction, and the intercept is the same half-texel bias as the ordinary path. */
-    if ((nm->mat.key.flags & TGFX_MF_TEXGEN) && s_lookat_valid) {
+    if ((nm->mat.key.flags & TGFX_MF_TEXGEN) && nm->lit.lk_valid) {
         texgen_en = 1;
         uvx[2][0] = 0.25f * nm->mat.tex_scale_s * 65536.0f * us;
         uvx[2][1] = 0.25f * nm->mat.tex_scale_t * 65536.0f * vs;
         uvx[2][2] = bs;
         uvx[2][3] = bt;
-        tgv[0][0] = s_lookat[0][0]; tgv[0][1] = s_lookat[0][1]; tgv[0][2] = s_lookat[0][2];
-        tgv[1][0] = s_lookat[1][0]; tgv[1][1] = s_lookat[1][1]; tgv[1][2] = s_lookat[1][2];
+        tgv[0][0] = nm->lit.lk[0][0]; tgv[0][1] = nm->lit.lk[0][1]; tgv[0][2] = nm->lit.lk[0][2];
+        tgv[1][0] = nm->lit.lk[1][0]; tgv[1][1] = nm->lit.lk[1][1]; tgv[1][2] = nm->lit.lk[1][2];
     }
-    /* ---- LIGHTS: ambient (index 0), then 4 direction/colour pairs, in the shader's 0..255 units ---- */
-    if ((nm->mat.key.flags & TGFX_MF_LIGHTING) && s_light_n > 1) {
-        int i, ndir = s_light_n - 1;
+    /* ---- LIGHTS: ambient (index 0), then 4 direction/colour pairs, in the shader's 0..255 units ----
+     * ★★★ 3DS-6 (iter 156): read from the draw's FROZEN set (`nm->lit`), never the live globals — those
+     * hold the last marker's modelview-transformed directions by replay time (see C3dLitSet). */
+    if ((nm->mat.key.flags & TGFX_MF_LIGHTING) && nm->lit.n > 1) {
+        int i, ndir = nm->lit.n - 1;
         if (ndir > 4) ndir = 4;              /* the program has registers for 4 lights */
         light_en = 1;
-        lights[0][0] = s_lit_amb[0]; lights[0][1] = s_lit_amb[1]; lights[0][2] = s_lit_amb[2];
+        lights[0][0] = nm->lit.amb[0]; lights[0][1] = nm->lit.amb[1]; lights[0][2] = nm->lit.amb[2];
         for (i = 0; i < ndir; i++) {
-            lights[1 + i][0] = s_lit_coeff[i][0];
-            lights[1 + i][1] = s_lit_coeff[i][1];
-            lights[1 + i][2] = s_lit_coeff[i][2];
-            lights[5 + i][0] = s_lit_col[i][0];
-            lights[5 + i][1] = s_lit_col[i][1];
-            lights[5 + i][2] = s_lit_col[i][2];
+            lights[1 + i][0] = nm->lit.dir[i][0];
+            lights[1 + i][1] = nm->lit.dir[i][1];
+            lights[1 + i][2] = nm->lit.dir[i][2];
+            lights[5 + i][0] = nm->lit.col[i][0];
+            lights[5 + i][1] = nm->lit.col[i][1];
+            lights[5 + i][2] = nm->lit.col[i][2];
         }
     }
     /* ---- FOG: the factor the plan chose, with the fm/fo + colour FROZEN with the plan ----
@@ -3577,7 +3626,44 @@ static void c3d_census_report(void)
              (unsigned) (s_lit_amb[1] < 0 ? 0 : (int) s_lit_amb[1]),
              (unsigned) (s_lit_amb[2] < 0 ? 0 : (int) s_lit_amb[2]));
     plat3dsBootLog(line);
-    /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the band and the
+    /* ★★★ 3DS-6 (iter 156) — THE FROZEN-LIGHT POPULATION. `frozen_ne_live` counts the staged draws whose
+     * OWN record-time light set differs from the set the live globals hold at this point (the frame's last
+     * marker) — i.e. exactly the draws the pre-fix arm shaded with another object's rotated light direction.
+     * `lk_stale` is the same count for the reflect-map axes. The live direction is printed with them so the
+     * magnitude is nameable: `thelight`'s (-42,30,-36) re-normalised through a modelview rotation is a
+     * different unit vector per object, and the shade step it drives is the 0.22<->1.0 flip, not a rounding. */
+    {
+        int i, litd = 0, stale = 0, lkst = 0;
+        const int ln = s_light_n;
+        for (i = 0; i < s_nat_mat_count; i++) {
+            const C3dLitSet *L = &s_nat_mats[i].lit;
+            int j, same = 1;
+            if (!(s_nat_mats[i].mat.key.flags & TGFX_MF_LIGHTING)) continue;
+            litd++;
+            if (L->n != ln) same = 0;
+            for (j = 0; j < 3 && same; j++)
+                if (L->amb[j] != s_lit_amb[j]) same = 0;
+            for (j = 0; j < 4 && same; j++) {
+                int k;
+                for (k = 0; k < 3; k++)
+                    if (L->dir[j][k] != s_lit_coeff[j][k] || L->col[j][k] != s_lit_col[j][k]) { same = 0; break; }
+            }
+            if (!same) stale++;
+            if ((s_nat_mats[i].mat.key.flags & TGFX_MF_TEXGEN)
+                && (L->lk_valid != s_lookat_valid
+                    || (L->lk_valid && memcmp(L->lk, s_lookat, sizeof s_lookat) != 0))) lkst++;
+        }
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] natlitc f=%d litdraws=%d frozen_ne_live=%d lk_stale=%d of %d native draws "
+                 "live n=%d amb=%02x%02x%02x dir=%.4f,%.4f,%.4f",
+                 f, litd, stale, lkst, s_cen.draws, ln,
+                 (unsigned) (s_lit_amb[0] < 0 ? 0 : (int) s_lit_amb[0]),
+                 (unsigned) (s_lit_amb[1] < 0 ? 0 : (int) s_lit_amb[1]),
+                 (unsigned) (s_lit_amb[2] < 0 ? 0 : (int) s_lit_amb[2]),
+                 (double) s_lit_coeff[0][0], (double) s_lit_coeff[0][1], (double) s_lit_coeff[0][2]);
+        plat3dsBootLog(line);
+    }
+    /* iter 134: the edge-band tally. If `band` equals `draws`, no single draw owns the
      * band is a projection/clip property of the whole frame; if it is a small number, those draws are
      * the owners and the `bandd` lines below name them. */
     snprintf(line, sizeof line, "[tgfx3ds] bandc f=%d band=%d of %d native draws (|ny|>=%.2f)",

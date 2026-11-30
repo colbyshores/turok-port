@@ -3577,3 +3577,29 @@ second cover** (mat 30, the 20-level-dark cell, is a single surface), refuting "
 (b) a per-cell material bitmask makes "a different set of draws here" a number instead of a guess. And when an
 owner material's plan prints `nst=3`, decode it against the selector table before calling it an oddity — for
 `cc=13` that is 2 real combiner cycles + the fog stage, correct by construction.
+
+**Rule: a freeze that ablates to ZERO is still worth landing — but report the population, and re-read a
+sign argument when the probes grow.** The light set is genuinely modelview-dependent: `calculate_normal_dir`
+(`port/fast3d/gfx_pc.cpp:1435`) rotates `light->dir` by the *current* modelview and recomputes lazily at the next
+lit vertex whenever a `G_MTX` sets `lights_changed` (`:1531` → `:1646`). So a record/**replay** backend reading the
+live globals at replay time shades every draw with the *last* marker's coeffs, while the inline GL leg uses its
+own. That is a real seam to freeze at record time (`C3dLitSet` in `port/src/tgfx_c3d.c`) — and the instrument
+proved it moved **nothing** on the scene at hand: `natlitc … litdraws=4 frozen_ne_live=0 of 32` (all four lit
+draws share the viewmodel's one modelview, so frozen == live) and a byte-identical capture. Land it, cite the zero,
+and move on. The companion lesson is about evidence scale: an earlier iteration promoted a whole hypothesis
+family from two outlier **signed** residuals measured over **1 and 6** probes; at 375 probes the same material
+(the frame's *largest* `mae`, 25.59) has a **mean-exact** residual (−1.2,−0.7,−1.0). A mean-preserving residual
+is different physics from a photometric offset — and only the per-material per-channel column at scale
+(`ppm_ab.py --owner-rgb`) separates them. Also close the registration escape hatch cheaply: shifting the arm by
+±1/±2 px raised the residual everywhere (15.67→15.9–17.8 in the band, 3.36→3.56–3.73 in the world), so no
+sub-pixel shift explains a 4.7× band ratio.
+
+**Rule: in an aliasing port, absence of a texture *handle* is not absence of a texture.** N64/Fast3D `TEXEL0`
+always samples whatever is **currently bound** (`rdp.texture_image` persists across draws), so a draw that
+re-issues no `G_SETTIMG` samples the previous texture. A native plan keyed on "did *this* draw set a texture"
+(`mat.tex1 == 0` → `tex_en=0` → `REPLACE(PRIMARY)`) is therefore a different predicate from "does this material's
+combiner read TEXEL0", and reading it as a fallback turns a textured overdraw into a flat-shaded one — which
+looks exactly like a mean-preserving, decorrelated residual in the band that draw covers. The census showing the
+same four materials **twice**, once with `t1=15242328` and once with `t1=0`, is where to look next: log the draw
+index (not only the material index) plus `(call#, rf, sNatDrawCount, s_nat_mat_count)` so "two draws" and "two
+report passes" are distinguishable in one boot.
