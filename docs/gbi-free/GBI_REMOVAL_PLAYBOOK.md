@@ -4295,3 +4295,54 @@ Two supporting rules, both paid for here:
    engine's own format struct holds only width/height *shifts* (`romstruc.h`), the height was invented by the
    arm that divides bytes by a line size — name that site (here `gfx_pc.cpp` `tex_size_bytes / line_size`)
    before suspecting the engine's data.
+
+## Find the constant, not the formula: `h=42` was a hard-coded `gsDPLoadBlock(1372)` in a mip DL (iter 189)
+
+Iter 188 proved the two arms upload the same engine texture event at different *texel counts* and named the only
+site that could invent a non-power-of-two height: the interpreter's `size_bytes / line_size` quotient. Iter 189
+added the import-state census `[gbimp]` (per `import_texture` call: `tile/ft/lod/fmt/siz/tsiz/orig/size/line/`
+`tline/tw/th`, all under `debug 1`) and one device boot closed it — and the answer was neither of the two branches
+iter 188 had offered (over-read past the block, or "the engine's height is not what it says").
+
+The span is **2746 bytes**, and 2746 is a *constant*, not a computation:
+
+- `src/PR/tengine/dlists.c:65` — `gsDPLoadBlock(G_TX_LOADTILE, 0, 0, 1372, 0)` inside `mip_map_dl[]`, a
+  precompiled display list the engine runs for `TEXTURE_FORMAT_MM16RGBA`
+  (`src/PR/tengine/textload.c:556`, with `gSPTexture(..., 5, ...)` at `:604-607` setting max LOD 5).
+- `port/fast3d/gfx_pc.cpp:2771` — `orig_size_bytes = (lrs + 1) << rdp.texture_to_load.siz >> 1`; with
+  `siz = 2` (`gbi.h:425-427`) that is `1373 * 2 = 2746` B, which is the **base level + five mip levels** laid
+  contiguously in TMEM (343 words = 2744 B from the DL's own TMEM offsets `0/256/320/336/340/342`).
+- `port/fast3d/gfx_pc.cpp:2106` — `tex_height[i] = tex_size_bytes / line_size` = `2746 / 64` = **42 rows**, so the
+  RGBA16 importer reads `42 * 64 = 2688` of those bytes and paints rows 32…41 with mip data (picture-like rows,
+  which is why iter 188's subtraction looked image-like).
+
+Three things generalize:
+
+1. **A non-power-of-two height is proof that the height was invented, and it names the lane.** On this one frame
+   the reference uploaded four of them (`42, 22, 20, 11`); the engine's format struct holds only
+   `1 << m_WidthShift` / `1 << m_HeightShift` (`src/PR/tengine/textload.c:239-240`). Any byte-span quotient is
+   only a dimension when the load is exactly one level.
+2. **When a measured span matches no legal dimension, grep the DISPLAY LISTS for a literal.** No arithmetic over
+   the engine's declared dimensions can produce 1372 — it is baked into a precompiled DL. The C emitters
+   (`gDPLoadTextureBlock` / `_4b` in `textload.c`) are not the whole story for every format.
+3. **The same texture's other tile is the control.** 23 base-level imports read `32 x 42` while the 23 matching
+   `tile=1` imports of the *same* textures read `32 x 32` — because that path takes the
+   `!loaded_texture.addr` catch-all, which uses `rdp.texture_tile[tile].height` (`gfx_pc.cpp:1352-1357`). The
+   correct value was present in the same frame, one line away: the bug is the quotient, not missing information.
+
+Two instrument rules were paid for in the same boot, and both had already cost a boot each to discover:
+
+- **Gate a creation-time probe on identity, never on the capture frame.** A texture is created at its *first
+  bind* and the address cache serves every later frame, so a `renderFrame == capture_frame` gate prints nothing
+  and reads as "the probe never ran". All 96 lines were `f == 1`.
+- **On the 3DS, `fprintf(stderr)` is not the trace channel from a C++ TU.** Any TU that includes `<cstdio>` gets
+  newlib's `stderr` macro, which does not carry the boot.log redirect installed by the port's
+  `extern void *stderr` seam (`port/src/stderr_3ds.c`); the census compiled, ran, and logged zero lines while its
+  neighbour `[gbitx]` logged normally. Use `plat3dsBootLog` (`port/include/turok_port.h:38`, defined at
+  `port/src/sys_3ds.c:126`) — the *channel*, not the condition, was the defect.
+
+**Consequence for 3DS-6:** the "three-way texture substitution" of iter 187 is retracted as a *native* defect.
+The native arm decodes the engine's declared `32 x 32`; the reference compresses it into 76 % of its V extent and
+fills the rest with mip rows. The pair's `mae 6.0475` is pricing a dimension mismatch, so the next unit is a
+reference-side height fix (prefer the tile's declared height, fall back to the span quotient) with an A/A check on
+both platforms before any sampler question is re-opened.

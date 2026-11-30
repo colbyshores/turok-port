@@ -333,3 +333,17 @@ all six divergent sides (= both fully opaque) and the alpha ratio is exactly `13
 ratio 1.284–1.301 with per-texel means agreeing to 0.8–2.2 %. The two shared rows cancel in all four channels
 — the control that makes the difference readable. Detail:
 `docs/gbi-free/findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md`.
+
+## iter 189 — instrument boot only (no new B arm; no default changed)
+
+The import-state census (`[gbimp]`, `debug 1`) is a reference-arm instrument, so this iteration booted **arm A
+alone** rather than a new A/B pair: `native 0`, `warp 2000`, `tick 0`, `fps 0`, `capture_frame 300`, `debug 1`
+→ `VERDICT: BOOT_OK`, capture md5 `d1faf4ce184ad37ca05fdeff03834481` — the standing reference md5, so the
+instrument is pixel-neutral and arm A is reproducible across boots. The standing B row
+(`9a9100fa63e0bcd313c47465b5ca1a13`, `mae 6.0475`) is unchanged because no default moved.
+
+The `[gbimp]` read names the residual's per-surface mechanism as *reference-owned*: 23 base-level imports at
+`32x42` (span 2746 B from the hard-coded `gsDPLoadBlock(..., 1372, ...)` in `mip_map_dl`) against 23 tile-1
+imports of the same textures at `32 x 32`. Detail:
+`docs/gbi-free/findings/3ds6-the-42-row-height-is-the-engine-mip-pyramid-loaded-as-rows.md`.
+Guest cfg restored byte-for-byte (it was never mutated this turn: arm A's key was already `native 0`).

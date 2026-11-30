@@ -1311,6 +1311,16 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
  * marker that CGeometry__DrawSection emits in place of a section's gSPDisplayList; the
  * interpreter passes its live MP matrix so the draw lands in correct DL order. */
 extern "C" void tgfx_native_replay(uint32_t idx, const float *mp);
+/* ★ 3DS-6 (iter 189): the render-frame index the harness's frame-locked capture is keyed to, so the
+ * import-state census below can describe the ONE frame a device A/B pair is compared at. */
+extern "C" int turokGfxRenderFrame(void);
+#if defined(PLATFORM_3DS)
+/* THE on-device trace channel (`port/include/turok_port.h:38` -> `port/src/sys_3ds.c:126`). NOT
+ * `fprintf(stderr)`: gfx_pc.cpp includes <cstdio>, so `stderr` here is newlib's macro and does not carry
+ * the boot.log redirect that the port's `extern void *stderr` seam installs (iter 189: an `fprintf`-based
+ * census printed nothing on the device while the same file's neighbours logged fine). */
+extern "C" void plat3dsBootLog(const char *);
+#endif
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
 extern "C" void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active);
@@ -1356,6 +1366,52 @@ static void import_texture(int i, int tile, bool importReplacement) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* orig_addr = loaded_texture.addr;
     SUPPORT_CHECK(orig_addr);
+
+    /* ★★★ 3DS-6 (iter 189) — THE IMPORT-STATE CENSUS (`[gbimp]`), one line per import_texture call
+     * (cache HIT included: the DL re-issues its load block every frame, so the state read here is this
+     * frame's, even when the RGBA32 upload itself is served from the cache).
+     *
+     * iter 188 priced the three substituted on-panel world pairs and the ratio was exactly the
+     * texel-count ratio (32x42 = 1344 vs 32x32 = 1024, alpha sums 255*n on all six sides), so the two
+     * arms decode the same engine texture event into DIFFERENT DIMENSIONS. A 42-row height cannot come
+     * from the engine's format (`CROMTextureFormat` carries only `m_WidthShift`/`m_HeightShift`,
+     * romstruc.h), and it is not reachable from a textbook 32x32 `gDPLoadTextureBlock` in ANY of the four
+     * formats either: CI4 gives lrs 255 -> 512 B / 16 B line = 32 rows, CI8 gives 511 -> 1024 B / 32 B = 32,
+     * 16b gives 1023 -> 2048 B / 64 B = 32, 32b gives 4096 B / 64 B = 32 (computed against the gbi.h
+     * macros and gfx_dp_load_block's `(lrs + 1) << siz >> 1`). So the 42 is produced by a *deviation*
+     * from that path, and the deviation is fully determined by the state immediately before the importer
+     * runs — which is what this line captures: the LOAD_BLOCK `siz` (the value that scales `lrs` into
+     * bytes), the loaded span, and the RENDER tile's line width (the denominator).
+     *
+     * It is the FIRST 96 imports of the process, not the capture frame's. Gate-a-boot-at-the-capture-frame
+     * was tried first (iter 189) and printed NOTHING: a texture is created on its FIRST bind and the address
+     * cache serves every later frame, so by render frame 300 there is no import left to observe. The 96 are
+     * all frame 1 — exactly the boot that creates the world's textures. `debug 1` only; a play build
+     * evaluates none of it. This is a printf, not a lever — no pixel can move. */
+    { extern int g_cfg_debug;
+      static int s_implog;
+      if (g_cfg_debug && s_implog < 96) {
+          char lb[256];
+          snprintf(lb, sizeof lb,
+                   "[gbimp] f=%d n=%d tile=%d ft=%d lod=%d fmt=%u siz=%u "
+                   "tsiz=%u orig=%u size=%u line=%u fline=%u tline=%u tw=%u th=%u "
+                   "uls=%u ult=%u lrs=%u lrt=%u",
+                   turokGfxRenderFrame(), s_implog, (int) tile, (int) rdp.first_tile_index,
+                   (int) rdp.tex_lod, (unsigned) fmt, (unsigned) siz,
+                   (unsigned) rdp.texture_to_load.siz,
+                   (unsigned) loaded_texture.orig_size_bytes, (unsigned) loaded_texture.size_bytes,
+                   (unsigned) loaded_texture.line_size_bytes, (unsigned) loaded_texture.full_image_line_size_bytes,
+                   (unsigned) rdp.texture_tile[tile].line_size_bytes,
+                   (unsigned) rdp.texture_tile[tile].width, (unsigned) rdp.texture_tile[tile].height,
+                   (unsigned) rdp.texture_tile[tile].uls, (unsigned) rdp.texture_tile[tile].ult,
+                   (unsigned) rdp.texture_tile[tile].lrs, (unsigned) rdp.texture_tile[tile].lrt);
+#if defined(PLATFORM_3DS)
+          plat3dsBootLog(lb);
+#else
+          fprintf(stderr, "%s\n", lb);
+#endif
+          s_implog++;
+      } }
 
     TextureCacheKey key;
     if (fmt == G_IM_FMT_CI) {
