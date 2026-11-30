@@ -1554,6 +1554,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T215546Z.md`
 > sha256 of the pre-compaction file: `bb806cfba16c8b1ff7881f85226778db671774b7c692f1c753473ec5b432eebc`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T220246Z.md`
+> sha256 of the pre-compaction file: `ce5064e6af71df716a9ea84a2bac6605ee5e7a8fc485933e6e2465c9fb56cc22`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1832,13 +1838,6 @@
     **1052 `[tgfx3ds]` native draw records** in `boot.log` plus a non-black capture (400x240 band, 4242
     distinct colours), so the records cannot come from a rasteriser absent from the binary. ★ **What is
   - → detail: [p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md), [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)
-  - BLOCKED: neither conjunct can move further from a loop turn. (1) the golden set is 16/16 PASS and
-    unchanged; (2) "Fast3D not linked" is only true of `make -f Makefile.3ds native-only`, because
-    `make`/`release` deliberately build `TUROK_GBI_DL=1` so the on-device A/B (3DS-6's parked
-    residual) stays re-enterable — and at `=1` the shipped CIA still renders through Fast3D. Flipping
-    the release default is a user-facing renderer switch with a parked, non-zero device residual, i.e.
-    a product decision: a human must choose "shipped = native, A/B arm dev-only". Everything a loop
-    turn can do here is already done and self-gating (`Makefile.3ds:255-265`).
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
@@ -1849,20 +1848,7 @@
     state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-  - **ITER 343 — wiring steps 3 + 4 LANDED: a pre-swizzled hit is `C3D_TexInit(fmt)` + `memcpy`, and
-    the texel probe now decodes the 16-bit tier.** The blocker was a KEY, not C3D: the upload site has
-    the CONTENT hash (`src/PR/tengine/textload.c:552`) and the bake is keyed by the INPUT identity
-    (`tools/bake_3ds.py:91`), so the decode site hands the key over around the create
-    (`textload.c:564` → `port/src/tgfx_texbake.c:321`, rationale at `port/include/tgfx_texbake.h:94`);
-    metadata is asked for before allocating (`port/src/tgfx_texbake.c:323`) because the reader's
-    capacity contract is an exact byte equality, and an announced-but-unreadable row falls back to
-    decode→tile **counted** (`port/src/tgfx_c3d.c:899`). Lever `bake_swz` / `$TUROK_BAKE_SWZ`
-    (`port/src/config.c:74`), default off; incompatible with `nativemip 1` by design (a payload is
-    level 0). Verified: PC build green, `make -f Makefile.3ds` links, `tools/bake_swz_gate.sh` PASS
-    on both tiers (4782/4782 rows). **STILL OPEN: step 5 (runtime `t->tex.data` dump to prove PICA
-    agrees with the baked tile order), the flash-size decision, and a device boot with a bake
-    installed.**
-  - → detail: [phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md),
+  - → detail: [phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
