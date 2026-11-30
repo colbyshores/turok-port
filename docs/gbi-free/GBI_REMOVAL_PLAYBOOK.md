@@ -4612,3 +4612,28 @@ declined native path under `TUROK_GBI_DL=0` must draw **nothing** and say so in 
 a P5 hole has to be a visible TODO, never a hidden dependency on Fast3D.
 
 Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).
+
+## iter 288 — P5 file 2 (`textload.c`, S2): an emit block with no decision half, and compiling BOTH gate values
+
+`textload.c` is the easy conversion class `fx.c` was not: the decision (`loadBitmap || loadPalette`) is the
+engine's own and is already shared (cache statics + the native decode); everything from `tileU` down is the RDP
+upload only, and the native material takes its tile scale from the same `MultU/MultV` (`geometry.c:842-853`).
+Gate the per-format `gDPLoadTextureBlock*` switch, the MM16RGBA mip-map `gSPDisplayList`, the `else gDPPipeSync`
+and the trailing `gSPTexture`; keep the `CIndexedSet__Destruct` calls.
+
+The trap worth carrying to the next 12 files: **a compile-time gate can absorb a closing brace.** The first cut
+started the `#if` at the top of the emit half, which swallowed the `}` of `if (loadBitmap || loadPalette)` (its
+`{` is outside the gate) — gate=1 compiled, gate=0 died with `expected declaration or statement at end of input`
+at EOF. So **always compile both values**; a default-value build says nothing about the deletion. Start each
+`#if` at a self-contained construct (a `switch`, a call group) whose braces are all inside it.
+
+Verification got cheaper and stronger: a **deletion carries its own positive control**. Two binaries
+(`TUROK_GBI_DL=1` vs `=0`), `GFX=egl`, f0/t0, 640x480: `TUROK_NATIVE=all` at w0@120 and w6000@120 both
+`mae 0.00 / AE 0` (byte-identical — neutral where the native path draws the textures), while the arm the
+deletion touches, `TUROK_NATIVE=0` at w0@120, moves `mae 48.11` between the two builds (textured 362 KB PNG vs
+untextured 108 KB PNG). The third row is what proves the first two are not two copies of the same empty frame
+(vault: `30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`).
+Use `FxSwooshNative`'s tint lever only when a file's native path is invisible in every reachable frame; for a
+plain emit deletion the differential arm is free.
+
+Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).

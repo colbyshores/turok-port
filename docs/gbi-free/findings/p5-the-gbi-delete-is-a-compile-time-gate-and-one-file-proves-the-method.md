@@ -95,3 +95,52 @@ same seam** moves the pixel.
   2-D/effect files, and do not start `P5 acceptance` (the `TUROK_NATIVE=all` golden set with
   `TUROK_GBI_DL=0`) until every file that emits is converted — a half-converted tree passes
   `TUROK_NATIVE=all` for a hybrid reason.
+
+## §5 (iter 288) — `textload.c` (S2): the emit block with NO decision half, and the deletion's own positive control
+
+`src/PR/tengine/textload.c` — `CTextureLoader__LoadTexture` — is the **second conversion class**: unlike
+`fx.c` there is no decision buried in the emit block, so the whole upload half can go. The engine's own
+`loadBitmap || loadPalette` test (textload.c:388-391) is the decision, and it is *already* shared: it updates
+the Fast3D cache statics (`rp_current_textureset`/`currentBitmap`/`currentPalette`/tile flags) for both arms
+and triggers the native decode (`turokNativeDecodeTexture` under `g_turok_native & TGFX_SEAM_TEXTURE_USERS`,
+textload.c:449-453). Everything from `tileU = …` down is emit-only: the per-format `gDPLoadTextureBlock*` /
+`gDPSetTextureLUT` switch, the `detail`/`pDL` mip-map `gSPDisplayList` (MM16RGBA), the `else gDPPipeSync`, and
+the trailing `gSPTexture(MultU, MultV, …)` tile scale. The native material derives its tile scale from the
+**same** `MultU/MultV` the function receives (`geometry.c:842-853`), so gating the `gSPTexture` cannot change
+a native draw. The `CIndexedSet__Destruct` calls stay ungated — they release views of a block that is still
+the cache authority for both arms (PD-revision 4).
+
+**The new trap this file exposed: a compile-time gate can absorb a closing brace.** The first cut put
+`#if TUROK_GBI_DL` at the top of the emit half, which included the `}` closing `if (loadBitmap || loadPalette)`
+(whose `{` is outside the `#if`) — so `TUROK_GBI_DL=1` compiled and `=0` failed with
+`expected declaration or statement at end of input` at end of file. **Therefore both values of the gate must be
+compiled, not just the default**; a one-value build proves nothing about the deletion. Converted shape: the
+`#if` starts at the `switch`, closes after its `}`, and is reopened around each of the two later emit groups,
+so every brace it spans is owned *inside* the gate.
+
+**The verification, with the deletion as its own positive control.** Two binaries from the same tree
+(`TUROK_OUT=/tmp/tr_dl1` with `TUROK_GBI_DL=1`, `/tmp/tr_dl0` with `=0`), `GFX=egl`, `TUROK_FPS=0
+TUROK_TICK_FPS=0`, 640x480:
+
+| arm | scene / frame | mae | AE (px) |
+|---|---|---|---|
+| `TUROK_NATIVE=all` | w0 @ 120 | **0.00** | **0** |
+| `TUROK_NATIVE=all` | w6000 @ 120 | **0.00** | **0** |
+| `TUROK_NATIVE=0` (control) | w0 @ 120 | **48.11** | — |
+
+The native arm is byte-identical, i.e. the deletion is neutral *where the native path draws the textures*.
+The third row is what makes that pair non-vacuous **without a debug tint**: run the arm the deletion actually
+touches (`TUROK_NATIVE=0`) on both builds — gate 1 renders the textured world (362 KB PNG), gate 0 renders it
+untextured (108 KB PNG), `mae 48.11`. So the emits were live before and are gone after, and the native arm's
+`mae 0` is a genuine transfer of responsibility, not two copies of the same empty frame
+(vault: `30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`).
+That is the cheapest positive control available for a *deletion* — cheaper than `fx.c`'s tint lever, because
+deleting an emit already has a differential arm, and it needs no per-seam debug hook.
+
+**Still open in this file (P5 acceptance's business, not this box):** the compile-time `Gfx` mip-map display
+lists (`mip_map_dl`/`mip_map_detail2x2_dl`/… built with `gsSP*` at file scope) are now unreferenced data in a
+`TUROK_GBI_DL=0` build, and `detail`/`pDL`/`tileU`/`tileV` are assigned-but-unused there (silent: the build
+uses `-w`). Removing the static DLs is a separate deletion; leave them until the last file that could reference
+them is converted.
+
+Promoted to a pattern: `30-architecture/patterns/a-compile-time-deletion-must-be-compiled-at-both-values.md` (the brace trap + the two-claim deletion verification).

@@ -454,13 +454,27 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		}
 #endif
 
+		/* ★ P5 (TUROK_GBI_DL) — everything below is the RDP TEXTURE-UPLOAD half of this call and it is
+		 * the FALLBACK arm's only job here: the native arm decoded+published the texture above
+		 * (`turokNativeDecodeTexture` under `g_turok_native & TGFX_SEAM_TEXTURE_USERS`, gated by the
+		 * engine's own `loadBitmap/loadPalette` decision, which is NOT in this block) and carries its
+		 * own tile scale in the material (`tex_scale_s/t`, geometry.c:842-853, computed from the SAME
+		 * MultU/MultV this function receives). Nothing in the block below is a DECISION: `tileU/tileV`
+		 * feed only these emits, `detail`/`pDL` only the MM16RGBA mip-map DL, and the trailing
+		 * `gSPTexture` only the RSP's tile scale. The two cache statics above (`rp_current_textureset`,
+		 * `currentBitmap`, …) were already updated for BOTH arms, so the Fast3D texture cache keeps its
+		 * hit/miss behaviour and no engine state changes. Hence the emits can be compiled out wholesale
+		 * (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md §2). */
 		tileU = (TileFlagsU & G_TX_CLAMP) ? G_TX_NOMASK : pFormat->m_WidthShift;
 		tileV = (TileFlagsV & G_TX_CLAMP) ? G_TX_NOMASK : pFormat->m_HeightShift;
 		
 		ASSERT(((1 << pFormat->m_WidthShift) * (1 << pFormat->m_HeightShift)) <= (64*64));
 		ASSERT(pFormat->m_WidthShift <= 8);
 		ASSERT(pFormat->m_HeightShift <= 8);
-		
+
+#if TUROK_GBI_DL
+		/* ↑ the EMIT half starts here. Only emits are inside this #if — the cache statics above and
+		 * the native decode are the DECISION half and stay live for both arms. */
 		switch (pFormat->m_Format)
 		{
 			// indexed 8 bit RGBA
@@ -592,13 +606,17 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 			default:
 				ASSERT(FALSE);
 		}
+#endif /* TUROK_GBI_DL (the per-format texture upload) */
 	}
 	else
 	{
+#if TUROK_GBI_DL
 		// put pipe sync here?
 		gDPPipeSync((*ppDLP)++);
+#endif
 	}
 
+#if TUROK_GBI_DL
 	if (pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
 	{
 		gSPTexture((*ppDLP)++,
@@ -612,7 +630,11 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 					  MultU, MultV,
 					  0, 0, G_ON);
 	}
+#endif /* TUROK_GBI_DL */
 
+	/* Kept UNGATED: these destruct the CIndexedSet views of a cache block that is still the
+	 * authority for both arms (the native texture handle is owned by the texture-set cache entry,
+	 * PD-revision 4). */
 	CIndexedSet__Destruct(&isBitmaps);
 	CIndexedSet__Destruct(&isPalettes);
 	CIndexedSet__Destruct(&isTextureSet);
