@@ -2181,3 +2181,33 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   mean) — the difference against `A(300,22)=185,142,91` names whether the lighting arithmetic or the published
   light set is the tail's owner.
 - Playbook: "Scale the mix's only free scalar, and read the residual as a curve in the reference's own luma".
+
+### iter 154 (Phase 3DS-6) — the residual is confined to three `cc=13` viewmodel parts, and they disagree in SIGN
+
+- Finding: [findings/3ds6-the-residual-is-confined-to-the-viewmodels-cc13-parts-and-their-owners-disagree-in-sign.md](findings/3ds6-the-residual-is-confined-to-the-viewmodels-cc13-parts-and-their-owners-disagree-in-sign.md)
+  (vault: `10-projects/turok/findings/gbi-free-3ds6-the-residual-is-confined-to-the-viewmodels-cc13-parts-and-their-owners-disagree-in-sign.md`).
+  **Measurement-only turn** (no renderer source change; the only tree edit is the A/B tool).
+- **New instrument, no boot cost:** `tools/ppm_ab.py --owner-rgb R,G,B` — the per-material **per-channel**
+  residual plus the `k_c=(B_c−A_c)/(C_c−A_c)` mix test (one `k` ⇒ a mix toward `C`; `k_c` tracking `(C_c−A_c)`
+  ⇒ a gain). Luma-only `--owner` could not separate those, and `--region`'s slope is the ill-conditioned fit the
+  tool's own docstring warns about. Run on the existing frame-locked pair (`iter130_A` vs the byte-identical
+  `iter153_fs100`, `own` map + material table from iter 151): no new capture, no device boot.
+- **The mass of the frame is done:** every `cc=12` world material is `≤2.1` levels per channel on the mean
+  (mat 10 `+1.3/+1.1/+1.1` over 2,988 sub-probes; mat 8 `−0.3/−0.7/−0.3` over 8,441). The whole-frame `mae 6.05`
+  is carried by ~22 lattice probes, not by a frame-wide value error.
+- **The outliers are the first-person weapon:** mat 29 (15 cells `x 5..45,y 285..315`, mae 25.59, sd ratio 0.93,
+  signed −0.84), mat 30 (the single cell `(35,285)`, mae 20.99, **−19.8 dark**, sd ratio **0.49**), mat 31
+  (6 cells `x 5..45,y 275..305`, mae 15.48, **+12.9 bright**, ratio 1.16). All `cc=13`, all `fog=1`, all `mip=0`,
+  all lit (`0x2` set) — i.e. same object, same material table, same frame.
+- **Retired:** the single-mechanism framing of the frame residual, and for the weapon band specifically the
+  "one shared constant mix" family — `k` is 0.451 / 0.349 / 0.437 with channel spreads 0.54/0.68/1.18, so no
+  single `k` exists; and the mip family (all three owners are `mip=0`, correcting iter 151's rect-scoped claim to
+  the whole band).
+- **Promoted (the last structure consistent with opposite signs on parts of ONE object):** the set of draws that
+  overlap those probes and the order they land in — a fact the single-winner lattice cannot represent.
+- **NEXT (named, one boot, one unit):** have `c3d_census_owner` keep the **second-nearest** `(mat, z)` per probe
+  (an `ownloser` map/line). Each outlier cell then reads "mat 30 wins, X covers at z+δ", and the question becomes
+  decidable: does the Fast3D arm have the same covering set? Same set ⇒ shading; different set ⇒ the seam that
+  chooses which sections are drawn natively.
+- Playbook: "Put the discriminator in the table, not in a new hypothesis — a per-material per-channel column can
+  overturn a whole-frame curve for the cost of a PPM pair you already have."

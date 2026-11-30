@@ -409,6 +409,63 @@ def owner_stats(w, h, pa, pb, own, win):
     return rows
 
 
+def owner_rgb_stats(w, h, pa, pb, own, win, cconst):
+    """Per-material PER-CHANNEL residual over the owner lattice — the mix-vs-gain discriminator.
+
+    `--owner` prints luma only and `--region` fits a slope the tool's own docstring warns is
+    ill-conditioned. The per-channel split needs neither: if the native arm differs from the reference
+    by a bounded MIX toward a constant colour C (a combiner/fog/envelope constant, a partially
+    transparent overlay, an un-written layer), then for each channel
+        k_c = (B_c - A_c) / (C_c - A_c)
+    is the same number, so `k` is well defined per pixel and its CHANNEL SPREAD is the test. A
+    proportional GAIN (shade/lighting) instead gives k_c that tracks (C_c - A_c), i.e. a wide spread
+    and no single k. Channels within 8 levels of C are skipped (there k is 1/0).
+    Printed per material: mean A and B per channel, the signed residual per channel, and k's mean /
+    spread / population.
+    """
+    ow, oh, om = own
+    sx, sy = max(1, w // ow), max(1, h // oh)
+    acc = {}
+    for j in range(oh):
+        for i in range(ow):
+            m = om[j * ow + i]
+            if not m:
+                continue
+            cx, cy = i * sx + sx // 2, j * sy + sy // 2
+            x0, x1 = max(0, cx - win), min(w, cx + win + 1)
+            y0, y1 = max(0, cy - win), min(h, cy + win + 1)
+            a = acc.setdefault(m, {'n': 0, 'sa': [0, 0, 0], 'sb': [0, 0, 0],
+                                   'k': 0.0, 'k2': 0.0, 'kn': 0})
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    o = (y * w + x) * 3
+                    for c in range(3):
+                        a['sa'][c] += pa[o + c]
+                        a['sb'][c] += pb[o + c]
+                    a['n'] += 1
+                    for c in range(3):
+                        dc = cconst[c] - pa[o + c]
+                        if abs(dc) <= 8:
+                            continue
+                        a['k'] += (pb[o + c] - pa[o + c]) / dc
+                        a['k2'] += ((pb[o + c] - pa[o + c]) / dc) ** 2
+                        a['kn'] += 1
+    rows = []
+    for m, a in acc.items():
+        if not a['n']:
+            continue
+        n = a['n']
+        am = [v / n for v in a['sa']]
+        bm = [v / n for v in a['sb']]
+        kn = a['kn']
+        km = a['k'] / kn if kn else float('nan')
+        kv = max(0.0, (a['k2'] / kn) - km * km) ** 0.5 if kn else float('nan')
+        rows.append({'mat': m, 'n': n, 'a': am, 'b': bm, 'd': [bm[c] - am[c] for c in range(3)],
+                     'k': km, 'k_sd': kv, 'k_n': kn})
+    rows.sort(key=lambda r: -max(abs(v) for v in r['d']))
+    return rows
+
+
 def main(argv):
     args = [a for a in argv[1:]]
     metric, thresh, cells, as_json = 'max', 10, 0, False
@@ -418,6 +475,7 @@ def main(argv):
     owner_path = None
     owner_log = None
     owner_win = 2
+    owner_rgb = None
     regions = []
     files = []
     k = 0
@@ -443,6 +501,8 @@ def main(argv):
             k += 1; owner_log = args[k]
         elif a == '--owner-window':
             k += 1; owner_win = int(args[k])
+        elif a == '--owner-rgb':
+            k += 1; owner_rgb = args[k]
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -556,6 +616,31 @@ def main(argv):
                               'sd_ratio': round(r['sd_ratio'], 3) if r['sd_ratio'] == r['sd_ratio'] else None,
                               'signed': round(r['signed'], 2),
                               **{k: t[k] for k in ('cc', 'fl', 'nst', 'fog', 'tex') if k in t}})
+
+    rgb_out = []
+    if owner_rgb:
+        # `--owner-rgb R,G,B` : the constant to test the mix against (default the frame fog 80,80,64).
+        cc = tuple(int(v) for v in owner_rgb.split(','))
+        own = read_pgm(owner_path or owner_path)
+        rows = owner_rgb_stats(w, h, pa, pb, own, owner_win, cc)
+        tab = read_ownmat_log(owner_log) if owner_log else {}
+        if not as_json:
+            print(f"  per-material PER-CHANNEL residual (mix test against C={cc}):")
+            print(f"    {'mat':>5} {'probes':>7} {'A r,g,b':>18} {'B r,g,b':>18} {'d r,g,b':>18}"
+                  f" {'k':>7} {'k_sd':>6} {'kn':>6}  cc/fog")
+        for r in rows:
+            t = tab.get(r['mat'], {})
+            if not as_json:
+                fm = lambda v: ' '.join(f"{x:6.1f}" for x in v)
+                print(f"    {r['mat']:>5} {r['n']:>7} {fm(r['a']):>18} {fm(r['b']):>18}"
+                      f" {fm(r['d']):>18} {r['k']:7.3f} {r['k_sd']:6.3f} {r['k_n']:6}"
+                      f"  cc={t.get('cc', '-')} fog={t.get('fog', '-')}")
+            rgb_out.append({'mat': r['mat'], 'n': r['n'], 'a': [round(v, 1) for v in r['a']],
+                            'b': [round(v, 1) for v in r['b']], 'd': [round(v, 1) for v in r['d']],
+                            'k': round(r['k'], 4) if r['k'] == r['k'] else None,
+                            'k_sd': round(r['k_sd'], 4) if r['k_sd'] == r['k_sd'] else None,
+                            'k_n': r['k_n'],
+                            **{kk: t[kk] for kk in ('cc', 'fog', 'nst') if kk in t}})
 
     luma_out = []
     if by_luma:
