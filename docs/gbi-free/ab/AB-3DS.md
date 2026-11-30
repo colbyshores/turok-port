@@ -135,3 +135,25 @@ same order. A's extra 56 lines are post-capture run tail (the process keeps runn
 it: A logged 881 lines total vs B's 4733), which is post-capture noise, not an arm difference. Detail and the
 retraction: `docs/gbi-free/findings/3ds6-the-engine-texture-event-stream-is-identical-so-the-arms-draw-the-same-content.md`.
 Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).
+
+## iter 172 — the reference's own fog-lane population, on the arm that can show it
+
+Named by `ab/AB-3DS.md`'s iter-161 note ("arm B has no in-frame reference for the world draws at all"). The unit
+moves `natfogref` out of `c3d_census_report` (which returns early when a frame staged no native draw, i.e. always
+in arm A) and adds a per-draw `[gbreffog]` line. **No `mae` row**: the boot pair exists to read two censuses, and
+both captures reproduce their standing md5s — which is the proof the two new debug lines are render-inert.
+
+| when | arm | `native` | frame | md5 | census at f=300 |
+|---|---|---|---|---|---|
+| 2026-11-30T08:05Z | A (reference) | `0` | 300 | d1faf4ce184ad37ca05fdeff03834481 | `natfogref pervertex=12 perdraw=3 hw=2 fogged=15 of 23` |
+| 2026-11-30T08:07Z | B (native) | `s1,s2,s3,s4,s5,s7` | 300 | 9a9100fa63e0bcd313c47465b5ca1a13 | `natfogc pervertex=32 perdraw=0 off=0 of 32`; `natfogref hw=2 fogged=2 of 8` |
+
+**Verdict: the gates disagree, on a named and enumerable population.** On the same frame the reference fogs 3 of
+its 15 world draws **per-draw**; the native planner takes that branch 0 times in 32 draws. `[gbreffog]` names the
+three (`id=d000d00001080108`, `au=1 ash=1 bl=1 te=1 th=1`) as `G_CC_ROB_LIGHTED_TEXTURE` = native **cc=13**, and
+the native counterparts in the same frame are `mat 3`/`mat 4` (`cc=13 blend=1 at=1/192`, `fog=1 au=1 as=0`). The
+cause is the reference's `alphaUsesShade` firing on the alpha pipe's `INPUT_1`, which is PRIMITIVE there, not
+SHADE — so it drops to a flat factor and reads shade.a where the N64 reads PRIM.a. **The native arm is the
+faithful side of both.** Detail:
+`docs/gbi-free/findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md`.
+Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).

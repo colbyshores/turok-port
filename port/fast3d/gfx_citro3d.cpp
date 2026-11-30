@@ -370,6 +370,13 @@ static int sCmdCount = 0;
 // incremented where `cmd->perDrawFog`/`perVertexFog` are set, so one boot reads both populations side
 // by side.
 static int sRefFogPd, sRefFogPv, sRefFogHw, sRefFogEn, sRefFogN;
+/* ★ 3DS-6 (iter 172) — WHICH draws, not just how many. The split printed by `natfogref` says the two arms'
+ * gates disagree at `warp 2000` f=300 (reference: 12 per-vertex + 3 per-draw of 23 cmds; native: 32
+ * per-vertex of 32 draws), and a COUNT cannot name which predicate differs. One capped line per fogged
+ * draw carries the decision's own inputs — the reference's `alphaUsed` (useAlpha | texture_edge |
+ * alpha_threshold) and `alphaUsesShade` — beside the combiner id, so the disagreement is located rather
+ * than inferred. Reset with the population, so line `#k` always belongs to the frame the PPM captured. */
+static int sRefFogLog;
 extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n)
 {
     if (pd) *pd = sRefFogPd; if (pv) *pv = sRefFogPv;
@@ -381,6 +388,7 @@ extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, i
 extern "C" void gfx_citro3d_fog_population_reset(void)
 {
     sRefFogPd = sRefFogPv = sRefFogHw = sRefFogEn = sRefFogN = 0;
+    sRefFogLog = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -2391,6 +2399,20 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
     else if (stFogEnable)  sRefFogHw++;
     if (stFogEnable)       sRefFogEn++;
     sRefFogN++;
+    {   extern int g_cfg_debug;
+        if (g_cfg_debug && stFogEnable && sRefFogLog < 24) {
+            char b[176];
+            snprintf(b, sizeof(b),
+                     "[gbreffog] #%d id=%08lx%08lx lane=%c au=%d ash=%d bl=%d te=%d th=%d",
+                     sRefFogLog, (unsigned long) (prg->shader_id0 >> 32),
+                     (unsigned long) (prg->shader_id0 & 0xffffffffu),
+                     perDrawFog ? 'D' : (perVertexFog ? 'V' : 'H'),
+                     (int) alphaUsed, (int) alphaUsesShade, (int) stUseAlpha,
+                     (int) prg->cc.opt_texture_edge, (int) prg->cc.opt_alpha_threshold);
+            plat3dsBootLog(b);
+            sRefFogLog++;
+        }
+    }
     cmd->chainSel = chainSel;
 #ifdef BK_TRACE
     /* Comprehensive per-draw dump for the dissolve frames (2 lines per draw):

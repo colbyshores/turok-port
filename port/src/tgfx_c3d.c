@@ -2617,6 +2617,13 @@ static int       s_nfog_pre;
 /* (defined with the 3DS-6 owner-lattice instrument, below the census) */
 static void c3d_owner_dump(void);
 static void c3d_census_report(void);
+/* ★ 3DS-6 (iter 172) — `natfogref`, split out of `c3d_census_report` and called from the FRAME BOUNDARY
+ * instead. Why: `c3d_census_report` opens with `if (!s_cen.draws) return;`, so in arm A (`native 0`,
+ * every draw through Fast3D) it never ran — which is why `natfogref` has only ever been read in arm B,
+ * where the reference is left with the handful of cmds the mask does not claim and therefore describes
+ * *not the world* (ab/AB-3DS.md, iter 161). The reference's own world fog split is the datum the banner
+ * pair exists to compare, and it is only observable on the arm the census refused to print for. */
+static void c3d_fogref_report(void);
 static void c3d_census_patch_reset(void);
 static void c3d_census_frame_clear(void);
 static int  s_own_frames;
@@ -2647,7 +2654,9 @@ void tgfx_c3d_native_frame_reset(void)
       int rf = turokGfxRenderFrame();
       int locked = g_cfg_capture_frame >= 0;
       int want = locked ? (rf == g_cfg_capture_frame) : 1;
-      if (g_cfg_debug && want) c3d_census_report();
+      /* iter 172: the reference's census is NOT native-only — it is read before `c3d_census_report`'s
+       * `!s_cen.draws` guard so an all-Fast3D arm (arm A) still prints it. See its own declaration. */
+      if (g_cfg_debug && want) { c3d_fogref_report(); c3d_census_report(); }
       if (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) c3d_owner_dump();
     }
     s_own_frames++;
@@ -2829,14 +2838,22 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
        * constant the reference does not?) into numbers in the log instead of algebra on paper. */
       if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 13 && s_plog13 < 6))) {
           char lb[232];
+          /* ★ 3DS-6 (iter 172) — `au`/`as` name the SAME two predicates the reference's `[gbreffog]` line
+           * prints (`alphaUsed`, `alphaUsesShade`), evaluated by the native gate's own helpers, so a lane
+           * disagreement between the arms is a pair of lines rather than an inference from two counts. */
+          {   const unsigned char *sel = g_turok_cc_selectors[nm->mat.key.combine];
+              int ncyc = s_cycle_2cyc ? 2 : 1;
+              int au = c3d_plan_alpha_consumed(&nm->plan);
+              int as = c3d_sel_alpha_uses_shade(sel, ncyc) || c3d_sel_rgb_uses_shade_alpha(sel, ncyc);
           snprintf(lb, sizeof lb,
                    "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
-                   "at=%d/%d zc=%d fog=%d tex=%d",
+                   "at=%d/%d zc=%d fog=%d tex=%d au=%d as=%d",
                    matIdx, (unsigned) nm->mat.key.combine, nm->plan.nstages, nm->plan.unsupported,
                    nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
                    nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,
-                   nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0);
+                   nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0, au, as);
           plat3dsBootLog(lb);
+          }
           /* ★ 3DS-6 — THE RESOLVED PER-STAGE STATE, not just the decision summary. iter 127 proved
            * the TEV chain (and nothing else) is what erases the world, and the three candidate
            * mechanisms are ALL statements about what these stages contain — so the next unit prints
@@ -3760,6 +3777,30 @@ static void c3d_census_frame_clear(void)
     memset(&s_shd, 0, sizeof s_shd);
 }
 
+/* ★ 3DS-6 (iter 161, lifted to the frame boundary in iter 172) — THE OTHER ARM'S DECISION. `natfogc` is
+ * what the NATIVE planner chose; this line is what the Fast3D 3DS backend chose for every draw it recorded
+ * in the same frame (`gfx_citro3d_fog_population`, port/fast3d/gfx_citro3d.cpp). A pair whose
+ * `perdraw`/`pervertex` split disagrees is a real per-draw divergence: the arm with the per-vertex factor
+ * interpolates a distance gradient over the triangle where the other holds one flat factor, or (the other
+ * direction) writes a fog factor into the shade alpha of a draw whose alpha is still consumed. `hw` is the
+ * residual class on that arm — draws that still fall back to the banding f24 FogLut. `n` is the arm's total
+ * recorded cmds, printed so an empty population cannot be read as a null result.
+ *
+ * ★ It is called unconditionally at the frame boundary (`tgfx_c3d_native_frame_reset`), NOT from
+ * `c3d_census_report`: that report returns early when the frame staged no native draw, which is exactly
+ * arm A — the arm where this line describes the whole world instead of the leftovers. */
+static void c3d_fogref_report(void)
+{
+    char line[224];
+    int rpd = -1, rpv = -1, rhw = -1, ren = -1, rn = -1;
+    int f = turokGfxRenderFrame();
+    gfx_citro3d_fog_population(&rpd, &rpv, &rhw, &ren, &rn);
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natfogref f=%d pervertex=%d perdraw=%d hw=%d fogged=%d of %d fast3d cmds",
+             f, rpv, rpd, rhw, ren, rn);
+    plat3dsBootLog(line);
+}
+
 static void c3d_census_report(void)
 {
     extern int g_cfg_nativefogscale;   /* iter 153: the fog-factor scale arm (printed so "the arm moved no
@@ -3821,22 +3862,6 @@ static void c3d_census_report(void)
     snprintf(line, sizeof line, "[tgfx3ds] natuvc f=%d uvbias_tenths=%d of %d native draws",
              f, g_cfg_nativeuvbias, s_cen.draws);
     plat3dsBootLog(line);
-    /* ★ 3DS-6 (iter 161) — THE OTHER ARM'S DECISION, beside it. `natfogc` is what the NATIVE planner chose;
-     * this line is what the Fast3D 3DS backend chose for every draw it recorded in the same frame
-     * (`gfx_citro3d_fog_population`, port/fast3d/gfx_citro3d.cpp — the same rule as
-     * gfx_citro3d.cpp:2219-2226). A pair whose `perdraw`/`pervertex` split disagrees is a real per-draw
-     * divergence: the arm with the per-vertex factor interpolates a distance gradient over the triangle
-     * where the other holds one flat factor, or (the other direction) writes a fog factor into the shade
-     * alpha of a draw whose alpha is still consumed. `hw` is the residual class on that arm — draws that
-     * still fall back to the banding f24 FogLut. Two gates that agree is the null result this line exists
-     * to make assertable instead of assumed. */
-    {   int rpd = -1, rpv = -1, rhw = -1, ren = -1, rn = -1;
-        gfx_citro3d_fog_population(&rpd, &rpv, &rhw, &ren, &rn);
-        snprintf(line, sizeof line,
-                 "[tgfx3ds] natfogref f=%d pervertex=%d perdraw=%d hw=%d fogged=%d of %d fast3d cmds",
-                 f, rpv, rpd, rhw, ren, rn);
-        plat3dsBootLog(line);
-    }
     /* iter 141: the shade census (c3d_census_shade). `shade` is the mean shade this program computes for
      * the lit draws, `amb` the mean ambient-only shade over the same vertices, `dir` the mean best n.l.
      * shade == amb with dir > 0 means the directional terms are cancelling/failing at the INPUT (the

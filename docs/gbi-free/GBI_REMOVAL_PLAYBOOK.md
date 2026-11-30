@@ -4017,3 +4017,34 @@ Three transferable rules, all cheap:
    harness kills it, so any *total* in this log family is wall-clock noise — A logged 881 lines against B's
    4733 while capturing the same frame. Lock the comparison at frame boundaries (`MEM frame=` heartbeats),
    never at the end of the log. This is the same trap as iter 170's frames-60-and-61 attempt, one level down.
+
+## An instrument behind an empty-population early return cannot measure the arm that draws nothing (iter 172)
+
+The `natfogref` line — the reference arm's own per-vertex/per-draw fog split — lived for eleven iterations inside
+`c3d_census_report`, whose first statement is `if (!s_cen.draws) return;`. Arm A (`native 0`) stages no native
+draw, so the line could never print on the only arm where it describes the **whole frame**; every reading of it
+came from arm B, where the reference is left with the eight cmds the mask does not claim. Moving one call to the
+frame boundary (`c3d_fogref_report`) turned an assumption into a measurement: on the same frame (`warp 2000`,
+frame 300) the reference fogs **3 of its 15 world draws per-draw** while the native planner takes that branch
+**0 times in 32**, and
+
+* the three are enumerable — `[gbreffog]` prints lane + the decision's own predicates + the combiner id, and they
+  decode to `G_CC_ROB_LIGHTED_TEXTURE` (native `cc=13`) on `blend=1 at=1/192`, i.e. **the translucent instances of
+  one combiner**, while the same combiner's opaque instance is per-vertex on both arms;
+* the mechanism is already documented elsewhere in this port: the reference's `alphaUsesShade` is the literal
+  "`SHADER_INPUT_1` appears in the effective alpha pipe" test, and `gfx_pc` numbers the pipes separately, so the
+  alpha pipe's `INPUT_1` is **PRIMITIVE**, not SHADE. It therefore drops to a flat factor *and* reads `shade.a`
+  where the N64 reads `PRIM.a` — **the reference is the approximating arm**, and the native arm is faithful on
+  both substitutions.
+
+Two rules, both cheap:
+
+1. **A census behind a `!population` return is a census for one arm only.** Check what the diagnostic is gated
+   on before quoting it as "the other arm's choice" — an empty-population guard is invisible in a log where the
+   line simply never appears.
+2. **When two arms' counts disagree, print the PREDICATES, not more counts.** `au`/`ash` (reference) and `au`/`as`
+   (native) on one line each located a divergence that four iterations of population arithmetic could not; the
+   named predicate pair also says *which* of the two rules to change, and in which direction.
+3. **A parity residual can be the reference's documented approximation.** Before spending a lever on matching it,
+   check whether the N64 semantics are on your side: here they are, so the parity-maximising move is to *emulate*
+   the approximation (both substitutions at once, since each half alone was measured inert).

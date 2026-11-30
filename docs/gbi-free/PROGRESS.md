@@ -764,6 +764,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+2 more in findings/)
+  - → the fog-lane populations, both arms on one frame: [3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md](findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -2937,3 +2938,47 @@ texture-change **event** at the engine cache, which is code both arms run.
   measured 1.54× on the bottom band, iter 164) rather than continue on the highlight half, which has no owner.
 - Playbook: "Two counters over two different events cannot be compared; put the census at the deciding code, keep
   the cumulative hash, and compare at frame boundaries — not at the end of the log."
+
+### Iter 172 — the fog-lane census becomes readable on arm A, and the two gates disagree on a named population
+
+Finding: [`findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md`](findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md)
+(vault: `10-projects/turok/findings/gbi-free-3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md`).
+
+**Box still open** (`mae 6.0475` unchanged — no render change). The unit is the premise `ab/AB-3DS.md` recorded
+after iter 161 and never closed: `natfogref` (the **reference's** own fog-channel population) had only ever been
+read on arm B, where it describes the eight cmds the native mask leaves over — never the world.
+
+- **Root cause of the gap:** `natfogref` was printed from `c3d_census_report`
+  ([`port/src/tgfx_c3d.c:3804`](../../port/src/tgfx_c3d.c)), whose first statement is `if (!s_cen.draws) return;`.
+  Arm A stages no native draw ⇒ the report returned ⇒ **the line could not print on the one arm where it
+  describes the whole frame.** Moved to `c3d_fogref_report` ([`port/src/tgfx_c3d.c:3792`](../../port/src/tgfx_c3d.c))
+  called at the frame boundary before the guarded report.
+- **Second instrument:** `[gbreffog]` ([`port/fast3d/gfx_citro3d.cpp:2406`](../../port/fast3d/gfx_citro3d.cpp),
+  24 lines/frame, `debug 1`) — per **fogged** reference draw: lane `V`/`D`/`H`, the decision's own inputs
+  (`au` = `stUseAlpha|opt_texture_edge|opt_alpha_threshold`, `ash` = `alphaUsesShade`) and the combiner id. The
+  native `natdraw` line gained the same two predicates (`au=`, `as=`) from the native gate's own helpers.
+- **Measurement** (one frame-locked pair, `warp 2000`, frame 300; cfg copied + restored byte-for-byte,
+  `md5 2f7c616b…` verified after both arms; both captures reproduce their standing md5s ⇒ both new lines inert):
+  A `native 0` `d1faf4ce…` → `natfogref pervertex=12 perdraw=3 hw=2 fogged=15 of 23`; B `native s1,s2,s3,s4,s5,s7`
+  `9a9100fa…` → `natfogc pervertex=32 perdraw=0 off=0 of 32`, `natfogref hw=2 fogged=2 of 8`.
+  **→ the reference fogs 20 % of its world draws per-draw; the native planner never does.**
+- **Localised, not diffuse.** The three are `id=d000d00001080108` `au=1 ash=1 bl=1 te=1 th=1` = cycle0
+  `TEXEL0,0,INPUT_1,0` / cycle1 pass-through = `G_CC_ROB_LIGHTED_TEXTURE` = native **`cc=13`**, and the native
+  counterparts in the same frame are `mat 3`/`mat 4` (`cc=13 blend=1 at=1/192`). Same combiner, opaque instance
+  (`#11`, `au=0`) → both arms per-vertex, so the population is *the translucent cc=13 draws*, not translucency.
+- **Mechanism (not a mystery).** The reference's `alphaUsesShade` is the literal "`SHADER_INPUT_1` in the
+  effective alpha pipe" test, and [`gfx_pc.cpp:808-814`](../../port/fast3d/gfx_pc.cpp) numbers the pipes
+  separately — `INPUT_1` is SHADE in rgb but **PRIMITIVE** in alpha, while `tevSrc` is pipe-agnostic. So it fires
+  on a PRIM token: these draws get a flat per-draw factor **and** an alpha of `TEXEL0.a × shade.a` where the N64
+  says `× PRIM.a` (iter 168 §3.2's known approximation). **The native arm is the faithful side of both.**
+- **Where the residual lives** (host-side, stored captures + `--cond-max 0` against `/tmp/iter162_fog0.ppm`):
+  every named region's `mae` is dominated by its *fogged* population — stripe 8.06 overall / 4.11 fog-inert,
+  interior 1.32 / **0.00 (100.0 % bit-identical, maxΔ 2, n=18890)**, top band 9.04 / 6.37, bottom band 9.11 /
+  18.99 (on 7.7 %). Bounded reading: the interior's fog-inert subset is largely the unmasked `s6` sky, which
+  *the reference* draws in both arms, so it bounds the fog-inert interior rather than proving native exactness.
+- **NEXT (named):** the union lever neither half of which has been measured together — `nativeaprimshade 1`
+  (inert alone, `6.0475 → 6.0452`, iter 169) **plus** per-draw fog on the same cc=13 translucent population. It
+  is parity-*emulating*, and its prediction is falsifiable without a population mask: those pixels should move
+  toward A while the rest of the frame stays byte-identical to the standing arm.
+- Playbook: "An instrument behind an `if (!draws) return;` cannot measure the arm that draws nothing — and when
+  two arms' counts disagree, print the **predicates** each decision is a function of on the same line."
