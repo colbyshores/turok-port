@@ -5944,3 +5944,47 @@ Finding: [findings/phase5b-the-levels-embed-their-own-texture-sets.md](findings/
 Next probe (named): re-dump (`TUROK_BAKE_DUMP=/tmp/bd3`) and re-run `tools/bake_check.py` against the
 extended bake — expect 295/295 matched, 0 not-in-bake; a surviving residue re-opens "which
 enumeration", not "what did the runtime do wrong".
+
+## iter 336 — Phase 5b: the texture bake's equality sentence is closed, and the gate that could not fail is the third defect
+
+The named next probe ran and came back clean: a fresh `--emit` (4728 keys, 34.69 MiB) against a
+fresh five-warp dump (warps 0/2000/3000/6000/8000, 50 frames each, `TUROK_NATIVE=all`, retail ROM)
+is **dumped 328 / matched 328 / mismatch 0 / not-in-bake 0**, formats `[0,1,3,4]`. The enumeration
+gap was the entire residual, exactly as iter 335 predicted.
+
+What this turn actually changed is the *check*, not the bake. `tools/bake_check.py` printed
+`WARN: N dumped texture(s) are not in the bake` and **exited 0** — so the equality gate reported
+success on the one state its own acceptance sentence ("must match the PC runtime path byte for
+byte") rejects, which is why a three-key coverage gap survived three turns as a mystery instead of
+failing on the first run. `not-in-bake` is now exit 1; `--allow-missing` is the only, explicit,
+opt-out and it says so in the output. Falsified by replaying the pre-fix (global-only) bake through
+the new gate: same dump → `matched 325 / not-in-bake 3`, listing the exact three keys, exit 1.
+
+`tools/bake_gate.sh` (new) collapses bake → dump N warps → compare into one ~30 s command that
+fails on either defect class. Same lesson as the Fast3D link census
+([findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md)):
+a recipe in prose is a measurement, a gate is something a build/CI step runs.
+
+Transferable rules: (1) **ask what a gate's ABSENT case does** — here "the bake has no entry" and
+"the bytes differ" are the same claim and must have the same exit code; a WARN path makes a checker
+unfalsifiable by construction. (2) **Extend/abstain must be visible**: an opt-out flag is fine, a
+silent one is not. (3) A bake keyed on an input identity is verifiable only against the consumer's
+own dump — and that dump must not be served *by* the bake (this run left `TUROK_BAKE_TEXTURES` off,
+so the dump is the C decode, not the bake echoed back).
+
+Remaining in the box, and both are decisions rather than measurements: the **mesh half**
+(per-section vertex/index blobs — bakes runtime light) and the literal **pre-swizzled
+RGBA5551/RGB565** payload (the bake ships RGBA8; the 16-bit repack + Morton swizzle still happens at
+upload).
+
+Finding: [findings/phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md) (addendum, iter 336).
+(iter 336, second half) The same gate had one more unfalsifiable case *below* `not-in-bake`: an
+**empty dump** — `dumped 0 / matched 0 / mismatch 0 / not-in-bake 0` → exit 0, i.e. "the instrument
+never fired" (`TUROK_NATIVE=all` off, `TUROK_BAKE_DUMP` unset, run died pre-texture) read as a pass.
+Now exit 1 with the reason. Verified: `python3 tools/bake_check.py /tmp/emptydump <bake>` → FAIL.
+Rule of thumb: a comparison gate needs **three** non-zero guards — non-empty input, no missing
+keys, no differing bytes — and only the third is usually there.
+**Vault-hygiene trap found the hard way this turn:** the obsidian `read_note` tool returns the note
+wrapped in its own `{"fm":…,"content":"…"}` envelope, so feeding `read_note`'s text straight back
+into `write_note` double-encodes the file (the on-disk note becomes one JSON string). `write_note`
+itself is faithful with plain markdown — write the authored text, never a read_note round-trip.

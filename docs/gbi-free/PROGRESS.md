@@ -1793,13 +1793,25 @@
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
+  - **ITER 336 — the TEXTURE half's equality sentence is CLOSED and gated: 328/328 runtime decodes
+    byte-identical, 0 mismatch, 0 not-in-bake.** `tools/bake_gate.sh` (new) = bake → dump 5 warps →
+    compare, exit non-zero, **~30 s wall**. The third defect of the three-turn chase was the gate:
+    `tools/bake_check.py` exited **0** on a `not-in-bake` key (it printed `WARN`), i.e. it passed a
+    state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
+    only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
+    used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
+    global-only bake: same dump → 3 NOT-IN-BAKE + exit 1 (it was exit 0 before).
+    **Still open in the box, and not equality questions:** the mesh half (per-section
+    vertex/index blobs — needs the runtime-light decision) and the literal "pre-swizzled
+    RGBA5551/RGB565" payload (the bake ships RGBA8; the 16-bit repack + Morton swizzle still happens
+    at upload).
   - **★ SPEC CORRECTION, MEASURED BEFORE ANY CODE (iter 329): "keyed by the runtime content hash" is not an
     implementable key.** Both content hashes are computed on the far side of the work the bake exists to skip —
     the mesh hash over the decoded, byte-swapped, **light-baked** `newVertices` (`geometry.c:2003`), the texture hash
     over the decoded RGBA8 (`textload.c:317-326`) — so a lookup keyed on them cannot skip a decode. The key must be
     an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
     Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
-  - → detail: [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
+  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.

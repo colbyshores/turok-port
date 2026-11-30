@@ -3,7 +3,7 @@ title: "Phase 5b: the three 'bake misses' are LEVEL-embedded texture sets — a 
 type: finding
 status: active
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 source: ralph
 confidence: high
 project: turok
@@ -98,3 +98,97 @@ relocating asset stream, and any port whose asset root is a directory of heterog
   (`TUROK_BAKE_DUMP=/tmp/bd3 … python3 tools/bake_check.py /tmp/bd3 <dir>`). Expect
   **295 dumped / 295 matched / 0 not-in-bake**; if a residue survives, the next question is again
   "which enumeration", not "what did the runtime do wrong".
+
+---
+
+# Addendum (iter 336) — the coverage gap WAS the whole residual, and the gate that
+# could not see it now fails on it
+
+## Finding
+
+The prediction above is exact, on a fresh dump and a fresh bake, and the third artifact of the
+three-turn chase turns out to be the gate itself: `tools/bake_check.py` **exited 0 on a
+`not-in-bake` key**, printing a `WARN`. The box's sentence is "must match the PC runtime path
+byte for byte"; a texture the bake cannot serve does not match it, so the check reported success
+on a state it was built to reject. That is why a 3-key enumeration gap read as a mystery for
+three turns instead of as a failure on the first one.
+
+Two things changed this turn:
+
+1. **`tools/bake_check.py` fails on `not-in-bake`** (exit 1) with `--allow-missing` as the only,
+   explicit, opt-out. Byte mismatches failed before; coverage gaps did not. And it fails on an
+   **empty dump**: `dumped 0` is "the instrument never fired", not "everything matched".
+2. **`tools/bake_gate.sh`** turns the three-command recipe (bake → dump N warps → compare) into
+   one command that exits non-zero, in ~30 s wall. A recipe in prose is a measurement, not a gate
+   — the same lesson `p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md` drew
+   about the Fast3D link census.
+
+## Evidence
+
+```
+tools/bake_gate.sh                                            # current tree
+[bake_gate] bake      -> /tmp/bake_gate/tex
+emitted           : /tmp/bake_gate/tex.idx (4728 unique), /tmp/bake_gate/tex.bin (34.69 MiB)
+[bake_gate] warp 0 / 2000 / 3000 / 6000 / 8000   dumps 123 → 157 → 202 → 273 → 328
+[bake_gate] compare   /tmp/bake_gate/dump vs /tmp/bake_gate/tex
+dumped 328  matched 328  mismatch 0  not-in-bake 0  formats [0, 1, 3, 4]
+[bake_gate] PASS      every runtime-decoded texture is in the bake and byte-identical
+```
+
+**The gate is falsifiable** — replaying the pre-fix bake through it fails, on exactly the three
+keys this note identified (the run used the old global-only bake under `/tmp/texbake`, 4723 keys):
+
+```
+python3 tools/bake_check.py /tmp/bake_gate/dump /tmp/texbake
+  ! NOT-IN-BAKE 7eace41433e0b1a7.bin (4096 B)  — the runtime decoded inputs the bake walk never visits
+  ! NOT-IN-BAKE 842f9d942aa72abe.bin (16384 B)
+  ! NOT-IN-BAKE 9180483d2aa7728d.bin (16384 B)
+dumped 328  matched 325  mismatch 0  not-in-bake 3  formats [0, 1, 3, 4]
+FAIL: 3 texture(s) … absent from the bake (a coverage gap, not a rounding difference)
+exit=1                       # same inputs, before this change: WARN + exit 0
+```
+
+With `--allow-missing` the same comparison returns 0 and says so — the opt-out is visible in the
+output rather than being the default.
+
+The same defect class had a second instance one line further: an **empty dump** (the instrument
+never fired — no `TUROK_NATIVE=all`, or `TUROK_BAKE_DUMP` unset, or the run died before the first
+texture) printed `dumped 0  matched 0  mismatch 0  not-in-bake 0` and exited **0**, i.e. "compared
+nothing" read as "compared everything". Now:
+
+```
+mkdir -p /tmp/emptydump
+python3 tools/bake_check.py /tmp/emptydump /tmp/bake_gate/tex
+dumped 0  matched 0  mismatch 0  not-in-bake 0  formats []
+FAIL: nothing was dumped from /tmp/emptydump — the instrument did not fire …
+exit=1
+```
+
+The dump population is also slightly larger than the 295 of the original run (328), because the
+instrument was re-run over the same five warps on a later tree; every extra key is a byte match.
+
+## Applies to
+
+Phase 5b; any equality gate whose "the two sides disagree" and "one side cannot answer" are
+reported on different exit paths; any bake/lookup keyed on an input identity.
+
+## Implications
+
+- **A checker with a WARN path is a checker that cannot fail.** Ask, of every gate, what its
+  *absent* case does: here "the bake has no entry" must be as fatal as "the bytes differ",
+  because both are the same claim ("does not match"). Promoted to
+  `50-tooling/a-gate-that-warns-on-the-defect-it-exists-to-catch-is-unfalsifiable.md` in the
+  knowledge base, with the replay-the-known-bad-input rule and the "the instrument must not be
+  served by the thing under test" rule (this run left `TUROK_BAKE_TEXTURES` off, so the dump is
+  the C decode, not the bake echoed back).
+- **Phase 5b's texture half is now closed at the equality sentence**, on a population of 328
+  runtime decodes spanning formats 0/1/3/4 (CI8_RGBA, CI4_RGBA, CI4_IA, MM16RGBA), with the
+  gate in the tree rather than in the finding.
+- **Two literal pieces of the box remain open, and they are not equality questions:**
+  (a) the **mesh half** — per-section vertex/index blobs — which the bake deliberately does not
+  do yet, because a mesh blob would bake live scene light
+  ([findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md));
+  and (b) the box's **"pre-swizzled RGBA5551/RGB565"** payload, which the bake does not emit —
+  the payload is RGBA8 (the byte sequence the runtime decode produces, which is what makes the
+  equality check meaningful) and the 16-bit repack + Morton swizzle still happens at upload in
+  `tgfx_tex_create` (see `port/include/tgfx_texbake.h`).

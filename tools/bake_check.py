@@ -21,11 +21,23 @@ USAGE
     # 2. run the game with the instrument on, a few warps
     TUROK_NATIVE=all TUROK_BAKE_DUMP=/tmp/bakedump TUROK_ROM=baserom.us.v12.z64 \
         TUROK_WARP=0 TUROK_MAX_FRAMES=50 TUROK_FPS=0 TUROK_NOAUDIO=1 ./turok
-    # 3. compare
+    # 3. compare   (or: tools/bake_gate.sh — bake + dump + compare in one command)
     python3 tools/bake_check.py /tmp/bakedump /tmp/texbake
 
-    Exit 0 = every dumped texture is in the bake and byte-identical. Exit 1 = a mismatch or a
-    dump the bake cannot account for.
+    Exit 0 = every dumped texture is in the bake and byte-identical. Exit 1 = a byte mismatch,
+    or a dumped key the bake cannot account for.
+
+    ★ A `not-in-bake` key fails the gate, and `--allow-missing` is the only way past it. This
+    used to be a WARN with exit 0, which is why the 3-key level-embedded coverage gap sat in
+    the report for three turns as a mystery instead of as a failure (see findings/
+    phase5b-the-levels-embed-their-own-texture-sets.md): the box's sentence is "must match the
+    PC runtime path byte for byte", and a texture the bake cannot serve does not match it.
+    Pass `--allow-missing` only when deliberately dumping a population the bake does not claim
+    to cover (e.g. a partial `--cartdata` bake).
+
+    ★ An EMPTY dump is a failure too. "dumped 0 / matched 0" is not a pass — it means the
+    instrument never fired (no `TUROK_NATIVE=all`, or `TUROK_BAKE_DUMP` unset, or the run died
+    before the first texture), and comparing nothing must not read as comparing everything.
 """
 import os
 import sys
@@ -43,11 +55,21 @@ def load_index(prefix):
 
 
 def main(argv):
-    if len(argv) < 1:
+    allow_missing = False
+    args = []
+    for a in argv:
+        if a == "--allow-missing":
+            allow_missing = True
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            return 2
+        else:
+            args.append(a)
+    if len(args) < 1:
         print(__doc__)
         return 2
-    dumpdir = argv[0]
-    prefix = argv[1] if len(argv) > 1 else "/tmp/texbake"
+    dumpdir = args[0]
+    prefix = args[1] if len(args) > 1 else "/tmp/texbake"
 
     idx = load_index(prefix)
     with open(prefix + ".bin", "rb") as f:
@@ -55,10 +77,12 @@ def main(argv):
 
     ok = bad = unknown = 0
     problems = []
+    ndump = 0
     formats = set()
     for name in sorted(os.listdir(dumpdir)):
         if not name.endswith(".bin"):
             continue
+        ndump += 1
         key = int(name.split(".")[0], 16)
         with open(os.path.join(dumpdir, name), "rb") as f:
             data = f.read()
@@ -85,12 +109,23 @@ def main(argv):
         print("  ! " + p)
     if len(problems) > 20:
         print("  ... %d more" % (len(problems) - 20))
+    if ndump == 0:
+        print("FAIL: nothing was dumped from %s — the instrument did not fire (needs "
+              "TUROK_NATIVE=all and TUROK_BAKE_DUMP=<dir> in the run), so nothing was compared"
+              % dumpdir)
+        return 1
     if bad:
         print("FAIL: the bake does not reproduce the runtime's bytes")
         return 1
     if unknown:
-        print("WARN: %d dumped texture(s) are not in the bake — see above (not a byte mismatch)"
+        if allow_missing:
+            print("WARN: %d dumped texture(s) are not in the bake — allowed by --allow-missing"
+                  % unknown)
+            return 0
+        print("FAIL: %d texture(s) the runtime decoded are absent from the bake, which means "
+              "the bake's walk does not cover them (a coverage gap, not a rounding difference)"
               % unknown)
+        return 1
     return 0
 
 
