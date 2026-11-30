@@ -3309,3 +3309,32 @@ to the committed baseline). Two retirements and one instrument repair, in `tgfx_
   ENVIRONMENT lanes against the interpreter's `prim_color`/`env_color` at the same draw ordinal. That is
   a join between the already-printed per-stage dump (`mat prim=… env=…`, `cv=…`) and the interpreter's
   `ownmat`/`[gbref]` prim/env — the last *value* lever inside iter 176's two-file bound.
+
+### Iter 179 — the stage constant's VALUE is equal on every half either arm reads, and the reference reads none of it
+
+Executed iter 178's named NEXT (the folded constant's value, not its source register). **3DS-6 stays open and
+the device baseline is untouched** — no boot, no render change, no new default: `mae 6.0475` / `bad_pct 27.3875 %`
+at `warp 2000` frame 300, arm B `native s1,s2,s3,s4,s5,s7`, row [`ab/AB-3DS.md:12`](ab/AB-3DS.md).
+
+- **Instrument (offline, `tools/cc_const_compare.py --const-values`):** folds both implementations' per-stage
+  ABGR constant words from the same material — native `c3d_stage_const`/`c3d_const_abgr`
+  ([`../port/src/tgfx_c3d.c:1965`](../port/src/tgfx_c3d.c), `:1948`, the `cv` fallback `:1984`) against the
+  reference's `stageConst` ([`../port/fast3d/gfx_citro3d.cpp:2325`](../port/fast3d/gfx_citro3d.cpp) →
+  `:2331`, `recConst` `:714`, unused stages `:2356`) — and compares only the halves **each arm actually reads**.
+- **Result on the recorded band-owner material** (`mat prim=000000ff env=ffffffff`, iter 156 §2): cyc0
+  `native=ff000000 / reference=ffffffff`, cyc1 `ffffffff / ffffffff`; **every read half bit-identical**, the only
+  differing halves are halves *neither* arm reads (native fills an unused half from the other pipe's class,
+  the reference leaves white). Verbatim: [`ab/iter179-const-value-join.md`](ab/iter179-const-value-join.md).
+- **Premise corrected:** the reference loads **no** constant at all for `cc=13` (`rgb=- alpha=-`) — it delivers
+  the same number through the interpolated primary sample. `c3d_stage_const` is therefore a *native-only lane*,
+  and its provenance is the DL's own emit site (`s_turokSecPrim` ← the `gDPSetPrimColor` wrappers, copied at
+  [`src/PR/tengine/geometry.c:761`](../src/PR/tengine/geometry.c)), the same `rdp.prim_color` the interpreter
+  folds. Retires iter 178's last value lever inside the two-file bound.
+- Finding: `docs/gbi-free/findings/3ds6-the-stage-constant-value-is-equal-and-the-reference-never-reads-it.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "a 'value' comparison is the wrong shape
+  when only one arm reads the register — split *what is read* from *what is in it*, per arm, or a difference that
+  cannot reach a pixel reads exactly like a residual."
+- **NEXT (named, device unit):** a per-draw **register-write census** for the four largest-residual materials —
+  the `prim`/`env` `c3d_mat_apply` actually writes, the TEV stage count, and which of the reference's three chains
+  the draw would take — i.e. the *state programming and submission* half that the rule/chain/value retirements
+  leave as the only remaining space, with `md5 B 9a9100fa` as the inertness check.

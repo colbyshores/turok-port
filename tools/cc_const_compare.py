@@ -328,6 +328,95 @@ def verdict(nops, rops, have_tex1, chain=None):
     return out
 
 
+# -------------------------------------------------------------------------------------------
+# iter 179: the const-register VALUE join (iter 178's named NEXT). The operand decode above says
+# WHICH register each stage's constant comes from; this section answers what NUMBER each arm folds
+# into it, for the recorded band-owner material.
+#   native    : c3d_stage_const (tgfx_c3d.c:1895-1930) -> c3d_const_abgr over mat.prim/mat.env,
+#               rgb half from the rgb pipe's const class, alpha half from the alpha pipe's, and when a
+#               pipe names NO constant the half is filled from the OTHER pipe's class (the `cv`
+#               fallback at tgfx_c3d.c:1984).
+#   reference : stageConst (gfx_citro3d.cpp:2325-2341) -> ABGR over the folded INPUT's vertex-0 value
+#               (PRIMITIVE/ENVIRONMENT are per-draw RDP registers, so vertex 0 IS the register), and a
+#               pipe that recorded no constant (recConst leaves 0xFF, gfx_citro3d.cpp:714-717) folds
+#               to WHITE.
+# The two can therefore differ only in a half that one or both pipes DO NOT READ; that is printed as
+# UNUSED rather than folded into a verdict, because an unread half cannot reach a pixel.
+CONST_VAL = {"PRIMITIVE": "prim", "PRIMITIVE_ALPHA": "prim", "ENVIRONMENT": "env",
+             "ENV_ALPHA": "env", "ONE": "one", "ZERO": "zero"}
+
+
+def _abgr(px):
+    return ((px[3] << 24) | (px[2] << 16) | (px[1] << 8) | px[0]) & 0xFFFFFFFF
+
+
+def _const_ops(c, alpha):
+    """The const-class operands of one pipe, as tokens (first-wins, like recConst)."""
+    _f, ops = native_stage(c, alpha)
+    return [tok for (tok, dlv, _s) in ops if dlv == "const"]
+
+
+def _ref_const_token(c, alpha, cycle, mp, aq, chain):
+    """What the REFERENCE folds into this pipe's constant register, or None when it reads none.
+
+    recConst (gfx_citro3d.cpp:714-717) only runs for a shader `tevSrc` flags as needing the constant
+    register (`k` true); a folded INPUT that arrives as the interpolated PRIMARY/COMBINED sample does
+    not, so on that pipe the register is written 0xFFFFFFFF (gfx_citro3d.cpp:2356) and never read.
+    """
+    _f, ops = ref_stage(c, alpha, cycle, mp, aq, chain)
+    for (tok, dlv) in ops:
+        if dlv == "const":
+            return tok
+    return None
+
+
+def const_value_join(cc, name, rows, prim, env, live_px):
+    one = (255, 255, 255, 255)
+    zero = (0, 0, 0, 0)
+    px = {"prim": prim, "env": env, "one": one, "zero": zero}
+    print(f"\n=== const-register VALUE join — cc={cc}  {name} ===")
+    print(f"  material  prim={''.join('%02x' % b for b in prim)}  env={''.join('%02x' % b for b in env)}"
+          f"  (recorded: {live_px})")
+    any_read_diff = False
+    mp, aq = ref_numbering(rows)
+    chain = "env"
+    for cyc in range(2):
+        crgb = _const_ops(rows[cyc * 2 + 0], 0)
+        calp = _const_ops(rows[cyc * 2 + 1], 1)
+        # native
+        n_rgb = _abgr(px[CONST_VAL[crgb[0]]]) if crgb else None
+        n_alp = _abgr(px[CONST_VAL[calp[0]]]) if calp else None
+        if n_rgb is None and n_alp is None:
+            nw = 0xFFFFFFFF
+        else:
+            nw = ((n_rgb if n_rgb is not None else n_alp) & 0x00FFFFFF) | \
+                 ((n_alp if n_alp is not None else (n_rgb or 0)) & 0xFF000000)
+        # reference
+        r_tok_rgb = _ref_const_token(rows[cyc * 2 + 0], 0, cyc, mp, aq, chain)
+        r_tok_alp = _ref_const_token(rows[cyc * 2 + 1], 1, cyc, mp, aq, chain)
+        r_rgb = _abgr(px[CONST_VAL[r_tok_rgb]]) if r_tok_rgb else 0xFFFFFFFF
+        r_alp = _abgr(px[CONST_VAL[r_tok_alp]]) if r_tok_alp else 0xFFFFFFFF
+        rw = (r_rgb & 0x00FFFFFF) | (r_alp & 0xFF000000)
+        read = [i for i in range(2) if [crgb or r_tok_rgb, calp or r_tok_alp][i]]
+        diffs = []
+        if 0 in read and (nw & 0x00FFFFFF) != (rw & 0x00FFFFFF):
+            diffs.append("rgb")
+        if 1 in read and (nw & 0xFF000000) != (rw & 0xFF000000):
+            diffs.append("alpha")
+        any_read_diff |= bool(diffs)
+        tag = "READ-HALF SAME" if not diffs else "READ-HALF DIFF %s" % ",".join(diffs)
+        unread = []
+        if 0 not in read and (nw & 0x00FFFFFF) != (rw & 0x00FFFFFF):
+            unread.append("rgb")
+        if 1 not in read and (nw & 0xFF000000) != (rw & 0xFF000000):
+            unread.append("alpha")
+        print(f"  cyc{cyc}  native={nw:08x}  reference={rw:08x}  [{tag}]"
+              f"  const sources native rgb={crgb or '-'} alpha={calp or '-'}"
+              f" / reference rgb={r_tok_rgb or '-'} alpha={r_tok_alp or '-'}"
+              + (f"  UNUSED half differs: {','.join(unread)}" if unread else ""))
+    return any_read_diff
+
+
 def run(cc, name, rows, have_tex1):
     mp, aq = ref_numbering(rows)
     uses, cyc1, chains = chain_for(rows)
@@ -373,6 +462,16 @@ def main():
         diff |= run(cc, name, rows, have_tex1)
     print("\nSUMMARY:", "a TOKEN-level difference remains (see DIFF rows)" if diff
           else "no TOKEN-level difference on any chain the reference can pick")
+    if "--const-values" in sys.argv:
+        # The four largest per-material residuals are the cc=13 viewmodel materials (findings/
+        # 3ds6-the-covering-set-is-refuted-and-the-tex-column-was-reading-the-wrong-tile.md §2);
+        # their recorded primitive stage dump is `mat prim=000000ff env=ffffffff fog=000000 fa=-1`
+        # (findings/3ds6-the-light-set-is-refuted-and-the-cc13-plan-is-correct.md §2).
+        vd = False
+        vd |= const_value_join(13, ROWS[13][0], ROWS[13][1], (0, 0, 0, 255), (255, 255, 255, 255),
+                               "mat prim=000000ff env=ffffffff, iter 156 §2 dump")
+        print("\nVALUE SUMMARY:", "a READ half of a stage constant differs" if vd
+              else "every READ half of every stage constant is bit-identical; only unread halves differ")
     return 0
 
 

@@ -4147,3 +4147,29 @@ natfogd ord=3 alpha=127 spread= 72 nv=48     <- mid weight, 28 % of range
    COLLISIONS, never the `C3D_S_UNSUP -> shade` substitution, which fires on 100 % of `cc=12` band-owner draws. Add
    the new number beside the old one (`sub=`) and leave the old one's meaning untouched, so recorded artifacts stay
    comparable and the distinction becomes visible from here on.
+
+## iter 179 — a "value" comparison is the wrong shape when only one arm reads the register
+
+The named NEXT from iter 178 was "compare `c3d_stage_const`'s folded constant against the value the reference
+actually loads for the same stage". Written that way it is a trap, and the trap is worth naming because this loop
+has now fallen into the same family three times (iter 177's wrong chain model, iter 178's count-vs-flag parameter):
+**a comparison presupposes two sides.** The reference loads *nothing* into that register for the band-owner
+combiner — `recConst` never runs on that pipe, `stageConst` is written white and is never read, and the value
+arrives through the interpolated primary sample instead. So the naive comparison produces `ff000000` vs
+`ffffffff`, a difference that looks exactly like a residual, is reported by any tool that just prints two words,
+and cannot reach a single pixel.
+
+1. **Split "what is read" from "what is in it", per arm.** `tools/cc_const_compare.py --const-values` asks the
+   native plan which halves of the constant register it reads and the reference's own operand decode which halves
+   it reads, then compares only those. Result: every READ half is bit-identical; the only differing halves are
+   halves neither arm reads (native fills an unused half from the other pipe's class — `0x000000` for a black
+   prim — while the reference leaves white). One tool change, no boot, and the last value lever inside iter 176's
+   two-file bound is retired.
+2. **A lane only one implementation has is still worth instrumenting, but it is a question about that
+   implementation alone.** Once the reference turned out to read no constant here, "is `c3d_stage_const` right?"
+   became answerable from the native side: it folds the per-draw register, and the register's provenance is the
+   display list's own emit site (`s_turokSecPrim` is written by the `gDPSetPrimColor` wrappers and copied into the
+   material at `src/PR/tengine/geometry.c:761`), which is the same `rdp.prim_color` the interpreter folds.
+3. **Record the unreachable difference, loudly, in the artifact.** An unread half that differs will be
+   rediscovered by the next reader as "the two arms disagree" — printing it as `UNUSED half differs: rgb` costs one
+   line and prevents a repeated investigation.
