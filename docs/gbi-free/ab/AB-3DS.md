@@ -8,3 +8,4 @@ capture's FILENAME has never reliably identified its arm (iter 158 §1).
 | when | arm B | frame | mae | bad_pct | md5 A | md5 B |
 |---|---|---|---|---|---|---|
 | 2026-11-30T02:43Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0475 | 27.3927 % | d1faf4ce | fea50491 |
+| 2026-11-30T02:55Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0475 | 27.3927 % | d1faf4ce | fea50491 |

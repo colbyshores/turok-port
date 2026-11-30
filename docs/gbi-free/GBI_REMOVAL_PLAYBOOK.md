@@ -3644,3 +3644,43 @@ have more than one mechanism** — the 3DS-6 band lifts its dark mass (+5.6/+10.
 its 452 bright pixels (−24.9/−44.2, 92 % of them inside `x<48, y 280..320`), and no single `mix(t, c, f)`
 fits both (the two-point solve gives `f ≈ 0.5` and then misses the ends), so report the two populations and
 instrument them separately instead of fitting one constant a third time.
+
+## 3DS-6 — choose the probe INTERVAL from the effect size, and never let a rect stand in for a mask (iter 159)
+
+The 3DS-6 band's "crushed highlights" turned out to be two effects, and the larger one is not an intensity
+difference at all: a 5×5 box peak puts the reference at `137.6 @ (20,303)` and the native arm at `120.1 @ (4,314)`
+— **16.7 px away** — with the native only `75.8` *at the reference's peak*. So the mean-over-bright-pixels
+statistic (−51) is dominated by **registration**, and the amplitude loss that survives registration is
+**12.7 %**. Before fitting a curve to "the bright pixels got darker", ask where the bright pixels *are*: a peak
+that moved reads as a missing peak in every per-pixel average. (This is the per-pixel sibling of the existing
+"condition on the reference's own value" rule — conditioning fixes the DC story, not the positional one.)
+
+Then the instrument lesson, which cost the boot anyway. Replacing one centre probe with a 6×4 lattice across the
+rect **did** settle ownership: all 36 covering entries over 20 probes are materials `{29,30,31}` with **one**
+combiner (`cc=13`) and `lit=1` everywhere, so the "another material draws over it" family is dead and the
+residual is inside one shading path. But the lattice could not measure the displacement it found: probe spacing
+is 8×12 px against a 6–16 px feature, so it **aliases** (at `x=20` the residual alternates +1.0 / −36.0 / −12.0 /
+−10.7 at 12 px steps) and a ±3 px plane-gradient regression implies `(−3.1,+1.3)` at **R²=0.254**. Three rules
+come out of it:
+
+1. **The sampling interval is a measurement property, chosen from the effect size — not from the probe budget.**
+   A 16 px displacement needs a ~1 px scan; 24 probes at 12 px spacing is not "more information", it is aliasing
+   with a nicer name. When a lattice's own numbers alternate on adjacent probes, the lattice is below Nyquist for
+   the feature and no larger *count* of the same probes helps.
+2. **A rect is not a mask.** 4 of the 24 probes (`(44,308) (28,320) (36,320) (44,320)`) had **no covering draw** —
+   they are outside the silhouette. Every statistic defined over `--region`/`x<48, y 280..320` therefore mixes
+   background pixels in. The honest population is the one derived from a capture (the reference's bright set), and
+   the instrument must print the per-probe cover count so an empty probe is visible as `cov`/no-line rather than
+   as a zero.
+3. **When the census's `pred` cannot be exact, make the tool say so.** All 36 owners were `lit=1`, and for a lit
+   draw the shade is computed in the vertex shader, so the census's `cn` lane is the vertex *colour*: `pred` is
+   then not a model of the pixel (mean `|pred−A|` 30.6 vs `|pred−B|` 38.4 — neither small, i.e. uninformative).
+   `tools/ppm_ab.py --patch-log` refused to report either branch and printed `no unlit winner probes` for both
+   groups. An instrument that averages an inapplicable column produces a confident wrong answer; one that reports
+   the absence costs a column and saves an iteration.
+
+Two engineering notes with it: a lattice costs `O(triangles × probes)` if you loop probes *outside* the vertex
+loop (24× a 10⁴-triangle frame's transform work) — loop **triangle-then-probe with the triangle's own NDC bbox as
+the prune**, which keeps the census at the vertex loop's cost; and a measurement-only change owes an **md5 on the
+device pair**, not an inspection — here both arms reproduced the baseline captures byte-for-byte, which is what
+makes "`mae` unchanged" a result instead of a coincidence.

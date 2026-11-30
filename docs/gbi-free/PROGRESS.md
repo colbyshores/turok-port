@@ -2362,3 +2362,42 @@ and re-weighted the residual by population, which named the next unit.
   to a rect over that cluster (`0,280,48,320`) and print, for the winning draw, its `cc=`/`lit=`/`shade=` **and**
   its plan's stage-1/2 constants + the sampled texel byte-sum — the same two-branch attribution iter 145 used, aimed
   at the highlight end instead of the mean.
+
+### iter 159 (Phase 3DS-6) — the rect's owner is ONE lit combiner; the "crushed highlight" is a ~16 px displaced peak, and the lattice is the wrong interval to measure it
+
+- **Box still open** (device parity `mae 6.0475` / `bad_pct 27.3927 %`; acceptance not met). One unit landed, two
+  device boots spent, **zero rendered pixels changed** — and that is proven, not asserted: both arms reproduced the
+  baseline md5s exactly (`A=d1faf4ce…`, `B=fea50491…`).
+- **Offline first, no boot spent**: iter 158's already-captured pair was re-measured. Bright (A luma ≥ 120)
+  population 181 px in `0,280,48,320`; A bright mean (171.1,126.9,78.7) vs B (119.8,81.2,39.4) ⇒ **A−B
+  (+51.3,+45.7,+39.3)**, tint (1.000,0.891,0.766); the rest of the rect is (−5.1,−4.2,−3.6) (native *brighter*).
+  The residual by A's own luma crosses over at **A ≈ 90** (−16.9/−12.5/−11.4/−3.7 then +19.7/+39.2/+59.9) — a
+  ceiling, not a gain and not a mix-to-constant.
+- **The reframing (the useful number)**: a 5×5 box peak puts A at **137.6 (20,303)** and B at **120.1 (4,314)** —
+  **16.7 px away** — while B *at A's peak* is only **75.8**. So "the highlights are crushed" was two effects
+  stacked: a **~16 px registration difference** (which alone makes the mean-over-bright-cells read as −51) plus a
+  **12.7 % peak-amplitude loss** after registration. The patch match agrees: best **(−6,+10) mse 418.7** vs
+  identity 1797.0 (4.3×), and the frame's centre block is **mse 0.0** (no global shift/scale).
+- **The instrument + what it settles**: `C3D_PATCH_*` is now a **6×4 probe lattice** (`C3D_PATCH_NX/NY/NP`, x 4..44
+  step 8, y 284..320 step 12) with **triangle-then-probe + per-triangle NDC bbox prune** (probe-then-triangle would
+  transform every vertex 24×), one `patchp` line per (probe, covering material) carrying `at=`, `cc`, `lit`, `sh`,
+  `txs`, `cv1`/`cv2` (`c3d_stage_const`), `bl=`, `nst`/`unsup`; `tools/ppm_ab.py --patch-log` joins them to both
+  captures with `|pred−A|`/`|pred−B|`. Boot pair: `patchc f=300 entries=36`, **20 of 24 probes covered**, and the
+  four uncovered probes `(44,308) (28,320) (36,320) (44,320)` are **outside the silhouette** — a rect is not a mask.
+  Every entry: materials **{29,30,31}**, combiner **13 (one value)**, `lit=1`. So the band is **one shading path**:
+  the "another material owns that pixel" / overdraw-set reading is dead, and the residual lives in transform /
+  texcoord / shade. Winner rows average **B−A = +0.58 (sd 22.7), 11 positive / 9 negative, A luma 76.4 vs B 77.3** —
+  no signed mean at all in this rect, which an intensity lift would have produced (iter 134's lift was +5.65/+10.13).
+- **Two negative results, recorded so they are not re-run**: (a) `pred` is **structurally uninformative for a
+  `lit=1` owner** (mean |pred−A| 30.6 vs |pred−B| 38.4, neither small — a lit draw's shade is in the vertex shader
+  and `cn` is then the vertex colour); `--patch-log` **refused to emit a verdict** (both groups printed
+  `no unlit winner probes`) — absence reported as absence. (b) An 8×12 px lattice **cannot** measure a 6–16 px
+  displacement: regressing the residuals on a ±3 px plane fit of A's gradient implies (−3.08,+1.34) at **R²=0.254**
+  (variance 517.2 → 385.8); the aliasing shows directly in the column (x=20: +1.0, −36.0, −12.0, −10.7 at 12 px steps).
+- → detail: [findings/3ds6-the-band-is-one-lit-combiner-and-a-16-px-displaced-peak.md](findings/3ds6-the-band-is-one-lit-combiner-and-a-16-px-displaced-peak.md)
+- Build: PC green (`TUROK_OUT=/tmp/turok_ralph tools/build_port.sh`), 3DS green (`make -f Makefile.3ds`); device
+  arms **two boots, `BOOT_OK` both**, `VERDICT: AB_OK`, cfg restored; row appended to `docs/gbi-free/ab/AB-3DS.md`.
+- **NEXT (named, one unit, one boot pair):** replace the lattice with a **1-px scanline** — 48 probes at y = 303,
+  x = 0..47 — so `ppm_ab.py` reads a contiguous A-vs-B slice of the same three materials and the edge offset is
+  *measured* rather than inferred. Same census, same bbox-pruned cost class. Do **not** add a second lattice
+  dimension first; and carry the shader's lit shade into the census before trusting `pred` on a `lit=1` draw.

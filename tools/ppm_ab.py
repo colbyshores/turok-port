@@ -78,6 +78,17 @@ scored. This is the switch that replaces "one hypothesis per boot" with "every d
 
   tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter146_A.ppm --owner /tmp/ownermap.pgm --owner-log boot.log
 
+`--patch-log FILE` joins the 3DS-6 PROBE LATTICE (`[tgfx3ds] patchp ...` lines, written by
+`c3d_census_report` in port/src/tgfx_c3d.c) to both captures. Each line names a probe pixel, the draw
+whose triangle covers it (nearest z first), and the CPU model's prediction `pred` of the pixel that draw
+should write. Reading A and B at that pixel gives the split the residual has needed since iter 158 §3:
+|pred-B| << |pred-A| means the model reproduces the NATIVE arm (so the deficit is in the model's inputs —
+texel/uv/shade), while |pred-A| << |pred-B| means the model reproduces the REFERENCE (so the GPU is not
+executing that model there — state/TEV/blend, a backend bug). Probes whose reference luma is >= 120 are
+summarised separately, because the band's highlight population is the open one.
+
+  tools/ppm_ab.py A.ppm B.ppm --patch-log boot.log
+
 `--owner-loser OWNLOSER.pgm` (needs `--owner`) reads the SECOND-nearest cover lattice
 (`ownloser.pgm`, written beside `ownermap.pgm`) and splits each winner material's cells into
 `same` (no other material stacked behind — a single surface) vs `over` (a different material just
@@ -536,6 +547,78 @@ def owner_rgb_stats(w, h, pa, pb, own, win, cconst):
     return rows
 
 
+def read_patch_log(path):
+    """Parse the `[tgfx3ds] patchp ...` probe lines c3d_census_report writes (iter 159).
+
+    One line per (probe, covering material), nearest z first. The device cannot say what either arm
+    rendered at those pixels (it has no reference arm), so the lines are joined to the two captures here.
+    """
+    rows = []
+    try:
+        for line in open(path, 'r', errors='replace'):
+            i = line.find('patchp ')
+            if i < 0:
+                continue
+            rec = {}
+            for tok in line[i + 8:].split():
+                if '=' not in tok:
+                    continue
+                k, v = tok.split('=', 1)
+                rec[k] = v
+            rows.append(rec)
+    except OSError:
+        pass
+    return rows
+
+
+def patch_join(w, h, pa, pb, rows):
+    """Join each probe's capture pixel to both arms and score the CPU model against each one.
+
+    For every `patchp` row this reads A and B at the probe's `at=x,y`, decodes the native census's CPU
+    prediction `pred` for that draw, and reports |pred-A| and |pred-B|. That split IS the two-branch
+    attribution the 3DS-6 residue has needed since iter 158 §3:
+
+      |pred-B| << |pred-A|  -> the CPU model reproduces the NATIVE arm: the deficit is in the model's
+                               INPUTS (texel / uv / shade), not in the GPU's execution of it;
+      |pred-A| << |pred-B|  -> the model reproduces the REFERENCE: the GPU is not executing that model
+                               at that pixel (state / TEV / blend), which is a backend bug.
+
+    Only exact for an UNLIT `texel x shade` material (`lit=0`), because a lit draw's shade is computed in
+    the vertex shader and the census's `cn` lane is then the vertex colour, not the shade. Lit rows are
+    still printed (they name the covering draw) but they are excluded from the summary.
+    """
+    out = []
+    for rec in rows:
+        try:
+            at = rec['at'].split(',')
+            x, y = int(float(at[0]) + 0.5), int(float(at[1]) + 0.5)
+            pred = int(rec.get('pred', '0'), 16)
+            p = int(rec.get('p', '0').split('/')[0])
+            i = int(rec.get('i', '0'))
+        except (KeyError, ValueError, IndexError):
+            continue
+        if not (0 <= x < w and 0 <= y < h):
+            continue
+        o = (y * w + x) * 3
+        a = (pa[o], pa[o + 1], pa[o + 2])
+        b = (pb[o], pb[o + 1], pb[o + 2])
+        has_pred = pred != 0            # 0 is an ABSENCE (no texture / no GPU image), never black
+        pr = ((pred >> 16) & 0xFF, (pred >> 8) & 0xFF, pred & 0xFF)
+        dpa = dpb = None
+        if has_pred:
+            dpa = sum(abs(pr[c] - a[c]) for c in range(3)) / 3.0
+            dpb = sum(abs(pr[c] - b[c]) for c in range(3)) / 3.0
+        out.append({'p': p, 'i': i, 'at': (x, y),
+                    'mat': int(rec.get('mat', '0')), 'cc': int(rec.get('cc', '0')),
+                    'lit': int(rec.get('lit', '0')), 'txs': int(rec.get('txs', '-1')),
+                    'a': a, 'b': b, 'pred': pr if has_pred else None,
+                    'pred_a': dpa, 'pred_b': dpb,
+                    'resid': sum(b[c] - a[c] for c in range(3)) / 3.0,
+                    'luma_a': 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2]})
+    out.sort(key=lambda r: (r['p'], r['i']))
+    return out
+
+
 def main(argv):
     args = [a for a in argv[1:]]
     metric, thresh, cells, as_json = 'max', 10, 0, False
@@ -547,6 +630,7 @@ def main(argv):
     owner_win = 2
     owner_rgb = None
     owner_loser = None
+    patch_log = None
     regions = []
     files = []
     k = 0
@@ -576,6 +660,8 @@ def main(argv):
             k += 1; owner_rgb = args[k]
         elif a == '--owner-loser':
             k += 1; owner_loser = args[k]
+        elif a == '--patch-log':
+            k += 1; patch_log = args[k]
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -743,6 +829,61 @@ def main(argv):
                             **{kk: t[kk] for kk in ('cc', 'fog', 'nst') if kk in t}})
 
     luma_out = []
+    patch_out = []
+    if patch_log:
+        # `--patch-log boot.log`: the iter-159 probe lattice joined to both captures. See patch_join.
+        rows = patch_join(w, h, pa, pb, read_patch_log(patch_log))
+        if not as_json:
+            print(f"  patch probes from {patch_log} ({len(rows)} covering entries); A/B read at each "
+                  f"probe's capture pixel, `pred` = the native census's CPU model of that draw:")
+            print(f"    {'p':>3} {'i':>2} {'at':>9} {'mat':>4} {'cc':>3} {'lit':>4} {'txs':>4} "
+                  f"{'A r,g,b':>13} {'B r,g,b':>13} {'pred r,g,b':>13} {'|p-A|':>6} {'|p-B|':>6} {'B-A':>7}")
+        for r in rows:
+            if not as_json:
+                fm = lambda v: f"{v[0]:3d},{v[1]:3d},{v[2]:3d}"
+                pd_s = fm(r['pred']) if r['pred'] else '-'
+                pa_s = f"{r['pred_a']:6.1f}" if r['pred_a'] is not None else f"{'--':>6}"
+                pb_s = f"{r['pred_b']:6.1f}" if r['pred_b'] is not None else f"{'--':>6}"
+                print(f"    {r['p']:>3} {r['i']:>2} {r['at'][0]:>4},{r['at'][1]:<4} {r['mat']:>4} "
+                      f"{r['cc']:>3} {r['lit']:>4} {r['txs']:>4} {fm(r['a']):>13} {fm(r['b']):>13} "
+                      f"{pd_s:>13} {pa_s} {pb_s} {r['resid']:+7.2f}")
+            patch_out.append({'p': r['p'], 'i': r['i'], 'at': list(r['at']), 'mat': r['mat'],
+                              'cc': r['cc'], 'lit': r['lit'], 'txs': r['txs'],
+                              'a': list(r['a']), 'b': list(r['b']),
+                              'pred': list(r['pred']) if r['pred'] else None,
+                              'd_pred_a': round(r['pred_a'], 2) if r['pred_a'] is not None else None,
+                              'd_pred_b': round(r['pred_b'], 2) if r['pred_b'] is not None else None,
+                              'resid': round(r['resid'], 2)})
+        win = [r for r in rows if r['i'] == 0 and r['lit'] == 0 and r['pred_a'] is not None]
+        grp = {}
+        for r in win:
+            k2 = 'highlight' if r['luma_a'] >= 120.0 else 'rest'
+            g = grp.setdefault(k2, {'n': 0, 'a': 0.0, 'b': 0.0, 'pa': 0.0, 'pb': 0.0})
+            g['n'] += 1
+            g['a'] += r['luma_a']
+            g['b'] += 0.299 * r['b'][0] + 0.587 * r['b'][1] + 0.114 * r['b'][2]
+            g['pa'] += r['pred_a']
+            g['pb'] += r['pred_b']
+        if not as_json:
+            print("  winner probes (i=0, unlit -> `pred` is the exact model), split by A's own luma:")
+        for k2 in ('highlight', 'rest'):
+            g = grp.get(k2)
+            if not g:
+                if not as_json:
+                    print(f"    {k2:>9}: no unlit winner probes")
+                continue
+            n = g['n']
+            verdict = ('GPU not executing the model' if g['pb'] / n > g['pa'] / n
+                       else 'model inputs, not the GPU')
+            if not as_json:
+                print(f"    {k2:>9}: n={n:2d}  A luma {g['a'] / n:6.1f}  B luma {g['b'] / n:6.1f}  "
+                      f"|pred-A| {g['pa'] / n:5.1f}  |pred-B| {g['pb'] / n:5.1f}  -> {verdict}")
+            patch_out.append({'group': k2, 'n': n,
+                              'a_luma': round(g['a'] / n, 2), 'b_luma': round(g['b'] / n, 2),
+                              'd_pred_a': round(g['pa'] / n, 2), 'd_pred_b': round(g['pb'] / n, 2),
+                              'verdict': verdict})
+
+    luma_out = []
     if by_luma:
         # Residual conditioned on A's own luma: the additive-vs-blend discriminator (see module docstring).
         rects = regions if regions else [(0, 0, w, h)]
@@ -834,6 +975,8 @@ def main(argv):
             out['by_grad'] = grad_out
         if shift_out:
             out['shift'] = shift_out
+        if patch_out:
+            out['patch'] = patch_out
         print(json.dumps(out))
     return 0
 

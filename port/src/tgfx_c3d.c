@@ -2963,11 +2963,25 @@ static struct {
  *
  * Cost: `debug 1` only, ~ni/3 point-in-triangle tests per draw — the same order as the vertex loop the
  * census already runs. A play build computes nothing (no call site). */
-#define C3D_PATCH_X0 0.0f       /* capture px, the rect iter 144 §4 isolated */
-#define C3D_PATCH_X1 44.0f
+#define C3D_PATCH_X0 0.0f       /* capture px — the rect iter 144 §4 isolated, grown to iter 158 §3's cluster */
+#define C3D_PATCH_X1 48.0f
 #define C3D_PATCH_Y0 280.0f
-#define C3D_PATCH_Y1 320.0f
+#define C3D_PATCH_Y1 324.0f
 #define C3D_PATCH_MAX 4
+/* ★ 3DS-6 (iter 159) — THE PROBE LATTICE. One centre probe cannot describe a cluster: iter 158 §3 put 92 %
+ * of the band's `A >= 120` pixels inside this rect, and a single point in it is a coin flip — and an offline
+ * pass over the EXISTING pair (before spending a boot) found the reference's bright blob centred near
+ * capture (20,303) while the native arm's bright region sits near (8,316): a patch match of the blob scores
+ * mse 419 at offset (-5,+9) against 1797 at identity, i.e. 4.3x better, so the highlight deficit is a
+ * DISPLACED feature and not (only) a photometric one. Which draw owns each of those places is the one
+ * question pixels cannot answer, so the census walks a 6 x 4 lattice over the rect and keeps four covering
+ * materials PER PROBE. If one material owns both blobs the displacement is a transform/clip fact; if two do,
+ * it is a covering-set fact. */
+#define C3D_PATCH_NX 6
+#define C3D_PATCH_NY 4
+#define C3D_PATCH_NP (C3D_PATCH_NX * C3D_PATCH_NY)
+#define C3D_PATCH_PX(p) (4.0f + 8.0f * (float) ((p) % C3D_PATCH_NX))
+#define C3D_PATCH_PY(p) (284.0f + 12.0f * (float) ((p) / C3D_PATCH_NX))
 
 typedef struct {
     int mat, lit; unsigned cc;
@@ -3013,9 +3027,9 @@ typedef struct {
     unsigned pred;
 } C3dPatchEnt;
 static struct {
-    int cov;                    /* draws with at least one triangle covering the patch centre */
-    int n;                      /* entries filled in `e`, nearest z first */
-    C3dPatchEnt e[C3D_PATCH_MAX];
+    int cov[C3D_PATCH_NP];      /* draws with at least one triangle covering probe p */
+    int pn[C3D_PATCH_NP];       /* entries filled for probe p, nearest z first */
+    C3dPatchEnt e[C3D_PATCH_MAX * C3D_PATCH_NP];   /* probe p's entries live in e[p*MAX .. p*MAX+pn[p]) */
 } s_pat;
 
 /* ★ 3DS-6 (iter 141) — THE SHADE CENSUS, and the arithmetic that put it here.
@@ -3156,53 +3170,59 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
  * covering triangles contributes its NEAREST one — the one that can win).
  * ★ iter 147: the uv column travels as six scalars rather than a struct so the "nearest triangle wins"
  * update below stays one copy per field like the fog column's. */
-static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, float fc, int fg,
+static void c3d_patch_note(int probe, int mat, unsigned cc, float z, float zw, float fa, float fc, int fg,
                            float ts, float tt, float tpp_u, float tpp_v, int txi, int tiy,
                            unsigned txl, int txl_ok, int txlx, int txly,
                            float cn0, float cn1, float cn2, unsigned fogc, unsigned pred)
 {
-    int i, slot = -1;
-    s_pat.cov++;
-    for (i = 0; i < s_pat.n; i++) {
-        if (s_pat.e[i].mat == mat) {
-            if (z < s_pat.e[i].z) {                   /* keep the NEAREST of this material's triangles */
-                s_pat.e[i].z = z; s_pat.e[i].zw = zw; s_pat.e[i].fa = fa; s_pat.e[i].fc = fc;
-                s_pat.e[i].fg = fg;
-                s_pat.e[i].ts = ts; s_pat.e[i].tt = tt;
-                s_pat.e[i].tpp_u = tpp_u; s_pat.e[i].tpp_v = tpp_v;
-                s_pat.e[i].txi = txi; s_pat.e[i].tiy = tiy;
-                s_pat.e[i].txl = txl; s_pat.e[i].txl_ok = txl_ok;
-                s_pat.e[i].txlx = txlx; s_pat.e[i].txly = txly;
-                s_pat.e[i].cn0 = cn0; s_pat.e[i].cn1 = cn1; s_pat.e[i].cn2 = cn2;
-                s_pat.e[i].fogc = fogc; s_pat.e[i].pred = pred;
+    int i, slot = -1, n;
+    C3dPatchEnt *e;
+    if (probe < 0 || probe >= C3D_PATCH_NP) return;
+    e = &s_pat.e[probe * C3D_PATCH_MAX];
+    n = s_pat.pn[probe];
+    s_pat.cov[probe]++;
+    for (i = 0; i < n; i++) {
+        if (e[i].mat == mat) {
+            if (z < e[i].z) {                         /* keep the NEAREST of this material's triangles */
+                e[i].z = z; e[i].zw = zw; e[i].fa = fa; e[i].fc = fc;
+                e[i].fg = fg;
+                e[i].ts = ts; e[i].tt = tt;
+                e[i].tpp_u = tpp_u; e[i].tpp_v = tpp_v;
+                e[i].txi = txi; e[i].tiy = tiy;
+                e[i].txl = txl; e[i].txl_ok = txl_ok;
+                e[i].txlx = txlx; e[i].txly = txly;
+                e[i].cn0 = cn0; e[i].cn1 = cn1; e[i].cn2 = cn2;
+                e[i].fogc = fogc; e[i].pred = pred;
             }
             slot = i;
             goto sort;
         }
     }
-    if (s_pat.n < C3D_PATCH_MAX) {
-        slot = s_pat.n++;
-    } else if (z < s_pat.e[C3D_PATCH_MAX - 1].z) {
+    if (n < C3D_PATCH_MAX) {
+        slot = n;
+        s_pat.pn[probe] = n + 1;
+    } else if (z < e[C3D_PATCH_MAX - 1].z) {
         slot = C3D_PATCH_MAX - 1;                    /* displaces the farthest of the four */
     } else {
         return;                                      /* this material cannot win here */
     }
-    s_pat.e[slot].mat = mat; s_pat.e[slot].cc = cc; s_pat.e[slot].z = z;
-    s_pat.e[slot].zw = zw; s_pat.e[slot].fa = fa; s_pat.e[slot].fc = fc; s_pat.e[slot].fg = fg;
-    s_pat.e[slot].ts = ts; s_pat.e[slot].tt = tt;
-    s_pat.e[slot].tpp_u = tpp_u; s_pat.e[slot].tpp_v = tpp_v;
-    s_pat.e[slot].txi = txi; s_pat.e[slot].tiy = tiy;
-    s_pat.e[slot].txl = txl; s_pat.e[slot].txl_ok = txl_ok;
-    s_pat.e[slot].txlx = txlx; s_pat.e[slot].txly = txly;
-    s_pat.e[slot].cn0 = cn0; s_pat.e[slot].cn1 = cn1; s_pat.e[slot].cn2 = cn2;
-    s_pat.e[slot].fogc = fogc; s_pat.e[slot].pred = pred;
-    s_pat.e[slot].lit = s_shd_dr_lit; s_pat.e[slot].shade = s_shd_dr_shade;
+    e[slot].mat = mat; e[slot].cc = cc; e[slot].z = z;
+    e[slot].zw = zw; e[slot].fa = fa; e[slot].fc = fc; e[slot].fg = fg;
+    e[slot].ts = ts; e[slot].tt = tt;
+    e[slot].tpp_u = tpp_u; e[slot].tpp_v = tpp_v;
+    e[slot].txi = txi; e[slot].tiy = tiy;
+    e[slot].txl = txl; e[slot].txl_ok = txl_ok;
+    e[slot].txlx = txlx; e[slot].txly = txly;
+    e[slot].cn0 = cn0; e[slot].cn1 = cn1; e[slot].cn2 = cn2;
+    e[slot].fogc = fogc; e[slot].pred = pred;
+    e[slot].lit = s_shd_dr_lit; e[slot].shade = s_shd_dr_shade;
 sort:
-    for (i = 1; i < s_pat.n; i++) {          /* insertion sort ascending by z: e[0] is the depth winner */
+    n = s_pat.pn[probe];
+    for (i = 1; i < n; i++) {                /* insertion sort ascending by z: e[0] is the depth winner */
         int j = i;
-        while (j > 0 && s_pat.e[j].z < s_pat.e[j - 1].z) {
-            C3dPatchEnt tmp = s_pat.e[j];
-            s_pat.e[j] = s_pat.e[j - 1]; s_pat.e[j - 1] = tmp; j--;
+        while (j > 0 && e[j].z < e[j - 1].z) {
+            C3dPatchEnt tmp = e[j];
+            e[j] = e[j - 1]; e[j - 1] = tmp; j--;
         }
     }
 }
@@ -3227,19 +3247,19 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
     C3D_Mtx mvp, mono;
     float cnx, cny;
     const C3dMatPlan *pl;
-    int t, k, hits = 0;
+    int t, k, hits = 0, probe;
     if (!v || ni < 3 || !mp || mi <= 0 || mi > s_nat_mat_count) return 0;
     pl = &s_nat_mats[mi - 1].plan;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
-    /* The rect's centre in the two NDC components the compose above produces: `pr[0]` is local `nx` = +N_y
-     * and `pr[1]` is local `ny` = -N_x, so the X half inverts capture_x = (0.5+0.5*nx)*240 and the Y half
-     * inverts capture_y = (0.5-0.5*ny)*400. iter 149: the two halves were crossed, and iter 148 additionally
-     * mirrored one of them — see C3D_VMRECT_X0's block comment. */
-    cnx = 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W - 1.0f;
-    cny = 1.0f - 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H;
+    /* ★ 3DS-6 (iter 159) — THE ORDER IS TRIANGLE-THEN-PROBE, not probe-then-triangle. The probe lattice is
+     * 24 points and a frame is ~10^4 triangles, so transforming every vertex once per probe would be 24x the
+     * census cost; transforming once per triangle and testing 24 cheap NDC points against the triangle's own
+     * projected bbox keeps it at the vertex loop's cost (the same prune `c3d_census_owner` uses). The
+     * per-probe interpolation below only runs on the few (triangle, probe) pairs that actually cover. */
     for (t = 0; t + 2 < ni; t += 3) {
         float pr[3][3], pw[3];
+        float bxlo = 1e9f, bxhi = -1e9f, bylo = 1e9f, byhi = -1e9f;
         int ok = 1;
         for (k = 0; k < 3; k++) {
             const float *p = &v[(t + k) * 10];
@@ -3250,8 +3270,21 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
             pr[k][0] = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
             pr[k][1] = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
             pr[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
+            if (pr[k][0] < bxlo) bxlo = pr[k][0];
+            if (pr[k][0] > bxhi) bxhi = pr[k][0];
+            if (pr[k][1] < bylo) bylo = pr[k][1];
+            if (pr[k][1] > byhi) byhi = pr[k][1];
         }
         if (!ok) continue;
+        for (probe = 0; probe < C3D_PATCH_NP; probe++) {
+        /* The probe's capture pixel -> the two NDC components the compose above produces: `pr[0]` is local
+         * `nx` = +N_y and `pr[1]` is local `ny` = -N_x, so the X half inverts capture_x = (0.5+0.5*nx)*240 and
+         * the Y half inverts capture_y = (0.5-0.5*ny)*400. iter 149: the two halves were crossed, and iter 148
+         * mirrored one of them — see C3D_VMRECT_X0's block comment. iter 159: one pass per LATTICE point
+         * (C3D_PATCH_PX/PY), so the rect is described by 24 probes instead of its centre. */
+        cnx = 2.0f * C3D_PATCH_PX(probe) / C3D_CAP_W - 1.0f;
+        cny = 1.0f - 2.0f * C3D_PATCH_PY(probe) / C3D_CAP_H;
+        if (cnx < bxlo || cnx > bxhi || cny < bylo || cny > byhi) continue;   /* the bbox prune */
         {
             /* screen-space barycentrics + the linear-in-window-space z the hardware compares */
             float d = (pr[1][0] - pr[0][0]) * (pr[2][1] - pr[0][1]) -
@@ -3375,7 +3408,7 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                             pred = (p8[0] << 16) | (p8[1] << 8) | p8[2];
                         }
                     }
-                    c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                    c3d_patch_note(probe, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                                    l[0] * pr[0][2] + l[1] * pr[1][2] + l[2] * pr[2][2],
                                    wsum / qsum, fa_px, rsum / qsum, s_fog_geom,
                                    ts_px, tt_px, tpp_u, tpp_v, txi, tiy,
@@ -3387,6 +3420,7 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                 }
             }
             hits++;
+        }
         }
     }
     return hits;
@@ -3700,65 +3734,67 @@ static void c3d_census_report(void)
              f, s_cen.vm, s_cen.draws, (double) C3D_VMRECT_X0, (double) C3D_VMRECT_X1,
              (double) C3D_VMRECT_Y0, (double) C3D_VMRECT_Y1, (double) C3D_CAP_W, (double) C3D_CAP_H);
     plat3dsBootLog(line);
-    /* ★ 3DS-6 (iter 145): the patch's depth winner. `cov` is the covering-draw count (a 0 here is an
-     * ABSENCE — the rect is off-panel under this compose — not a null result), and `e[]` is nearest-z
-     * first, so entry 0 is the draw the PICA's LESS test keeps at that pixel. `lit`/`shade` are that
-     * draw's OWN per-draw shade census, which is what separates iter 144 §5's two branches without a
-     * second boot. */
-    if (s_pat.n > 0) {
-        char pl[2048];
-        int i;
-        int off = snprintf(pl, sizeof pl,
-                           "[tgfx3ds] patchc f=%d cov=%d rect=%.0f,%.0f,%.0f,%.0f",
-                           f, s_pat.cov, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
-                           (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
-        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 480; i++) {
-            /* ★ 3DS-6 (iter 147) — THE UV COLUMN. `uv=(scaleS,scaleT,biasS,biasT,qS,qT)us=..vs=..` is the
-             * transform this material's uniform block carries (C3dUvDbg); `stp=` is the texcoord the
-             * shader hands the sampler at the rect's centre and the level-0 TEXEL it lands on
-             * (`ts,tt -> txi,tiy`); `tpp=` is the triangle's texel-per-capture-pixel footprint. `stp=-`
-             * means this draw samples no texture transform we can name (untextured, or TEXGEN's
-             * normal-driven map), so a `-` is an ABSENCE and never a zero coordinate. */
-            off += snprintf(pl + off, sizeof pl - (size_t) off,
-                            " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f",
-                            i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
-                            (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
-                            (double) s_pat.e[i].zw);
-            if (s_pat.e[i].fa >= 0.0f)
-                off += snprintf(pl + off, sizeof pl - (size_t) off, "/fa=%.1f", (double) s_pat.e[i].fa);
-            else
-                off += snprintf(pl + off, sizeof pl - (size_t) off, "/fa=-");
-            off += snprintf(pl + off, sizeof pl - (size_t) off, "/fc=%.1f/fg=%d",
-                            (double) s_pat.e[i].fc, s_pat.e[i].fg);
-            if (s_pat.e[i].txi >= 0)
-                off += snprintf(pl + off, sizeof pl - (size_t) off,
-                                "/stp=%.4f,%.4f->%d,%d/tpp=%.2f,%.2f",
-                                (double) s_pat.e[i].ts, (double) s_pat.e[i].tt,
-                                s_pat.e[i].txi, s_pat.e[i].tiy,
-                                (double) s_pat.e[i].tpp_u, (double) s_pat.e[i].tpp_v);
-            else
-                off += snprintf(pl + off, sizeof pl - (size_t) off, "/stp=-");
-            /* ★ 3DS-6 (iter 148) — THE TEXEL COLUMN. `txl` is the SAMPLE read back out of the UPLOADED
-             * image at this pixel (`@tx,ty` = the base texel, REPEAT-wrapped; `txl=-` is an absence, never
-             * black), `cn` the interpolated shade lane there (for an unlit material, the vertex colour),
-             * `fogc` what the appended fog stage mixes toward, and `pred` the CPU's prediction of the
-             * pixel this draw writes. `pred` vs arm B's pixel at the same capture coordinate tests the
-             * whole native chain; `pred` vs arm A's tests the content. */
-            if (s_pat.e[i].txl_ok)
-                off += snprintf(pl + off, sizeof pl - (size_t) off, "/txl=%06x@%d,%d/pred=%06x",
-                                s_pat.e[i].txl, s_pat.e[i].txlx, s_pat.e[i].txly, s_pat.e[i].pred);
-            else
-                off += snprintf(pl + off, sizeof pl - (size_t) off, "/txl=-");
-            off += snprintf(pl + off, sizeof pl - (size_t) off, "/cn=%.0f,%.0f,%.0f/fogc=%06x",
-                            (double) s_pat.e[i].cn0, (double) s_pat.e[i].cn1,
-                            (double) s_pat.e[i].cn2, s_pat.e[i].fogc);
+    /* ★ 3DS-6 (iter 145/159): the patch's depth winner, one line per (PROBE, covering material). A probe
+     * with `cov=0` is an ABSENCE (nothing of this frame covers that pixel under this compose), not a null
+     * result — the count is printed per probe so the lattice cannot silently go empty. Entry `i=0` is the
+     * nearest z, i.e. the draw the PICA's LESS test keeps there. `at=` is the probe's CAPTURE pixel, printed
+     * so the offline reader joins it to both arms' pixels without assuming the lattice's map. `lit`/`sh` are
+     * that draw's OWN per-draw shade census; `cv1`/`cv2` are the folded stage-1/2 constants
+     * (`c3d_stage_const`, the exact WORDs that go into the TEV constant registers); `txs` is the sampled
+     * texel's byte sum (the one number that says whether the texel this draw reads is bright or dark);
+     * `bl=on/src/dst` is the plan's blend, which is what separates "a surface lost its shading" from "a
+     * surface is not being drawn at all". One line per entry, not one long line per probe: 24 probes x 4
+     * covering materials do not fit a boot-log line, and a truncated line is an unreadable measurement. */
+    {
+        char pl[512];
+        int p, i, printed = 0;
+        for (p = 0; p < C3D_PATCH_NP; p++) {
+            int n = s_pat.pn[p];
+            for (i = 0; i < n; i++) {
+                const C3dPatchEnt *pe = &s_pat.e[p * C3D_PATCH_MAX + i];
+                const C3dMatPlan *pp = (pe->mat > 0 && pe->mat <= s_nat_mat_count)
+                                       ? &s_nat_mats[pe->mat - 1].plan : NULL;
+                unsigned cv1 = 0, cv2 = 0;
+                int txs = -1, bl = 0, bls = 0, bld = 0, nst = 0, unsup = 0;
+                if (pp) {
+                    nst = pp->nstages; unsup = pp->unsupported;
+                    bl = pp->blend; bls = pp->blend_src; bld = pp->blend_dst;
+                    if (pe->mat >= 1 && pe->mat <= s_nat_mat_count) {
+                        if (nst > 1) cv1 = c3d_stage_const(pp, 1, &s_nat_mats[pe->mat - 1].mat);
+                        if (nst > 2) cv2 = c3d_stage_const(pp, 2, &s_nat_mats[pe->mat - 1].mat);
+                    }
+                }
+                if (pe->txl_ok)
+                    txs = (int) (((pe->txl >> 16) & 0xFFu) + ((pe->txl >> 8) & 0xFFu) + (pe->txl & 0xFFu));
+                snprintf(pl, sizeof pl,
+                         "[tgfx3ds] patchp f=%d p=%d/%d at=%.0f,%.0f i=%d cov=%d mat=%d cc=%u lit=%d sh=%.3f "
+                         "z=%.5f zw=%.6f fa=%.1f fc=%.1f fg=%d stp=%.4f,%.4f->%d,%d tpp=%.2f,%.2f "
+                         "txl=%06x txs=%d pred=%06x cn=%.0f,%.0f,%.0f fogc=%06x cv1=%08x cv2=%08x "
+                         "nst=%d unsup=%d bl=%d/%d/%d",
+                         f, p, C3D_PATCH_NP, (double) C3D_PATCH_PX(p), (double) C3D_PATCH_PY(p),
+                         i, s_pat.cov[p], pe->mat, pe->cc, pe->lit, (double) pe->shade,
+                         (double) pe->z, (double) pe->zw,
+                         pe->fa >= 0.0f ? (double) pe->fa : -1.0, (double) pe->fc, pe->fg,
+                         (double) pe->ts, (double) pe->tt, pe->txi, pe->tiy,
+                         (double) pe->tpp_u, (double) pe->tpp_v,
+                         pe->txl_ok ? pe->txl : 0u, txs, pe->pred,
+                         (double) pe->cn0, (double) pe->cn1, (double) pe->cn2, pe->fogc,
+                         cv1, cv2, nst, unsup, bl, bls, bld);
+                plat3dsBootLog(pl);
+                printed++;
+            }
         }
-        plat3dsBootLog(pl);
-    } else {
-        snprintf(line, sizeof line, "[tgfx3ds] patchc f=%d cov=0 rect=%.0f,%.0f,%.0f,%.0f",
-                 f, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
-                 (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
-        plat3dsBootLog(line);
+        if (!printed) {
+            snprintf(line, sizeof line, "[tgfx3ds] patchc f=%d cov=0 rect=%.0f,%.0f,%.0f,%.0f",
+                     f, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
+                     (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
+            plat3dsBootLog(line);
+        } else {
+            snprintf(line, sizeof line, "[tgfx3ds] patchc f=%d entries=%d rect=%.0f,%.0f,%.0f,%.0f",
+                     f, printed, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
+                     (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
+            plat3dsBootLog(line);
+        }
     }
     memset(&s_pat, 0, sizeof s_pat);
     { extern int g_cfg_natcull; static int s_cf = -1;
