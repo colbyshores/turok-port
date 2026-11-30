@@ -356,3 +356,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T21:47:38Z | 341 | deepseek-v4.1-flash | done | n/a | 6d37768 | 3 | Phase 5b wiring step 1 (pre-swizzled texture emit) — done — build green |
 | 2026-11-30T21:55:45Z | 342 | deepseek-v4.1-flash | done | green | ef09789 | 5 | Phase 5b wiring step 2 (pre-swizzled payload reader + contract gate) — done — build green [emu:BOOT_OK] |
 | 2026-11-30T22:02:46Z | 343 | deepseek-v4.1-flash | done | green | f8ebcb9 | 8 | Phase 5b wiring steps 3+4 (swz consumer + 16-bit texel probe) — done — build green [emu:BOOT_OK] [review:FAIL] |
+| 2026-11-30T22:08:53Z | 344 | deepseek-v4.1-flash | done | green | f6e5407 | 6 | Phase 5b wiring step 5 (baked tile order vs shipped C, gated) — done — build green [emu:BOOT_OK] |
