@@ -1416,6 +1416,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T190913Z.md`
 > sha256 of the pre-compaction file: `07e9aa3c9e90cef0c2e11c229a1503269937cbc2b52da5296a8e4ad222aac844`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T191441Z.md`
+> sha256 of the pre-compaction file: `8eb3c5d190e3772dd6b64b90e5c2cf5d7a62ca294d01c90bf9b20756dc4d48e4`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1690,18 +1696,7 @@
     `backtrace()` from the walker's `gfx_dead_state_word()` (`port/fast3d/gfx_pc.cpp:53-68`) — all ten
     words print the identical `gfx_run_dl → gfx_run → turokGfxRun → osSpTaskStartGo → scSendCommand →
     CEngineApp__SendGraphicsTask → CEngineApp__UpdateGAME` stack, because the DL was built EARLIER in the
-  - → detail: [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md), [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)
-  - **PARTIAL (iter 320) — the S7 shadow decal's `gDPLoadTextureBlock` + `gDPSetPrimColor` pair is gated
-    (`src/PR/tengine/geometry.c:1818`-`:1842`); the `gSPMatrix` at `:1844` stays as state authority.**
-    The native stage rebuilds every value the pair carried (`geometry.c:1774-1783`: tex handle, both CLAMP
-    flags, prim RGBA, 0x8000 scale), and the two consumers are inside the iter-317 raster gate, so the eight
-    words (`0xfd 0xf5 0xe6 0xf3 0xe6 0xf5 0xf2 0xfa`) had no reader at `TUROK_GBI_DL=0`. Census after:
-    `geometry.c`'s `=0` emits are only `:488`/`:935`/`:1614` + the kept `G_MTX`/`G_DL`. The `=1` arm is
-    blank-line-identical by construction; the `=0` build compiles (77+105 TUs) and renders (rc=0, centre px
-    `(83,91,109,255)`). ★ The warp-0 frame-120 capture is NOT run-to-run reproducible in the `=0` build, so a
-    PNG diff cannot gate this class. Remaining `=0` dead words: `f2/f3/f5/fd` (onscrn HUD tiles + static
-    `mip_map*_dl`), `0xed` (camera scissor, measured-blocked), `0xfc`, `0xfe`.
-  - → detail: [p5-the-shadow-decals-state-pair-is-pure-emit.md](findings/p5-the-shadow-decals-state-pair-is-pure-emit.md)
+  - → detail: [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md), [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
