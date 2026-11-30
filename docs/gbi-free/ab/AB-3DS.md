@@ -375,3 +375,4 @@ constant moves **56.8 %** of the frame. The band's fog factor is therefore clamp
 `nativefog 0`, mean `+6.24 → +1.33`) over a contrast deficit that survives fog-off (local detail
 `6.71` vs A's `11.87`). Detail:
 `docs/gbi-free/findings/3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md`.
+| 2026-11-30T11:12Z | `native s1,s2,s3,s4,s5,s7 + nativeshade=1` | 300 | 7.5579 | 35.8000 % | a1541468 | 35c7e3f5 |

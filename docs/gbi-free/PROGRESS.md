@@ -3713,3 +3713,31 @@ it in the branch that ends the "quantiser vs different image" fork by refuting b
   output names combiner/TEV/fog. Caveat to carry: `sdB/sdA` is flat on the viewmodel band (iter 144) but
   falls on the whole frame *for the same pair* — always state the region.
 - Finding: [findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md](findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md).
+- **iter 192 & 193 — backfill pointer (no PROGRESS row was written for these two at the time).** The turns
+  ran but their rows never landed: **iter 193** is recorded in full at
+  [findings/3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md](findings/3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md)
+  (a 4× `nativefogscale` reduction moves **0 of 16 000** band pixels ⇒ the band's fog factor is pinned at the
+  top clamp, so the lever is not a band instrument; with fog removed the band keeps a fog-invariant contrast
+  deficit, split as T1 fog bias ≈ +6 luma + T2 contrast + T3 (correct elsewhere)); **iter 192's** only trace in
+  the tree is that note's §Next-1 reference to it ("the fog near-field" discriminator), so its row is lost, not
+  summarised. No box was ticked by either (3DS-6 needs a real-hardware verdict).
+- **iter 194 — the shade lane owns the NEAR BAND's AC only, and forcing it white OVERSHOOTS the reference (3DS-6, no box ticked).**
+  Executes iter 193 §5's named discriminator: `tools/ralph_3ds_ab.sh --no-build --mask s1,s2,s3,s4,s5,s7
+  --set nativeshade=1 --baseline-b 9a9100fa -- --by-grad --by-luma` (`/tmp/ab3ds_iter194`). Arm A reproduced
+  `a1541468` exactly; **B′ = `35c7e3f5`; the lever is LIVE and makes the gate WORSE** (`mae 6.0923 → 7.5579`,
+  `bad_pct 27.61 → 35.80 %`). The new fact is *where* it acts: band (`x<40`) luma sd **14.6 → 19.2** (×1.31,
+  `--by-grad` `sdB/sdA` ≥ 1 in every bucket, peak 1.383) while the rest of the frame is a sd null (11.6 → 11.4)
+  with a pure DC lift. Using white shade as a texture-only control, **native band shade compresses AC to 0.76×
+  where the reference reaches 0.89×** (elsewhere both ≈1.0–1.05) — so the shade computation IS the band owner
+  (the cfg comment's "downstream of the shade" branch is refuted: the ratio crossed 1.0 and `mae` moved), while
+  iter 193's T2 read as a *frame-wide* shade claim is retracted. Sizing note: wrong *operand source* levers cost
+  ~7 mae (`nativeshadeprev` 6.0475 → 13.5811), a wrong *value* ~1.5.
+- **iter 194 NEXT (named, one instrument + one boot):** print the shade's INPUTS (decoded normal ×3, `lights[0]`
+  ambient, the four light colours) for the band's on-panel draws beside the CPU-recomputed reference shade for
+  the same vertices (`natcov` family, `port/src/tgfx_c3d.c:4412-4447`; reference term
+  `port/fast3d/gfx_pc.cpp:1736-1771`). Same inputs + different result ⇒ shader arithmetic (PICA operand order;
+  the reference truncates per light on an `int` accumulator, the shader accumulates float and clamps once);
+  different normals ⇒ the native mesh attribute decode. Caveat: **arm A has no white-shade control**, so the
+  0.89× is inferred from the shared texture-only arm, not measured. Divergence also recorded: the .pica comment
+  cites `gfx_pc.cpp:1541-1554` for the shade term (stale — that range is `gfx_sp_matrix`'s tail).
+- Finding: [findings/3ds6-the-shade-lane-is-under-modulated-in-the-near-band-and-white-overshoots-it.md](findings/3ds6-the-shade-lane-is-under-modulated-in-the-near-band-and-white-overshoots-it.md).
