@@ -1765,6 +1765,22 @@
     an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
     Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
   - → detail: [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
+  - **PARTIAL (iter 330) — the TEXTURE half exists and is measured; the MESH half is still a decision, and
+    byte-for-byte equality is still a named hook.** `tools/bake_3ds.py` walks cart root `isTextureSets` (1033 sets,
+    all RNC method 2), enumerates every (bitmap, palette) pair the runtime can ask for (**4745**), and keys each by
+    an input-identity FNV-1a 64 over the format word + the raw bitmap/palette bytes. `--verify` decodes all 4745
+    (0 errors, deterministic, 4723 unique keys) in 9.5 s; `--emit PREFIX` writes `PREFIX.idx`
+    (`key fmt w h off len`) + `PREFIX.bin` (deduped RGBA8, **34.63 MiB**, 0 rows out of bounds). Measured, not
+    assumed: palette records are **32 B for CI4/CI4_IA but 512 B for CI8** (only two sizes in the cart), so a
+    "16-entry palette" assumption corrupts all 1591 CI8 pairs; input-key dedup is only 0.5 %; and the baked RGBA8
+    is **larger than the 6.49 MB cart it derives from** (≈17 MiB even at 16-bit), so "bake everything" is a flash
+    product decision that belongs with the T1 format lever or a per-level scope. **Open:** (i) the equality gate
+    "match the PC runtime path byte-for-byte" is NOT provable by a Python mirror — next slice is a
+    `TUROK_BAKE_DUMP=<dir>` one-liner at `src/PR/tengine/textload.c:317` plus one `cmp` over the 4723 blobs;
+    (ii) the mesh half is blocked on its own decision (`lightDirection` x `CACHE_BLOCK_GETVERSION` x
+    `CHEATFLAG_PURDYCOLORS` are baked into `Vtx_t.cn`, `geometry.c:2497-2530`); (iii) the runtime lookup behind
+    `turok.cfg bake_textures 1` with the ordinary golden A/B is not written yet.
+  - → detail: [phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.

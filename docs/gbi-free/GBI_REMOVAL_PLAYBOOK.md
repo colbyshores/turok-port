@@ -4569,7 +4569,7 @@ bit. So the whole change is three `case` labels in `tgfx_native_seam_supported()
 `tgfx_native_seam_supported(TGFX_SEAM_S2)` = 1 and needed no re-point.
 
 **Measured, not assumed:** `tools/ralph_3ds_ab.sh --mask all` on the standard guest arm (`warp 2000`,
-frame 300) — both arms `BOOT_OK`, row 14:53Z in `ab/AB-3DS.md`, `mae 6.9673 / bad_pct 29.48 %`.
+frame 300) — both arms `BOOT_OK`, row 14:53Z in `docs/gbi-free/ab/AB-3DS.md`, `mae 6.9673 / bad_pct 29.48 %`.
 The attribution is the same-day control family sharing arm-A md5 `a1541468`: world-only `s1..s7`
 `mae 6.0923`, world+sky `s1..s7,s6` `mae 6.9948`, `all` `6.9673` — the all-seam frame lands **on** the
 sky row, so the newly-enabled seams add no measurable residual; the whole delta is the parked
@@ -5727,3 +5727,35 @@ key is the dedup hash you already have at the create call, it is defined on the 
 the "hit" can never skip anything.
 
 Finding: [findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
+
+## iter 330 — Phase 5b: the texture bake, measured (4745 pairs, 4723 keys, 34.6 MiB)
+
+`tools/bake_3ds.py` is the first half of the Phase 5b tool: it walks the cart's `isTextureSets`
+root (1033 sets, every one RNC method 2), enumerates every (bitmap, palette) pair the runtime can
+decode (**4745**), and keys each one by an **input identity** — FNV-1a 64 over the
+`CROMTextureFormat` word plus the exact raw bitmap and palette bytes the decoder reads, per the
+iter-329 measurement that the runtime content hash is post-decode and therefore unusable as a key.
+`--verify` decodes every pair (0 errors, deterministic, key-unique), `--emit PREFIX` writes
+`PREFIX.idx` (`key / fmt / w / h / off / len`) + `PREFIX.bin` (the RGBA8 payload, deduped to
+**4723** unique blobs, **34.63 MiB**).
+
+Three numbers that change the plan rather than decorate it:
+
+1. **The palette record size is per-format.** 32 B (16 entries) for CI4_RGBA / CI4_IA but **512 B
+   (256 entries) for CI8_RGBA**; those are the only two sizes in the cart, measured as
+   `(fmt, bytes) = {(0,32):40, (0,512):288, (1,32):932, (3,32):105}`. A "palette is 16 entries"
+   assumption silently corrupts all 1591 CI8 pairs. Read the block, don't assume the struct.
+2. **Input-key dedup is 0.5 %** (4723/4745) — the flash cost is the sum over pairs, and the
+   runtime's own content-hash dedup is what collapses the rest, so the two keys must stay separate.
+3. **The baked RGBA8 is bigger than the cart it comes from** (34.6 MiB vs 6.49 MB; ≈17 MiB even at
+   16-bit 3DS formats, against the `=0` mesh half's ≈2.17 MiB). So "bake everything" is a product
+   decision about flash, and belongs with the T1 format lever or a per-level scope — not a free win.
+
+**What this does NOT prove, and the named next gate:** a Python mirror cannot assert the acceptance
+sentence "byte-for-byte with the PC runtime path". The cheap closure is a `TUROK_BAKE_DUMP=<dir>`
+one-liner at `src/PR/tengine/textload.c:317` (where the runtime already computes its content hash)
+that writes `rgba[]` under the same input-key name, then one `cmp` over the 4723 files. Transferable
+rule: **a bake tool's equality gate must be the runtime's own output, not a re-implementation's
+agreement with a comment.**
+
+Finding: [findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
