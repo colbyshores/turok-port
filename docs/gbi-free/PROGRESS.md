@@ -645,6 +645,18 @@
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
+  - **iter 152 — the shade lane is retired as the residual's owner, and the new branch's OFF arm is
+    byte-identical.** Built the probe iter 151 §7 named: `turok.cfg nativeshade <0|1>` forces the native PICA
+    vertex shader's shade RGB to 1.0 *after* lighting (keeping `r4.w`, where the fog factor rides). `nativeshade 0`
+    vs the pre-change capture: `mae 0.0000`, `max_delta 0`, `identical yes` — an `ifu` branch off costs zero
+    pixels and the frame-locked capture is reproducible across a rebuild. `nativeshade 1` makes the frame
+    **worse** (`mae 6.05 → 7.56`, `bad_pct 27.4 → 36.3`) and in the near band the reference's sd ratio crosses
+    from `0.85` to `1.18` while the mean rises only ×1.156 ⇒ the computed shade is live and already nearer the
+    reference than any constant, so it is **not** the AC deficit's owner. Per draw: `mat 29/31/6` get much worse
+    (shade load-bearing), while `mat 30` (1.7 luma of movement on **one** probe) and `mat 10` (98 probes,
+    `10.53 → 10.65`) are **invariant** ⇒ their residuals provably live downstream of the shade lane. Next named
+    probe: `nativestagepass` walked over the covering stages of the band's owners.
+    → detail: [3ds6-the-shade-lane-is-not-the-ac-owner-and-the-default-arm-stays-byte-identical.md](findings/3ds6-the-shade-lane-is-not-the-ac-owner-and-the-default-arm-stays-byte-identical.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.

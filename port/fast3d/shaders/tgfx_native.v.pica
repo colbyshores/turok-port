@@ -69,6 +69,11 @@
 .bool texgen_en     ; true => spherical reflect-map uv from the vertex normal
 .bool light_en      ; true => cn is an int8 normal and outclr.rgb is the computed SHADE
 .bool fog_en        ; true => outclr.a carries the fog factor instead of the vertex alpha
+.bool shade_white   ; 3DS-6 ABLATION (turok.cfg `nativeshade 1`): after the shade is computed, force
+                    ; outclr.rgb to 1.0 and keep the alpha. Makes a TEXEL0*SHADE combiner sample the
+                    ; texel alone, so a boot can ask whether the frame residual is the SHADE LANE or
+                    ; something downstream of it (combiner constant / fetch). OFF in every play build:
+                    ; default false, and a `bool` uniform defaults to false at draw time.
 
 ; ---------------- constants ----------------
 .constf inv255(0.003921569, 0.003921569, 0.003921569, 0.003921569) ; 1/255: u8 attr -> 0..1
@@ -191,6 +196,16 @@
 		mul r4.xyz, inv255, r4
 	.else
 		mul r4, inv255, incn             ; the plain vertex colour (0..255 -> 0..1)
+	.end
+
+	; ---------- the 3DS-6 SHADE ABLATION ----------
+	; `nativeshade 1` only. Both arms above land in r4.rgb as a 0..1 shade, so zeroing then adding the
+	; literal 1 gives exactly `TEXEL0` for a `TEXEL0*SHADE` combiner while leaving every other lane
+	; (notably the fog factor in r4.w) untouched. Constant first: on PICA a uniform/constant is only
+	; encodable in the source1 slot.
+	ifu shade_white
+		mul r4.xyz, zerovec, r4
+		add r4.xyz, onevec, r4
 	.end
 
 	; ---------- alpha: fog factor, or the vertex's own alpha ----------

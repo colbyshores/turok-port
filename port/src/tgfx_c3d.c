@@ -136,6 +136,7 @@ static void mat_identity(float *m) {
 typedef struct {
     int mvp, uvx, tgv, lights, fogv;              /* float vector register bases */
     int uv_quant, texgen_en, light_en, fog_en;    /* boolean register ids (raw, 0x68..0x77) */
+    int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
 } C3dNativeUniforms;
 
 static DVLB_s           *s_nat_dvlb;
@@ -180,20 +181,23 @@ static void c3d_native_shader_init(void) {
     s_nat_u.texgen_en = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "texgen_en");
     s_nat_u.light_en  = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "light_en");
     s_nat_u.fog_en    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fog_en");
+    s_nat_u.shade_white = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "shade_white");
     {
         char line[192];
         snprintf(line, sizeof line,
                  "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d "
-                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x",
+                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x",
                  (unsigned) tgfx_native_shbin_size,
                  s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv,
                  (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
-                 (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff));
+                 (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff),
+                 (unsigned) (s_nat_u.shade_white & 0xff));
         plat3dsBootLog(line);
     }
     if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
         || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
-        || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)) {
+        || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)
+        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white)) {
         /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
          * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
          * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
@@ -2271,6 +2275,12 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
+    /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
+     * function is the ONLY place the native program's uniforms are written: the probe path and the world
+     * path therefore cannot disagree about it. OFF (the shipped default) is what a bool uniform already
+     * holds at draw time, so a play build's GPU state is unchanged by this line existing. */
+    { extern int g_cfg_nativeshade;
+      C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.shade_white, g_cfg_nativeshade ? true : false); }
 }
 
 /* ★ 3DS-3c REMOVED the direct-draw entry that used to live here (`c3d_native_draw_mesh`, which swapped

@@ -167,6 +167,21 @@ int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3
                                         its own input, everything else unchanged. Compare the frame against the
                                         reference arm with tools/ppm_ab.py: a stage that owns the residual moves
                                         `mae` / `bad_pct` when neutralised, a stage that does not leaves them put. */
+int   g_cfg_nativeshade = 0;         /* turok.cfg `nativeshade <0|1>` — 3DS-6 (iter 152) SHADE ABLATION.
+                                        The frame residual measured on the device is an AC (contrast) deficit with
+                                        the MEAN preserved (findings/3ds6-the-frame-residual-is-a-per-material-
+                                        ac-deficit-and-the-mip-lattice-does-not-own-it.md), owned by the `cc=12`
+                                        world class and, per-pixel worst, by the `cc=13` weapon draws. Every
+                                        other multiplicative term in those draws was retired by measurement
+                                        (texture bytes, texel scale, fog, depth ordering, filtering, mip), which
+                                        leaves the shade lane as the one factor common to both owner classes.
+                                        0 = shipped (the shader's computed shade; byte-identical frame); 1 = the
+                                        vertex shader forces outclr.rgb to 1.0 AFTER lighting and keeps the
+                                        alpha, so a `TEXEL0*SHADE` combiner samples the texel alone. Read it
+                                        beside `natshade`: if the band's sd ratio moves toward 1.0 the owner is
+                                        the lighting/shade computation; if it stays ~0.85 at an unchanged
+                                        `mae` profile the owner sits downstream of the shade (combiner
+                                        constant or fetch), and the next lever is `nativestagepass`. */
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
@@ -458,6 +473,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
+        else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -536,6 +552,7 @@ void turokConfigSave(void)
     fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
     fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
+    fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

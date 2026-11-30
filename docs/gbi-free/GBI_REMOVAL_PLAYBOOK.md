@@ -3495,3 +3495,31 @@ must move (the lever fires). Both facts come from the same boot you were going t
 the chain *does* move the `cc=12` class (frame `mae 6.05 → 5.91`). Both statements are true. A retirement is a
 statement about the population it was measured on, so when the population changes (a rect → a frame, one
 material class → all of them) the old retirement says nothing until it is re-run.
+
+## Read an ablation in both directions, and keep its reach check in the table
+
+An ablation lever answers "is this term the residual's owner?" only if you read *how* the image moves, not just
+*that* it moved. Forcing the native PICA vertex shader's shade to a constant (iter 152, `turok.cfg nativeshade`)
+made the frame worse (`mae 6.05 → 7.56`) — which alone reads as "the shade is fine, stop looking". The
+informative part was the shape: in the near band the reference's sd ratio went from `0.85` to `1.18`, i.e. the
+ablated arm *overshoots* the reference's contrast while the mean rose only ×1.156. A lane that is flat or missing
+cannot do that; a lane whose value is already close to the reference's and which is doing real per-vertex work
+does. So the term is retired as the owner by a measurement that would otherwise have been filed as a failure.
+
+**Rule.** For any multiplicative term, run the ablation and report three numbers against the reference: `mae`,
+the mean scale, and the sd scale. `mae` worse + sd ratio crossing 1.0 ⇒ the term is live and roughly right
+(retire it as the owner). `mae` better ⇒ it was the owner. `mae` slightly worse at an unchanged sd ratio ⇒ the
+term contributes a *mean* only (a constant mis-scale, not a contrast problem).
+
+**Corollary — a per-draw "reach" column is worth more than a probe count.** The same boot's owner table
+partitioned the frame for free: rows the lever moved (`mat 29: 25.59 → 35.78`, `mat 6: 6.33 → 11.50`) are
+residuals the shade lane could explain, and rows it could not touch (`mat 30: 20.99 → 20.07` on **one** probe,
+`mat 10: 10.53 → 10.65` on 98) are residuals that provably live *downstream* of the ablated term. The biggest
+single residual in the frame sat in the second group — so the probe count that says "this row is weak evidence"
+and the invariance that says "this row is decisive about reach" are different questions, and both belong in the
+log line.
+
+**Corollary — spend one capture proving the OFF arm.** Same boot, `nativeshade 0` versus the pre-change capture:
+`mae 0.0000`, `max_delta 0`, `identical yes`. An `ifu`-gated shader branch whose uniform is false costs exactly
+zero pixels, *and* the frame-locked capture reproduces bit-for-bit across a rebuild — two facts that make every
+later A/B on this harness quotable, for a capture that costs one boot.
