@@ -1374,6 +1374,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T182432Z.md`
 > sha256 of the pre-compaction file: `2dc8802f9ebb96d588d822cd173d40f79f047b0142b6f00c5a3a49a1914aee72`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T183433Z.md`
+> sha256 of the pre-compaction file: `fd966b76e8f32d39d5d667d170c7652623a0b4a603b4cd3f2ac21024cf3aa4d6`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1649,8 +1655,6 @@
     has been a plain warp-0 world frame. Row is now `pause|200|300|` and the golden was regenerated from
     that pose (`sha e43aa460…04bcc`): at frame 200 the menu is up (`mae 15.83 / bad_pct 42.20 %` vs the
   - → detail: [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md) … (+1 more in findings/)
-  - **PARTIAL (iter 313) — ★ `pause.c` IS NOW FULLY CONVERTED, and the iter-292 "marker never replays" inference is retracted on a frame that contains the bar.** `CPause__DrawBar` (`src/PR/tengine/pause.c:1682`) stages its 18 `G_CC_SHADE` triangles (54 verts) through `TGFX_PRIM_TRIS` (`tgfx_native_stage_dyn`, `port/src/tgfx_common.c:818`) and its `gSPVertex`/`gSP2Triangles` body is gated (`src/PR/tengine/pause.c:2013`). Measured at capture frame 200: the staged draw REPLAYS (`[dyn] f=200 nv=54 … wmin=32.0`, 80 stages/run) and is **pixel-exact** against the GBI emit — `TUROK_NATIVE=all` vs the same arm with `TUROK_PAUSEBAR_GBI=1` is `mae 0.0000 / 0 differing px`, including with `TUROK_BARALPHA=255` where the bar owns **2.33 %** of the frame (so the pair is not vacuous). `TUROK_GBI_DL=1` vs `=0` is also `mae 0.0000` at both alphas; ref-vs-native on the scene is `mae 0.7401 / bad_pct 0.235 %`. 3DS `ralph_emu_check` → `BOOT_OK`. **The box's remaining half is the BUILD FLAG (`Fast3D` compiled only in debug — `tools/build_port.sh:90` / `Makefile.3ds:136` still always build `gfx_pc`/`gfx_citro3d`), not more file work.**
-  - → detail: [p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md](findings/p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
