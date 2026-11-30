@@ -327,3 +327,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T18:24:32Z | 312 | deepseek-v4.1-flash | done | green | fb178e2 | 6 | P5 cleanup (`pause.c` scene-ownership diagnosis) — done — build green [emu:BOOT_OK] |
 | 2026-11-30T18:34:32Z | 313 | deepseek-v4.1-flash | done | green | 782859c | 4 | P5 `pause.c` bar transport + `TUROK_GBI_DL` gate — done — build green [emu:BOOT_OK] |
 | 2026-11-30T18:37:45Z | 314 | deepseek-v4.1-flash | ran | n/a | 0bb10a4 | 4 | P5 tooling — A/B report `--only` now merges (both controls measured) — build green. |
+| 2026-11-30T18:43:07Z | 315 | deepseek-v4.1-flash | ran | green | 4456b0c | 3 | P5 cleanup — build-flag remainder census (zero geometry ops at GBI_DL=0; remainder = markers + state; walker named) — build green [emu:BOOT_OK] |
