@@ -1320,6 +1320,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T165633Z.md`
 > sha256 of the pre-compaction file: `f2c8c65bc2b197ad69168a7ef46db4e951a2b34edaffebc3cc5cc9c92622c638`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T170338Z.md`
+> sha256 of the pre-compaction file: `d6a0c0a2ef2094cc8e9e0eb01b24f019bad6877ac7707fd043565a1f517ab6ff`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1593,24 +1599,7 @@
     (`port/fast3d/gfx_pc.cpp:4099`, after the backend's own colour+depth clear and before the frame's first draw),
     and `tgfx_frame_owned()` now defaults to `TUROK_GBI_DL ? 0 : 1` (`port/src/tgfx_common.c:576`) — compiling the
     rects out and owning the clear are ONE act (the old env-only switch defaulted to 0, i.e. unreachable).
-  - → detail: [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md) … (+1 more in findings/)
-  - **PARTIAL (iter 304) — ★ THE 2-D GBI LAYER IS COMPLETE: the health/boss/air bar (the last raw-GBI 2-D
-    draw) is staged.** `COnScreen__DrawBarGraphic` (`src/PR/tengine/onscrn.c:2544`) now stages a quad through the
-    existing TWO-UNIT stager (`onfont_tex2` + `s_on16_tex1` + `on16_stage_uv(..., u1 = width/BAR_WIDTH)`), and its
-    GBI body (`onscrn.c:2599`-`2668`) is gated by `TUROK_GBI_DL`. The previous 200-iteration "the fold is flat"
-    failure was a **missing state half**, not the fold: the bar re-sets PRIM/ENV but had never published them to
-    `s_on16_prim`/`s_on16_env`, so a staged bar inherited `COnScreen__Init16BitDraw`'s white ramp — now latched at
-    `onscrn.c:2575`-`2576`. **Measured: the staged bar is pixel-identical to the GBI texrect it replaces
-    (`TUROK_NATIVE=all` vs `=all TUROK_NATIVE_FONT=0` → AE 0 on `w6000` frame 120, full frame)**, default-build
-    parity unchanged (`w6000` reference-vs-native AE 33749 / mae 0.048, the recorded 0.05), and gate neutrality
-    `TUROK_GBI_DL=1` vs `=0` at `TUROK_NATIVE=all`: `w0` AE 0; `w6000` AE 65029 but **max_delta 1/255 and 0 px
-    differing by >10/255** — a global ±1 LSB rounding residual (not the bar; the bar is staged in both arms), named
-    as the open item. 3DS: `tools/ralph_emu_check.sh --shot` = **BOOT_OK** (reached the game loop).
-    **Next: gate the emits that existed only for that texrect** — `CGeometry__SetCombineMode` (`geometry.c:216`,
-    un-gated in iter 303 because the bar survived) and `COnScreen__Init16BitDraw`'s `G_CYC_2CYCLE`/`G_TP_NONE`/
-    `G_TF_POINT` (`onscrn.c:3904`-`3921`); the reproduce is `TUROK_GBI_DL=1` vs `=0` staying AE 0 on `walk6000`
-    (the iter-303 regression scene), `w0` and `pause`.
-  - → detail: [p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md](findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md), [p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md](findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md)
+  - → detail: [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md) … (+2 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
