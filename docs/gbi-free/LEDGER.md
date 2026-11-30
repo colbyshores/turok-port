@@ -320,3 +320,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T17:10:47Z | 305 | deepseek-v4.1-flash | done | green | a455090 | 5 | P5 — the last two 2-D-layer emitters (combine switch + `COnScreen__Init16BitDraw` prologue) gated — done — build green [emu:BOOT_OK] |
 | 2026-11-30T17:17:36Z | 306 | deepseek-v4.1-flash | done | green | 43cd065 | 4 | P5 cleanup / S4 3DS z-reset executor — done — build green [emu:BOOT_OK] |
 | 2026-11-30T17:21:37Z | 307 | deepseek-v4.1-flash | done | n/a | f95936e | 2 | P5 cleanup — review citation fix + DL=0 build proven green + C3D band-clear transport resolved to `c3d_2d_quad` with preconditions recorded — done — build green [review:FAIL] |
+| 2026-11-30T17:47:20Z | 308 | deepseek-v4.1-flash | done | green | ba67942 | 4 | P5 step 3 (S4 frame-colour clear on C3D + the effect path's second target) — done — build green [emu:BOOT_OK] |
