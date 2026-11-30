@@ -5587,3 +5587,27 @@ artifact (`tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx
 `"0"`-is-not-an-override guard from iter 323 doing its job).
 
 Finding: [findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md)
+
+## iter 325 — P5 acceptance: the residue is a 12-function closure, and the number that matters is BSS
+
+"Fast3D is not linked" is not a boolean you settle by reading `#if`s — you settle it with a symbol
+intersection. `TUROK_GBI_DL=0` already removes 60.8 % of `gfx_pc.cpp`'s text (**40 840 → 15 904 B**
+per object; whole ELF **950 468 → 909 668**, −40 800) and 41 of its 84 globals never enter the link.
+What survives is exactly **12 functions + 17 data words**: `gfx_run`/`gfx_start_frame`/`gfx_end_frame`
+(the marker tee — the one remaining architectural step), `gfx_init`/`gfx_set_framebuffer`/
+`gfx_set_mipmap_filter`/`gfx_copy_framebuffer` (plumbing the native path itself reuses),
+`gfx_texture_cache_clear`/`_delete`/`reset_texture_state`, `turok_gfx_scissor_rect`/
+`turok_gfx_viewport_rect`.
+
+**The lesson is the second measurement, not the first: text shrank, BSS did not** (`130 544 → 130 774`)
+— `.bss._ZL3rdp` 21 352 + `.bss._ZL3rsp` 8 776 B of interpreter state stay resident, and
+`rsp.loaded_vertices[136]` (~4.3 KB) is rasteriser-only. A "GBI-free" build that keeps the state it
+used to rasterise with is a link-level fiction; any walker split must shrink `rsp` in the same commit,
+or report itself as "interpreter minus its rasteriser", which is what this artifact honestly is.
+
+Method, reusable and two commands: intersect `nm --defined-only <obj>`'s `[TDBR]` symbols with
+`nm --defined-only <elf>` (small only because `--gc-sections` runs), then read `.bss._ZL3*` lines out
+of the `-Wl,-Map` file. Both halves are needed: the intersection proves *reachability*, the map proves
+*residency*, and a deletion claim needs both.
+
+Finding: [findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)

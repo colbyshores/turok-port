@@ -1724,7 +1724,23 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - → detail: [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
+  - **PARTIAL (iter 325) — conjunct 2's residue is now SIZED and NAMED: 12 functions, not "the interpreter".**
+    `build_3ds_native` (`TUROK_GBI_DL=0`) already sheds **60.8 % of the interpreter object's text**
+    (`gfx_pc.cpp.o` text **40 840 → 15 904 B**; whole-ELF text **950 468 → 909 668**, −40 800), so the
+    40.8 KB of rasteriser code is genuinely absent from the shipped image; what survives is an exact
+    **12-function / 17-data-word global closure** (intersection of the object's 84 globals with the
+    linked ELF): walker+frame `gfx_run`/`gfx_start_frame`/`gfx_end_frame`; plumbing the native path
+    itself reuses `gfx_init`/`gfx_set_framebuffer`/`gfx_set_mipmap_filter`/`gfx_copy_framebuffer`;
+    texture cache `gfx_texture_cache_clear`/`_delete`/`reset_texture_state`; 2-D publication
+    `turok_gfx_scissor_rect`/`turok_gfx_viewport_rect`. **Only three of the twelve are the marker
+    tee** — that is the whole architectural step, and it is a split, not a rewrite.
+    ★ The honest cost to fix in the same split: **BSS did not shrink** (object `130 544 → 130 774`),
+    and the map file names it — `.bss._ZL3rdp` 21 352 B + `.bss._ZL3rsp` 8 776 B = 30 128 B of live
+    interpreter state, of which `rsp.loaded_vertices[136]` (~4.3 KB) is rasteriser-only and must go
+    with the walker or a "Fast3D-free" claim is only about text.
+    Conjunct (b) (flip `release`/`archive` to native-only) is unchanged:
+    `BLOCKED: needs the 3DS-6 verdict (parked, HANDOFF-3DS6.md) or an explicit user call`.
+  - → detail: [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
