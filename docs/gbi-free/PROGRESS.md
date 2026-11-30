@@ -1748,10 +1748,31 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
+  - **CODE HALF CLOSED (iter 328, re-measured on a proven-fresh artifact): `tools/check_no_fast3d.sh` PASSes on
+    `build_3ds_native/turok.elf` (0 rasteriser symbols, 12-symbol contract) and FAILs on the `=1` control (11
+    rasteriser statics) — a falsifiable gate, and the native-only `.3dsx` still boots (`BOOT_OK`, non-black frame).**
+  - **BLOCKED (shipping half): needs the parked 3DS-6 verdict (`HANDOFF-3DS6.md`) or an explicit user go-ahead to
+    flip `Makefile.3ds` `release`/`archive-upload` to `TUROK_GBI_DL=0`** — the flag also swaps the console's
+    renderer (`port/src/tgfx_common.c:36-38`), so it ships the world-shading residual (`mae 6.9673 / bad_pct
+    29.48 %`) and is a product call, not a headless one. The remaining *code* item is the cosmetic walker TU rename
+    (17 shared statics ⇒ a multi-turn refactor that must not be started half-way).
   - → detail: [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
+  - **★ SPEC CORRECTION, MEASURED BEFORE ANY CODE (iter 329): "keyed by the runtime content hash" is not an
+    implementable key.** Both content hashes are computed on the far side of the work the bake exists to skip —
+    the mesh hash over the decoded, byte-swapped, **light-baked** `newVertices` (`geometry.c:2003`), the texture hash
+    over the decoded RGBA8 (`textload.c:317-326`) — so a lookup keyed on them cannot skip a decode. The key must be
+    an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
+    Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
+    `CACHE_BLOCK_GETVERSION`, `cart.h:251`; skipped entirely under `CHEATFLAG_PURDYCOLORS`, `cheats.c:537`), so the
+    mesh half needs the key extended or shade moved to draw time. **Textures are bake-safe (pure function of raw
+    bytes) ⇒ implement the texture half first.** Payload sizing is byte-for-byte by construction (the HAL vertex IS
+    the N64 Vtx, `turok_gfx.h:71-78`): whole-cartridge population 674 geometries / 3670 sections / 105 036 vertices /
+    99 381 facets ⇒ **≈ 2.17 MiB of blobs** (`tools/section_census.py`), additive to the 6.49 MB cart blob. Morph
+    sections (`nParts >= 3`) are never bakeable (`geometry.c:2689-2706`) and that population is still unmeasured.
+  - → detail: [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.

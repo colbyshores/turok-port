@@ -5680,10 +5680,50 @@ configuration is runtime-viable, not a link-map trophy. **The gap that remains i
 `Makefile.3ds:270` `release` / `:286` `archive-upload` still build the default `=1`, and `=0` is not a
 cosmetic flag — `port/src/tgfx_common.c:38` starts `=0` at `g_turok_native = TGFX_SEAM_ALL` (`:36` `=1`
 starts at 0, GBI renders), so a native-only release swaps the console's renderer and ships the parked
-3DS-6 residual (`ab/AB-3DS.md:525`, `mae 6.9673 / bad_pct 29.48 %`; frozen in `HANDOFF-3DS6.md`). Box left open with a `BLOCKED:` line naming the device
+3DS-6 residual (`docs/gbi-free/ab/AB-3DS.md:525`, `mae 6.9673 / bad_pct 29.48 %`; frozen in `HANDOFF-3DS6.md`). Box left open with a `BLOCKED:` line naming the device
 verdict / product call that would close it. Transferable rule: **a "prove X is gone by configuring a
 build" acceptance needs (i) a census on an artifact proven newer than its sources and (ii) a control
 that must fail, and (iii) the artifact must still do its job (boot + a non-empty frame)** — otherwise the
 census describes a binary nobody would run.
 
 Finding: [findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md)
+
+## iter 329b — Phase 5b: the bake key must be an INPUT identity, and the mesh half bakes runtime light
+
+Phase 5b's spec sentence — "keyed by the runtime content hash" — was measured before writing the tool,
+and it names an impossible key. Both runtime content hashes are computed **after** the work the bake
+exists to skip: the mesh hash over the decoded, byte-swapped, light-baked `newVertices`
+(`src/PR/tengine/geometry.c:2003`, after the de-interleave at `:2475-2491` and the light bake at
+`:2495-2556`), the texture hash over the decoded RGBA8 (`src/PR/tengine/textload.c:317-326`, while the
+raw `pFormat`/`pBitmap`/`pPalette` are in hand at `:212-233`). Keying on a post-decode hash to *skip the
+decode* is circular; the key must be FNV over the **raw block bytes**, which is also the more
+relocation-stable identity (RNC decode is a pure function of the compressed source, so the bytes hash
+the same every time the cart re-decompresses a block at a new address).
+
+The second, independent problem is that the decoded mesh is **not** a pure function of those bytes: the
+shade `v.cn` is baked from `m_Scene.m_LightDirection` rotated by the cache-block version
+(`CACHE_BLOCK_GETVERSION(addr) = addr>>30`, `src/PR/tengine/cart.h:251`; four 90° cases at
+`geometry.c:2497-2530`) and skipped entirely under `CHEATFLAG_PURDYCOLORS` (toggled live at
+`cheats.c:537`; `geometry.c:2497-2498`). `Vtx_t.cn[4]` (`lib/ultralib/include/PR/gbi.h:1071-1078`) is
+inside `sizeof(Vtx)`, so it is inside both the hash and any blob. A raw-byte-keyed mesh blob is
+therefore wrong whenever the light direction, the block rotation, or the cheat differs.
+
+Two consequences, both cheap to act on: **implement the texture half first** (its decode is a pure
+function of raw bytes — `textload.c:186-193` documents the exact mapping — so its key is safe and its
+A/B is the ordinary golden diff); and for the mesh half decide between extending the key with
+`(lightDirection, cacheBlockVersion, purdyColors)` (making the bake per-level-instance) and moving shade
+to draw time as its own rendering change. The payload side is free: the HAL vertex **is** the N64 `Vtx`
+(16 B, same fields; `port/include/turok_gfx.h:71-78`), so a section blob is `16·nVtx + 2·nIdx` and is
+byte-identical to what `tgfx_mesh_create` already receives — "byte-for-byte" is a property of the
+payload, not something the tool engineers. Whole-cartridge population (`python3
+tools/section_census.py --json`, retail ROM): 674 geometries / 3670 sections / 105 036 vertices /
+99 381 facets ⇒ **≈ 2.17 MiB of blobs**, additive to the 6.49 MB cart blob (the `=0` build still reserves
+each section's DL space, `geometry.c:2661-2676`, so the cart does not shrink). Morph sections
+(`nParts >= 3`, `geometry.c:2689-2706`) are never bakeable and that population is still unmeasured — the
+honest denominator is not 3670.
+
+Transferable rule: **a bake/cache key must be computable strictly before the work it replaces** — if the
+key is the dedup hash you already have at the create call, it is defined on the far side of the work, and
+the "hit" can never skip anything.
+
+Finding: [findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
