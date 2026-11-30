@@ -159,6 +159,35 @@ void CGeometry__ResetDrawModes(void)
 
 
 /////////////////////////////////////////////////////////////////////////////
+/* ── P5: the combine-mode EMIT is gateable, the DECISION is not ────────────────────────────────
+ * `CGeometry__SetCombineMode` is a decision (`current_combine_mode = mode`, which
+ * `turokMaterialFromSection` reads to build the native material) followed by an emit. The emit
+ * can leave before the interpreter because the native marker handler never reads the
+ * interpreter's combine word: it reads the lights/lookat axes, the fog colour+mul+offset,
+ * `geometry_mode & G_FOG`, two `other_mode_l` bits (blend alpha source / fog) plus the cycle type
+ * from `other_mode_h`, and the depth state from `geometry_mode`+ZMODE
+ * (port/fast3d/gfx_pc.cpp:3428-3518 → `tgfx_native_set_lights`/`tgfx_set_geom_fog`/
+ * `tgfx_set_draw_fog`/`tgfx_set_cycle_2cyc`/`tgfx_set_depth_state`). `gDPSetCombineMode` writes
+ * none of them, so a stalled native arm is unaffected — which is exactly why this file's
+ * render-mode and geometry-mode emits stay (they DO write `other_mode_l`/`geometry_mode`).
+ * Gated by TUROK_GBI_DL (port/include/turok_port.h) so the default build keeps every emit and
+ * every A/B instrument keeps its GBI reference arm. */
+/* ★ The gate macro must NOT parenthesise `a`/`b` and must NOT forward through
+ * `gDPSetCombineMode`: a combine half like `G_CC_PASS2` is itself a COMMA LIST of eight mux
+ * tokens (`lib/ultralib/include/PR/gbi.h:535`) that `defs.h:137` and friends use the same way,
+ * and the whole trick only works because those commas reach the 17-argument
+ * `gDPSetCombineLERP` AS separators. `gDPSetCombineMode(pkt,a,b)` is a pure forwarder
+ * (`lib/ultralib/include/PR/gbi.h:3107`: `gDPSetCombineLERP(pkt, a, b)`), so expanding straight
+ * to `gDPSetCombineLERP` is byte-identical — and it is the only form that survives an extra
+ * macro layer (measured both ways: forwarding through `gDPSetCombineMode` from inside the wrapper
+ * gives "passed 17 arguments, but takes just 3"; forwarding through `gDPSetCombineLERP` compiles
+ * to the same word as before). */
+#if TUROK_GBI_DL
+#define turokEmitCombineMode(p, a, b)	gDPSetCombineLERP((p)++, a, b)
+#else
+#define turokEmitCombineMode(p, a, b)	((void) 0)
+#endif
+
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 {
 #ifndef PLATFORM_PORT
@@ -181,122 +210,122 @@ void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 	switch (mode)
 	{
 		case	G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA,
 									G_CC_PASS2) ;
 			break ;
 		case	G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA__G_CC_FXMODE_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA,
 									G_CC_FXMODE_TOTRANSPARENT) ;
 			break ;
 		case	G_CC_ROB_SELFILLUM_PSEUDO__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_PSEUDO,
 									G_CC_PASS2);
 			break ;
 		case	G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA__G_CC_ROB_LIGHTED2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_PSEUDO_SHADEALPHA,
 									G_CC_ROB_LIGHTED2);
 			break ;
 		case	G_CC_ROB_SELFILLUM_PSEUDO__G_CC_ROB_LIGHTED2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_PSEUDO,
 									G_CC_ROB_LIGHTED2);
 			break ;
 		case	G_CC_TRILERP__G_CC_DECALRGB2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_TRILERP,
 									G_CC_DECALRGB2);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_PASS2);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_FXMODE_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_FXMODE_TOTRANSPARENT);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_FXMODE_TOCOLOR:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_FXMODE_TOCOLOR);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_FXMODE_GLARE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_FXMODE_GLARE);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT);
 			break ;
 		case	G_CC_ROB_SELFILLUM_TEXTURE__G_CC_FXMODE_TOCOLORANDTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_TEXTURE,
 									G_CC_FXMODE_TOCOLORANDTRANSPARENT);
 			break ;
 		case	G_CC_TRILERP__G_CC_MODULATERGB2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_TRILERP,
 									G_CC_MODULATERGB2);
 			break ;
 		case	G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_NONE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_TEXTURE,
 									G_CC_FXMODE_NONE);
 			break ;
 		case	G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_TEXTURE,
 									G_CC_FXMODE_TOTRANSPARENT);
 			break ;
 		case	G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_TOCOLOR:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_TEXTURE,
 									G_CC_FXMODE_TOCOLOR);
 			break ;
 		case	G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_TEXTURE,
 									G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT);
 			break ;
 		case	G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_TOCOLORANDTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_TEXTURE,
 									G_CC_FXMODE_TOCOLORANDTRANSPARENT);
 			break ;
 		case	G_CC_ROB_SELFILLUM_SOLID__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_SOLID,
 									G_CC_PASS2);
 			break ;
 		case	G_CC_ROB_LIGHTED_SOLID__G_CC_FXMODE_NONE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_SOLID,
 									G_CC_FXMODE_NONE);
 			break ;
 		case	G_CC_ROB_LIGHTED_SOLID__G_CC_FXMODE_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_SOLID,
 									G_CC_FXMODE_TOTRANSPARENT);
 			break ;
 		case	G_CC_ROB_LIGHTED_SOLID__G_CC_FXMODE_TOCOLOR:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_SOLID,
 									G_CC_FXMODE_TOCOLOR);
 			break ;
 		case	G_CC_ROB_SELFILLUM_SOLID__G_CC_FXMODE_GLARE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_SELFILLUM_SOLID,
 									G_CC_FXMODE_GLARE);
 			break ;
 		case	G_CC_ROB_LIGHTED_SOLID__G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_LIGHTED_SOLID,
 									G_CC_FXMODE_FROMCOLOR_TOTRANSPARENT);
 			break ;
@@ -304,60 +333,60 @@ void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 
 		// ONSCREEN
 		case	G_CC_ROB_DECALRGBA_PRIMALPHA__G_CC_ROB_DECALRGBA_PRIMALPHA:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_DECALRGBA_PRIMALPHA,
 									G_CC_ROB_DECALRGBA_PRIMALPHA) ;
 			break ;
 		case	G_CC_PRIMITIVE__G_CC_PRIMITIVE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_PRIMITIVE,
 									G_CC_PRIMITIVE) ;
 			break ;
 		case	G_CC_MULTIBIT_ALPHA__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_MULTIBIT_ALPHA,
 									G_CC_PASS2) ;
 			break ;
 		case	G_CC_16RGBA_4A__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_16RGBA_4A,
 									G_CC_PASS2) ;
 			break ;
 		// FX
 		case	G_CC_SHADE__G_CC_SHADE:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_SHADE,
 									G_CC_SHADE) ;
 			break ;
 		// PARTICLE
 		case	G_CC_ROB_PSEUDOCOLOR_PRIMALPHA__G_CC_ROB_PSEUDOCOLOR_PRIMALPHA:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_PSEUDOCOLOR_PRIMALPHA,
 									G_CC_ROB_PSEUDOCOLOR_PRIMALPHA) ;
 			break ;
 		case G_CC_ROB_QUACK_PRIM__G_CC_ROB_QUACK_PRIM:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_QUACK_PRIM,
 									G_CC_ROB_QUACK_PRIM) ;
 		case G_CC_ROB_QUACK_ENV__G_CC_ROB_QUACK_ENV:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_QUACK_ENV,
 									G_CC_ROB_QUACK_ENV) ;
 			break ;
 		// SCENE
 		case	G_CC_ROB_PSEUDOCOLOR_SHADEALPHA__G_CC_ROB_PSEUDOCOLOR_SHADEALPHA:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_PSEUDOCOLOR_SHADEALPHA,
 									G_CC_ROB_PSEUDOCOLOR_SHADEALPHA) ;
 			break ;
 		case	G_CC_MODULATERGB__G_CC_MODULATERGB:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_MODULATERGB,
 									G_CC_MODULATERGB) ;
 			break ;
 		// ROMSTRUC
 		case	G_CC_ROB_BLACK_PRIMALPHA__G_CC_PASS2:
-			gDPSetCombineMode((*ppDLP)++,
+			turokEmitCombineMode(*ppDLP,
 									G_CC_ROB_BLACK_PRIMALPHA,
 									G_CC_PASS2) ;
 			break ;

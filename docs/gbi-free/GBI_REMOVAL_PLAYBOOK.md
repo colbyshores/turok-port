@@ -4757,3 +4757,25 @@ that keeps the "identical" measurement from being vacuous). ARM TU compiles at b
 54,984 B; PC 5,893,540 → 5,879,736 B). Also classified as no-gate-needed: `camera.c` (projection /
 persp-normalize / viewport / scissor / lookat = authority) and `mantis.c` (`gSPSetLights1` = authority).
 Finding: [findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md)
+
+### iter 294 — `geometry.c` (P5 #8): "state emit" is too coarse — derive the gateable set from the marker's read set
+
+`geometry.c` mixes three kinds of GBI site in one file, and the split is decided by WHAT THE NATIVE MARKER
+READS. The handler (`port/fast3d/gfx_pc.cpp:3428-3518`) publishes seven facts from the interpreter's live
+state to every native draw: lights + lookat axes, fog colour/mul/offset, `geometry_mode & G_FOG`, the two
+`other_mode_l` draw-fog bits, the cycle type from `other_mode_h`, the depth state from
+`geometry_mode`+ZMODE, and the aspect. So the rule is mechanical: **gate the emits that write none of those,
+leave the rest.** Here that gated 35 `gDPSetCombineMode` sites (they write `rdp.combine_mode`, never
+published) while `gDPSetRenderMode` (three of the seven facts) and `gSPClearGeometryMode`/
+`gSPSetGeometryMode` (`G_FOG`, `G_ZBUFFER`) stay — the same conclusion `scene.c` reached from 38 sites of
+mostly state, now with the read set written down as the test instead of case-by-case judgement.
+
+Two traps, both measured. (1) The wrapper macro must expand straight to `gDPSetCombineLERP`: a combine half
+is a comma list of eight mux tokens (`gbi.h:535`, `defs.h:137`) and only the 17-arg LERP survives an extra
+macro layer — forwarding through the 3-arg `gDPSetCombineMode` (`gbi.h:3107` is a pure forwarder) yields
+"passed 17 arguments, but takes just 3", and parenthesising the halves yields the mirror-image error. (2) Run
+the neutrality pair AND both positive controls in one go: gate 1 vs 0 at `TUROK_NATIVE=all` on `w0` = MAE
+**0**, gate 1 vs 0 at `TUROK_NATIVE=0` = **32.6/255**, gate 1 `native=0` vs `all` = **0.91/255** — without
+the second number, "0" cannot be told from two dead arms. Code really leaves the TU (PC `geometry.o`
+158,720→155,844 B; ARM 23,380→21,916 B). Finding:
+[findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md)

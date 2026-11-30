@@ -1533,7 +1533,21 @@
     display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
     sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
     the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
-  - → detail: [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md), [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
+  - → detail: [p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md), [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md), [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
+  - **PARTIAL (iter 294) — `geometry.c` file 8, the combine-mode emit is now gated (35 sites); 8 files converted total;**
+    still open in `geometry.c`: `DrawShadow`'s state+DL emit, the render-mode / geometry-mode emits (they write
+    `other_mode_l`/`geometry_mode`, which the marker handler PUBLISHES — see below), and `Decompress`'s
+    vertex/triangle builder (the "Decompress DL build", the last step). The gateable set is now derived mechanically:
+    **an emit is gateable iff it writes none of the seven facts `gfx_pc.cpp:3428-3518` publishes** (lights, lookat,
+    fog colour+mul+offset, `geometry_mode & G_FOG`, the two `other_mode_l` draw-fog bits, the cycle type, the depth
+    state from geometry_mode+ZMODE, the aspect). Neutrality measured on the NATIVE arm: gate 1 vs gate 0 at
+    `TUROK_NATIVE=all`, `w0` frame 120 = `compare -metric MAE` **0 (0/65535)**; positive controls in the same run:
+    gate 1 vs 0 at `TUROK_NATIVE=0` = **32.6/255** (the emits were live) and gate 1 `native=0` vs `all` =
+    **0.91/255** (both arms live). Emit bytes really leave: PC `geometry.o` 158,720 → 155,844 B, ARM 23,380 →
+    21,916 B; both gate values compile on both targets. **Remaining real P5 draw work = `onscrn.c` (S10 leaves),
+    `tengine.c` (S4 fills + S13 tint — needs `tgfx_frame_clear_apply` first), `geometry.c`'s shadow+Decompress,
+    `pause.c`'s bar (no transport).** `camera.c`/`mantis.c`/`romstruc.c` are `gSPMatrix`/`gSPSetLights1` authority
+    only; `loadsave.c`'s two sites are inside a comment block.
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
