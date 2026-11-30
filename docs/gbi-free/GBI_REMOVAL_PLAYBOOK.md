@@ -4839,3 +4839,31 @@ ten other files, non-black coverage 95.8% vs 37.9%).** Code really leaves: PC `c
 (`arm-none-eabi-gcc -O2`) 10264→10224 B. Extended the vault pattern
 `30-architecture/patterns/gate-a-gbi-emit-by-what-the-native-marker-reads.md` with a dated section.
 Finding: [findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md)
+
+## iter 298 — P5 file 12 (`romstruc.c`): all 9 real emits are the marker's MP/lights — 0 deletable, and that is structural
+
+`romstruc.c`'s 24 `gS[PD]*` hits are **9 live emits** (17 more sit inside the `#ifdef BOUNDS_HULKS` probe block,
+`romstruc.c:2426-2526`, and `BOUNDS_HULKS` is commented out at `romstruc.c:51`): the simple-instance orientation
+(`:1726`), the animated-instance orientation (`:8916`), the two `gSPSetLights1` (`:9210` glare, `:9276` actor),
+the four `CGameObjectInstance__DoDraw` node matrices (`:10435/:10441/:10453/:10459`) and the matching pop
+(`:10497`). None is deletable, for a *source-level* reason: **the native draw transforms with the interpreter's
+live MP, not with the HAL matrix stack** — `port/fast3d/gfx_pc.cpp:3524` calls `tgfx_native_replay(idx,
+rsp.MP_matrix)`, `port/src/tgfx_common.c:862` hands that `mp` straight to `tgfx_draw_mesh_mvp`, and
+`tgfx_native_stage(TGfxMesh, const TGfxMaterial *)` (`port/include/turok_gfx.h:544`) has **no matrix field**.
+So a `gSPMatrix` in the game is not a mirror of anything; it is the only thing that puts the modelview where the
+native draw reads it, and the two `gSPSetLights1` are the same on the light channel (`tgfx_native_set_lights`,
+`turok_gfx.h:558`, is fed by the interpreter from the state these emits set). Measured (`TUROK_NATIVE=all`, w0
+frame 120, 640x480 headless EGL): gate all 9 → **mae 0.79, 8884 px (2.89%), max_delta 158**; gate only the 4
+orientation/lights → identical; gate only the 5 `DoDraw` matrices → mae 0.80, 8914 px; gate **none** of them
+(the eleven earlier files only) → **mae 0.0000, AE 0**, which is the control that proves the residual is this
+file's; `fxglare` with all 9 gated → mae 2.05, max_delta 227 (the light channel). The three non-zero rows agree
+because the viewmodel is drawn through `CGameObjectInstance__Draw` → `DoDraw`, so either half's removal leaves it
+untransformed and removing both does not double the broken area. Code really leaves: `romstruc.o` `.text`
+40139 → 39435 B (all 9), 39691 (4), 39883 (5), all four PC builds rc=0. **The consequence for P5: the remaining
+draw-emit set is `tengine.c` alone (74 sites), and the ~83 sites left across `tengine.c`/`romstruc.c`/`camera.c`/
+`mantis.c` are all blocked by the same structure — the delete needs a transport change first (carry the MP and
+the light set in the staging record and consume it at `tgfx_native_replay` instead of its `mp` argument), which
+is an S3 sub-step measurable with this same gate-vs-gate A/B.** Added the vault pattern
+`30-architecture/patterns/a-native-draw-that-reads-the-interpreter-state-makes-the-emits-the-transport.md`
+(the other direction of `a-native-object-must-leave-the-state-its-display-list-left.md`).
+Finding: [findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md)
