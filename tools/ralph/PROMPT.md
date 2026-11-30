@@ -269,6 +269,12 @@ change one line of code.
    and add one line under it: what you did, the `file:line` touched, and what is still open.
 
 ## Ground rules
+- **Never open a window on the human's desktop.** The loop's environment already points `DISPLAY`
+  at a private, invisible Xvfb (a display in the 900s). Inherit it: never write `DISPLAY=:0`,
+  `DISPLAY=:1`, or any explicit display number, and never launch a GUI directly. The 3DS emulator
+  gate owns its own display already (`tools/ralph_emu_check.sh` scans 320–400 and starts its own
+  Xvfb) — use the gate, not a manual launch. If a recipe in `CLAUDE.md` says `DISPLAY=:1`, that is
+  the human's *manual* recipe — do not copy it into a turn.
 - Never break the build. If your change doesn't compile, fix it before finishing or revert
   your own edit and record the blocker instead.
 - Never run `git add -A`, `git commit`, `git push`, or `git reset` — the loop owns git.
