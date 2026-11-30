@@ -28,3 +28,22 @@ A↔B / A↔B′ with `tools/ppm_ab.py --partition`: stripe 8.06 / 9.31, interio
 15.99, bottom band 9.11 / 18.57 — every region worse without the stage, so the stage is **load-bearing** and
 `nativefogpre` (the placement arm) was **not** indicated. Guest cfg restored; the run's only other effect is
 `docs/gbi-free/findings/3ds6-the-fog-stage-is-required-in-every-region-and-the-interior-is-native-after-all.md`.
+
+iter 165 spent the boot on a **third arm on the B side**, not a new A/B pair: B″ = the standing arm
+(`native s1,s2,s3,s4,s5,s7`) **+ `nativefogwinv 1`**, i.e. the reference's behind-camera reciprocal rule
+reproduced in the native fog lane.
+
+| when | arm B | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T05:02Z | `native s1,…,s7` + `nativefogwinv 1` | 300 | 8.4878 | 39.2823 % | d1faf4ce | 6ce5371a |
+
+**Verdict: the lever loses and ships OFF.** Against the standing arm (A `d1faf4ce…` = `iter161_A.ppm`,
+B `9a9100fa…` = `iter160_B.ppm`, `mae 6.0475`) every named region got worse — stripe 8.06 → 13.92, interior
+1.32 → 1.31, top band 9.04 → 11.48, bottom band 9.11 → 11.76 — and the band it was predicted to fix moved
+further from the reference than any other. The B″↔B pair isolates the rule from everything else: `mae 4.4045`,
+44.8 % of pixels moved, **interior 88.1 % bit-identical with max delta 1** (the two spellings' rounding), so the
+whole difference is the 1.3 % of vertices the rule touches (3 of 32 straddling draws, from the same boot's
+`census`/`natnear` lines). Detail and the retraction:
+`docs/gbi-free/findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md`.
+Guest cfg restored byte-for-byte after the run; the shipped default arm's source path is unchanged instruction
+for instruction, so the standing `mae 6.0475` row is still the one a play build reproduces.

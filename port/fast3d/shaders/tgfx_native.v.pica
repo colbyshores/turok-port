@@ -64,11 +64,17 @@
 .fvec lights[9]     ; [0]=ambient rgb (0..255)
                     ; [1..4]=dir0..dir3 (object-space, already /127-scaled on the CPU)
                     ; [5..8]=col0..col3 (0..255; an absent light carries col 0)
-.fvec fogv[1]       ; (fog_mul, fog_off, 0, 0) — the RAW G_MOVEMEM values
+.fvec fogv[1]       ; (fog_mul, fog_off, 0, 0) — the RAW G_MOVEMEM values, pre-scaled at upload
 .bool uv_quant      ; true => reproduce the interpreter's integer-texel UV truncation
 .bool texgen_en     ; true => spherical reflect-map uv from the vertex normal
 .bool light_en      ; true => cn is an int8 normal and outclr.rgb is the computed SHADE
 .bool fog_en        ; true => outclr.a carries the fog factor instead of the vertex alpha
+.bool fogwinv       ; 3DS-6 (iter 165) LEVER (turok.cfg `nativefogwinv <0|1>`): reproduce the reference's
+                    ; behind-camera reciprocal rule in the fog factor (gfx_pc.cpp:1751-1759,
+                    ; `winv = 1/w; if (winv < 0) winv = INT16_MAX`). MEASURED AND DEFEATED (see
+                    ; findings/3ds6-the-behind-camera-fog-rule-is-real-and-...): it fires on 1.3 % of
+                    ; vertices in 3 straddling draws and biases 37 % of the frame +14 luma too bright.
+                    ; Default false = the shipped arm, which is the pre-iter-165 expression exactly.
 .bool shade_white   ; 3DS-6 ABLATION (turok.cfg `nativeshade 1`): after the shade is computed, force
                     ; outclr.rgb to 1.0 and keep the alpha. Makes a TEXEL0*SHADE combiner sample the
                     ; texel alone, so a boot can ask whether the frame residual is the SHADE LANE or
@@ -82,6 +88,7 @@
 .constf cneg256(-256.0, -256.0, -256.0, -256.0)
 .constf c255(255.0, 255.0, 255.0, 255.0)
 .constf onevec(1.0, 1.0, 1.0, 1.0)
+.constf c32767(32767.0, 32767.0, 32767.0, 32767.0) ; INT16_MAX: the reference's behind-camera winv
 .constf zerovec(0.0, 0.0, 0.0, 0.0)
 .constf tgneg(-1.0, -1.0, -1.0, -1.0)
 
@@ -216,19 +223,54 @@
 	; perVertexFog/perDrawFog split: this lane is only valid for draws whose output alpha does
 	; not depend on the shade, so 3DS-2 must route shade-alpha materials to a per-DRAW factor in
 	; a TEV stage constant instead of relying on it.
-	; ★★ 3DS-6 (iter 139) — CHECKED, NOT A BUG: the mvp folds the PICA depth remap (c3d_native_mvp makes
-	; z' = (z-w)/2), so r0.z/r0.w here is (z/w - 1)/2 and NOT the interpreter's clip z/w. That is
-	; compensated where the uniform is uploaded — fogv = (2*fm, fm+fo) at tgfx_c3d.c:2098 — so this line
-	; evaluates exactly the reference's fm*z/w + fo. Recorded because it reads like an off-by-remap, and
-	; the "obvious" fix (un-remapping here) would double-correct it.
+	; ★★ 3DS-6 (iter 139) — the mvp folds the PICA depth remap (c3d_native_mvp makes z' = (z-w)/2), so
+	; r0.z/r0.w here is (z/w - 1)/2 and NOT the interpreter's clip z/w. WHICH compensation is live therefore
+	; depends on the arm: the shipped arm leaves the remap in place and the upload folds it into the uniform
+	; pair ((2*fm, fm+fo), see c3d_native_upload), while the `fogwinv` lever needs the RAW clip z (its rule
+	; is applied to the reciprocal, which does not survive the fold) and so un-remaps here instead.
+	; ★★ 3DS-6 (iter 165) — THE REFERENCE'S BEHIND-CAMERA RULE, BEHIND A LEVER. gfx_pc.cpp:1751-1759 does
+	; `winv = 1/w; if (winv < 0) winv = INT16_MAX;` then `fog_z = z*winv*fog_mul + fog_offset` — a vertex
+	; BEHIND the eye (w < 0) gets a 32767x reciprocal, not a negative one. Computing z/w on both sides of
+	; w=0 throws that sign flip away. This block reproduces it FAITHFULLY (raw clip z recovered by
+	; un-doing the mvp's depth remap, `z_clip = 2*z' + w`) and it is OFF by default because MEASURING it
+	; moved every region AWAY from the reference (whole frame mae 6.0475 -> 8.4878): the reference's
+	; near-ground fog is not railed, and the bottom band's residual is not a fog AMOUNT. The arm stays
+	; because it is the cheapest way to re-ask the question on a different scene. One documented
+	; deviation: at |w| < 0.001 the reference floors w to +0.001 (winv = +1000, NOT railed) out of the
+	; divide-by-zero guard; here the strict `0 < w` test rails that measure-zero band too. Every other
+	; input is the reference expression term for term.
 	ifu fog_en
-		rcp r7.x, r0.w                   ; 1/w
-		mul r7.x, r0.z, r7.x             ; z/w (PICA range; fogv is pre-scaled, see the block comment)
-		mul r7.x, fogv[0].x, r7.x        ; * fog_mul
-		add r7.x, fogv[0].y, r7.x        ; + fog_off
-		max r7.x, zerovec.x, r7.x
-		min r7.x, c255.x, r7.x
-		mul r4.w, inv255.x, r7.x         ; the reference stores the factor in a uint8
+		ifu fogwinv
+			rcp r7.y, r0.w                   ; 1/w
+			slt r7.z, zerovec.x, r0.w        ; p = (0 < w) — the vertex is IN FRONT of the eye
+			mul r7.w, tgneg.x, r7.z          ; -p   (PICA has no `sub`; a negate const is the idiom)
+			add r7.w, onevec.x, r7.w         ; 1-p  — behind (or on) the camera plane
+			mul r7.z, tgneg.x, r7.y          ; -1/w
+			add r7.z, c32767.x, r7.z         ; INT16_MAX - 1/w  (the reference's substitution, :1752-1754)
+			mul r7.z, r7.w, r7.z             ; … only where w <= 0
+			add r7.y, r7.y, r7.z             ; winv = (w > 0) ? 1/w : INT16_MAX
+			add r7.z, r0.z, r0.z             ; 2*z'
+			add r7.z, r7.z, r0.w             ; + w = the RAW clip z (inverse of the remap)
+			mul r7.z, r7.z, r7.y             ; z * winv      (z/w in front; railed behind)
+			mul r7.z, fogv[0].x, r7.z        ; * fog_mul
+			add r7.z, fogv[0].y, r7.z        ; + fog_off
+			max r7.x, zerovec.x, r7.z
+			min r7.x, c255.x, r7.z
+			mul r4.w, inv255.x, r7.x         ; the reference stores the factor in a uint8
+		.else
+			; THE SHIPPED ARM — the same expression the pre-iter-165 build ran, instruction for instruction:
+			; the upload pre-scales the uniform pair to (2*fm, fm+fo) so that this line evaluates exactly
+			; the reference's fm*(z/w) + fo on the PICA-range z/w. (See c3d_native_upload's note: the
+			; (2x, +fm) fold and the un-remap are two spellings of one linear map; the lever's arm needs
+			; the raw pair, this arm needs the folded one, which is why the fold lives in the upload.)
+			rcp r7.x, r0.w                   ; 1/w
+			mul r7.x, r0.z, r7.x             ; z/w (PICA range; fogv is pre-scaled, see the block comment)
+			mul r7.x, fogv[0].x, r7.x        ; * fog_mul
+			add r7.x, fogv[0].y, r7.x        ; + fog_off
+			max r7.x, zerovec.x, r7.x
+			min r7.x, c255.x, r7.x
+			mul r4.w, inv255.x, r7.x         ; the reference stores the factor in a uint8
+		.end
 	.else
 		mul r4.w, inv255.w, incn.w
 	.end

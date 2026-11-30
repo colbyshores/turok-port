@@ -137,6 +137,8 @@ typedef struct {
     int mvp, uvx, tgv, lights, fogv;              /* float vector register bases */
     int uv_quant, texgen_en, light_en, fog_en;    /* boolean register ids (raw, 0x68..0x77) */
     int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
+    int fogwinv;                                  /* 3DS-6 (iter 165) lever: the reference's behind-camera
+                                                     reciprocal rule in the fog factor (default false) */
 } C3dNativeUniforms;
 
 static DVLB_s           *s_nat_dvlb;
@@ -182,22 +184,23 @@ static void c3d_native_shader_init(void) {
     s_nat_u.light_en  = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "light_en");
     s_nat_u.fog_en    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fog_en");
     s_nat_u.shade_white = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "shade_white");
+    s_nat_u.fogwinv   = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fogwinv");
     {
         char line[192];
         snprintf(line, sizeof line,
                  "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d "
-                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x",
+                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x",
                  (unsigned) tgfx_native_shbin_size,
                  s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv,
                  (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
                  (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff),
-                 (unsigned) (s_nat_u.shade_white & 0xff));
+                 (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff));
         plat3dsBootLog(line);
     }
     if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
         || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
         || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)
-        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white)) {
+        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)) {
         /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
          * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
          * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
@@ -2286,9 +2289,11 @@ static void c3d_native_tf_mono(C3D_Mtx *m)
  * ★★ 3DS-6 — THE FOG UNIFORMS ARE IN THE SHADER'S OWN DEPTH UNITS, NOT THE PLAN'S. `fog_mul`/`fog_off`
  * arrive RAW (the N64's `fm`/`fo`, and the reference expression `clamp(zw*fm + fo, 0, 255)/255` is indexed
  * by the GL/N64-range `zw` in [-1,+1]). Since 3DS-6 the shader's `r0.z/r0.w` is PICA-range [-1,0] — the
- * range the hardware needs — so `zw_pica = (zw_gl - 1)/2` and the same factor is `fm*(2*zw_pica + 1) + fo`
- * = `(2*fm)*zw_pica + (fm + fo)`. The conversion lives HERE rather than in the shader so the plan keeps
- * carrying the reference's units and `tgfx_c3d_fog_selftest` keeps scoring the reference expression. */
+ * range the hardware needs. WHICH side carries the compensation depends on the arm: the SHIPPED arm keeps
+ * that range in the shader and folds the remap into this pair ((2*fm, fm+fo)), while the `fogwinv` lever
+ * un-remaps in the shader to the raw clip z and therefore takes the raw pair (see the branch below). The
+ * plan itself always carries the reference's units, so the selftest's CPU model of the reference expression
+ * is unchanged. */
 static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
                               int uv_quant, int texgen_en, int light_en, int fog_en)
@@ -2303,13 +2308,21 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
     for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
     C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
     /* ★ 3DS-6 (iter 153) — FOG-FACTOR SCALE, folded into the uniform that already carries the factor.
-     * The shader computes f = fogv[0].x*(z/w) + fogv[0].y with (z/w) the depth-remapped value, and the
-     * upload below pre-scales the pair so that expression equals fog_mul*(z/w_ref) + fog_off exactly
-     * (see the shader block comment). Multiplying BOTH terms by s therefore scales f by s with no shader
-     * change and no change to the clamp: s=1 is an exact identity (100 = shipped, byte-identical frame). */
-    { extern int g_cfg_nativefogscale;
+     * Multiplying BOTH terms of the pair by s scales the shader's factor by s whatever the arm, with no
+     * shader change and no change to the clamp: s=1 is an exact identity (100 = shipped). */
+    { extern int g_cfg_nativefogscale, g_cfg_nativefogwinv;
       const float fs = (float) ((g_cfg_nativefogscale > 0) ? g_cfg_nativefogscale : 100) * 0.01f;
-      C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fs * fog_mul, fs * (fog_mul + fog_off), 0.0f, 0.0f); }
+      /* ★ 3DS-6 (iter 165): the pair sent depends on the ARM, because the two arms consume different
+       * depth units. Shipped (`fogwinv 0`): the shader keeps the remapped z/w and reads (2*fm, fm+fo) —
+       * the fold that makes 2*fm*z'/w + (fm+fo) equal the reference's fm*(z/w) + fo. Lever
+       * (`fogwinv 1`): the shader un-remaps to the raw clip z and needs the RAW pair, since its rule is
+       * a substitution on the reciprocal (INT16_MAX) that no linear fold can carry. Both carry the same
+       * `nativefogscale` factor, so the scale lever stays orthogonal to this one. */
+      if (g_cfg_nativefogwinv)
+          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, fs * fog_mul, fs * fog_off, 0.0f, 0.0f);
+      else
+          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fs * fog_mul, fs * (fog_mul + fog_off), 0.0f, 0.0f);
+      C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false); }
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
@@ -3283,17 +3296,29 @@ sort:
 
 /* Project this draw's triangles and note every material whose triangle covers the patch centre.
  * Returns the covering-triangle count (0 = this draw cannot own the patch). */
-/* The interpreter's own per-vertex fog INPUT for one object-space vertex: `z/w` in the GL clip space the
- * FAST3D arm transforms into, computed from the same `mp` the native draw receives (gfx_pc.cpp:1751-1760:
- * `fog = clamp(z*winv * fog_mul + fog_offset, 0, 255)`, `winv` floored for a non-positive w). Recomputing it
- * here rather than reading a stored byte is the point of the probe: the reference side of the comparison must
- * be produced by the SAME expression the reference arm runs, on the same matrix, at the same vertex. */
+/* The interpreter's own per-vertex fog INPUT for one object-space vertex: `z * winv` in the GL clip space
+ * the FAST3D arm transforms into, computed from the same `mp` the native draw receives
+ * (gfx_pc.cpp:1751-1760: `fog = clamp(z*winv * fog_mul + fog_offset, 0, 255)`). Recomputing it here rather
+ * than reading a stored byte is the point of the probe: the reference side of the comparison must be
+ * produced by the SAME expression the reference arm runs, on the same matrix, at the same vertex.
+ *
+ * ★ 3DS-6 (iter 165) — THIS MODEL WAS MISSING THE BEHIND-CAMERA RULE, and it is the instrument that
+ * scored every census/owner claim up to iter 164. The reference does NOT divide by a floored w: it
+ * takes `winv = 1/w`, and if that is NEGATIVE it substitutes INT16_MAX (gfx_pc.cpp:1754-1757). So a
+ * vertex BEHIND the eye (w < 0) is railed toward fog=255, not mirrored into [-1,+1]. The `w <= 0.001`
+ * floor alone returns `z/0.001`, a finite positive number that can be *anywhere*, which is why the
+ * bottom band's census rows never matched the pixel-level signed `k` (iter 164 §5). The floor is kept
+ * for the one case the reference actually uses it for (`|w| < 0.001`), and the sign rule is applied to
+ * the reciprocal, exactly as written there. */
 static float c3d_ref_zw(const float *mp, const float *p)
 {
     float z = p[0] * mp[2] + p[1] * mp[6] + p[2] * mp[10] + mp[14];
     float w = p[0] * mp[3] + p[1] * mp[7] + p[2] * mp[11] + mp[15];
-    if (w <= 0.001f) w = 0.001f;              /* gfx_pc.cpp:1753-1756 */
-    return z / w;
+    float winv;
+    if (w < 0.001f && w > -0.001f) w = 0.001f;   /* gfx_pc.cpp:1753-1755 (fabsf(w) < 0.001f) */
+    winv = 1.0f / w;
+    if (winv < 0.0f) winv = 32767.0f;            /* gfx_pc.cpp:1756-1758 (INT16_MAX) */
+    return z * winv;
 }
 
 static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
@@ -3392,7 +3417,14 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                         if (tk < tmn) tmn = tk; if (tk > tmx) tmx = tk;
                     }
                     if (pl->fog == 1) {                       /* 1 = the per-vertex lane (fog_en) */
-                        float fn = pl->fog_mul * zwg + pl->fog_off;
+                        /* ★ 3DS-6 (iter 165): the lane is `z_clip*winv*fm + fo`, not `fm*(z/w) + fo` — the
+                         * vertex's own behind-camera rule applies to the reciprocal, so the census and the
+                         * shader agree on the near ground plane (see c3d_ref_zw's note). */
+                        float wv = pw[k], winv;
+                        if (wv < 0.001f && wv > -0.001f) wv = 0.001f;
+                        winv = 1.0f / wv;
+                        if (winv < 0.0f) winv = 32767.0f;    /* gfx_pc.cpp:1756-1758 */
+                        float fn = pl->fog_mul * (zwg * (pw[k] * winv)) + pl->fog_off;
                         if (fn < 0.0f) fn = 0.0f; if (fn > 255.0f) fn = 255.0f;
                         nsum += q * fn;
                     }
@@ -3678,6 +3710,9 @@ static void c3d_census_report(void)
 {
     extern int g_cfg_nativefogscale;   /* iter 153: the fog-factor scale arm (printed so "the arm moved no
                                         * pixel" can be told from "the arm was never taken"). */
+    extern int g_cfg_nativefogwinv;     /* iter 165: the behind-camera reciprocal arm, printed for the same
+                                        * reason — an arm whose line does not name it can be "measured" on
+                                        * the wrong build. */
     char line[224];
     /* `f` is the RENDER frame index, not a call counter: the caller (tgfx_c3d_native_frame_reset) already
      * chose the frame, and every line must name the frame the capture is keyed to. iter 150. */
@@ -3722,8 +3757,9 @@ static void c3d_census_report(void)
     /* iter 139: the fog-channel population (see s_nfog_pv/s_nfog_pd). `pd` is the population the
      * per-draw-average hypothesis needs to be non-empty. */
     snprintf(line, sizeof line,
-             "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d of %d native draws",
-             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale, s_cen.draws);
+             "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d winv=%d of %d native draws",
+             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale,
+             g_cfg_nativefogwinv, s_cen.draws);
     plat3dsBootLog(line);
     /* ★ 3DS-6 (iter 161) — THE OTHER ARM'S DECISION, beside it. `natfogc` is what the NATIVE planner chose;
      * this line is what the Fast3D 3DS backend chose for every draw it recorded in the same frame

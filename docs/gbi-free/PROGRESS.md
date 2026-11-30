@@ -720,7 +720,7 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
@@ -2622,6 +2622,57 @@ way, and the two of them **retire two families and one attribution method by ari
   `tgfx_c3d.c:1281`) remains the standing programme and is **not** indicated here.
 - Playbook: "Predict the lever's whole family before booting it" + "A per-pixel free parameter is not
   evidence — design the null into the instrument".
+
+### Iter 165 (Phase 3DS-6) — the behind-camera rule measured: real, 1.3 % of the vertices, and the wrong way round
+
+Finding: [`findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md`](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md).
+
+**Box still open** (`mae 6.0475` — the lever ships OFF). The unit is iter 164 §5's named NEXT: reproduce the
+reference's `winv < 0 → INT16_MAX` rule in the native fog lane, one boot, and confirm the bottom band's signed
+`k → 0`. It was implemented faithfully, booted once (frame-locked, `warp 2000`, f=300) and it **refutes the
+prediction on the one arm it asked for** — which is the whole result.
+
+- **The arm.** `turok.cfg nativefogwinv <0|1>` (default 0), shader `ifu fogwinv`
+  ([`tgfx_native.v.pica:243-281`](../../port/fast3d/shaders/tgfx_native.v.pica)): `winv = (w>0) ? 1/w : 32767`
+  (PICA has no `sub`, so the select is a negate-constant), raw clip z from `2*z' + w` (the inverse of
+  `c3d_native_mvp`'s remap), `f = clamp(z_clip*winv*fm + fo)`. The `.else` branch keeps the shipped expression
+  **instruction for instruction**, because the two arms consume different depth units (the shipped arm folds the
+  remap into the uniform pair `(2*fm, fm+fo)`; a substitution on the *reciprocal* cannot be folded). Upload
+  branches on the knob ([`tgfx_c3d.c:2313-2325`](../../port/src/tgfx_c3d.c)); `natfogc` prints `winv=` so an arm
+  can never again be "measured" on a build that did not take it.
+- **Front path proven neutral by the capture, not by argument:** interior `mae 1.32 → 1.31`, **88.1 %
+  bit-identical, max delta 1** (pure rounding); the arm differs only where the rule fires (37 % of the frame).
+- **The rule's population, from the arm's own log:** `census f=300 … verts=3723 w<=0=1.3%`,
+  `natnear … skipped=0 straddle=3 of 32 native draws`, `natfogc … pervertex=32 perdraw=0`. So: 1.3 % of vertices,
+  three straddling draws (the ground plane and the viewmodel) owning more than a third of the pixels.
+- **★ It fires and it biases +14 luma the wrong way** (`--by-cond` on the lever's own footprint): untouched
+  63.03 % at `mae 4.21` / signed −0.06; every touched bucket at `mae 16–20`, signed **+13.9…+14.7**, `sdB/sdA
+  0.33`. Whole frame `mae 6.0475 → 8.4878`, `bad_pct 27.39 → 39.28 %`, all four named regions worse (stripe
+  8.06→13.92, interior 1.32→1.31, top 9.04→11.48, bottom 9.11→11.76).
+- **★ Why the prediction failed, and the part that outlives it:** (a) the bottom band's *untouched* 62 % is
+  zero-mean (−0.20) and contrast-matched (0.978) at `mae 8.38` ⇒ a per-pixel value difference, not photometric;
+  and the band's mean is **darker than a fully fog-ablated arm** (73.0 vs 74.1 against a (80,80,64) fog colour),
+  which no fog amount can produce. (b) **A fitted `k` is a direction, never an amount** — it projects onto a
+  per-pixel vector field whose null reaches 75.7 % (iter 163), so a region-mean `k = +0.54` read as "1.54× the
+  fog" is off by 214 luma on the population the lever touched. `k` may select a family; it may never size a lever
+  without its permuted-direction null. (c) **The census structurally excluded this population**:
+  `c3d_census_patch` skips any triangle with `cw <= 0` (`tgfx_c3d.c:3324`, skip at `:3347`), and its model of the
+  *reference* lane was `z/w` with a floored `w` — the substitution missing on both sides. Both models are now
+  faithful (`c3d_ref_zw` at `:3313` returns `z*winv` with the `INT16_MAX` rule; the per-vertex lane at `:3423`
+  multiplies by `w*winv`), which moves no shipped pixel and lets the next census row see this class at all.
+- Build: 3DS green (`make -f Makefile.3ds`, 1 178 880 B 3dsx; the shader's uniform table carries `fogwinv`,
+  shbin 848 → 1 076 B). PC untouched (both changed TUs are `PLATFORM_3DS`-only). The default arm is the
+  pre-iter-165 instruction sequence verbatim ⇒ neutral by construction; **no boot was spent re-proving the
+  standing 6.0475**, and `natfogc`'s new `winv=` field makes that reading unambiguous on the next boot.
+- **NEXT (named, one unit, ZERO boots):** the bottom band's untouched 62 % (`mae 8.38`, −0.20, `sdB/sdA 0.978`)
+  is the signature of a **fetch/UV/sampling** difference, the family iters 144/151 retired *frame-wide* and never
+  scoped. Add a population mask to `tools/ppm_ab.py` (`--cond-max N C.ppm`: score only pixels whose ablation
+  share `|B−C| <= N`, the mirror of `--by-cond`'s bucketing), then run the existing `--shift 4` and `--by-grad`
+  on that population. Identity staying the global minimum re-retires displacement *for this population*;
+  `sdB/sdA` falling with gradient re-opens the sampling family **scoped** — the only form in which it is legal.
+- Playbook: "A fitted `k` is a direction, never an amount — print the null before you build a lever on it" and
+  "an instrument whose population excludes the effect cannot be exonerated by its silence: audit the SKIP
+  conditions, not just the model".
 
 ### Iter 164 (Phase 3DS-6) — the twin bands are NOT one mechanism: the bottom is a 1.54× fog-AMOUNT deficit, the top is not fog
 

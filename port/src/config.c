@@ -164,6 +164,21 @@ int   g_cfg_nativefogscale = 100;    /* turok.cfg `nativefogscale <percent>` —
                                         the tails toward zero IF the factor is over-applied.
                                         ★ Contradicted-by-not-yet-run: iters 139/140 retired the fog's
                                         PLACEMENT and CHANNEL, never its MAGNITUDE. */
+int   g_cfg_nativefogwinv = 0;       /* turok.cfg `nativefogwinv <0|1>` — 3DS-6 (iter 165) BEHIND-CAMERA
+                                        RECIPROCAL RULE. The Fast3D reference does NOT divide by the clip w:
+                                        it takes `winv = 1/w` and substitutes INT16_MAX when that is
+                                        negative (port/fast3d/gfx_pc.cpp:1754-1757), so a vertex BEHIND the
+                                        eye rails the fog factor instead of mirroring it into range. The
+                                        native shader computed z/w on both sides of w=0, which discards the
+                                        flip. 1 = reproduce the reference rule (raw clip z recovered from
+                                        the depth-remapped r0.z, then `z_clip*winv*fm + fo`); 0 = shipped
+                                        (byte-identical to every pre-iter-165 arm).
+                                        ★ MEASURED AND DEFEATED — iterate 164's "the bottom band is a 1.54x
+                                        fog-AMOUNT deficit" predicted this arm would fix the band. It fired
+                                        on 1.3 % of vertices / 3 of 32 straddling draws and biased 37 % of
+                                        the frame +14 luma too bright: whole-frame mae 6.0475 -> 8.4878,
+                                        every one of the four named regions worse. Kept as a lever, OFF.
+                                        findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -491,6 +506,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
+        else if (!strcmp(key, "nativefogwinv"))    g_cfg_nativefogwinv = (int)val ? 1 : 0;  /* 0 ship / 1 reference behind-camera rule */
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
@@ -571,6 +587,7 @@ void turokConfigSave(void)
     fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
     fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
     fprintf(f, "nativefogscale %d\n",      g_cfg_nativefogscale);
+    fprintf(f, "nativefogwinv %d\n",       g_cfg_nativefogwinv);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);

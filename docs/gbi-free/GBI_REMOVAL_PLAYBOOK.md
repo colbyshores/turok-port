@@ -3820,7 +3820,15 @@ channel-consistent `k = +0.54` means the reference's fog factor is **1.54×** th
 deficit), while a wide per-channel spread would instead mean the fog **constant/colour** is wrong. The distinction
 selected the mechanism for free: amount, not colour.
 
-**(2) An attribute your shader computes at the vertex must match the CPU arm at the INVALID vertices too.**
+**(2) ☒ REFUTED BY MEASUREMENT ONE ITERATION LATER (iter 165) — kept verbatim because the reasoning is the
+trap, not the conclusion.** The behind-camera branch *is* part of the contract, and reproducing it was the
+right next experiment; the *attribution* below was wrong. Booted: the rule fires on **1.3 % of vertices in 3 of
+32 straddling draws** and biases **37 % of the frame +14 luma too bright**, making all four regions worse
+(`mae 6.0475 → 8.4878`). The band it was supposed to fix is, in its untouched 62 %, zero-mean and
+contrast-matched — a fetch/value difference — and is *darker* than a fully fog-ablated arm, which no fog amount
+can produce. Read §iter 165 for the two rules this bought.**
+
+**(2, original text) An attribute your shader computes at the vertex must match the CPU arm at the INVALID vertices too.**
 The reference computes the fog factor on the CPU and has a deliberate special case the GPU path lacked:
 `if (winv < 0) winv = INT16_MAX` ([`gfx_pc.cpp:1752`](../../port/fast3d/gfx_pc.cpp)) — a vertex **behind the
 camera** is force-saturated. The native vertex shader computes `rcp(w)` on the negative `w` and under-fogs there.
@@ -3830,3 +3838,36 @@ per-vertex, on both arms" is not enough — **the degenerate/behind-camera branc
 contract**, and a GPU rewrite silently drops it. Bisect by the geometry class (near/far, straddling/not), not by
 the term's magnitude. (Ruled out here by argument, not boot: the near-clip triangulation is
 interpolation-invariant for per-vertex attributes, so only the `winv<0` substitution changes the field.)
+
+### 3DS-6 iter 165 — a fitted `k` is a direction, never an amount; and audit an instrument's SKIP conditions
+
+Iter 164 ended with a signed `k = +0.54` ("the reference's fog factor is 1.54× ours, a pure AMOUNT deficit") and a
+prediction that reproducing the reference's `winv < 0 → INT16_MAX` branch would take the bottom band from
+`mae 9.11` to `< 3`. The branch was implemented faithfully (raw clip z recovered by un-doing the depth remap, then
+`z_clip*winv*fm + fo`), booted once frame-locked, and **it lost by 40 % on the whole frame and worse in the band
+it targeted**: 1.3 % of vertices, three straddling draws, +14 luma bias on 37 % of the frame, `sdB/sdA 0.33`
+there. Three transferable rules came out of it.
+
+**(1) A fitted `k` selects a family, never a magnitude.** `k = ⟨A−B, B−C⟩/⟨B−C, B−C⟩` is one scalar over a
+*per-pixel* vector field: the numerator is a projection whose null — same fit, direction taken from a different
+pixel — reached 75.7 % in iter 163. Region-mean `k` therefore inherits the pixel-wise free parameter and reports
+"the residual points along this term" as if it were "this term is mis-scaled by 1.54×". The two readings differ
+here by 214 luma on the population the lever touched. **Print `k` beside its permuted-direction null before a
+boot is spent on the lever**, exactly as `--project` already prints its own null; a channel-consistent `k` rules
+out a *colour* error, it does not size an *amount*.
+
+**(2) An instrument whose population EXCLUDES the effect cannot be exonerated by its silence.** 104 iterations of
+census/owner rows scored triangles through `c3d_census_patch`, which skips any triangle with a vertex at
+`cw <= 0` — the straddling class is *by construction* absent from every row, and its model of the reference's
+fog lane was `z/w` with a floored `w`, i.e. the very substitution it was being used to argue about was missing
+from both sides. So the k-fit read the excluded population's residual out of the pixels that remained. **When a
+hypothesis is about a degenerate population (behind the eye, at the clip plane, alpha≈ref, one vertex of many),
+first check the instrument's skip conditions — the model is the part you remember to inspect, the skip condition
+is the part you forget.**
+
+**(3) Re-derive the sign from an ablation before you spend the boot.** The band's residual pointed "on the fog
+axis", and the arm assumed that meant *more* fog. The fog-ablated arm was already on disk: the band reads
+74.1/73.5/52.2 unfogged, 73.8/73.3/53.6 shipped, 73.0/72.9/52.7 in the reference — the reference is **darker
+than no fog at all**, against a fog colour of (80,80,64) that is *brighter* than the content. Two captures that
+already exist falsified the sign of the lever before it was built; the check costs no boot and is the same
+"derive the lever's whole family offline" rule iter 163 applied to magnitudes, applied here to sign.
