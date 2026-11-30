@@ -1308,6 +1308,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T164030Z.md`
 > sha256 of the pre-compaction file: `f9ff6e4cee7575fc06c9a69382190827b818434b466e13f548e3efeccf391fd2`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T165014Z.md`
+> sha256 of the pre-compaction file: `74642bfc156425e34ec7db35676ff7448119ccba5e2140f9c594e76d59a5fa03`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1582,21 +1588,6 @@
     and `tgfx_frame_owned()` now defaults to `TUROK_GBI_DL ? 0 : 1` (`port/src/tgfx_common.c:576`) — compiling the
     rects out and owning the clear are ONE act (the old env-only switch defaulted to 0, i.e. unreachable).
   - → detail: [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md) … (+1 more in findings/)
-  - **PARTIAL (iter 302) — ★ P5 STEP 2 DONE for `tengine.c`: the MID-FRAME depth reset
-    (`CEngineApp__ClearZBuffer`) now has a native transport, so its fill is gated too.** It rides the
-    existing marker/replay list as a staged OP (`TGfxNativeDraw.kind` = `TGFX_STAGE_DEPTH_CLEAR`,
-    `port/src/tgfx_common.c:532/846/943`; `tgfx_clear_depth_apply` at `port/src/tgfx_gl.c:628`)
-    rather than a second mechanism, so it replays at ITS OWN position in the stream (after the world,
-    before the weapon). **Load-bearing, measured:** the suppression control
-    `TUROK_NATIVE_NODCLEAR=1` changes 0 px at spawn but **3,102–3,666 px, all inside the weapon
-    region** on walk scenes. **★ But the cross-build identity is scene-limited:**
-    `TUROK_GBI_DL=1` vs `=0` is AE 0 on `w0`/`w0-nohud`/`particles`/`walk0`/`walk2000` and
-    **AE 3888 on `walk6000`** — a 216x18 top-centre element the `=0` build does not draw, which is
-    NOT this seam (it persists with the staged clear disabled) and is the **named next step**: the
-    S10 texrect gate dropping an arena-HUD graphic, invisible to the old scene set. Add `walk6000`
-    to the A/B scenes so the class cannot recur silently. 3DS still owes both executors (`C3D_Clear`
-    per band + the depth-far quad) before `TUROK_GBI_DL=0` is a 3DS build.
-  - → detail: [p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md](findings/p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
