@@ -55,6 +55,17 @@ knows nothing about which draws the native arm actually ran. Iter 162 raised it 
 
   tools/ppm_ab.py /tmp/iter161_A.ppm /tmp/iter161_B.ppm --by-cond /tmp/iter162_fog0.ppm
 
+`--cond-max N C.ppm` is the mirror of `--by-cond`: instead of bucketing by the ablated term's share
+`|B - C|` (same definition, mean-channel luma), it DROPS every pixel whose share exceeds `N` and scores the
+rest. That turns every other switch (`--shift`, `--by-grad`, `--region`, `--partition`, the frame verdict)
+into a SCOPED measurement over the population the ablated term does not reach. Iter 165 §5 named it: the
+bottom band's untouched 62 % (share 0, `mae 8.38`, signed -0.20, `sdB/sdA 0.978`) is a fetch/UV shape that
+iters 144/151 had only ever been retired FRAME-WIDE -- and a family retired at one scale has to be re-opened
+at the scale where it is claimed, never re-used as a blanket exoneration.
+
+  tools/ppm_ab.py /tmp/iter161_A.ppm /tmp/iter161_B.ppm --cond-max 1 /tmp/iter162_fog0.ppm \
+      --region 0,280,240,400 --shift 4 --by-grad
+
 `--sweep-scale C.ppm` and `--project C.ppm` are the two ways to USE `--by-cond`. Both take C = the same
 arm with one term ablated, and both exist because of the same fact: when the ablated term is a TERMINAL
 lerp stage (the fog stage is `out = T*(1-f) + F*f`, and C is that stage removed, i.e. `T`), then the arm at
@@ -210,7 +221,7 @@ def parse_region(s):
     return x0, y0, x1, y1
 
 
-def region_stats(w, h, pa, pb, reg, metric='max', thresh=10):
+def region_stats(w, h, pa, pb, reg, metric='max', thresh=10, mask=None):
     """Per-arm mean RGB + luma sd, exact-equal fraction, mae, bad_pct and max_delta.
 
     `bad_pct`/`max_delta` use the SAME definition as the frame-level verdict (`--metric`/`--thresh`,
@@ -222,9 +233,9 @@ def region_stats(w, h, pa, pb, reg, metric='max', thresh=10):
     x0, y0, x1, y1 = reg
     x0, y0 = max(0, x0), max(0, y0)
     x1, y1 = min(w, x1), min(h, y1)
-    n = max(0, (x1 - x0) * (y1 - y0))
-    if n == 0:
+    if (x1 - x0) <= 0 or (y1 - y0) <= 0:
         return None
+    n = 0
     sir = sig = sib = 0
     sbr = sbg = sbb = 0
     sla = slb = 0.0
@@ -236,6 +247,9 @@ def region_stats(w, h, pa, pb, reg, metric='max', thresh=10):
     for y in range(y0, y1):
         base = y * w
         for x in range(x0, x1):
+            if mask is not None and not mask[base + x]:
+                continue
+            n += 1
             o = (base + x) * 3
             ar, ag, ab = pa[o], pa[o + 1], pa[o + 2]
             br, bg, bb = pb[o], pb[o + 1], pb[o + 2]
@@ -261,6 +275,8 @@ def region_stats(w, h, pa, pb, reg, metric='max', thresh=10):
             if isbad:
                 bad += 1
             eq += 1 if (ar == br and ag == bg and ab == bb) else 0
+    if n == 0:
+        return None
     def sd(s, sq):
         m = s / n
         v = sq / n - m * m
@@ -282,7 +298,7 @@ LUMA_BUCKETS = [(0, 25), (25, 50), (50, 75), (75, 100), (100, 125), (125, 256)]
 GRAD_BUCKETS = [(0, 1), (1, 2), (2, 4), (4, 8), (8, 16), (16, 256)]
 
 
-def by_luma_stats(w, h, pa, pb, reg):
+def by_luma_stats(w, h, pa, pb, reg, mask=None):
     """Residual conditioned on the REFERENCE's (A's) luma: one row per 25-level bucket.
 
     The discriminator this exists for: an ADDITIVE per-draw constant gives the same mean residual in
@@ -297,6 +313,8 @@ def by_luma_stats(w, h, pa, pb, reg):
     for y in range(y0, y1):
         base = y * w
         for x in range(x0, x1):
+            if mask is not None and not mask[base + x]:
+                continue
             o = (base + x) * 3
             la = (pa[o] + pa[o + 1] + pa[o + 2]) / 3.0
             lb = (pb[o] + pb[o + 1] + pb[o + 2]) / 3.0
@@ -325,7 +343,7 @@ def by_luma_stats(w, h, pa, pb, reg):
     return rows
 
 
-def by_grad_stats(w, h, pa, pb, reg):
+def by_grad_stats(w, h, pa, pb, reg, mask=None):
     """Residual conditioned on the REFERENCE's own local gradient magnitude.
 
     The discriminator this exists for (3DS-6): a residual whose mean is already right while the
@@ -345,6 +363,8 @@ def by_grad_stats(w, h, pa, pb, reg):
     for y in range(y0, y1):
         base = y * w
         for x in range(x0, x1):
+            if mask is not None and not mask[base + x]:
+                continue
             o = (base + x) * 3
             la = (pa[o] + pa[o + 1] + pa[o + 2]) / 3.0
             lb = (pb[o] + pb[o + 1] + pb[o + 2]) / 3.0
@@ -393,6 +413,22 @@ def by_grad_stats(w, h, pa, pb, reg):
 # population where the ablated term contributes NOTHING, i.e. where an "unfogged colour" error would have
 # to live. Bounds are inclusive-exclusive except the last.
 COND_BUCKETS = [(0, 1), (1, 2), (2, 4), (4, 8), (8, 16), (16, 256)]
+
+
+def build_cond_mask(w, h, pb, pc, cond_max):
+    """One byte per pixel: 1 = inside the `--cond-max` population (ablated-term share `|B - C| <= cond_max`).
+
+    Same share definition as `--by-cond`'s buckets (mean-channel luma of `B - C`), so a bucket boundary
+    read off that table selects exactly the population asked for here. `cond_max 0` keeps only pixels the
+    ablated term does not touch at all (bit-identical between B and C); the default `None` keeps everything.
+    """
+    m = bytearray(w * h)
+    for p in range(w * h):
+        o = p * 3
+        share = (abs(pb[o] - pc[o]) + abs(pb[o + 1] - pc[o + 1]) + abs(pb[o + 2] - pc[o + 2])) / 3.0
+        if share <= cond_max:
+            m[p] = 1
+    return m
 
 
 def by_cond_stats(w, h, pa, pb, pc, reg):
@@ -558,7 +594,7 @@ def project_stats(w, h, pa, pb, pc, reg, null_shifts):
     return out
 
 
-def shift_stats(w, h, pa, pb, reg, rng):
+def shift_stats(w, h, pa, pb, reg, rng, mask=None):
     """Exhaustive integer-offset test: `mae` of A against B sampled at (x+dx, y+dy).
 
     This is the cheap way to KILL the geometric family before spending a boot on it (port playbook:
@@ -583,6 +619,8 @@ def shift_stats(w, h, pa, pb, reg, rng):
                     if xx < 0 or xx >= w:
                         continue
                     oa = (y * w + x) * 3
+                    if mask is not None and not mask[y * w + x]:
+                        continue
                     ob = (yy * w + xx) * 3
                     s += abs(pa[oa] - pb[ob]) + abs(pa[oa + 1] - pb[ob + 1]) + abs(pa[oa + 2] - pb[ob + 2])
                     n += 3
@@ -976,6 +1014,8 @@ def main(argv):
     owner_rect = None
     owner_cond = None
     owner_share = None
+    cond_max = None
+    cond_max_path = None
     patch_log = None
     scanline = None
     partition = False
@@ -999,6 +1039,9 @@ def main(argv):
             by_luma = True
         elif a == '--by-grad':
             by_grad = True
+        elif a == '--cond-max':
+            k += 1; cond_max = float(args[k])
+            k += 1; cond_max_path = args[k]
         elif a == '--by-cond':
             k += 1; cond_path = args[k]
         elif a == '--sweep-scale':
@@ -1064,11 +1107,35 @@ def main(argv):
                             int(round(fx1 * w)), int(round(fy1 * h))))
             region_names.append(nm)
 
+    # `--cond-max N C.ppm`: keep only the pixels the ablated term does not reach (share `|B - C| <= N`).
+    # Built before anything is scored, so every switch below is scoped by the same population.
+    mask = None
+    mask_n = n
+    if cond_max_path is not None:
+        wc, hc, pc_max = read_ppm(cond_max_path)
+        if (wc, hc) != (w, h):
+            raise SystemExit(f"--cond-max size mismatch: {wc}x{hc} vs {w}x{h}")
+        mask = build_cond_mask(w, h, pb, pc_max, cond_max)
+        mask_n = sum(mask)
+        if mask_n == 0:
+            raise SystemExit(f"--cond-max {cond_max} selects no pixel")
+        if not as_json:
+            print(f"population: --cond-max {cond_max:g} {cond_max_path} keeps {mask_n} of {n} px "
+                  f"({100.0 * mask_n / n:.2f} %) -- every number below is over that subset")
+            # The `--owner*` tables walk a probe LATTICE with their own window+scope rule and are NOT
+            # filtered by this mask; say so rather than letting the population line apply to them by
+            # implication (the honest-absence rule: an instrument that ignores the selection must say so).
+            if owner_path or owner_log:
+                print("           (--owner* tables below are NOT filtered by --cond-max; scope them with "
+                      "--owner-rect / --owner-cond)")
+
     total = 0
     bad = 0
     changed = 0
     maxd = 0
     for p in range(n):
+        if mask is not None and not mask[p]:
+            continue
         o = p * 3
         dr = pa[o] - pb[o]
         dg = pa[o + 1] - pb[o + 1]
@@ -1091,18 +1158,25 @@ def main(argv):
         if isbad:
             bad += 1
 
-    mae = total / (3.0 * n)
-    bad_pct = 100.0 * bad / n
-    diff_pct = 100.0 * changed / n
+    mae = total / (3.0 * mask_n)
+    bad_pct = 100.0 * bad / mask_n
+    diff_pct = 100.0 * changed / mask_n
 
-    # pixel-identical check must not depend on float formatting
-    identical = (pa == pb)
+    # pixel-identical check must not depend on float formatting (and, when a population is selected, must
+    # be stated over the SAME population -- "identical" over the whole frame would be a different claim)
+    if mask is None:
+        identical = (pa == pb)
+    else:
+        identical = all(pa[p * 3 + c] == pb[p * 3 + c]
+                        for p in range(n) if mask[p] for c in range(3))
 
     out = {
         'a': files[0], 'b': files[1], 'w': w, 'h': h,
         'mae': round(mae, 4), 'bad_pct': round(bad_pct, 4),
         'diff_pct': round(diff_pct, 4), 'max_delta': maxd,
         'bad_metric': metric, 'bad_thresh': thresh, 'identical': identical,
+        'population_n': mask_n,
+        'cond_max': (None if cond_max_path is None else {'n': cond_max, 'c': cond_max_path}),
     }
     # `--json` prints ONE object at the very end (so `--json --region` stays parseable); the text
     # branch prints the header here and the region table below it.
@@ -1124,7 +1198,7 @@ def main(argv):
                   f"{'rect':>16} {'n':>7}  {'A mean RGB':>17} {'B mean RGB':>17} "
                   f"{'sd A/B':>13} {'eq%':>6} {'mae':>7} {'bad%':>7} {'maxd':>5}")
         for reg in regions:
-            st = region_stats(w, h, pa, pb, reg, metric, thresh)
+            st = region_stats(w, h, pa, pb, reg, metric, thresh, mask=mask)
             if st is None:
                 print(f"    {str(reg):>16}  (outside the frame)")
                 continue
@@ -1310,11 +1384,11 @@ def main(argv):
         # Residual conditioned on A's own luma: the additive-vs-blend discriminator (see module docstring).
         rects = regions if regions else [(0, 0, w, h)]
         for reg in rects:
-            rows = by_luma_stats(w, h, pa, pb, reg)
+            rows = by_luma_stats(w, h, pa, pb, reg, mask=mask)
             if not rows:
                 continue
             if not as_json:
-                st = region_stats(w, h, pa, pb, reg, metric, thresh)
+                st = region_stats(w, h, pa, pb, reg, metric, thresh, mask=mask)
                 print(f"  by-luma over {str(reg)} (bucket = A's mean-channel luma)" +
                       (f"; region luma sd A/B = {st['a_sd']:.2f}/{st['b_sd']:.2f}" if st else "") + ":")
                 print(f"    {'A luma':>8} {'n':>7} {'A mean':>8} {'B mean':>8} "
@@ -1412,7 +1486,7 @@ def main(argv):
         # (see by_grad_stats). Rows: bucket, n, mean |grad A|, sd A/B, `sdB/sdA`, mean residual.
         rects = regions if regions else [(0, 0, w, h)]
         for reg in rects:
-            rows = by_grad_stats(w, h, pa, pb, reg)
+            rows = by_grad_stats(w, h, pa, pb, reg, mask=mask)
             if not rows:
                 continue
             if not as_json:
@@ -1431,7 +1505,7 @@ def main(argv):
         # DISPLACEMENT, not a value difference (see shift_stats).
         rects = regions if regions else [(0, 0, w, h)]
         for reg in rects:
-            rows, ident = shift_stats(w, h, pa, pb, reg, shift_rng)
+            rows, ident = shift_stats(w, h, pa, pb, reg, shift_rng, mask=mask)
             best = rows[0]
             if not as_json:
                 print(f"  shift over {str(reg)} (mae of A vs B sampled at x+dx,y+dy, |d| <= {shift_rng}):")
@@ -1456,12 +1530,14 @@ def main(argv):
                 for y in range(cy, min(cy + ch, h)):
                     base = y * w
                     for x in range(cx, min(cx + cw, w)):
+                        if mask is not None and not mask[base + x]:
+                            continue
                         o = (base + x) * 3
                         la = (pa[o] + pa[o + 1] + pa[o + 2]) / 3.0
                         lb = (pb[o] + pb[o + 1] + pb[o + 2]) / 3.0
                         s += lb - la
                         c += 1
-                row.append(f"{s / c:+6.1f}")
+                row.append(f"{s / c:+6.1f}" if c else f"{'--':>6}")
             print('    ' + ' '.join(row))
 
     if as_json:

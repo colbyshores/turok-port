@@ -3871,3 +3871,29 @@ axis", and the arm assumed that meant *more* fog. The fog-ablated arm was alread
 than no fog at all**, against a fog colour of (80,80,64) that is *brighter* than the content. Two captures that
 already exist falsified the sign of the lever before it was built; the check costs no boot and is the same
 "derive the lever's whole family offline" rule iter 163 applied to magnitudes, applied here to sign.
+
+## Iter 166 — a quality difference cannot ADD variance, and a conditioning table needs a near-exact control
+
+The band's fog-inert population was carried from iter 165 as "a fetch/UV/sampling difference, the family iters
+144/151 retired frame-wide and never scoped". Scoping it (`--cond-max`, the mask mirror of `--by-cond`) and running
+the existing `--shift` / `--by-grad` produced the opposite answer, by two cheap steps.
+
+**(1) Check the SIGN of the `sd` ratio before naming a filter.** Any filter — bilinear, point, mip, any kernel —
+and any lerp toward a constant are **variance-reducing**: they mix neighbouring or reference values, and mixing
+cannot add spread. The masked band population has equal means (to 0.2 luma), **1.0 % bit-identical** pixels and
+`sdB/sdA` **1.14–1.27** in the low/mid gradient buckets. That sign alone retires the whole fetch-quality family,
+and it names the surviving mechanism positively: per-pixel independent values, i.e. two samplers reading the same
+texture at slightly different texel **positions**. Which in turn explains every prior negative in one line — a
+position difference is mean-invariant, averages away under minification (the interior, 0.97–1.02), and is large
+exactly at the band's measured max-magnification `tpp ≤ 1`.
+
+**(2) Put a near-exact control population beside any conditioning table.** `--by-grad` on the band dropped to
+0.85 in the top gradient bucket, which reads like a filter. The same table on the **interior** — `mae 1.32`,
+58.7 % bit-identical, a population the two arms agree on — drops to **0.837** in that bucket (n=464). The top
+bucket is therefore a metric artefact (a few hundred pixels where an edge lands a sub-pixel differently), and any
+earlier "high-gradient ratio drop ⇒ filter" reading was measuring it. A conditioning table's SHAPE is only
+interpretable against a population whose answer you already know.
+
+Corollary kept from iter 162 and extended: an ablation shared by both arms can prove a term load-bearing, never
+wrong. A conditioning table shared by two populations can prove a shape *belongs* to a mechanism, never that the
+mechanism is at fault — unless a near-exact control is printed in the same table.

@@ -2728,3 +2728,49 @@ at zero boot cost (A `d1faf4ce…`, B `9a9100fa…`, C `4db069ea…`, owner map 
   instrument (region × term-share) before believing a shared optimum"; "A free scalar sweep optimum is a
   collision of regions — read it per region"; "Signed `k` (amount) vs per-channel spread (colour) separates a
   fog-amount deficit from a combiner-colour error."
+
+### Iter 166 (Phase 3DS-6) — the band's untouched population is per-pixel SCATTER, not a filter (a control retires the filter reading)
+
+Finding: [`findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md`](findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md)
+(vault: `10-projects/turok/findings/gbi-free-3ds6-the-untouched-band-population-is-scatter-not-a-filter.md`).
+
+**Box still open** (`mae 6.0475` — no renderer change). The unit is iter 165 §5's named NEXT: a population mask
+on `tools/ppm_ab.py` (`--cond-max N C.ppm`, the mirror of `--by-cond`) and then the **existing** `--shift` /
+`--by-grad` run over the population the winv lever does not reach.
+
+- **The switch, neutral when absent.** `--cond-max` keeps only pixels whose ablated share `|B − C| <= N` and
+  scores the whole run over that subset (frame verdict, `--region`/`--partition`, `--by-luma`/`--by-grad`/
+  `--shift`/`--cells`, and `identical` — stated over the same population). Unmasked it still prints `mae 6.0475`,
+  `bad_pct 27.3875 %` and the four named regions 8.06 / 1.32 / 9.04 / 9.11 to the digit; `population_n` is in
+  `--json` so a masked number can never be mistaken for an unmasked one.
+- **It reproduces a hand-typed number.** iter 165 §4 quoted the band's untouched population as `mae 8.38`,
+  `sdB/sdA 0.978`, "62 %" from a script that never reached the tree. With `C = iter165_B` the mask gives
+  **8.32**, **0.976**, **62.3 %** (`--cond-max 1`) — the first 3DS-6 population named in prose that is
+  re-derivable from the tree.
+- **`--shift 3`: no displacement** — identity 8.322, best `(+1,−3)` 8.254 (**gain 0.068 = 0.8 %**, top three
+  within 0.008), against iter 159's real one at 4.3× in `mse`.
+- **★ `--by-grad` needed a control, and the control changes the reading.** Unmasked band ratios are 0.83–0.94
+  in every bucket (iter 156's "uniform AC compression"). Masked, the low/mid buckets go **> 1** (1.144–1.272)
+  while the top bucket is 0.852 — and a *masked interior* (`mae 1.32`, **58.7 % bit-identical**) shows 0.97–1.02
+  low/mid and **also 0.837 at `|grad| ≥ 16`** (n=464). ⇒ the top-bucket drop is a property of the metric (a few
+  hundred sub-pixel edge flips), not of any mechanism; the discriminating signal is the band's **excess**
+  variance at equal means, which no filter and no lerp can produce (both only reduce variance).
+- **Mechanism named, and it explains the negatives:** per-pixel independent values = two samplers reading the
+  same texture at slightly different texel **positions** — mean-invariant, invisible at minification (the
+  interior averages it away, 0.97–1.02), large at the band's max-magnification `tpp ≤ 1` (iter 147), and
+  untouched by every filter/mip/wrap lever already spent. The band's error budget also splits: the masked 62 %
+  carries 8.32 and (mae being additive) the excluded 38 % carries ≈ **10.4** — the two populations have
+  different shapes, which is why whole-band and masked `sd` ratios disagree in sign.
+- **Retired:** "the band's untouched population is a fetch/UV/sampling-**quality** difference" (scoped to this
+  population, the only scale it was claimed at), and the method of reading a `--by-grad` top-bucket ratio as a
+  filter signature without a near-exact control population beside it.
+- Build: **PC and 3DS untouched** — `git status --porcelain` lists exactly one modified file, `tools/ppm_ab.py`
+  (host-side), no C/C++/Makefile change, so `build_3ds/turok.3dsx` (iter 162 `BOOT_OK`) is the artifact.
+- **NEXT (named, one unit, one boot pair):** the half-texel **centre convention**, the one lane in this family
+  never measured (iter 134 §5 named it and moved on): `turok.cfg nativeuvbias <-1|0|+1>` in teenths of a texel,
+  folded into the per-material `uvx` bias; two arms frame-locked (`warp 2000`, `capture_frame 300`), scored
+  band-restricted (9.11) beside the interior (1.32). Prediction: band moves, interior barely; if the optimum is
+  within ±0.5 texel of 0 the conventions already agree and the scatter is the `s16` uv quantiser (1/16384 of
+  texture space ≈ 1/512 texel at 32×32), which would need an `f32` uv attribute to test.
+- Playbook: "A quality difference cannot ADD variance — check the sign of the `sd` ratio before naming a filter"
+  and "put a near-exact control population beside any conditioning table before reading its shape".
