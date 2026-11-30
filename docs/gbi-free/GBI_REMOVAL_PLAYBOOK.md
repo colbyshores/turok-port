@@ -5988,3 +5988,29 @@ keys, no differing bytes — and only the third is usually there.
 wrapped in its own `{"fm":…,"content":"…"}` envelope, so feeding `read_note`'s text straight back
 into `write_note` double-encodes the file (the on-disk note becomes one JSON string). `write_note`
 itself is faithful with plain markdown — write the authored text, never a read_note round-trip.
+
+## iter 337 — Phase 5b: the mesh-bake decision (bake the Vtx array UNLIT; the shade stays at load)
+
+The mesh half was recorded as "a decision, not code". Made it, with the two measurements that decide
+it. **(1) The cache-block version is authored instance data, not a placement artifact:** the bits come
+from `m_dwFlags & STATIC_INSTANCE_GEOMVER_MASK` OR'd into the *requested ROM address*
+(`romstruc.c:2405`, mask/shift at `cart.h:249-251`), so a section's 90°/180°/270° lighting rotation is
+deterministic game data (the texture path pins version 1 the same way, `particle.c:1555`). **(2) The
+shade and the normal are the SAME FOUR BYTES** — `Vtx_t.v.cn[4]` ≡ `Vtx_tn.n[3]+a`
+(`lib/ultralib/include/PR/gbi.h:1071-1086`) — and the bake reads the normal and overwrites it with the
+colour (`geometry.c:2551-2556`). So a shade-baked blob has destroyed the channel that would let it be
+re-lit: it is valid for exactly one `(dir, version)` pair, costs ≈5× flash to cover
+version×purdy×level-light (≈10.9 MiB, on a cart blob that does not shrink —
+`geometry.c:2661-2676`), and buys only a per-vertex table lookup.
+
+**Decision: bake the section Vtx array unlit, keyed on the raw input bytes only, and leave the light
+bake at load time** (`geometry.c:2497-2556`, untouched — so per-instance rotation, per-level light and
+the live `purdycolors` cheat all keep working). Payload is then exactly what `tgfx_mesh_create` gets
+today minus the shade (≈2.17 MiB, census unchanged), and the win is the real one: transpose + `6·n`
+swaps + content hash skipped on every re-load, a per-frame cost class the texture half already proved
+(`phase5b-the-runtime-bake-lookup-...-decode-runs-200-times-per-frame.md`). The offline walk needs no
+new decoder (`tools/section_census.py:430/:459` already yields `vert_raw` + `facets`). The remaining
+Phase 5b half that wants code is the **pre-swizzled RGBA5551/RGB565** payload — that repack is
+non-destructive (pure function of the RGBA8), which is exactly the test this finding applies.
+
+Finding: [findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md](findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md).

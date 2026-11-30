@@ -1807,6 +1807,24 @@
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
   - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md) … (+1 more in findings/)
+  - **ITER 337 — the MESH half's open question is decided: bake the Vtx array UNLIT, shade stays at
+    load time.** Two measurements settle it. (1) `CACHE_BLOCK_GETVERSION` is *authored instance data*,
+    not a placement artifact — the bits are OR'd into the requested ROM address from
+    `m_dwFlags & STATIC_INSTANCE_GEOMVER_MASK` (`src/PR/tengine/romstruc.c:2405`, mask/shift
+    `src/PR/tengine/cart.h:249-251`), so a section's 90/180/270 lighting rotation is deterministic.
+    (2) The shade and the normal are the SAME FOUR BYTES (`Vtx_t.v.cn[4]` ≡ `Vtx_tn.n[3]+a`,
+    `lib/ultralib/include/PR/gbi.h:1071-1086`) and the bake reads the normal then overwrites it
+    (`src/PR/tengine/geometry.c:2551-2556`), so a shade-baked blob cannot be re-lit: it is valid for
+    one `(dir, version)` pair and needs ≈5× flash (≈10.9 MiB, version×purdy×level-light) to cover the
+    set — `geometry.c:2661-2676` shows the cart blob does not shrink to pay for it. **So the blob is
+    the post-decode, post-swap, PRE-bake `Vtx[n]` (bytes 12..15 left as the raw planes carry them),
+    keyed on the raw input bytes only (~2.17 MiB, census unchanged), with the light bake untouched at
+    `geometry.c:2497-2556`.** The offline walk needs no new decoder
+    (`tools/section_census.py:430`/`:459` yields `vert_raw` + `facets`). **Still open in this box:**
+    the `tools/bake_3ds.py` mesh emit + a `tgfx_meshbake` reader mirroring `port/src/tgfx_texbake.c`
+    + a shade-masked equality gate; and the literal pre-swizzled RGBA5551/RGB565 texture payload (the
+    repack is NON-destructive, so it is bakeable — that half wants code, not a decision).
+  - → detail: [phase5b-the-mesh-blob-keeps-shade-at-load-time.md](findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
