@@ -4105,3 +4105,28 @@ natfogd ord=3 alpha=127 spread= 72 nv=48     <- mid weight, 28 % of range
 4. **Rank by `Δmae ÷ changed-samples`, computed from captures you already have.** No boot was needed to turn
    `6.0611 vs 6.0475` into "843 px at 2.7 luma": re-scoring the two existing PPMs against *each other* is the
    effect size of the lever, where scoring each against the reference only gives its distance to the answer.
+
+### 3DS-6 iter 175 — a partition region has no owner until a census is scoped to its rect, and one draw family can wear four regional costumes
+
+1. **A residual region named in a partition table has no owner until a census is scoped to its exact rect.** The
+   loop had four named regions (`stripe`/`interior`/`topband`/`botband`) and a per-draw owner census (`bandc`/
+   `bandd`), and had spent ~40 iterations attributing "the band's owners". But `bandc` selected on
+   `|NDC view-vertical| >= 0.72`, which reaches `capture_x < 33.6` — **34 % of the stripe's `[0, 96)` width and
+   none of its middle** — so the stripe's actual owners (mats 2/5/6/8/9/16) had never been printed. Scope the
+   census to the **region rect in the partition's own space (capture px)**, not to an NDC component that only
+   approximates it; an NDC threshold chosen for one band silently under-covers every other region.
+2. **One draw family can wear four regional costumes — check the combiner class before believing a "region
+   mechanism".** The stripe's owners are all `cc=12`/`cc=13`, byte-identical to the interior's and both bands'
+   owners. So the residual is **one whole-world shading mechanism** seen through four regions whose optics differ
+   only by how much fog/contrast each integrates, **not** four regional defects. The consequence is decisive for
+   the programme: any lever must be tried **frame-wide on the `cc=12/13` chain**, and per-region tuning is dead.
+   Before naming a region's mechanism, print that region's combiner population and diff it against the others'.
+3. **Scope your attribution tool's flags, not just its main table.** `ppm_ab.py --owner-loser` builds its overdraw
+   split from `owner_loser_split()`, which — unlike `owner_stats()` — never calls `owner_cell_in_scope`, so it
+   ignored `--owner-rect` and printed the **frame-wide** coplanar/viewmodel pairs (`mat 10`→`mat 11`:98,
+   `mat 31`) as if they were the stripe's. A rect that scopes one table and not its neighbour is a trap: read
+   which tables honour the scope before quoting any of them.
+4. **A single-probe outlier is a probe-window bleed until proven otherwise.** mat 31's `+38` residual at one
+   lattice cell was the viewmodel's edge entering the ±2 px window around a cell at the rect's bottom border —
+   its `ndc (-1.93..-0.63)` is the viewmodel's place, not the stripe's. Report a probe's geometry beside its
+   residual or a boundary bleed reads as a mechanism.

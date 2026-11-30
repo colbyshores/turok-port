@@ -2632,6 +2632,7 @@ static int       s_cen_report_calls;    /* c3d_census_report invocations for the
 static int       s_cen_blog;            /* per-frame line caps: bandd / vmd / NO PLAN */
 static int       s_cen_vmlog;
 static int       s_cen_nomat;
+static int       s_cen_slog;            /* iter 175: the striped (stripe-owner) line cap */
 /* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
  * per-frame census; it is the number that says whether the wrap rule can move any pixel at all. */
 static int       s_wrap_nr;
@@ -2736,7 +2737,7 @@ void tgfx_c3d_native_frame_reset(void)
      * lines it prints name THIS frame's draws (see the block comment at s_cen_frame_draw). The report
      * call counter is cleared after the report (above) has already read it. */
     s_cen_frame_draw = 0; s_cen_report_calls = 0;
-    s_cen_blog = 0; s_cen_vmlog = 0; s_cen_nomat = 0;
+    s_cen_blog = 0; s_cen_vmlog = 0; s_cen_nomat = 0; s_cen_slog = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
     s_nfog_pd_sp_le1 = s_nfog_pd_sp_le4 = s_nfog_pd_sp_le16 = s_nfog_pd_sp_le32 = 0;
     s_nfog_pd_sp_gt32 = 0; s_nfog_pd_sp_max = 0; s_nfog_pd_log = 0;
@@ -3116,7 +3117,7 @@ static int    s_exp_bad;
  * Per-frame counters are printed once a second (60 frames) so a long run reports the steady state instead of
  * the first, possibly-empty, frame. `debug 1` only: a play build computes nothing. */
 static struct {
-    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw, band, vm;
+    int draws, fully_out, partial, verts, wneg, xout, yout, znear, zfar, znear_raw, zfar_raw, band, vm, stripe;
 } s_cen;
 
 /* ★ 3DS-6 (iter 134) — THE EDGE BAND. The residual is not uniform: iter 134 measured it as ONE band,
@@ -3180,6 +3181,21 @@ static struct {
 #define C3D_VMRECT_X1 48.0f
 #define C3D_VMRECT_Y0 280.0f
 #define C3D_VMRECT_Y1 344.0f
+
+/* ★ 3DS-6 (iter 175) — THE STRIPE OWNER CENSUS. iter 174 §5 named the one named region that has never had
+ * its owner draws enumerated: the partition's `stripe` (`x 0..96, y 40..280` in CAPTURE px, `mae 8.06`, the
+ * largest residual region after the two edge bands). `bandc`/`bandd` select on the NDC view-vertical
+ * component with a 0.72 threshold, which reaches only capture_x < 33.6 — the extreme edge — so the wide
+ * `[33.6, 96)` part of the stripe has no owner line at all. This test is the SAME bbox-overlap form
+ * `vmrect` uses, in the SAME capture-px space the partition lives in (iter 149's corrected map:
+ * capture_x = (0.5 + 0.5*nx)*240 with nx = +N_y the view-vertical), so the population is exactly the
+ * partition's stripe and no NDC axis can be crossed. A stripe owner that is the `cc=12/13` family makes
+ * stripe + top + bottom ONE draw family (one mechanism, one lever); an empty list means the stripe is not
+ * 3-D shading at all (2-D path / clear / viewport remap) and the shading refutations do not apply to it. */
+#define C3D_STRIPE_PX0 0.0f
+#define C3D_STRIPE_PX1 96.0f
+#define C3D_STRIPE_PY0 40.0f
+#define C3D_STRIPE_PY1 280.0f
 
 /* ★ 3DS-6 (iter 145) — THE PATCH'S DEPTH WINNER, made readable instead of inferred.
  *
@@ -3348,7 +3364,12 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, fl
     if (px && pxhi >= pxlo) { px[0] = pxlo; px[1] = pxhi; px[2] = pylo; px[3] = pyhi; }
     if (px && pxhi >= pxlo && pxlo <= C3D_VMRECT_X1 && pxhi >= C3D_VMRECT_X0 &&
         pylo <= C3D_VMRECT_Y1 && pyhi >= C3D_VMRECT_Y0) { vm = 1; s_cen.vm++; }
-    return band | (vm ? 2 : 0);
+    {   /* iter 175: the stripe owner test, in capture px (see C3D_STRIPE_PX0) */
+        int stripe = 0;
+        if (px && pxhi >= pxlo && pxlo <= C3D_STRIPE_PX1 && pxhi >= C3D_STRIPE_PX0 &&
+            pylo <= C3D_STRIPE_PY1 && pyhi >= C3D_STRIPE_PY0) { stripe = 1; s_cen.stripe++; }
+        return band | (vm ? 2 : 0) | (stripe ? 4 : 0);
+    }
 }
 
 static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir, int step_in)
@@ -4038,6 +4059,13 @@ static void c3d_census_report(void)
              f, s_cen.vm, s_cen.draws, (double) C3D_VMRECT_X0, (double) C3D_VMRECT_X1,
              (double) C3D_VMRECT_Y0, (double) C3D_VMRECT_Y1, (double) C3D_CAP_W, (double) C3D_CAP_H);
     plat3dsBootLog(line);
+    /* iter 175: the stripe population — the partition's largest unenumerated residual region. Printed
+     * unconditionally (like vmrect) so an empty stripe reads as a measured absence, not a missing arm. */
+    snprintf(line, sizeof line,
+             "[tgfx3ds] stripec f=%d stripe=%d of %d native draws (capture px x %.0f..%.0f y %.0f..%.0f)",
+             f, s_cen.stripe, s_cen.draws, (double) C3D_STRIPE_PX0, (double) C3D_STRIPE_PX1,
+             (double) C3D_STRIPE_PY0, (double) C3D_STRIPE_PY1);
+    plat3dsBootLog(line);
     /* ★ 3DS-6 (iter 145/159): the patch's depth winner, one line per (PROBE, covering material). A probe
      * with `cov=0` is an ABSENCE (nothing of this frame covers that pixel under this compose), not a null
      * result — the count is printed per probe so the lattice cannot silently go empty. Entry `i=0` is the
@@ -4266,6 +4294,35 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                            (int) s_nat_mats[mi - 1].mat.tex1);
                   plat3dsBootLog(vl);
                   s_cen_vmlog++;
+              }
+          }
+          /* ★ 3DS-6 (iter 175) — NAME THE STRIPE'S OWNER DRAWS (the partition's `stripe`, capture px
+           * x 0..96 y 40..280, iter-174 §5's named next). Same columns as `bandd` plus the capture-px
+           * bbox, so the offline reader can join each owner to the region directly. A `cc=12/13` family
+           * here makes the stripe and the two edge bands one mechanism; a different/empty family means the
+           * stripe is not world shading and the shading-family refutations do not reach it. */
+          if ((flags & 4) && mi > 0 && mi <= s_nat_mat_count) {
+              if (s_cen_slog < 8) {
+                  char sl[248];
+                  snprintf(sl, sizeof sl,
+                           "[tgfx3ds] striped #%d d=%d f=%d mat=%d cc=%u nst=%d fog=%d fsi=%d fc=%02x%02x%02x "
+                           "fg=%d fd=%d blend=%d %d/%d at=%d/%d dep=%d/%d "
+                           "px=%.0f..%.0f,%.0f..%.0f ndc=%.2f..%.2f,%.2f..%.2f verts=%d",
+                           s_cen_slog, didx, turokGfxRenderFrame(),
+                           mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
+                           s_nat_mats[mi - 1].plan.fog_stage,
+                           s_nat_mats[mi - 1].plan.fog_rgba[0], s_nat_mats[mi - 1].plan.fog_rgba[1],
+                           s_nat_mats[mi - 1].plan.fog_rgba[2],
+                           s_fog_geom, s_fog_draw,
+                           s_nat_mats[mi - 1].plan.blend, s_nat_mats[mi - 1].plan.blend_src,
+                           s_nat_mats[mi - 1].plan.blend_dst, s_nat_mats[mi - 1].plan.at_en,
+                           s_nat_mats[mi - 1].plan.at_ref, s_nat_mats[mi - 1].plan.depth_test,
+                           s_nat_mats[mi - 1].plan.depth_write,
+                           (double) pbb[0], (double) pbb[1], (double) pbb[2], (double) pbb[3],
+                           (double) bb[0], (double) bb[1], (double) bb[2], (double) bb[3], ni);
+                  plat3dsBootLog(sl);
+                  s_cen_slog++;
               }
           }
           /* iter 150: the census is reported at the FRAME BOUNDARY now (tgfx_c3d_native_frame_reset),

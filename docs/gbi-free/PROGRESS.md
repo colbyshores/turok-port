@@ -3080,3 +3080,51 @@ unchanged at `mae 6.0475`, so this unit ships no render change and no new defaul
   image ramp — print the population's screen extent beside its parameter extent; and a sub-threshold bucket is
   not evidence of neutrality when its only occupant is degenerate (a factor that is uniformly zero cannot lose
   gradient)."
+
+### Iter 175 — the stripe's owners are the same `cc=12/13` world family as the bands, so the four residual regions are ONE mechanism
+
+Named by iter 174's "NEXT (named)" and implemented as written; **3DS-6 stays open** (the shipped arm is
+unchanged at `mae 6.0475` — the census is debug-only, and the frame-locked capture is byte-identical to the
+standing native arm `md5 9a9100fa…` since iter 160, which is the inertness proof).
+
+- **Instrument** ([`port/src/tgfx_c3d.c`](../../port/src/tgfx_c3d.c)): a stripe owner census scoped to the
+  partition's own rect in **capture px** — `C3D_STRIPE_PX0/X1 = 0/96`, `PY0/PY1 = 40/280` (`:3195`), matching
+  `tools/ppm_ab.py`'s `--partition` stripe fraction (`:1102`) — using the **same bbox-overlap form `vmrect`
+  uses** (`:3367-3372`), a `stripec` population line printed unconditionally beside `vmrect` (`:4065`), and up
+  to eight `striped` per-draw owner lines mirroring `bandd` plus the capture-px bbox (`:4305-4325`, cap
+  `s_cen_slog` reset at the frame boundary `:2740`). Why capture px and not an NDC component: `bandc`/`bandd`
+  select on `|NDC view-vertical| >= 0.72` and so reach only `capture_x < 33.6` — 34 % of the stripe's `[0, 96)`
+  width and none of its middle — which is exactly why the stripe's owners had never been printed.
+- **Measurement** (one boot, `debug 1`, mask `s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`, `BOOT_OK`):
+  `stripec f=300 stripe=11 of 32 native draws`; the eight logged owners are mats **2,5,6,8,9,16 = `cc=12`**
+  and **4,29 = `cc=13`** — the **same two decodes** as the interior's heavy-fog owners (mats 15/6, iter 164)
+  and the edge bands' `bandd` owners (`G_CC_TRILERP__G_CC_MODULATERGB2`,
+  [`geometry.c:243`](../../src/PR/tengine/geometry.c); `G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_NONE`,
+  [`geometry.c:248`](../../src/PR/tengine/geometry.c)).
+- **Rect-scoped residual** (`--owner --owner-rect 0,40,96,280`): mat 8 `cc12` 80 probes `mae 6.28`/`sdB/sdA
+  0.90`; mat 2 `cc12` 16 probes `5.51`/`0.96`; mat 31 `cc13` 1 probe `36.44` `+38` (viewmodel bleed at the
+  rect's bottom edge, `ndc -1.93..-0.63`). Whole stripe: A `52.5/58.9/34.9` → B `56.5/61.9/38.7` (native
+  **+4/+3/+4 brighter**), `sd 10.8 → 10.1` (**contrast lost**) — the "lifted, flattened" shape of iters 158/162.
+- **What it settles.** iter 174 §5's falsifiable branches resolve to the **"same family"** branch: the stripe is
+  3-D world shading under `cc=12/13`, so the shading-family refutations (iters 139-171) DO reach it, there is
+  no "2-D path / clear / viewport remap" escape, and **no region needs its own fix**. The residual is one
+  whole-world mechanism, so the standing programme (iter 163 `cc=12/13` chain-vs-decode precision, iter 168
+  cycle-1 SHADE operand) must be levered **frame-wide**, not per region.
+- **Tool-scope defect recorded, not worked around.** `--owner-loser`'s overdraw split comes from
+  `owner_loser_split` ([`ppm_ab.py:809`](../../tools/ppm_ab.py)), which — unlike `owner_stats` (which calls
+  `owner_cell_in_scope` at `:774`) — takes no `rect`/`cond`/`share`, so it ignored `--owner-rect` and printed
+  the **frame-wide** coplanar/viewmodel pairs (`mat 10`→`mat 11`:98, `mat 31`) as if they were the stripe's.
+  Its rows are NOT attributed to the stripe.
+- Finding: `docs/gbi-free/findings/3ds6-the-stripe-owners-are-the-same-world-combiner-family-as-the-bands.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "a partition region has no owner until a
+  census is scoped to its exact rect; one draw family can wear four regional costumes — check the combiner
+  class before believing a region mechanism; scope your attribution tool's flags, not just its main table."
+- **NEXT (named, one unit):** with the family established, the `cc=12` stage-decode precision is the standing
+  programme and the stripe's population now bounds it (mat 8's 80 cells at `sdB/sdA 0.90`, a contrast loss).
+  Extend the offline `tools/cc_const_compare.py` (iter 168) from the constant WORD to the **full per-stage
+  selector decode** — every `a/b/c/d` source token of both `G_CC_TRILERP`/`G_CC_MODULATERGB2` cycles, native
+  `c3d_plan_stage` ([`tgfx_c3d.c:1309-1378`](../../port/src/tgfx_c3d.c)) against the reference's shared
+  `gfx_cc_get_features` decode ([`gfx_cc.cpp:3`](../../port/fast3d/gfx_cc.cpp), consumed at
+  [`gfx_citro3d.cpp:929`](../../port/fast3d/gfx_citro3d.cpp)), with the single-texture `TEXEL1`→`TEXTURE0`
+  collapse (iter 143) stated, not assumed — a lane that differs in SOURCE but coincides in VALUE would be the
+  first such structure to survive every value lever, and it is the one field never compared token-for-token.

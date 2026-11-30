@@ -181,3 +181,19 @@ with `natfogd ord=3 alpha=127 spread=72 nv=48`, `ord=4 alpha=117 spread=123 nv=9
 one (`alpha=0`), so the bucket is vacuous rather than value-neutral. Detail:
 `docs/gbi-free/findings/3ds6-the-per-draw-fog-ramp-is-real-and-the-lane-touches-0-88-percent-of-the-frame.md`.
 Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).
+
+### iter 175 — the stripe owner census (debug-only; both captures byte-identical to standing)
+
+Frame-locked pair, `warp 2000`, `capture_frame 300`, mask `native s1,s2,s3,s4,s5,s7`, `BOOT_OK`.
+
+| arm | cfg | capture md5 |
+|---|---|---|
+| A (Fast3D ref) | `native 0` | `d1faf4ce184ad37ca05fdeff03834481` (standing) |
+| B (native) | `native s1,s2,s3,s4,s5,s7` + new stripe census | `9a9100fa63e0bcd313c47465b5ca1a13` (standing) |
+
+`mae 6.0475`, `bad_pct 27.3875 %` — **unchanged**: the census writes boot-log text only, so B is byte-identical
+to every native capture since iter 160. New population lines (one boot): `stripec f=300 stripe=11 of 32 native
+draws`; the eight `striped` owners are all `cc=12`/`cc=13` (mats 2,5,6,8,9,16 / 4,29) — the same family as the
+interior and both edge bands, so the four residual regions are one whole-world shading mechanism, not four.
+Detail: `docs/gbi-free/findings/3ds6-the-stripe-owners-are-the-same-world-combiner-family-as-the-bands.md`.
+Guest cfg carried `debug 1` + the standing mask; the run used the existing guest cfg unchanged.
