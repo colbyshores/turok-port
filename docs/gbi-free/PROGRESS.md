@@ -1690,13 +1690,33 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 321) — ★ `onscrn.c` IS NOW GBI-FREE AT `TUROK_GBI_DL=0` (zero RDP raster opcodes in
+    the preprocessed text), so the HUD/text file — the biggest emitter after `tengine.c` — is closed.**
+    Four families gated (`src/PR/tengine/onscrn.c`): the font prologue `COnScreen__InitFontDraw`
+    (`:2784`-`:2839`), the three `COnScreen__Prepare*Font` ramp reloads (`:2868`/`:2887`/`:2903`, `FontType`
+    kept), the two glyph fall-back bodies + the static `font_texture_load_16x16_dl[]` (`:2930`/`:2985`/
+    `:3069`), and the eight colour emits (text shadow/body at `:3305`/`:3315`/`:3337`/`:3347`, box
+    prim-colours at `:2268`/`:2286`) whose `on16_env`/`on16_prim`/staged-fill twins already sat on the
+    next line. A fifth class was DEAD CODE, not dead emit: `Draw16BitScrollTexture` /`…ClipTexture`
+    (`:4124`/`:4170`) have both callers inside `#if 0`, so gating them deletes no reachable pixel.
+    Census (`gcc -E` at `=0`): fd 10→0, f5 23→0, f3 10→0, f2 13→0, e6 10→0, e4 4→0, fa 4→0; `onscrn.o`
+    (`=0`) 47060→43040 B. The `=1` arm is **preprocessed-identical** to HEAD (whitespace-normalised diff = 0
+    lines), so the reference arm and the standing `AB-REPORT.md` rows cannot have moved. `=0` build links
+    and renders (w0 f120 rc=0, 17130 colours); the walker's dead-word alarm drops **8 → 3** classes and
+    the 3 left are exactly the named residue below. 3DS `BOOT_OK` (`TUROK_GBI_DL` defaults 1 there).
+    → detail: [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md)
+    **REMAINING for this box (next turns, in order):** (a) `camera.c`'s scissor (`0xed`) — measured-blocked
+    (the S4 marker reads the interpreter's scissor as the native view's state) ; (b) the STATIC-DL class —
+    `dlists.c` `rdpinit_dl`'s scissor+depth image (`0xed`/`0xfe`) and `mip_map*_dl`'s tile ramp
+    (`0xf5`/`0xf2`/`0xf3`), which a preprocessor flag cannot reach because the lists are DATA;
+    `rspinit_dl` must never be touched; (c) `geometry.c:488`'s `gDPSetCombineLERP` table (`0xfc`).
   - **PARTIAL (iter 318) — the dead state words' EMITTERS are censused: 12 live sites (gateable) + a
     STATIC-DL class (not gateable by a flag).** Iter 317 ordered "gate the emitters" next; this turn
     measured who they are, and the ordering is only half-achievable. **The method that failed:** a
     `backtrace()` from the walker's `gfx_dead_state_word()` (`port/fast3d/gfx_pc.cpp:53-68`) — all ten
     words print the identical `gfx_run_dl → gfx_run → turokGfxRun → osSpTaskStartGo → scSendCommand →
     CEngineApp__SendGraphicsTask → CEngineApp__UpdateGAME` stack, because the DL was built EARLIER in the
-  - → detail: [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md), [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md) … (+1 more in findings/)
+  - → detail: [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md) … (+2 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

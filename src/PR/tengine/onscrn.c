@@ -2265,10 +2265,12 @@ void COnScreen__DrawBox(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 {
 	// Setup color
 	gDPPipeSync((*ppDLP)++);
+#if TUROK_GBI_DL /* ★ P5 — the fill's colour rides the staged quad's material (onbox_stage args) */
 	gDPSetPrimColor((*ppDLP)++,
 						 255, 255,				// LOD stuff
 						 Red, Green, Blue,	// R,G,B
 						 Alpha);					// Alpha
+#endif
 
 	ONBOX_FILL(ppDLP, X1,Y1,X2,Y2, Red, Green, Blue, Alpha) ;
 }
@@ -2281,10 +2283,12 @@ void COnScreen__DrawBoxOutLine(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 
 {
 	// Setup color
 	gDPPipeSync((*ppDLP)++);
+#if TUROK_GBI_DL /* ★ P5 — see COnScreen__DrawBox */
 	gDPSetPrimColor((*ppDLP)++,
 						 255, 255,				// LOD stuff
 						 Red, Green, Blue,	// R,G,B
 						 Alpha);					// Alpha
+#endif
 
 	// Top edge
 	ONBOX_FILL(ppDLP, X1,Y1, X2,Y1+Thickness, Red, Green, Blue, Alpha) ;
@@ -2777,12 +2781,22 @@ void COnScreen__DrawDigits(Gfx **ppDLP,
 // -------------------------------------------------------------------------------------------------------------
 void COnScreen__InitFontDraw(Gfx **ppDLP)
 {
+/* ★ P5 (TUROK_GBI_DL=0): the font prologue is PURE emit — the three state words below
+ * (`gSPTexture` / texture-LUT / perspective / filter) have no native reader (the staged glyph
+ * quad carries its sampler in `TGfxMaterial.key.flags`, onscrn.c:3745), and the FontRamp TMEM
+ * load is only ever read by the GBI glyph texrect, which is gated out below. What STAYS is the
+ * decision half: the two `Set*Mode` calls (they set `current_combine_mode`/`current_render_mode`,
+ * which the staged 2-D quads copy), the `s_on16_tex_point` latch (the native twin of
+ * `G_TF_BILERP`), `FontType` and the default colour/scale. */
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++);
 	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
+#endif
 
 	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 
+#if TUROK_GBI_DL
 	gSPTexture((*ppDLP)++,
 				  0x8000,
 				  0x8000,
@@ -2791,6 +2805,7 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 
 	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
 	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+#endif
 #ifdef PLATFORM_PORT
 	s_on16_tex_point = 0;          /* the font path samples bilinear (the line above) */
 #endif
@@ -2801,6 +2816,11 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 	FontType = LARGE_FONT ;
 #endif
 
+#if TUROK_GBI_DL
+	/* The FontRamp TMEM tile-1 load: read ONLY by the GBI glyph texrect's `G_CC_MULTIBIT_ALPHA`
+	 * (TILE1 = the ramp). The native glyph arms hand the same `FontRamp` to `onfont_tex` /
+	 * `onfont_tex2` directly (onscrn.c:3410), so with the display-list build off this load has no
+	 * consumer. */
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
 									16, 16, 0,
@@ -2816,6 +2836,7 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 	gDPSetTileSize((*ppDLP)++,
 						1, 0, 0,
 						15 << 2, 15 << 2);
+#endif /* TUROK_GBI_DL */
 
 	// set the default color
 	COnScreen__SetFontColor(ppDLP, 200, 200, 138,
@@ -2844,38 +2865,53 @@ void COnScreen__SetFontScale(float XScale, float YScale)
 	GetApp()->m_OnScreen.m_FontYScale = YScale ;
 }
 
+/* ★ P5 (TUROK_GBI_DL=0): the three `Prepare*Font` calls are a ramp reload + a `FontType`
+ * decision. Only the RELOAD is emit (the GBI glyph texrect's TILE1); `FontType` is read by every
+ * text path (native included, onscrn.c:3070) so it stays unconditional. */
 void COnScreen__PrepareLargeFont(Gfx **ppDLP)
 {
 	FontType = LARGE_FONT ;
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
 									16, 16, 0,
 									G_TX_WRAP, G_TX_WRAP,
 									4, 4,
 									G_TX_NOLOD, G_TX_NOLOD);
+#else
+	(void)ppDLP;
+#endif
 }
 
 void COnScreen__PrepareKanjiFont(Gfx **ppDLP)
 {
 	FontType = KANJI_FONT ;
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
 									16, 16, 0,
 									G_TX_WRAP, G_TX_WRAP,
 									4, 4,
 									G_TX_NOLOD, G_TX_NOLOD);
+#else
+	(void)ppDLP;
+#endif
 }
 
 
 void COnScreen__PrepareSmallFont(Gfx **ppDLP)
 {
 	FontType = SMALL_FONT ;
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
 									16, 8, 0,
 									G_TX_WRAP, G_TX_WRAP,
 									4, 3,
 									G_TX_NOLOD, G_TX_NOLOD);
+#else
+	(void)ppDLP;
+#endif
 }
 
 void COnScreen__PrepareNintendoFont(Gfx **ppDLP)
@@ -2891,6 +2927,9 @@ void COnScreen__PrepareNintendoFont(Gfx **ppDLP)
 // Draw 4bit texture combined with 4bit opacity for font
 // --------------------------------------------------------------------------
 
+/* ★ P5 (TUROK_GBI_DL=0): this static display list is the GBI glyph's ramp/tile ramp — its only
+ * reference is the gated fall-back body in `COnScreen__DrawFontTexture`, so it leaves with it. */
+#if TUROK_GBI_DL
 Gfx font_texture_load_16x16_dl[] =
 {
 	gsDPSetTile(G_IM_FMT_I, G_IM_SIZ_16b, 0, 0, G_TX_LOADTILE, 0,
@@ -2907,6 +2946,7 @@ Gfx font_texture_load_16x16_dl[] =
 
 	gsSPEndDisplayList(),
 };
+#endif /* TUROK_GBI_DL */
 void COnScreen__DrawFontTexture(Gfx **ppDLP,
 										void *pTexture,
 										float XPos, float YPos,
@@ -2942,6 +2982,13 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
 		}
 	}
 #endif
+/* ★ P5 (TUROK_GBI_DL=0): the fall-back below is a PURE GBI glyph texrect (texture image + the
+ * static ramp/tile display list + one `gSPTextureRectangle`). Its native twin is the staged
+ * two-unit glyph above, which rebuilds the SAME information from `pTexture` + `FontRamp` +
+ * the latched PRIM/ENV (`s_on16_prim`/`s_on16_env`), so with the display-list build off nothing
+ * reads these words and the whole body compiles out. Last-resort bail: if the stager refuses
+ * (texture cache full) the glyph is simply not drawn, exactly like `Draw16BitTexture`. */
+#if TUROK_GBI_DL
 	int	xstep ;
 	int	ystep ;
 
@@ -2984,6 +3031,9 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
 							  xRightPosInt, yBottomPosInt,
 							  G_TX_RENDERTILE,
 							  0, 0, xstep, ystep);
+#else
+	(void)ppDLP; (void)pTexture; (void)XPos; (void)YPos; (void)XScale; (void)YScale;
+#endif /* TUROK_GBI_DL */
 }
 
 void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
@@ -3016,6 +3066,7 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 		}
 	}
 #endif
+#if TUROK_GBI_DL /* ★ P5 — same class as `DrawFontTexture`: pure GBI glyph emit, native twin staged */
 	int	xstep ;
 	int	ystep ;
 
@@ -3045,6 +3096,9 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 							  xRightPosInt, yBottomPosInt,
 							  G_TX_RENDERTILE,
 							  0, 0, xstep, ystep);
+#else
+	(void)ppDLP; (void)pTexture; (void)XPos; (void)YPos; (void)XScale; (void)YScale;
+#endif /* TUROK_GBI_DL */
 }
 
 
@@ -3248,18 +3302,22 @@ void COnScreen__DrawText(Gfx **ppDLP,
 	{
 		// ---------------------- draw shadow
 		// top color
+#if TUROK_GBI_DL
 		gDPSetEnvColor((*ppDLP)++,
 							pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4,						// rgb
 							Opacity);	// a
+#endif
 #ifdef PLATFORM_PORT
 		on16_env(pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4, Opacity);
 #endif
 
 		// bottom
+#if TUROK_GBI_DL
 		gDPSetPrimColor((*ppDLP)++,
 							 0, 0,
 							 pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4,		// rgb
 							 255);		// unused a
+#endif
 #ifdef PLATFORM_PORT
 		on16_prim(pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4);
 #endif
@@ -3276,18 +3334,22 @@ void COnScreen__DrawText(Gfx **ppDLP,
 
 	// ---------------------- draw normal text
 	// top color
+#if TUROK_GBI_DL
 	gDPSetEnvColor((*ppDLP)++,
 						pThis->m_TopR, pThis->m_TopG, pThis->m_TopB,						// rgb
 						Opacity);	// a
+#endif
 #ifdef PLATFORM_PORT
 		on16_env(pThis->m_TopR, pThis->m_TopG, pThis->m_TopB, Opacity);
 #endif
 
 	// bottom
+#if TUROK_GBI_DL
 	gDPSetPrimColor((*ppDLP)++,
 						 0, 0,
 						 pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB,		// rgb
 						 255);		// unused a
+#endif
 #ifdef PLATFORM_PORT
 	on16_prim(pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB);
 #endif
@@ -4059,6 +4121,10 @@ void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
 
 
 // must be 32 wide!!!
+/* ★ P5 (TUROK_GBI_DL=0): DEAD-CODE class, not just dead-emit. The only two callers of this and
+ * `COnScreen__Draw16BitClipTexture` sit inside `#if 0` (`COnScreen__DrawCompassGraphic`,
+ * onscrn.c:2423), so the whole pair is unreachable in every build. Gating the bodies keeps their
+ * GBI texrect/tile ramp out of the native-only TU without deleting any reachable pixel. */
 void COnScreen__Draw16BitScrollTexture(Gfx **ppDLP,
 											void *pTexture,
 											void *pOpacity,
@@ -4066,6 +4132,7 @@ void COnScreen__Draw16BitScrollTexture(Gfx **ppDLP,
 											int TextureWidth, int TextureHeight,
 											int XOff, int YOff)
 {
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
 									TextureWidth, TextureHeight, 0,
@@ -4095,6 +4162,10 @@ void COnScreen__Draw16BitScrollTexture(Gfx **ppDLP,
 							  ((XPos + (TextureWidth-XOff)) << 2), ((YPos + (TextureHeight-YOff)) << 2),
 							  G_TX_RENDERTILE,
 							  (XOff<<5), (YOff<<5), (1 << 10), (1 << 10));
+#else
+	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
+	(void)TextureWidth; (void)TextureHeight; (void)XOff; (void)YOff;
+#endif /* TUROK_GBI_DL */
 }
 
 void COnScreen__Draw16BitClipTexture(Gfx **ppDLP,
@@ -4104,6 +4175,7 @@ void COnScreen__Draw16BitClipTexture(Gfx **ppDLP,
 											 int TextureWidth, int TextureHeight,
 											 int XSize, int YSize)
 {
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
 									TextureWidth, TextureHeight, 0,
@@ -4134,6 +4206,10 @@ void COnScreen__Draw16BitClipTexture(Gfx **ppDLP,
 							  ((XPos + XSize) << 2), ((YPos + YSize) << 2),
 							  G_TX_RENDERTILE,
 							  0, 0, (1 << 10), (1 << 10));
+#else
+	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
+	(void)TextureWidth; (void)TextureHeight; (void)XSize; (void)YSize;
+#endif /* TUROK_GBI_DL */
 }
 
 

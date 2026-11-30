@@ -5456,3 +5456,36 @@ render (`rc=0`, centre px `(83,91,109,255)`). After the edit the surviving `=0` 
 `0xfc` and `0xfe` — five named classes instead of a smear.
 
 Finding: [findings/p5-the-shadow-decals-state-pair-is-pure-emit.md](findings/p5-the-shadow-decals-state-pair-is-pure-emit.md)
+
+## iter 321 — P5: `onscrn.c` reaches zero emitted opcodes (the per-file finish line is a count, not a judgement)
+
+The iter-318/320 ordering's HUD family is closed: `src/PR/tengine/onscrn.c` now emits **no RDP raster
+opcode** under `TUROK_GBI_DL=0`. Five families went — the font prologue `COnScreen__InitFontDraw`
+(`onscrn.c:2784`-`:2839`, keeping the two `Set*Mode` decisions, the `s_on16_tex_point` latch and
+`FontType`), the three `Prepare*Font` ramp reloads (`:2868`/`:2887`/`:2903`, reload gated, `FontType`
+kept), the two glyph fall-back bodies plus the static `font_texture_load_16x16_dl[]` they submit
+(`:2930`/`:2985`/`:3069`), the eight text/box colour emits (`:3305`/`:3315`/`:3337`/`:3347` and
+`:2268`/`:2286` — every one already published its value to `on16_env`/`on16_prim`/the staged fill's
+arguments on the next line) — and a fifth class that is **dead code, not dead emit**:
+`Draw16BitScrollTexture` / `Draw16BitClipTexture` (`:4124`/`:4170`) have both callers inside `#if 0`
+(the compass), so gating them deletes no reachable pixel and the comment says why.
+
+**The finish line for a file is mechanical and cheap:** `gcc -E` the file at `=0` and count the shifted
+opcode constants. Before → after: `0xfd` 10→0, `0xf5` 23→0, `0xf3` 10→0, `0xf2` 13→0, `0xe6` 10→0,
+`0xe4` 4→0, `0xfa` 4→0; the `=0` object shrank 47060→43040 B. The `=1` arm is then proved unchanged by
+`gcc -E -P` on `HEAD` vs the tree with whitespace normalised: **0 diff lines** — a stronger statement
+than a pixel A/B, and it costs seconds instead of the ten-minute capture set (so the standing
+`AB-REPORT.md` rows need no re-run). Two gates close it: a `=0` build that links, and a `=0` render
+(w0 f120 `rc=0`, 17130 colours). The walker's dead-word alarm goes **8 → 3** classes and the three left
+are exactly the named residue: `ed` (camera scissor, measured-blocked — the S4 marker reads the
+interpreter's scissor as the native view's state), `fe` (the static `rdpinit_dl` depth image) and `fc`
+(`geometry.c:488`'s combine table). The static-DL class is the one a preprocessor flag cannot reach,
+because those display lists are DATA; `rspinit_dl` must never be touched.
+
+**The generalisable pairing:** a "publish-first latch" design is what makes these gates safe — when a
+texture/colour emit is always followed by its `on16_*` mirror, the emit is the reference arm's copy and
+the latch is the native arm's input, so removing one cannot change the other arm. And a function whose
+only callers are `#if 0` is a *dead-code* gate; the same gate on a reachable function is a pixel bug, so
+label which one you are doing.
+
+Finding: [findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md)
