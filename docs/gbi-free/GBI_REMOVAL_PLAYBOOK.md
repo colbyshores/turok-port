@@ -4689,3 +4689,33 @@ S11 parity on a frame that really contains the map: `mae 0.722`, visible coverag
 the frame to move. Re-pointing the golden row is open work
 (`findings/the-golden-map-scene-does-not-contain-the-map.md`); next files in risk order: `sun.c` (S12) →
 `pause.c` 2-D leaves → `onscrn.c` (S10) → `geometry.c` (S2) → `tengine.c`/`scene.c` (S4/S5).
+
+## iter 291 — P5 file 5 (`sun.c`, S12): the block the port can never reach, and why the honest evidence is not a capture
+
+`CSun__ReadZDepth`'s z-readback display list (`sun.c:409-441`) is the N64's colour-image redirect + `G_CYC_COPY`
+texrect that copies an 8x1 z-block into `m_DepthData`. On the port it is unreachable **twice**: the S12 native arm
+returns before it (`sun.c:371-387`, CPU ray via `Sun__NativeOpacity`) and the Fast3D arm returns before it too
+(`sun.c:391-404` — Fast3D does not honour the redirect, so the readback would paint a black 8x1 rectangle into the
+real frame buffer; the port marks the samples far instead). So its `#if TUROK_GBI_DL` conversion is neutral by
+**reachability**, and the evidence is the pair of checks that would falsify the opposite claim rather than a pixel
+A/B: `gcc -E` shows 5330 → 5299 preprocessed lines (the 33 emit lines really go), and the object file is
+**byte-identical at both gate values on both targets** (PC 7392 B/-O0, 6752 B/-O1; ARM `-O2` 7304 B) — the
+prediction of the reachability argument, since no compiler keeps code after an unconditional `return`. Running an
+A/B here and reporting `mae 0` would be an instrument reading its own input
+(`30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`), which
+this turn deliberately did not do. `CTextureLoader__InvalidateTextureCache()` stays outside the gate (a cache
+decision), and `alignedX`/`m_DepthPos` stay ungated (state the N64 arm's `RDPComplete` reads).
+
+**Classification table now (record it before measuring):** live emit → isolated-TU/positive-control capture
+(`particle.c`, `map.c`); emit + decision half → gate only the emits (`fx.c`); emit that is also an input / MVP
+authority → keep it (`particle.c`'s orientation matrix, `map.c`'s three matrix loads); **unreachable on the port →
+reachability + codegen identity only (`sun.c`)**. The measurement cost differs by an order of magnitude across
+these, so classify first. Promoted:
+`30-architecture/patterns/a-deletion-of-unreachable-code-is-proved-by-reachability-not-pixels.md`.
+
+**★ Trap handed to the next turn:** `pause.c`'s `CPause__InitPolygon`/`CPause__DrawBar` (the animated selection
+bar, also used by `cheats.c:816` / `options.c:917`) has **no native transport** —
+`COnScreen__DrawBarGraphic` is recorded as "GBI, NOT staged" in
+`s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md`. Gating it blind would delete visible pixels from
+the native arm. It needs its S10 leaf transport (or an explicitly documented hole) first. Finding:
+`p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md` §8.

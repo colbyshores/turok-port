@@ -1510,7 +1510,19 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
-  - **PARTIAL (iter 290) — FOUR files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11); 11 files remain, then the Decompress DL build.**
+  - **PARTIAL (iter 291) — FIVE files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11, `sun.c` S12); 10 files remain, then the Decompress DL build.**
+    `sun.c` is the FIFTH conversion class: **a GBI block the port can never reach**. `CSun__ReadZDepth`'s z-readback
+    display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
+    sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
+    the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
+    and the samples are marked far). Gating it is therefore **neutral by reachability, not by pixels**, and the evidence
+    is stronger than a capture: `gcc -E` shows the 33 emit lines present at `TUROK_GBI_DL=1` and gone at `=0`, while the
+    TU's object file is **byte-identical at both values on both targets** (`gcc -m32` 7392 B @ -O0 / 6752 B @ -O1,
+    `arm-none-eabi-gcc` 7304 B) — i.e. codegen already dropped the tail, exactly as the reachability argument predicts.
+    A pixel A/B on this file would have been **vacuous by construction** and is deliberately not run (vault:
+    `a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`); the gate still matters because it
+    removes the GBI source the port must never be able to fall back to, and keeps `TUROK_GBI_DL=0` honest.
+    `CTextureLoader__InvalidateTextureCache()` stays outside the gate (a cache decision, not an emit).
     `map.c` is the fourth conversion class: the prologue is PURE emit (no state the native material reads —
     `MapNativeFlush` names `G_CC_SHADE` + `G_RM_AA_XLU_LINE`'s net effect itself), the `MAP_VTX`/`MAP_LINE`
     GBI branches compile away under `TUROK_GBI_DL=0`, but **both `gSPMatrix(MODELVIEW)` loads stay** and so does

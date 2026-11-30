@@ -265,3 +265,51 @@ census, not a screenshot). The scene row needs re-pointing at a frame where the 
 `gDPFillRectangle` backdrop block are commented out in the leak, `map.c:323-337`), so nothing else here emits.
 Remaining files in the risk order from §1: `sun.c` (S12) → `pause.c` 2-D leaves → `onscrn.c` (S10) →
 `geometry.c` (S2) → `tengine.c`/`scene.c` (S4/S5).
+
+## §8 (iter 291) — `sun.c` (S12): the fifth conversion class — a block the PORT CAN NEVER REACH, proved by
+reachability + codegen identity, where a pixel A/B would be vacuous by construction
+
+`src/PR/tengine/sun.c` (`CSun__ReadZDepth`) carries the N64's z-readback: it points the RDP colour image at an
+off-screen `pDest` (`m_DepthData`) and copies an 8x1 block of the z-buffer there with a `G_CYC_COPY`
+`gSPTextureRectangle`, then restores the frame buffer (`sun.c:409-441`). On the port that block is
+**unreachable twice over**:
+
+- the S12 native arm returns before it (`sun.c:371-387`: `tgfx_native_seam(TGFX_SEAM_S12)` →
+  `Sun__NativeOpacity()` CPU ray, "nothing is emitted into the display list");
+- the Fast3D arm returns before it too (`sun.c:391-404`, `#ifdef PLATFORM_PORT`): Fast3D does not honour the
+  colour-image redirect, so the N64 readback texrect lands in the REAL frame buffer as a black 8x1 rectangle at
+  the top of the 4:3 band; the port instead marks the 8 depth samples far (`0xffff`) and returns.
+
+So this file's conversion is **neutral by reachability**, and the honest instrument is not a capture but the two
+checks that falsify the opposite claim:
+
+| check | gate 1 | gate 0 | reading |
+|---|---|---|---|
+| `gcc -E sun.c` line count | 9532 | 9499 | 33 lines of GBI emit really disappear from the TU |
+| PC object, `-O0` / `-O1` | 7392 B / 6752 B | 7392 B / 6752 B | codegen **identical** — the tail was already dead |
+| ARM object, `-O2` (`arm-none-eabi-gcc`) | 7304 B | 7304 B | same on the real target |
+
+The identical object sizes are the *prediction* of the reachability argument, not a null result: a compiler
+cannot keep code after an unconditional `return` in the same block, so gating code that both port arms return
+before cannot move a byte of codegen. That is also why **no pixel A/B was run** for this file — both arms of such
+a pair would be identical for a reason unrelated to the gate, which is exactly the vacuity the vault warns about
+(`30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`).
+Reporting "mae 0" here would have been an instrument reading its own input.
+
+**The gate still earns its keep** even for unreachable code: with `TUROK_GBI_DL=0` the port has no GBI text left
+to accidentally resurrect (a future edit that re-enables the Fast3D readback would now have to add the emit back,
+not just drop a `return`), and it is the only way to reach the end state of P5 — "Fast3D not linked into the 3DS
+release build" — in which such a block would not even compile.
+
+Kept outside the gate: `CTextureLoader__InvalidateTextureCache()` (`sun.c:441`) — a cache decision, not an emit
+(the `textload.c`/`fx.c` rule). Kept ungated above it: `alignedX` / `pSunFrame->m_DepthPos` (state
+`CSunFrameData__RDPComplete` reads on the N64 arm).
+
+**Open in `sun.c`:** nothing else emits — the sun sprite / lens flare themselves are `COnScreen__*` draws
+(`onscrn.c`, S10), converted separately. Remaining files in the §1 risk order: `pause.c` 2-D leaves →
+`onscrn.c` (S10) → `geometry.c` (S2) → `tengine.c`/`scene.c` (S4/S5). ★ Note for `pause.c`:
+`CPause__InitPolygon`/`CPause__DrawBar` (`pause.c:1619-1871`, the animated selection bar, also used by
+`cheats.c:816`/`options.c:917`) has **no native transport** — `COnScreen__DrawBarGraphic` is listed as
+"GBI, NOT staged" in `s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md` — so a wholesale gate there
+would delete visible pixels on the native arm. That file needs its S10 leaf transport FIRST (or an explicit,
+documented hole); converting it blind would be the one mistake this whole series is written to prevent.

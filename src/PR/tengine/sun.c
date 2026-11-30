@@ -405,6 +405,15 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	return;
 #endif
 
+	/* ★ P5 / TUROK_GBI_DL — the z-readback display list. This is the FIFTH conversion class: a block
+	 * that is DEAD ON THE PORT ALREADY. Both port arms above return before reaching it (`tgfx_native_seam
+	 * (TGFX_SEAM_S12)` is the native one; the `#ifdef PLATFORM_PORT` block below is the Fast3D one, which
+	 * skips the readback because Fast3D does not honour the color-image redirect), so on PC and 3DS the
+	 * gate deletes code that can never execute — its neutrality is a reachability fact, not a pixel
+	 * measurement. On N64 (where TUROK_GBI_DL is 1) it is the only z-readback path and is left untouched.
+	 * `CTextureLoader__InvalidateTextureCache()` stays OUTSIDE the gate: it is a cache decision, not an
+	 * emit (same rule as textload.c / fx.c). */
+#if TUROK_GBI_DL
 	// read value from Z buffer
 	gDPLoadTextureBlock(((*ppDLP)++),
 							  RDP_ADDRESS(pSource), G_IM_FMT_RGBA, G_IM_SIZ_16b,
@@ -437,6 +446,7 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	gDPPipeSync((*ppDLP)++);
 
 	gDPSetTexturePersp((*ppDLP)++, G_TP_PERSP);
+#endif /* TUROK_GBI_DL */
 
 	CTextureLoader__InvalidateTextureCache();
 
