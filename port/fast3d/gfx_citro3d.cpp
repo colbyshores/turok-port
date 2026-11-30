@@ -66,7 +66,10 @@ extern "C" void tgfx_c3d_native_frame_reset(void);  // port/src/tgfx_c3d.c — d
 extern "C" void tgfx_c3d_relax_cull(void);          // port/src/tgfx_c3d.c — 3DS-6 mode 7: drop the plan's cull face only.
 extern "C" void tgfx_c3d_relax_depth(void);         // port/src/tgfx_c3d.c — 3DS-6 mode 8: drop the plan's depth test only.
 
-extern "C" void tgfx_c3d_flat_tev(uint32_t abgr);   // port/src/tgfx_c3d.c — 3DS-6 mode 6: replace ONLY the six TEV stages of
+extern "C" void tgfx_c3d_native_draw_2d(int on);  // port/src/tgfx_c3d.c — 3DS-7c: mark the NEXT replayed draw as
+                                                   // screen-space 2-D (no half-texel centre bias); the apply clears it.
+extern "C" void tgfx_c3d_flat_tev(uint32_t abgr);  // port/src/tgfx_c3d.c — 3DS-6 mode 6: replace ONLY the six TEV
+                                                   //   stages of the applied plan with a flat REPLACE(CONSTANT).
 extern "C" void tgfx_c3d_tex0_tev(void);            // port/src/tgfx_c3d.c — 3DS-6 mode 10: replace the chain with
                                                    //   REPLACE(TEXTURE0) only (the texel-visibility split; plan
                                                    //   state kept).
@@ -404,7 +407,8 @@ enum { NATF_PROBE_REPLACE = 0x1,    // keep in sync with TGFX3DS_NATF_PROBE_REPL
        NATF_WORLD         = 0x4,    // TGFX3DS_NATF_WORLD: a real draw — its material is `matIdx`, not a probe tag (3DS-3c)
        NATF_PROBE_PLANFLAT = 0x8,   // TGFX3DS_NATF_PROBE_PLANFLAT: WORLD plan applied, then only its TEV chain replaced (3DS-6 mode 6)
        NATF_PROBE_NOCULL   = 0x10,  // TGFX3DS_NATF_PROBE_NOCULL: …and the plan's cull face relaxed (3DS-6 mode 7)
-       NATF_PROBE_NODEPTH  = 0x20 }; // TGFX3DS_NATF_PROBE_NODEPTH: …and the plan's depth test relaxed (3DS-6 mode 8)
+       NATF_PROBE_NODEPTH  = 0x20,  // TGFX3DS_NATF_PROBE_NODEPTH: …and the plan's depth test relaxed (3DS-6 mode 8)
+       NATF_2D             = 0x40 }; // TGFX3DS_NATF_2D: screen-space 2-D draw — replay under the MONO transform (3DS-7c)
 // `tex` is the C3D_Tex behind the HAL handle (opaque here: only tgfx_c3d.c dereferences it), `us`/`vs`
 // are the padded-dimension uv scale the vertex stage applies. Non-textured cmds leave tex NULL.
 // ★ `matIdx` (3DS-3c) is opaque too: 1+index into tgfx_c3d.c's per-frame retained-material array, 0 = a
@@ -3273,7 +3277,17 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * which replays the same cmd with its own transform. The probe tags stay for the device
              * instruments that answer narrower questions (3DS-3/3DS-4). */
             if (nd->flags & NATF_WORLD) {
-                tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf);
+                /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
+                 * transform, exactly like the Fast3D arm's `cmd->is2d` flattening two blocks below: a 2-D
+                 * draw has no parallax, so shearing it by the eye separation pulls HUD elements apart in
+                 * stereo (the same defect the Fast3D marker + sMonoTf fix was written for). The flag also
+                 * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
+                if (nd->flags & NATF_2D) {
+                    tgfx_c3d_native_draw_2d(1);
+                    tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf);
+                } else {
+                    tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf);
+                }
                 /* ★ 3DS-6 mode 6: the plan is applied; now replace only its TEV chain (see
                  * tgfx_c3d_flat_tev). Blend/depth/cull/alpha-test stay the plan's own. */
                 if (nd->flags & NATF_PROBE_PLANFLAT) {
@@ -4082,6 +4096,24 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
     c->vertCount = 6;
     sVboIdx += 6;
 }
+/* ★ P5 STEP 4 (iter 306) — the S4 mid-frame z reset reaches the C3D transport through THIS hook.
+ *
+ * `port/src/tgfx_c3d.c` owns the HAL's S4 side: `tgfx_clear_depth_rect` STORES the game's rect at DL-build
+ * time and `tgfx_clear_depth_apply` is its executor, replayed at the staged clear's own NOOP marker (i.e.
+ * from inside `gfx_run`, in stream order). On GL the executor is a real `glClear(GL_DEPTH_BUFFER_BIT)`.
+ * On PICA there is no depth-only clear primitive at all: the reference arm realizes the very same fill as
+ * a full-screen depth-far QUAD recorded into the command stream (`gfx_dp_fill_rectangle`'s z-buffer branch
+ * → `gfx_rapi->clear_framebuffer(false, true)` → `gfx_citro3d_clear_framebuffer`), which is the mechanism
+ * CLAUDE.md §10 records for the weapon-wall-clip fix. That function is static and lives in this record/
+ * replay backend, so the HAL needs a one-line door to it: this wrapper (declared in tgfx_c3d.c).
+ *
+ * Called at MARKER-REPLAY time, so the recorded quad lands at the marker's position in `sCmds` — after the
+ * world's native draws, before the first-person weapon's. That is the stream order the fill rect occupied,
+ * and it is why the HAL cannot simply call it from the DL build (nothing is recorded yet there).
+ * Inert in every shipped build: `tgfx_clear_depth_apply` returns early unless `tgfx_frame_owned()`, which
+ * is `TUROK_GBI_DL == 0` (port/src/tgfx_common.c). */
+extern "C" void gfx_citro3d_native_depth_clear(void) { gfx_citro3d_clear_framebuffer(false, true); }
+
 static void gfx_citro3d_resolve_msaa_color_buffer(int dst, int src) { (void)dst; (void)src; }
 static void *gfx_citro3d_get_framebuffer_texture_id(int fb) {
     if (fb <= 0 || fb >= FB_POOL_SIZE || !sEffectFb[fb].used || !sEffectFb[fb].texInit) return NULL;

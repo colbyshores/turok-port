@@ -1608,7 +1608,21 @@
     `turokMaterialFromSection` copies into every staged material (`:916`).
     `COnScreen__Init16BitDraw` (`src/PR/tengine/onscrn.c:3896`) loses its `gDPPipeSync` /
     `G_CYC_2CYCLE` / `gDPSetEnvColor` / `gSPTexture` / `G_TT_NONE` / `G_TP_NONE` / `G_TF_POINT`
-  - → detail: [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md) … (+1 more in findings/)
+  - **PARTIAL (iter 306) — the C3D half of the S4 z reset now HAS an executor; the colour-band half is
+    blocked by a measured fact, not a stub.** `tgfx_clear_depth_apply()`
+    (`port/src/tgfx_c3d.c:341`) was `{ }`; it now calls `gfx_citro3d_native_depth_clear()`
+    (`port/fast3d/gfx_citro3d.cpp:4115`), a one-line door onto the record/replay backend's own
+    `clear_framebuffer(false, true)` — the depth-far quad the shipped 3DS weapon fix already depends on
+    — gated on `tgfx_frame_owned()` (`port/src/tgfx_common.c:574`). Called from the marker replay
+    (`port/src/tgfx_common.c:955`), so the quad lands at the staged op's stream position (after the
+    world's native draws, before the weapon's). The rect is deliberately unused, exactly as on GL
+    (`port/src/tgfx_gl.c:628`): the reference clears the whole depth buffer for this op.
+    ★ The remaining C3D gap (the fog-wash / letterbox COLOUR clear) is now characterised, not guessed:
+    `C3D_FrameBufClear` is a `GX_MemoryFill` over the framebuffer's backing memory (`objdump` of
+    `framebuffer.o` in `libcitro3d.a`) and therefore **ignores `C3D_SetScissor`** — a full-target clear
+    or nothing. Banding it needs either an 8-row-aligned sub-rect memory fill (the letterbox animates, so
+    the rows are not aligned) or a QUADS_NDC band transport with its own device acceptance.
+  - → detail: [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

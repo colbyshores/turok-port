@@ -317,14 +317,32 @@ void tgfx_end_frame(void) { }
 void tgfx_set_eye(int eye) { (void)eye; }
 void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
-/* S4 executor — the mid-frame z reset before the first-person weapon. NOTE (the same documented gap
- * as `tgfx_frame_clear_apply` below): the C3D frame is owned by gfx_3ds / gfx_citro3d, and PICA has
- * no "clear depth only" primitive — the reference arm realizes this fill as a full-screen depth-far
- * quad replayed in stream order (`gfx_citro3d_clear_framebuffer(false,true)`, the CLAUDE.md weapon-
- * wall-clip mechanism). Reaching that from here needs a queue hook on the c3d side; until it exists
- * a `TUROK_GBI_DL=0` 3DS build loses the weapon z reset. The flag defaults to 1, so no shipped or CI
- * build is affected — this is tracked in PROGRESS under P5 acceptance. */
-void tgfx_clear_depth_apply(void) { }
+/* S4 executor — the mid-frame z reset that puts the first-person weapon on top of the world.
+ *
+ * ★ P5 STEP 4 (iter 306): this is no longer a stub. PICA has no "clear depth only" primitive, so the
+ * reference arm realizes Turok's z fill as a full-screen depth-far QUAD recorded into the command stream
+ * (`gfx_dp_fill_rectangle`'s `color_image == z_buf` branch → `clear_framebuffer(false,true)` →
+ * `gfx_citro3d_clear_framebuffer`), which is the CLAUDE.md §10 weapon-wall-clip mechanism. The HAL cannot
+ * reach that from here (record/replay backend, static function), so `gfx_citro3d.cpp` exposes
+ * `gfx_citro3d_native_depth_clear()` — one line, the same call — and this executes it.
+ *
+ * WHY HERE AND NOT AT BUILD TIME: `CEngineApp__ClearZBuffer` runs in the DL-BUILD phase, before
+ * `gfx_run` has opened this frame. Recording then would place the quad before the frame exists. The
+ * caller (`tengine.c`) therefore STAGES the op (`tgfx_native_stage_depth_clear`) and emits the marker
+ * right there; `tgfx_common.c`'s replay calls this at that marker, i.e. from inside `gfx_run` — so the
+ * quad is appended to `sCmds` exactly where the fill rect used to sit: after the world's native draws,
+ * before the weapon's.
+ *
+ * The RECT the game passes is deliberately not used, exactly as on GL: the reference clears the WHOLE
+ * depth buffer for this op (`gfx_citro3d_clear_framebuffer` records a full-target quad), and matching that
+ * — rather than the smaller rect — is what keeps the two arms identical.
+ * Inert unless `tgfx_frame_owned()` (i.e. `TUROK_GBI_DL == 0`); a GBI build's fill rect is the clear. */
+extern void gfx_citro3d_native_depth_clear(void);   /* gfx_citro3d.cpp — records the depth-far quad */
+void tgfx_clear_depth_apply(void) {
+    if (!s_inited) tgfx_init();
+    if (!tgfx_frame_owned()) return;      /* Fast3D's fill rect is the clear */
+    gfx_citro3d_native_depth_clear();
+}
 /* GBI-free S4: the game-fed backend clip rect. The native draw re-applies it at draw time, same as
  * tgfx_gl.c:2540-2542 — see the `natvp` note in tgfx_draw_mesh_mvp for why (it is the reference
  * implementation of this exact seam, one file over). */

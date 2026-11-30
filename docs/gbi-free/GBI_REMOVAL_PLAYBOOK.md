@@ -5063,3 +5063,29 @@ Gate neutrality (`TUROK_NATIVE=all`, `GFX=egl` 640x480, `TUROK_GBI_DL=1` vs `=0`
 >10/255`, i.e. the *pre-existing* ±1 LSB residual iter 304 named (unchanged, not this seam). 3DS
 `tools/ralph_emu_check.sh --shot` = BOOT_OK. `=1` arms are byte-unchanged, so no A/B instrument moved.
 Finding: [findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md)
+
+## iter 306 — P5: the C3D z-reset executor, and why a banded clear cannot be a scissored clear
+
+The P5 note had been carrying the same 3DS gap for three turns ("`tgfx_clear_depth_apply` is a stub, so a
+`TUROK_GBI_DL=0` 3DS build loses the weapon z reset"). Half of it is now closed by **plumbing, not a new
+mechanism**: the record/replay backend had already solved this effect for the Fast3D path
+(`gfx_dp_fill_rectangle`'s `color_image == z_buf` branch → `clear_framebuffer(false, true)` →
+`gfx_citro3d_clear_framebuffer`, `port/fast3d/gfx_citro3d.cpp:4058`, recording a depth-far quad with
+`c->clearDepth = true` at `:4094`), it was simply unreachable from the HAL because it is `static` in a C++
+TU. The change is `extern "C" void gfx_citro3d_native_depth_clear(void)`
+(`port/fast3d/gfx_citro3d.cpp:4115`) plus the executor's body (`port/src/tgfx_c3d.c:341`), gated on
+`tgfx_frame_owned()` and called from the marker replay (`port/src/tgfx_common.c:955`) so the quad lands in
+stream order — after the world's native draws, before the weapon's. The game's rect is unused, as on GL
+(`port/src/tgfx_gl.c:628`): the reference clears the whole depth buffer for this op.
+**★ The colour-band half is blocked, and the blocker is now a measurement.** `C3D_FrameBufClear` — what
+`C3D_RenderTargetClear` inlines — is a `GX_MemoryFill` over the framebuffer's **backing memory**
+(`arm-none-eabi-objdump --section=.text.C3D_FrameBufClear` on `framebuffer.o` from `libcitro3d.a`), so it
+ignores `C3D_SetScissor` and every raster state: it is the *right* primitive for a full-target clear (and
+immune to the quad-emulated-clear class) and useless for a band. Banding therefore needs either an
+8-row-aligned sub-rect memory fill (the letterbox animates, so rows are not aligned) or a `QUADS_NDC` band
+transport with its own device acceptance — a unit, not a one-liner. Lesson worth carrying to the next port:
+**read the symbol behind a "clear" API before designing a banded clear around it.**
+Verified: PC `GFX=egl` build rc=0; 3DS `tools/ralph_emu_check.sh --shot` = BOOT_OK (boot.log ends in
+`[gbdraw]`, the native path live). The executor itself is unexecuted on device until a `TUROK_GBI_DL=0` +
+`native all` 3DS boot with the weapon out — stated as such.
+Finding: [findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md)
