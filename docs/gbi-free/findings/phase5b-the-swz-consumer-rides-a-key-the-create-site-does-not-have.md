@@ -68,8 +68,8 @@ avoid.
   two-hashes rationale).
 - `port/src/tgfx_texbake.c:321` (the global), `:323` (the metadata lookup — same binary search as
   the reader, no bytes copied).
-- `port/src/tgfx_c3d.c:866` (the fast path: `swz_info` → `C3D_TexInit(fmt)` → `read_swz` with the
-  row's own `len`), `:899` (the counted fallback), `:116` (`swzfmt`), `:670` (the 16-bit texel
+- `port/src/tgfx_c3d.c:834` (the fast path: `swz_info` → `C3D_TexInit(fmt)` → `read_swz` with the
+  row's own `len`), `:856` (the counted fallback), `:122` (`swzfmt`), `:614` (the 16-bit texel
   decode).
 - `src/PR/tengine/textload.c:436` (the one-shot probe: `$TUROK_BAKE_SWZ` / `g_cfg_bake_swz`),
   `:448` (the key is now computed for EITHER table), `:564` (arm/clear around the create),

@@ -581,61 +581,13 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
  *    by a uv scale (us/vs), never by resampling the image. Same `nextPOT` policy the Fast3D route
  *    applies before its own C3D_TexInit (port/fast3d/gfx_citro3d.cpp:964 + :1330).
  */
-static uint32_t c3d_next_pot(uint32_t v)
-{
-    if (v < 8) return 8;
-    if (!(v & (v - 1))) return v;
-    return 1u << (32 - __builtin_clz(v - 1));
-}
-
-static const int c3d_tile_order[16] = { 0,1,4,5, 2,3,6,7, 8,9,12,13, 10,11,14,15 };
-
-static inline uint32_t c3d_rgba_to_abgr(uint32_t c) {
-    return ((c & 0xFFu) << 24) | (((c >> 8) & 0xFFu) << 16) |
-           (((c >> 16) & 0xFFu) << 8) | (c >> 24);
-}
-
-/* Linear RGBA8 (one u32 per texel, R in the low byte) -> PICA-tiled ABGR8 of size pw x ph.
- * Source reads are CLAMPED to [0,w) x [0,h), which IS the padding: the pad band repeats the last
- * real row/column, and no scratch buffer is needed (the destination is the GPU allocation itself). */
-static void c3d_tile_rgba8(const uint32_t *src, uint32_t *dst,
-                           uint32_t w, uint32_t h, uint32_t pw, uint32_t ph)
-{
-    uint32_t offs = 0, x, y;
-    for (y = 0; y < ph; y += 8)
-        for (x = 0; x < pw; x += 8) {
-            int i;
-            for (i = 0; i < 64; i++) {
-                int x2 = i & 7, y2 = i >> 3;
-                uint32_t sx = x + (uint32_t) x2, sy = y + (uint32_t) y2;
-                int pos = c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)]
-                        + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
-                if (sx >= w) sx = w - 1;
-                if (sy >= h) sy = h - 1;
-                dst[offs + pos] = c3d_rgba_to_abgr(src[sy * w + sx]);
-            }
-            offs += 64;
-        }
-}
-
-/* The inverse, used by the self-test below. A tile order that cannot be undone is unverifiable,
- * and a permutation that is not a bijection silently drops/repeats texels (a checkerboard tint
- * that reads as "the art is wrong", days later). */
-static void c3d_untile_rgba8(const uint32_t *src, uint32_t *dst, uint32_t pw, uint32_t ph)
-{
-    uint32_t offs = 0, x, y;
-    for (y = 0; y < ph; y += 8)
-        for (x = 0; x < pw; x += 8) {
-            int i;
-            for (i = 0; i < 64; i++) {
-                int x2 = i & 7, y2 = i >> 3;
-                int pos = c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)]
-                        + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
-                dst[(y + (uint32_t) y2) * pw + x + (uint32_t) x2] = src[offs + pos];
-            }
-            offs += 64;
-        }
-}
+/* ★ The tile layout itself lives in `port/include/tgfx_pica_tile.h`, not here, because the
+ * pre-swizzled bake ships a payload whose tile order is this one and the Python that writes it
+ * must be checked against the SHIPPED C rather than against a copy: `c3d_next_pot`,
+ * `c3d_tile_order`, `c3d_rgba_to_abgr`, `c3d_tile_rgba8`, `c3d_untile_rgba8` (and, for the
+ * 16-bit tier, `c3d_pack16`/`c3d_tile16`) are all defined there. `tools/bake_tile_gate.sh`
+ * compiles that header and compares it to the tool, texel for texel (wiring step 5). */
+#include "tgfx_pica_tile.h"
 
 /* ★ 3DS-6 (iter 148) — THE SAMPLED TEXEL, READ BACK OUT OF THE UPLOADED IMAGE, THE WAY THE PICA READS IT.
  *

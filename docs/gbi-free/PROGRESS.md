@@ -1841,6 +1841,17 @@
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
+  - **ITER 344 — wiring step 5 CLOSED: the tool's tile order is now measured against the SHIPPED C, not
+    against itself. 1024/512/8192/4096 B byte-identical (POT + padded non-POT, both tiers).** The C
+    tiler moved verbatim out of `port/src/tgfx_c3d.c` into `port/include/tgfx_pica_tile.h` (C99, no
+    citro3d dep; `c3d_pack16`/`c3d_tile16` added for the tier the backend repacks in place) so a gate
+    can `#include` **the code the backend runs** — a test compiling a copy proves nothing. New
+    `tools/bake_tile_gate.sh` (0.2 s) also asserts the inverse is a bijection and includes the
+    corrupted-byte falsifier. Refactor verified neutral: 3DS rebuild (forced `tgfx_c3d.c.o`) +
+    `tools/ralph_emu_check.sh` → `BOOT_OK`; `tools/build_port.sh` green. Still open in the box: the
+    **flash-size decision** (39/17 MiB, a product question) and a device boot with a swizzled bake
+    installed (`bake_swz` is wired and default-OFF); mesh perf on device is hardware.
+  - → detail: [phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md](findings/phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md)
   - **ITER 336 — the TEXTURE half's equality sentence is CLOSED and gated: 328/328 runtime decodes
     byte-identical, 0 mismatch, 0 not-in-bake.** `tools/bake_gate.sh` (new) = bake → dump 5 warps →
     compare, exit non-zero, **~30 s wall**. The third defect of the three-turn chase was the gate:

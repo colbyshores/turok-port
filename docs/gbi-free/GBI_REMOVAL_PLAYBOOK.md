@@ -6184,3 +6184,31 @@ runtime `t->tex.data` dump at a known texel), the flash-size decision, and a boo
 installed on the device (nothing here is a rendered-frame claim).
 
 Finding: [findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md).
+
+#### Phase 5b — wiring step 5: the tile order is now a differential test, and it closed the last host-side unknown
+
+The pre-swizzled payload is consumed with a bare `memcpy` (`port/src/tgfx_c3d.c:829-860`), so the
+order `tools/bake_3ds.py` bakes IS the order the PICA reads — and until this turn nothing measured
+that the tool and the C agreed. **Neither existing check could have**: the payload-length check
+counts bytes, and `_verify_payload` un-tiles with the *same* plan, so a wrong Morton order
+round-trips through its own inverse and un-tiles perfectly. Only executing two independent
+implementations against each other can answer it, which required the C tiler to be runnable off the
+3DS — so `c3d_next_pot` / `c3d_tile_order` / `c3d_rgba_to_abgr` / `c3d_tile_rgba8` /
+`c3d_untile_rgba8` moved verbatim out of `port/src/tgfx_c3d.c` into
+`port/include/tgfx_pica_tile.h` (plain C99, no citro3d), joined by `c3d_pack16`/`c3d_tile16` for
+the 16-bit tier the backend repacks in place but the tool emits from linear. A test that compiles a
+copy of the function under test proves nothing about the shipped one, which is why the gate
+`#include`s the header the backend includes.
+
+`tools/bake_tile_gate.sh` (~0.2 s) compares the two on a POT image and a padded non-POT one, both
+tiers — **1024/512/8192/4096 B byte-identical** — asserts the inverse is a bijection, and includes
+the falsifier (one flipped C byte must fail the compare). It caught its own author first: the initial
+driver compared the tiled ABGR word against a raw RGBA texel and failed on a *correct* tiler, the
+same "instrument answers a different question" class one level up.
+
+Refactor verified behaviour-neutral: 3DS rebuild + `tools/ralph_emu_check.sh` → `BOOT_OK`, PC build
+green. ★ The chain is now *tool == shipped C* (this gate) and *C == PICA* (the Fast3D route has
+uploaded through this order on real hardware in every shipped build) — so what remains for a device
+is the flash-size decision and a boot with the bake installed, not the bytes.
+
+Finding: [findings/phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md](findings/phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md).
