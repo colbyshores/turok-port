@@ -5246,3 +5246,28 @@ Finding: [findings/the-pause-golden-scene-was-a-world-frame.md](findings/the-pau
 **Rule:** a scene row is a claim that the feature is on screen — prove it by capturing the scene with
 and WITHOUT the input that arms the feature and requiring them to differ (`sun` and `map` are the
 next two rows to check).
+
+### P5 — the pause selection bar is a `TGFX_PRIM_TRIS` draw and it is pixel-exact (iter 313)
+
+`pause.c` is now fully converted. `CPause__DrawBar`'s 18 `G_CC_SHADE` triangles (54 vertices) stage
+through the S8/S9 particle transport (`tgfx_native_stage_dyn`, `port/src/tgfx_common.c:818`) and its
+`gSPVertex`/`gSP2Triangles` body is gone under `TUROK_GBI_DL=0` (`src/PR/tengine/pause.c:2013`). The
+material NAMES its state (`TGFX_CC_SHADE` + `TGFX_RM_XLU_SURF`, no texture) because the prologue sets
+the render mode with a **direct** `gDPSetRenderMode`, so `current_render_mode` is stale here — the
+same trap `fx.c` documents, but the opposite resolution.
+**Two measurements, and both are needed.** (1) The staged draw now REPLAYS on a frame that contains
+the bar — `[dyn] f=200 nv=54 … wmin=32.0`, 80 stages/run, i.e. it inherited the pause ortho, not the
+world's perspective — which retires iter 292's "the marker never replays" reading (that frame had no
+overlay in it). (2) The native bar is **pixel-exact** against the GBI emit: `TUROK_NATIVE=all` vs the
+same arm with `TUROK_PAUSEBAR_GBI=1` is `mae 0.0000 / 0 differing px`, and the same identity holds with
+`TUROK_BARALPHA=255`, where the bar owns **2.33 %** of the frame — which is what makes the equality
+an agreement about pixels rather than an equality about nothing. `TUROK_GBI_DL=1` vs `=0` is likewise
+`mae 0.0000` at both alphas; ref-vs-native on the scene is `mae 0.7401 / bad_pct 0.235 %`; 3DS emu gate
+`BOOT_OK`. **The P5 cleanup box's remaining half is the build flag — `Fast3D` is still compiled
+unconditionally (`tools/build_port.sh:90-92`, `Makefile.3ds:136`), not more per-file work.**
+Finding: [findings/p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md](findings/p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md).
+**Tooling defect found while recording that row:** `tools/golden_ab.sh --only` rewrites
+`AB-REPORT.md` from scratch (a one-scene run truncated a 16-row report to 1 row and still printed
+`RESULT: PASS`) — the same subset-truncation bug `tools/golden_capture.sh:78-82` already fixed for its
+manifest. Refresh with `--mask all` (no `--only`) until the merge is added. Finding:
+[findings/golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md).

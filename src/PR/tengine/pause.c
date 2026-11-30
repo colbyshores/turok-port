@@ -1923,7 +1923,94 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 				(double) x, (double) y, (double) w, (double) h, (double) a) ;
 	}
 #endif
-	/* NOT gated: no native transport yet — see the comment above CPause__DrawBar. */
+	/* ★ P5 (iter 313) — the bar's native transport: stage the SAME 18 triangles through
+	 * TGFX_PRIM_TRIS (the S8/S9 particle transport) and replay them at a NOOP marker emitted in
+	 * the gSPVertex slot. Positions ride the pause MODEL matrix (mPause, loaded ungated by
+	 * CPause__InitPolygon) and are replayed under the interpreter's LIVE MP — which at this point
+	 * in the DL IS the pause ortho — so no new HAL primitive is needed. The material NAMES its
+	 * state literally (`TGFX_CC_SHADE`: rgb+a from the per-vertex cn; `TGFX_RM_XLU_SURF`: the exact
+	 * mode CPause__InitPolygon sets with a DIRECT gDPSetRenderMode, which never goes through
+	 * CGeometry__SetRenderMode, so `current_render_mode` is stale here and must not be copied).
+	 * The gate is S10 (2-D / menus). If the stage declines (no native backend) the GBI emit below
+	 * is the fallback, exactly as every other converted file does. */
+#ifdef PLATFORM_PORT
+	{
+		static const unsigned char barTris[18][3] =
+		{
+			{0,1,4},{1,5,4}, {1,2,5},{2,6,5}, {2,3,6},{3,7,6},
+			{4,5,8},{5,9,8}, {5,6,9},{6,10,9}, {6,7,10},{7,11,10},
+			{8,9,12},{9,13,12}, {9,10,13},{10,14,13}, {10,11,14},{11,15,14}
+		} ;
+		static int s_pb_nat = -1 ;
+		uint32_t pidx = 0 ;
+
+		if (s_pb_nat < 0)
+			s_pb_nat = (tgfx_native_seam(TGFX_SEAM_S10) &&
+			            tgfx_native_seam_supported(TGFX_SEAM_S10)) ? 1 : 0 ;
+		/* Capture-only control for the A/B (the vault's "a byte-identical pair falsifies nothing"
+		 * rule): force the bar back onto its GBI emit on the SAME native arm, so `all` vs
+		 * `all + TUROK_PAUSEBAR_GBI=1` isolates exactly this draw's contribution. Default off. */
+		{
+			extern char *getenv(const char *) ;
+			if (getenv("TUROK_PAUSEBAR_GBI")) s_pb_nat = 0 ;
+		}
+
+		if (s_pb_nat)
+		{
+			TGfxVtxDyn		dv[54] ;
+			TGfxMaterial	pmat ;
+			int				t, k ;
+
+			for (t = 0; t < 18; t++)
+				for (k = 0; k < 3; k++)
+				{
+					Vtx			*vs = &vtxs[vertex + barTris[t][k]] ;
+					TGfxVtxDyn	*pd = &dv[t*3 + k] ;
+
+					pd->x = (float) vs->v.ob[0] ;
+					pd->y = (float) vs->v.ob[1] ;
+					pd->z = (float) vs->v.ob[2] ;
+					pd->u = 0.0f ;
+					pd->v = 0.0f ;
+					pd->rgba[0] = vs->v.cn[0] ;
+					pd->rgba[1] = vs->v.cn[1] ;
+					pd->rgba[2] = vs->v.cn[2] ;
+					pd->rgba[3] = vs->v.cn[3] ;
+				}
+
+			pmat.key.combine = (uint16_t) TGFX_CC_SHADE ;
+			pmat.key.render  = (uint16_t) TGFX_RM_XLU_SURF ;
+			pmat.key.flags   = 0 ;
+			pmat.tex         = TGFX_NULL ;
+			pmat.tex1        = TGFX_NULL ;
+			pmat.prim[0] = pmat.prim[1] = pmat.prim[2] = pmat.prim[3] = 255 ;
+			pmat.env[0]  = pmat.env[1]  = pmat.env[2]  = pmat.env[3]  = 255 ;
+			pmat.prim_lod    = 128 ;
+			pmat.tex_scale_s = 1.0f ;
+			pmat.tex_scale_t = 1.0f ;
+			pmat.tex_q_s     = 0.0f ;
+			pmat.tex_q_t     = 0.0f ;
+
+			pidx = tgfx_native_stage_dyn(dv, 54, &pmat, TGFX_PRIM_TRIS) ;
+			{
+				extern char *getenv(const char *) ;
+				if (getenv("TUROK_PAUSEBARLOG"))
+				{
+					extern int fprintf(void *, const char *, ...) ;
+					extern void *stderr ;
+					fprintf(stderr, "[pausebar] native stage idx=%u nv=54 rect=(%.1f,%.1f %.1fx%.1f)\n",
+					        (unsigned) pidx, (double) x, (double) y, (double) w, (double) h) ;
+				}
+			}
+		}
+		if (pidx != 0)
+		{
+			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu)) ;
+		}
+		else
+#endif
+	{
+#if TUROK_GBI_DL
 	gSPVertex((*ppDLP)++,
      			 RSP_ADDRESS(vtxs),
      			 polyvertex, 0);
@@ -1942,7 +2029,13 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 
 		vertex += 4;
 	}
+#endif /* TUROK_GBI_DL — P5: the bar's GBI body is gone once the staged marker carries it. */
+	}
+#ifdef PLATFORM_PORT
+	}
+#endif
 }
+
 
 
 
