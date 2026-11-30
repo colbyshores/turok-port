@@ -350,3 +350,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T21:03:36Z | 335 | deepseek-v4.1-flash | done | n/a | 66c64c8 | 4 | Phase 5b (bake coverage) — done — build green (no source change; PC build untouched) |
 | 2026-11-30T21:10:48Z | 336 | deepseek-v4.1-flash | done | n/a | 2c42af6 | 4 | Phase 5b — texture-bake equality closed (328/328) + bake check made falsifiable — done — build n/a (host tools/docs only; no compile-affecting files changed) |
 | 2026-11-30T21:13:57Z | 337 | deepseek-v4.1-flash | done | n/a | 0c253a0 | 2 | Phase 5b mesh-bake decision (bake Vtx unlit; shade stays at load) — done — build green |
+| 2026-11-30T21:19:30Z | 338 | deepseek-v4.1-flash | done | n/a | 4db970e | 3 | Phase 5b mesh emit — done — build green (Python/docs only; PC build unaffected) |
