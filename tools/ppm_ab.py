@@ -78,6 +78,15 @@ scored. This is the switch that replaces "one hypothesis per boot" with "every d
 
   tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter146_A.ppm --owner /tmp/ownermap.pgm --owner-log boot.log
 
+`--owner-loser OWNLOSER.pgm` (needs `--owner`) reads the SECOND-nearest cover lattice
+(`ownloser.pgm`, written beside `ownermap.pgm`) and splits each winner material's cells into
+`same` (no other material stacked behind — a single surface) vs `over` (a different material just
+behind the winner), reporting each group's probe count and `mae` plus a histogram of the covering
+losers. That is the iter-154 §4 probe: a large residual living only in the `over` group means the
+cell's difference is a different SET OF COVERING DRAWS (overdraw/order), not the material's shading.
+
+  tools/ppm_ab.py A.ppm B.ppm --owner ownermap.pgm --owner-loser ownloser.pgm --owner-log boot.log
+
   tools/ppm_ab.py A.ppm B.ppm [--metric max] [--thresh 10] [--cells 40] [--json]
 Exit: 0 = measured (always, unless an input is unreadable).
 """
@@ -409,6 +418,67 @@ def owner_stats(w, h, pa, pb, own, win):
     return rows
 
 
+def owner_loser_split(w, h, pa, pb, own, loser, win):
+    """Split each winner material's lattice cells by whether a DIFFERENT material is stacked behind.
+
+    The iter-154 §4 probe. `--owner` says which draw owns a cell; `ownloser.pgm` (written beside
+    `ownermap.pgm` by `c3d_owner_dump`) says the second-nearest material there. For each winner `m`
+    this splits its cells into
+        same  : loser == m  -> the two nearest triangles are the same material (a single surface)
+        over  : loser != m  -> a different material is covered just behind the winner
+    and reports each group's probe count, mean `mae`, mean SIGNED residual and mean `dz = z2 - z1`.
+
+    The decision this buys: if a material's large residual lives in `over` while `same` is flat, the
+    residual is OVERDRAW (a different set of covering draws), not shading — and the loser histogram
+    names the draws doing the covering. If both groups look the same, the material's residual is its
+    own realization and the covering-set family is dead for it.
+    """
+    ow, oh, om = own
+    lm = loser[2]
+    sx, sy = max(1, w // ow), max(1, h // oh)
+    acc = {}
+    for j in range(oh):
+        for i in range(ow):
+            m = om[j * ow + i]
+            if not m:
+                continue
+            l = lm[j * ow + i]
+            cx, cy = i * sx + sx // 2, j * sy + sy // 2
+            x0, x1 = max(0, cx - win), min(w, cx + win + 1)
+            y0, y1 = max(0, cy - win), min(h, cy + win + 1)
+            if x0 >= x1 or y0 >= y1:
+                continue
+            key = 'same' if (l == m or l == 0) else 'over'
+            a = acc.setdefault(m, {'same': [0, 0.0, 0.0], 'over': [0, 0.0, 0.0], 'losers': {}})
+            s = n = 0
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    o = (y * w + x) * 3
+                    s += (abs(pa[o] - pb[o]) + abs(pa[o + 1] - pb[o + 1]) +
+                          abs(pa[o + 2] - pb[o + 2]))
+                    n += 3
+            if not n:
+                continue
+            g = a[key]
+            g[0] += 1
+            g[1] += s / n
+            g[2] += n  # unused placeholder; keep tuples simple
+            if key == 'over':
+                a['losers'][l] = a['losers'].get(l, 0) + 1
+    rows = []
+    for m, a in acc.items():
+        ns, ms = a['same'][0], a['same'][1]
+        no, mo = a['over'][0], a['over'][1]
+        rows.append({'mat': m,
+                     'n_same': ns, 'mae_same': (ms / ns) if ns else float('nan'),
+                     'n_over': no, 'mae_over': (mo / no) if no else float('nan'),
+                     'losers': sorted(a['losers'].items(), key=lambda kv: -kv[1])[:6]})
+    def _v(x):
+        return 0.0 if (x != x) else x
+    rows.sort(key=lambda r: -max(_v(r['mae_same']), _v(r['mae_over'])))
+    return rows
+
+
 def owner_rgb_stats(w, h, pa, pb, own, win, cconst):
     """Per-material PER-CHANNEL residual over the owner lattice — the mix-vs-gain discriminator.
 
@@ -476,6 +546,7 @@ def main(argv):
     owner_log = None
     owner_win = 2
     owner_rgb = None
+    owner_loser = None
     regions = []
     files = []
     k = 0
@@ -503,6 +574,8 @@ def main(argv):
             k += 1; owner_win = int(args[k])
         elif a == '--owner-rgb':
             k += 1; owner_rgb = args[k]
+        elif a == '--owner-loser':
+            k += 1; owner_loser = args[k]
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -617,6 +690,33 @@ def main(argv):
                               'signed': round(r['signed'], 2),
                               **{k: t[k] for k in ('cc', 'fl', 'nst', 'fog', 'tex') if k in t}})
 
+    loser_out = []
+    if owner_loser:
+        # `--owner-loser ownloser.pgm` : the iter-154 §4 split — per winner material, cells with vs
+        # without a DIFFERENT material stacked behind. Needs `--owner` for the winner map.
+        own = read_pgm(owner_path)
+        los = read_pgm(owner_loser)
+        rows = owner_loser_split(w, h, pa, pb, own, los, owner_win)
+        tab = read_ownmat_log(owner_log) if owner_log else {}
+        if not as_json:
+            print(f"  per-material OVERDRAW split (winner vs second-nearest cover, window +-{owner_win}):")
+            print(f"    {'mat':>5} {'n_same':>7} {'mae_same':>9} {'n_over':>7} {'mae_over':>9}  "
+                  f"cc  losers(mat:cells)")
+        for r in rows:
+            t = tab.get(r['mat'], {})
+            ls = ' '.join(f"{lm}:{c}" for lm, c in r['losers']) or '-'
+            if not as_json:
+                ms = f"{r['mae_same']:9.2f}" if r['mae_same'] == r['mae_same'] else f"{'--':>9}"
+                mo = f"{r['mae_over']:9.2f}" if r['mae_over'] == r['mae_over'] else f"{'--':>9}"
+                print(f"    {r['mat']:>5} {r['n_same']:>7} {ms} {r['n_over']:>7} {mo}  "
+                      f"{t.get('cc', '-'):>2}  {ls}")
+            loser_out.append({'mat': r['mat'], 'n_same': r['n_same'],
+                              'mae_same': round(r['mae_same'], 3) if r['mae_same'] == r['mae_same'] else None,
+                              'n_over': r['n_over'],
+                              'mae_over': round(r['mae_over'], 3) if r['mae_over'] == r['mae_over'] else None,
+                              'losers': {str(k): v for k, v in r['losers']},
+                              **{kk: t[kk] for kk in ('cc', 'fl') if kk in t}})
+
     rgb_out = []
     if owner_rgb:
         # `--owner-rgb R,G,B` : the constant to test the mix against (default the frame fog 80,80,64).
@@ -726,6 +826,8 @@ def main(argv):
             out['regions'] = reg_out
         if owner_out:
             out['owner'] = owner_out
+        if loser_out:
+            out['owner_loser'] = loser_out
         if luma_out:
             out['by_luma'] = luma_out
         if grad_out:

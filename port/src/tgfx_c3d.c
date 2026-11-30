@@ -3347,6 +3347,19 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
 #define C3D_OWN_NY 40
 static unsigned char s_own[C3D_OWN_NX * C3D_OWN_NY];
 static float         s_ownz[C3D_OWN_NX * C3D_OWN_NY];
+/* ★ 3DS-6 (iter 155) — THE LOSER COLUMN (iter 154 §4's named probe): the SECOND-nearest cover, any
+ * material. The winner map says which draw owns a cell; it cannot say whether another draw is stacked
+ * just behind it, and iter 154 §3 promoted exactly that as the only remaining structure that explains
+ * opposite-signed residuals on adjacent cells of ONE object (`mat 30` dark at (35,285), `mat 31`
+ * bright at (35,275)). `ownloser != own` PROVES a different material is stacked behind the winner and
+ * `z2 - z1` is how close; `ownloser == own` means the two nearest triangles are the same material (a
+ * single surface at that cell, whose residual is pure shading — the retracted family). The mask is
+ * the set of materials covering the cell so "a different set of draws here" is a number, not a guess
+ * (materials are 1..s_nat_mat_count; 64 is well above the ~35 this scene ever reaches — anything higher
+ * sets the top bit as "other"). */
+static unsigned char s_own2[C3D_OWN_NX * C3D_OWN_NY];
+static float         s_ownz2[C3D_OWN_NX * C3D_OWN_NY];
+static unsigned long long s_ownmask[C3D_OWN_NX * C3D_OWN_NY];
 
 static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
 {
@@ -3392,7 +3405,15 @@ static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
                     l3 = 1.0f - l1 - l2;
                     if (l1 < 0.0f || l2 < 0.0f || l3 < 0.0f) continue;
                     z = l1 * c[0][2] + l2 * c[1][2] + l3 * c[2][2];
-                    if (z < s_ownz[o]) { s_ownz[o] = z; s_own[o] = (unsigned char) mi; }
+                    /* iter 155: the mask records every material that covers this cell, and a new
+                     * winner pushes the old winner (and its z) into the second-nearest slot. */
+                    s_ownmask[o] |= (mi <= 63) ? (1ull << mi) : (1ull << 63);
+                    if (z < s_ownz[o]) {
+                        s_ownz2[o] = s_ownz[o]; s_own2[o] = s_own[o];
+                        s_ownz[o] = z; s_own[o] = (unsigned char) mi;
+                    } else if (z < s_ownz2[o]) {
+                        s_ownz2[o] = z; s_own2[o] = (unsigned char) mi;
+                    }
                 }
             }
         }
@@ -3416,27 +3437,77 @@ static void c3d_owner_dump(void)
     for (i = 0; i < s_nat_mat_count; i++) {
         const C3dUvDbg *ud = &s_nat_mats[i].uv;
         snprintf(lb, sizeof lb,
-                 "[tgfx3ds] ownmat %d cc=%u fl=%08x nst=%d fog=%d tex=%d "
+                 "[tgfx3ds] ownmat %d cc=%u fl=%08x nst=%d fog=%d tex=%d tex1=%d "
                  "uv=%.6f,%.6f,%.6f,%.6f q=%.4f,%.4f us=%.4f,%.4f dim=%dx%d/%dx%d mip=%d pt=%d",
                  i + 1, (unsigned) s_nat_mats[i].mat.key.combine, (unsigned) s_nat_mats[i].mat.key.flags,
-                 s_nat_mats[i].plan.nstages, s_nat_mats[i].plan.fog, (int) s_nat_mats[i].mat.tex1,
+                 s_nat_mats[i].plan.nstages, s_nat_mats[i].plan.fog,
+                 (int) s_nat_mats[i].mat.tex, (int) s_nat_mats[i].mat.tex1,
                  (double) ud->sc_s, (double) ud->sc_t, (double) ud->bi_s, (double) ud->bi_t,
                  (double) ud->q_s, (double) ud->q_t, (double) ud->us, (double) ud->vs,
                  ud->w, ud->h, ud->pw, ud->ph, ud->mip, ud->point);
         plat3dsBootLog(lb);
+    }
+    /* ★ 3DS-6 (iter 155) — THE LOSER DUMP. Two consumers of the second-nearest cover:
+     *  (a) `ownloser.pgm`, the same lattice as `ownermap.pgm` but with the second-nearest material, so
+     *      offline `ppm_ab.py` can tell a single-surface cell from an overdraw cell per material;
+     *  (b) the `owncell` lines below, printed for the viewmodel rect (capture x 0..50, y 275..320 =
+     *      lattice px 0..4, py 27..32) where iter 154 placed all three outlier materials, plus a global
+     *      `ownloser` population line and every overdraw cell outside the rect (capped). One boot then
+     *      says whether a dark cell (mat 30) and a bright neighbour (mat 31) are covered by the SAME set
+     *      of draws or not — the decidable question iter 154 §4 named. */
+    {
+        int over = 0, more = 0, px, py;
+        for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++)
+            if (s_own2[i] && s_own2[i] != s_own[i]) over++;
+        snprintf(lb, sizeof lb, "[tgfx3ds] ownloser f=%d overdraw_cells=%d/%d (loser!=winner)",
+                 s_own_frames, over, C3D_OWN_NX * C3D_OWN_NY);
+        plat3dsBootLog(lb);
+        for (py = 27; py <= 32 && py < C3D_OWN_NY; py++) {
+            for (px = 0; px <= 4 && px < C3D_OWN_NX; px++) {
+                int o = py * C3D_OWN_NX + px;
+                int nm = __builtin_popcountll(s_ownmask[o]);
+                if (!s_own[o]) continue;
+                snprintf(lb, sizeof lb,
+                         "[tgfx3ds] owncell %d,%d win=%d z=%.6f los=%d z2=%.6f nmats=%d",
+                         px, py, (int) s_own[o], (double) s_ownz[o],
+                         (int) s_own2[o], (double) s_ownz2[o], nm);
+                plat3dsBootLog(lb);
+            }
+        }
+        for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY && more < 40; i++) {
+            int cx = i % C3D_OWN_NX, cy = i / C3D_OWN_NX;
+            int inside = (cy >= 27 && cy <= 32 && cx <= 4);
+            int nm;
+            if (inside || !s_own2[i] || s_own2[i] == s_own[i]) continue;
+            nm = __builtin_popcountll(s_ownmask[i]);
+            snprintf(lb, sizeof lb,
+                     "[tgfx3ds] ownover %d,%d win=%d los=%d dz=%.6f nmats=%d",
+                     cx, cy, (int) s_own[i], (int) s_own2[i],
+                     (double) (s_ownz2[i] - s_ownz[i]), nm);
+            plat3dsBootLog(lb);
+            more++;
+        }
     }
     fp = fopen("sdmc:/3ds/turok/ownermap.pgm", "wb");
     if (!fp) { plat3dsBootLog("[tgfx3ds] owner: fopen sdmc:/3ds/turok/ownermap.pgm FAILED"); return; }
     fprintf(fp, "P5\n%d %d\n255\n", C3D_OWN_NX, C3D_OWN_NY);
     fwrite(s_own, 1, sizeof s_own, fp);
     fclose(fp);
+    fp = fopen("sdmc:/3ds/turok/ownloser.pgm", "wb");
+    if (fp) {
+        fprintf(fp, "P5\n%d %d\n255\n", C3D_OWN_NX, C3D_OWN_NY);
+        fwrite(s_own2, 1, sizeof s_own2, fp);
+        fclose(fp);
+    }
 }
 
 static void c3d_census_patch_reset(void)
 {   int i;
     memset(&s_pat, 0, sizeof s_pat);
     memset(s_own, 0, sizeof s_own);
-    for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) s_ownz[i] = 1e9f;
+    memset(s_own2, 0, sizeof s_own2);
+    memset(s_ownmask, 0, sizeof s_ownmask);
+    for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) { s_ownz[i] = 1e9f; s_ownz2[i] = 1e9f; }
 }
 
 /* iter 150: the per-frame half of the census (s_cen / s_shd) cleared at the SAME boundary as the

@@ -3555,3 +3555,25 @@ became "they carry the stage with a factor of ~0" (`ownmat` prints `nst=3 fog=1`
 but the corrected form is what tells the next iteration to stop looking at the stage's *existence* and start
 looking at what is left when `f ≈ 0`: `texel × shade × constant`, whose only un-measured member is the
 vertex-stage lighting arithmetic.
+
+## Rule: an instrument column can be the false lead — print the field you actually bind
+
+`ownmat` printed `mat.tex1` (the SECOND tile) under the label `tex=`. Every one-tile material has `tex1 = 0`, so
+the `cc=13` residual outliers — the entire 3DS-6 viewmodel band — all read `tex=0` and looked like an *unbound
+texture*, a hypothesis that survived two iterations of reasoning. Corrected to print the field the staging code
+actually binds (`mat.tex`, `port/src/tgfx_c3d.c:2620-2651`), the same materials read `tex=31/32/33`: fully
+textured, the "unbound unit 0" lead dead on arrival. **Print the field the draw path consumes, not its sibling**,
+and when a diagnostic value looks impossible (a lit-textured combiner with no texture), suspect the column before
+the renderer.
+
+**Rule: sort the per-material table and read the FAMILY at the top, not the region.** Once `ppm_ab.py --owner`
+ranks materials by residual, the top of the list is a *classifier*, not a location: here the four largest residuals
+were exactly the four `cc=13` materials (`G_CC_ROB_LIGHTED_TEXTURE → G_CC_FXMODE_NONE`, two combiner cycles + fog,
+`NO_MIP`), while the `cc=12` world sat at ≤ 10 and mostly ≤ 2 — so the residual is a **combiner family plus its
+per-draw data**, not a spatial band and not an overdraw order. Two structural retirements fell out of one boot:
+(a) record the second-nearest cover per lattice cell (`ownloser.pgm`, `ppm_ab.py --owner-loser`) and split each
+material's cells into `same` (no other material behind) vs `over` — the residual was **equal or stronger with no
+second cover** (mat 30, the 20-level-dark cell, is a single surface), refuting "a different set of covering draws";
+(b) a per-cell material bitmask makes "a different set of draws here" a number instead of a guess. And when an
+owner material's plan prints `nst=3`, decode it against the selector table before calling it an oddity — for
+`cc=13` that is 2 real combiner cycles + the fog stage, correct by construction.
