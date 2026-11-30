@@ -1392,6 +1392,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T184307Z.md`
 > sha256 of the pre-compaction file: `f4abc5487f085405289b430cd9c1c6031347f448843cd0dd80a9fbbfd30ad4c1`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T184811Z.md`
+> sha256 of the pre-compaction file: `3c5656ed0c6cd8281a81968a07d7e97e3b671bd3f6c255db6a76cda72128daa3`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1666,16 +1672,7 @@
     leaving only the M2/state + marker half. The state setters the marker reads back are never gated. Both
     build systems now pass `TUROK_GBI_DL` to the fast3d C++ TUs (`tools/build_port.sh:89`, `Makefile.3ds:104`)
     — it was previously undefined there, so any `#if TUROK_GBI_DL` would have read as 0. Verified PC `=1` and
-    `=0` green + warp-0 boot rc=0 (`TUROK_NATIVE=all`). **Still open: gate the rasteriser FUNCTION definitions
-    so they leave the link (currently only the dispatch is gated), then P5 acceptance's "Fast3D not linked" half.**
-  - → detail: [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)
-  - **PARTIAL (iter 314) — the A/B report's `--only` truncation is FIXED; the box's remaining half is
-    still the build flag.** `tools/golden_ab.sh` merges instead of replacing: snapshot of the existing
-    data rows (`:120-130`), a per-scene row file for every outcome including `REF-FAILED`/`NATIVE-FAILED`
-    (`:177`, `:182`, `:212`), table assembled in scene-table order new-else-retained (`:222-242`), and a
-    footer + log line naming the retained scenes (`:244-255`). Both arms measured: `--mask all --only
-    pause` on the current `GFX=egl` tree kept all 16 rows (`pause` refreshed to `mae 0.72 / bad_pct
-  - → detail: [golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md), [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md) … (+1 more in findings/)
+  - → detail: [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md), [golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md), [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
