@@ -146,6 +146,24 @@ int   g_cfg_nativefogpre = 0;       /* turok.cfg `nativefogpre <0|1>` — 3DS-6 
                                         every combiner that post-multiplies the texel, i.e. exactly the
                                         contrast-loss shape measured in
                                         findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md. */
+int   g_cfg_nativefogscale = 100;    /* turok.cfg `nativefogscale <percent>` — 3DS-6 (iter 153) FOG-FACTOR SCALE.
+                                        The frame residual's shape, measured on the captured frame with
+                                        `tools/ppm_ab.py --by-luma`, is monotone DECREASING in the reference's
+                                        own luma (A 43 -> +8.2, A 65 -> +0.6, A 79 -> -3.8, A 107 -> -24.9,
+                                        A 137 -> -44.2): the native arm is too bright on dark content and too
+                                        dark on bright content, with the mid tone (56.5k of 95k pixels) already
+                                        right. That is the signature of mixing toward a mid-luma constant --
+                                        too much fog -- and NOT of a per-stage or shade error (both were
+                                        ablated in iters 143/152 and every arm was worse). This knob scales
+                                        the fog FACTOR the vertex shader computes, s = percent/100:
+                                          f = s * (fog_mul*(z/w) + fog_off), clamped to [0,255] as before.
+                                        It is a pure scale on the existing uniform (tgfx_c3d.c
+                                        c3d_native_upload writes (2*fm, fm+fo), so both terms times s), which
+                                        is why the shader does not change. 100 = shipped, byte-identical
+                                        (the arithmetic is exact in f32 for a 1.0 scale); 90 predicted to move
+                                        the tails toward zero IF the factor is over-applied.
+                                        ★ Contradicted-by-not-yet-run: iters 139/140 retired the fog's
+                                        PLACEMENT and CHANNEL, never its MAGNITUDE. */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -472,6 +490,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
+        else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
@@ -551,6 +570,7 @@ void turokConfigSave(void)
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
     fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
     fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
+    fprintf(f, "nativefogscale %d\n",      g_cfg_nativefogscale);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);

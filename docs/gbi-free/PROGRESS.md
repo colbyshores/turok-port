@@ -2143,3 +2143,35 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   (existing lever, `port/src/config.c:460`) is next.
 - Playbook: "Run an A/B instrument twice before you attribute anything with its ranking" + "scope your
   retirements, then re-check them at the next scale".
+
+### iter 153 (Phase 3DS-6) — the fog factor's MAGNITUDE is retired; the frame residual is a tone curve and its biggest part is fog-invariant
+
+- **Box still open** (device parity `mae 6.0475`). New lever, two boots, one of them the OFF arm.
+- **The residual read as a curve.** `ppm_ab.py --by-luma` on the existing pair: `+5.70` (A luma 0–24), `+8.18`
+  (25–49), `+0.64` (50–74 = 59 % of the frame), `−3.77`, `−24.89`, `−44.19` (125+). Monotone decreasing in the
+  reference's own value ⇒ a **mix toward a mid-luma constant** (`0.44·A + 31.9` fits the extremes), not a broken
+  stage — iters 143/152 had already ablated every stage and every shade value.
+- **The lever:** `turok.cfg nativefogscale <percent>` (`port/src/config.c:149,493,573`) folded into the one uniform
+  the shader already multiplies (`port/src/tgfx_c3d.c:2278-2280`; shader `port/fast3d/shaders/tgfx_native.v.pica:224-231`).
+  Both components of a linear expression times `s` scales the factor by `s`: no shader change, no clamp change,
+  and `100` is an exact IEEE identity. Census: `natfogc … fscale=%d`.
+- **OFF arm byte-identical, third time over:** `/tmp/iter153_fs100.ppm` `md5 fea50491…` = `/tmp/iter130_B.ppm` =
+  `/tmp/iter151_B.ppm` (`mae 0.0000`, `max_delta 0`). `natfogc f=300 pervertex=32 perdraw=0 pre=32 fscale=100 of 32`.
+- **ON arm (`85`) loses** — `mae 6.0475 → 6.9632`, `bad_pct 27.39 → 31.19` — and the mid bucket's `+0.64` goes to
+  `−0.79`, so the shipped factor is if anything *under*-applied. **"Too much fog" is dead**, and with it the last
+  member of the fog family (channel: iter 139; placement: iter 140; magnitude: here).
+- **The load-bearing result:** the near band `0,280,44,320` is **bit-identical** between the two arms (mean / sd /
+  `eq%` / `mae 21.66` all unchanged), and the bright buckets move 0.19 and 0.00 luma. A `0.15·f` change moves a
+  pixel by `0.15·f·(fog − texel)`, so `f ≲ 1/50` there ⇒ **the largest residual in the frame is generated entirely
+  downstream of the fog stage.** Correcting iter 140 §4's phrasing: those cells *carry* the stage (`ownmat`:
+  `nst=3 fog=1` on all 32 rows), they just have `f ≈ 0`. What is left with `f ≈ 0` is `texel × shade × constant`;
+  the texel is faithful (iter 149), no stage ablation helps (iter 143), and shade→1 overshoots (iter 152) — so the
+  un-measured member is the **vertex-stage lighting arithmetic**.
+- Finding: [findings/3ds6-the-fog-factor-scale-is-live-and-the-bright-tail-is-fog-invariant.md](findings/3ds6-the-fog-factor-scale-is-live-and-the-bright-tail-is-fog-invariant.md)
+  (vault: `10-projects/turok/findings/gbi-free-3ds6-the-fog-factor-scale-is-live-and-the-bright-tail-is-fog-invariant.md`).
+- Build: 3DS green (`build_3ds/turok.3dsx`, `VERDICT: BOOT_OK` ×2), PC green (`/tmp/turok_ralph`).
+- **NEXT (named, one boot):** print, on the band's owner rows, the shade the *reference formula* computes from the
+  same `cn` lane beside the shade the shader computes (`natshade` already has both inputs but prints only the
+  mean) — the difference against `A(300,22)=185,142,91` names whether the lighting arithmetic or the published
+  light set is the tail's owner.
+- Playbook: "Scale the mix's only free scalar, and read the residual as a curve in the reference's own luma".

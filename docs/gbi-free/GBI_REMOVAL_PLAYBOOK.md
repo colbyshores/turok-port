@@ -3523,3 +3523,35 @@ log line.
 `mae 0.0000`, `max_delta 0`, `identical yes`. An `ifu`-gated shader branch whose uniform is false costs exactly
 zero pixels, *and* the frame-locked capture reproduces bit-for-bit across a rebuild — two facts that make every
 later A/B on this harness quotable, for a capture that costs one boot.
+
+## Scale the mix's only free scalar, and read the residual as a curve in the reference's own luma (iter 153)
+
+A residual that is *monotone in the reference's own luma* — brighter where the reference is dark, darker where it
+is bright, correct in the mid field — is the fingerprint of a **mix toward a constant**, not of one wrong stage.
+`tools/ppm_ab.py --by-luma` prints exactly that table, and it is the cheapest way to tell the two mechanisms
+apart: `mae` alone cannot.
+
+**Rule.** Once the luma curve says "a mix", stop ablating the *structure* (channel, placement, stage index — the
+3DS-6 fog family had all three retired across iters 139/140/143) and **scale the mix's only free scalar**. On this
+port the fog factor folds into one two-component uniform (`fogv = (2·fm, fm+fo)`, `port/src/tgfx_c3d.c:2280`), so
+multiplying both components by `s` scales the whole factor with **no shader change and no change to the clamp** —
+a knob that costs a config key, two multiplies and one `%d` on the census line, and whose OFF value (`100`) is an
+exact IEEE identity.
+
+**Two results per boot, if you pick the arm right.** `nativefogscale 85` moved the frame (`mae 6.05 → 6.96`) and
+the mid field (`+0.64 → −0.79` in the 50-74 bucket), i.e. the shipped magnitude was if anything *under*-applied —
+so "too much fog" is dead. But the same table showed the near band **bit-identical** (mean/sd/eq/`mae` all
+unchanged to the printed precision) and the bright buckets moving by 0.19 and 0.00 luma across a 15 % change of the
+factor. For `mix(texel, fog, f)` a `0.15·f` change moves a pixel by `0.15·f·(fog − texel)`; a 21.66-luma residual
+that moves 0.00 bounds `f ≲ 1/50` at those pixels. **The biggest residual in the frame is now provably
+downstream of the term three iterations were arguing about** — and the argument ended with a *bound*, not another
+hypothesis.
+
+**Corollary — print the knob's value on the census line it drives.** `natfogc … fscale=100 of 32 native draws`
+makes "the arm was inert" distinguishable from "the arm was never taken", for one `%d`.
+
+**Corollary — correct a phrasing when the mechanism is refined.** "Those cells carry no fog stage" (iter 140)
+became "they carry the stage with a factor of ~0" (`ownmat` prints `nst=3 fog=1` on all 32 rows). Same conclusion,
+but the corrected form is what tells the next iteration to stop looking at the stage's *existence* and start
+looking at what is left when `f ≈ 0`: `texel × shade × constant`, whose only un-measured member is the
+vertex-stage lighting arithmetic.

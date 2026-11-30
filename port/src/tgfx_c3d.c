@@ -2270,7 +2270,14 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
     C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
     for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
     C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fog_mul, fog_mul + fog_off, 0.0f, 0.0f);
+    /* ★ 3DS-6 (iter 153) — FOG-FACTOR SCALE, folded into the uniform that already carries the factor.
+     * The shader computes f = fogv[0].x*(z/w) + fogv[0].y with (z/w) the depth-remapped value, and the
+     * upload below pre-scales the pair so that expression equals fog_mul*(z/w_ref) + fog_off exactly
+     * (see the shader block comment). Multiplying BOTH terms by s therefore scales f by s with no shader
+     * change and no change to the clamp: s=1 is an exact identity (100 = shipped, byte-identical frame). */
+    { extern int g_cfg_nativefogscale;
+      const float fs = (float) ((g_cfg_nativefogscale > 0) ? g_cfg_nativefogscale : 100) * 0.01f;
+      C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fs * fog_mul, fs * (fog_mul + fog_off), 0.0f, 0.0f); }
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
     C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
@@ -3442,6 +3449,8 @@ static void c3d_census_frame_clear(void)
 
 static void c3d_census_report(void)
 {
+    extern int g_cfg_nativefogscale;   /* iter 153: the fog-factor scale arm (printed so "the arm moved no
+                                        * pixel" can be told from "the arm was never taken"). */
     char line[224];
     /* `f` is the RENDER frame index, not a call counter: the caller (tgfx_c3d_native_frame_reset) already
      * chose the frame, and every line must name the frame the capture is keyed to. iter 150. */
@@ -3476,8 +3485,8 @@ static void c3d_census_report(void)
     /* iter 139: the fog-channel population (see s_nfog_pv/s_nfog_pd). `pd` is the population the
      * per-draw-average hypothesis needs to be non-empty. */
     snprintf(line, sizeof line,
-             "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d of %d native draws",
-             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, s_cen.draws);
+             "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d of %d native draws",
+             f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 141: the shade census (c3d_census_shade). `shade` is the mean shade this program computes for
      * the lit draws, `amb` the mean ambient-only shade over the same vertices, `dir` the mean best n.l.
