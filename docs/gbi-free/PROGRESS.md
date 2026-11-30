@@ -1488,6 +1488,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T203937Z.md`
 > sha256 of the pre-compaction file: `a82dfb0ece2737892a444cc5c05a05cab89fe8bedf512d99e944353b1eab34c0`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T204834Z.md`
+> sha256 of the pre-compaction file: `8155d2f9f24762b5f21452e1fc892240129fa01c54d45c3091135130939e9916`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1777,32 +1783,6 @@
     an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
     Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
   - → detail: [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md), [phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
-  - **★ THE RUNTIME LOOKUP SHIPS (iter 332) — the texture half is implemented and gated; the box stays
-    open only for the flash-size decision and the (still blocked) mesh half.**
-    `port/src/tgfx_texbake.c` + `port/include/tgfx_texbake.h` load `<prefix>.idx`/`<prefix>.bin`
-    (`tools/bake_3ds.py --emit`), sort the rows and answer a hit with one `fseek`+`fread` — the
-    34.6 MiB payload stays ON DISK, only the 75 KiB index is resident.
-    `src/PR/tengine/textload.c:400-440` computes the input-identity key through one shared helper
-    (`turokNativeTexKey`, `:275`; also used by the dump, `:305`) and reads the bake straight into
-    the `rgba[]` the decode already allocated, falling back to the C switch on a miss.
-    Lever: `port/src/config.c:72,614,702` `bake_textures` (default 0) + `$TUROK_BAKE_TEXTURES` /
-    `$TUROK_BAKE_TEXTEX`.
-    **Gate, end-to-end by pixels (stronger than the dump census):** same binary, `TUROK_NATIVE=all`,
-    same frame, bake off vs on -> **`mae 0.0000`, 0 differing pixels** on `w0`, `w2000`, `particles`
-    (640x480, retail ROM). A miss falls back to the C decode, so the three stale-block keys cannot
-    perturb the frame; the bake arm is therefore byte-identical to the native arm every row of
-    `AB-REPORT.md` already measured.
-    **★ MEASURED, and it changes what the lever is:** the engine's texture-change gate
-    (`textload.c:594-603`) is a last-used cache of ONE, so the native decode runs **~200 times per
-    rendered frame at warp 0** (~4000/20 frames, >32 000/120) and ~50 at warp 6000 — not "once per
-    texture change" as the seam's own comment assumed. That is a per-frame cost the Fast3D arm
-    never pays (the decode is inside the `TGFX_SEAM_TEXTURE_USERS` arm), i.e. an Old-3DS lever, not
-    an I/O saving. The 117 misses in a 120-frame run are the SAME one/two stale-block keys
-    re-decoded every frame (the iter-331 census counted distinct keys), which raises the value of
-    the named `m_pceTextureSet`-vs-cart-address probe.
-    **Still open:** the flash-size decision (34.6 MiB RGBA8 / ~17 MiB 16-bit / a per-level subset);
-    the device-side ms figure (PC wall time 4.03 s vs 3.99 s over 400 frames = noise; a P0.2 PROF
-    job, BLOCKED on hardware); the mesh half (iter-329 decision, unchanged). PC + 3DS build green.
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
