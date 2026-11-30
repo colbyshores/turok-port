@@ -1272,6 +1272,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T160042Z.md`
 > sha256 of the pre-compaction file: `cc49bd91df2834c9b02dcfe55fd2f4405698a7014102ab4ffbf859ca6a63be97`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T160634Z.md`
+> sha256 of the pre-compaction file: `a4373304ad058b3a5500cc14f07fb705c5e74e81e32460fc2935972de06b600e`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1541,21 +1547,7 @@
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
   - **PARTIAL (iter 296) — TEN files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11, `sun.c` S12, `scene.c` S6, `geometry.c` S2, `pause.c` S10, `onscrn.c` S10, and now `options.c` S10); 3 emitting files remain (`tengine.c` 74 sites, `romstruc.c` 26, `camera.c` 6), then the Decompress DL build; `loadsave.c` needs no gate (both its sites are inside a commented-out block) and `mantis.c`'s single `gSPSetLights1` is state authority the native arm reads back (`port/fast3d/gfx_pc.cpp:3429-3466` publishes the interpreter's live lights/lookat), so it is NOT gateable — gate it and every mantis-arena native draw after it keeps the mantis FX light.**
-    `options.c` is the **first gate that is not a pure delete**: of its five sites, two are the `gDPNoOpTag`
-    `0xB077` bottom-screen markers (the 3DS native protocol itself, `src/PR/tengine/options.c:1190`/`:1203` — they
-    leave WITH the interpreter), so only `DrawLevelKeys`' `gDPPipeSync` + two `gDPSetEnvColor` are gateable — and
-    gating them alone would have frozen a native-arm bug in place: the S10 arm reads the file-local `s_on16_env`
-    latch (`src/PR/tengine/onscrn.c:221`, folded into the texels and the cache key at `:3714`/`:3290`), which every
-    `onscrn.c` emit publishes via a paired `on16_env()` (`:1537`,`:1560`,`:1609`,`:1618`,`:3193`,`:3221`,`:3837`).
-    `DrawLevelKeys` is the one `gDPSetEnvColor` **outside** `onscrn.c`, so it had no pair and the native arm drew
-    every level-key icon untinted (locked-as-white at 200a→255a). Fixed by an exported `COnScreen__Set16BitEnv()`
-    (`onscrn.c:238`, `onscrn.h:346`) called UNGATED at the emit site, with only the emit inside `#if TUROK_GBI_DL`
-    (`options.c:2111-2127`). Both gate values link; PC `options.o` text 9789→9630 B (−159); `TUROK_GBI_DL=0` boots
-    and renders `rc=0` on both the GBI (`TUROK_NATIVE=0`) and the all-native arm; the 3DS target builds and
-    boots with the change (`tools/ralph_emu_check.sh` → BOOT_OK, reached the game loop). The file's own neutrality A/B is
-    **vacuous for its pixels** — the golden `pause` scene has the menu, not the level-key icons — so the tint fix is
-    verified by construction (the state the native draw reads is now written), not by capture.
-  - → detail: [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md), [p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md), [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md) … (+1 more in findings/)
+  - → detail: [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md), [p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md), [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
