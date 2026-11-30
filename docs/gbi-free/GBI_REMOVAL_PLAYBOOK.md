@@ -5377,3 +5377,33 @@ the state+marker half of `gfx_run_dl` plus `gfx_start_frame`/`gfx_end_frame`.
 
 Finding: [findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md)
 Pattern (promoted): `50-tooling/the-unused-function-warning-is-the-link-exclusion-census.md`
+
+## iter 318 — P5: who actually emits the ten dead state words (12 live sites + a static-DL class)
+
+Iter 317's implication said the next deletion is "the *emitters* of the ten RDP state words". This turn
+censused them, and the ordering is only half-achievable. **The instrument that fails:** a `backtrace()`
+inside `gfx_dead_state_word()` (`port/fast3d/gfx_pc.cpp:53-68`). All ten words print the *identical* stack
+below `gfx_run_dl` (`gfx_run → turokGfxRun → osSpTaskStartGo → scSendCommand →
+CEngineApp__SendGraphicsTask → CEngineApp__UpdateGAME`) because the display list was **built earlier in
+the frame**: the consumer of a word cannot name its producer. **The instrument that works:** preprocess
+every game TU with the exact `=0` flag set and grep the *shifted opcode constant* the GBI macros expand to
+(`((unsigned int)(0x<op>) … << 24)` on a `words.w0` line), using the `# <n> "<file>"` line markers for the
+site. Exhaustive, ~seconds, no build — and it correctly counts macro *expansions* (one `gDPLoadTextureBlock`
+line emits four words) while ignoring commented-out and `#if`-excluded sites, which `grep gDPSet*` does not.
+
+Result: **12 live emit sites** survive `TUROK_GBI_DL=0` — `camera.c:1165` (scissor),
+`tengine.c:962/992/1078/1119` (ClearBuffers/ClearZBuffer colour-image + fill + prim colour, i.e. the frame
+clear's stream state whose *rects* were already gated in iter 301), `onscrn.c:2250/2674/2979/3229/4055`
+(HUD box/text tile loads + prim), `geometry.c:1774` (the S7 shadow decal's texture block). Plus the class
+no flag can reach: **two of the ten observed words have no live site at all** because they are baked into
+`Gfx` **arrays** in `src/PR/tengine/dlists.c` — `:44`/`:55` inside `rdpinit_dl` (submitted at
+`tengine.c:3245` and `map.c:322`) and `:64-79`/`:87-100` (`mip_map_dl`/`mip_map_mirror_dl`, submitted at
+`textload.c:586`/`:591`). One `mip_map_dl` submission is ~15 words, which is why the frame's ~110-word
+residual is far larger than 12 sites suggest — **a word count is not a site count.**
+
+**The trap in this set:** `rdpinit_dl`'s submission must not be gated by function name. It sits one line
+after `rspinit_dl`, whose `geometry_mode` bits the native marker reads (`tengine.c:3227-3231`); `rdpinit_dl`
+alone is RDP-only and dead at `=0`. Gate by *symbol*, and leave `rspinit_dl` alone.
+
+Finding: [findings/p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md)
+Pattern (promoted, add-only): `30-architecture/patterns/a-display-list-has-producers-its-consumer-stack-cannot-name.md`
