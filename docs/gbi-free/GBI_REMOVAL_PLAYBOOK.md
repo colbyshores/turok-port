@@ -5611,3 +5611,23 @@ of the `-Wl,-Map` file. Both halves are needed: the intersection proves *reachab
 *residency*, and a deletion claim needs both.
 
 Finding: [findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)
+
+## iter 326 — P5 acceptance: resident state must be censused against the deleting macro, not "looks raster-y"
+
+The previous entry's own prescription ("the walker split has to shrink `rsp` too — drop
+`loaded_vertices`, `P_matrix`, texture-scaling residue") was half wrong, and the census that fixed it
+is the transferable part: **for each member of the interpreter's state struct, name the macro that
+deletes its consumers, then check that no state-half reader survives that macro.** Done that way,
+`rsp.loaded_vertices[MAX_VERTICES + 8]` (`port/fast3d/gfx_pc.cpp:195`) is the one member whose every
+reader is already inside `TUROK_GBI_RASTER` (`gfx_sp_vertex`, `tri1`, `tri4`, `line3d`, both texrect
+emitters), so guarding the member itself is a two-line change worth **exactly 4352 B** of the
+native-only artifact (136 × `sizeof(LoadedVertex)` = 32): object BSS `130 774 → 126 422`, ELF BSS
+`23 616 564 → 23 612 212`, text +40 from the shifted offsets. `P_matrix` must NOT be dropped —
+`gfx_sp_matrix` (never gated) publishes the rotation-invariant 2-D classification from it
+(`gfx_pc.cpp:1686`), and that bit is what the 3DS backend uses to flatten UI under stereo — and the
+texture-scaling word is read by the frame-flush census. The remaining `rsp` BSS (matrix stack, lights,
+lookat, texture cache) is all genuine state half, so **"shrink `rsp`" is exhausted short of the walker
+split**; conjunct (a)'s remainder stays architectural (marker staging + state publication off the DL),
+and conjunct (b) stays a product decision blocked on the 3DS-6 verdict.
+
+Finding: [findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md)

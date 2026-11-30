@@ -1730,7 +1730,22 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - → detail: [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
+  - **PARTIAL (iter 326) — conjunct (a)'s "shrink `rsp`" obligation: the one droppable member is gone
+    (4352 B), and the lever is now exhausted.** `rsp.loaded_vertices[MAX_VERTICES + 8]`
+    (`port/fast3d/gfx_pc.cpp:186-196`) is guarded by `TUROK_GBI_RASTER`, because every reader of it is
+    a rasteriser body already gated by that macro. Native-only 3DS artifact: object BSS
+    `130 774 → 126 422`, ELF BSS `23 616 564 → 23 612 212` (= exactly 136 × 32 B), text +40 from the
+    shifted `rsp` offsets; `build_3ds_native/turok.elf` + `.3dsx` link, PC release builds and runs
+    (60 frames rc=0), and the `=1` A/B dev build keeps the member unchanged. ★ The previous turn's plan
+    item "drop `P_matrix`" is **wrong** — `gfx_sp_matrix` (never gated) publishes the 2-D
+    classification from it (`gfx_pc.cpp:1686`) that the 3DS stereo path reads; the texture-scaling word
+    is read by the flush census. The residual `rsp` BSS (matrix stack, lights, lookat, texture cache) is
+    all state half, so what is left of (a) is architectural (marker staging + state publication off the
+    DL), and (b) stays a product decision.
+  - BLOCKED (b): needs the 3DS-6 verdict (parked, HANDOFF-3DS6.md) or an explicit user call — flipping
+    `release` would ship the parked world-shading residual (`AB-3DS.md` `all` row `mae 6.9673` /
+    `bad_pct 29.48 %`).
+  - → detail: [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.

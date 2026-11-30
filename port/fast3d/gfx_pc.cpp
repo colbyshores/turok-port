@@ -182,8 +182,18 @@ static struct RSP {
 
     /* +4 = shared scratch (texrect corners / 3DS near-clip inserts); +4 more = dedicated
      * G_LINE3D quad corners (slots MAX_VERTICES+4..7) so a line expansion can't collide
-     * with either scratch user. */
+     * with either scratch user.
+     *
+     * ★ P5 acceptance conjunct (a): this array is the largest rasteriser-only resident in the
+     * shared interpreter state (136 * sizeof(LoadedVertex) = 4352 B) and NOTHING in the state +
+     * marker half touches it — every reader is a TUROK_GBI_RASTER body (gfx_sp_vertex, tri1,
+     * tri4, line3d, the texrect emitters). A native-only build (`TUROK_GBI_DL=0` -> this macro 0)
+     * therefore sheds it, which is the "shrink rsp" half of the walker split promised in
+     * findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md. Shed by
+     * compile-time census, not by eye: see the finding for the object-size delta. */
+#if TUROK_GBI_RASTER
     struct LoadedVertex loaded_vertices[MAX_VERTICES + 8];
+#endif
 
     const struct NormalColor *vertex_colors; //[MAX_VERTEX_COLORS];
 } rsp;
