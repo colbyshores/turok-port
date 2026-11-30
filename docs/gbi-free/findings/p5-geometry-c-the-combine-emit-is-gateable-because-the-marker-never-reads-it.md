@@ -42,7 +42,7 @@ it writes none of those.** That test, applied to this file:
 **The gate macro must expand straight to `gDPSetCombineLERP`, not through `gDPSetCombineMode`.** A
 combine half is a COMMA LIST of eight mux tokens (`lib/ultralib/include/PR/gbi.h:535` for `G_CC_PASS2`;
 `src/PR/tengine/defs.h:137` for `G_CC_ROB_BLACK_PRIMALPHA`), and the 17-argument `gDPSetCombineLERP` is
-reached only because `gDPSetCombineMode(pkt,a,b)` is a pure forwarder (`gbi.h:3107`). An extra macro layer
+reached only because `gDPSetCombineMode(pkt,a,b)` is a pure forwarder (`lib/ultralib/include/PR/gbi.h:3107`). An extra macro layer
 that forwards through `gDPSetCombineMode` collapses each 8-token half into ONE argument (measured:
 `macro "gDPSetCombineMode" passed 17 arguments, but takes just 3`; wrapping the halves in parentheses
 instead gives the mirror-image `gDPSetCombineLERP ... requires 17 arguments, but only 3 given`).

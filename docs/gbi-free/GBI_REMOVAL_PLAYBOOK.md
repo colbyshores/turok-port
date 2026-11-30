@@ -4771,11 +4771,25 @@ published) while `gDPSetRenderMode` (three of the seven facts) and `gSPClearGeom
 mostly state, now with the read set written down as the test instead of case-by-case judgement.
 
 Two traps, both measured. (1) The wrapper macro must expand straight to `gDPSetCombineLERP`: a combine half
-is a comma list of eight mux tokens (`gbi.h:535`, `defs.h:137`) and only the 17-arg LERP survives an extra
-macro layer — forwarding through the 3-arg `gDPSetCombineMode` (`gbi.h:3107` is a pure forwarder) yields
+is a comma list of eight mux tokens (`lib/ultralib/include/PR/gbi.h:535`, `defs.h:137`) and only the 17-arg LERP survives an extra
+macro layer — forwarding through the 3-arg `gDPSetCombineMode` (`lib/ultralib/include/PR/gbi.h:3107` is a pure forwarder) yields
 "passed 17 arguments, but takes just 3", and parenthesising the halves yields the mirror-image error. (2) Run
 the neutrality pair AND both positive controls in one go: gate 1 vs 0 at `TUROK_NATIVE=all` on `w0` = MAE
 **0**, gate 1 vs 0 at `TUROK_NATIVE=0` = **32.6/255**, gate 1 `native=0` vs `all` = **0.91/255** — without
 the second number, "0" cannot be told from two dead arms. Code really leaves the TU (PC `geometry.o`
 158,720→155,844 B; ARM 23,380→21,916 B). Finding:
 [findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md)
+
+### iter 295 — `onscrn.c` (P5 #9): on the biggest file the macro count is a red herring — only two texrect emitters are the deletable quarter
+
+`onscrn.c` holds 93 GBI sites, and it is tempting to treat it as "the big one". It is not: most of them are
+the ENV/prim latch the native HUD reads back at its marker (`s_on16_env`; `on16_hash` folds the live ENV into
+the precombined texels) plus the setup pass and the `TGFX_NATIVE_TAG_MASK` markers themselves. The genuinely
+dead-when-native set is small and findable by the **single-caller test**: `COnScreen__Draw16BitTexture`
+(`onscrn.c:3853`) and `COnScreen__Draw16BitScaledTexture` (`:3904`) each have exactly one caller, the `else`
+of the native `if (on16_native_on())` branch (`:4083` / `:4128`), and `on16_native_on()` (`:3270`) is 1
+deterministically when S10 is on. Gate those two bodies; leave everything else. Same rule as `scene.c`:
+count live callers behind a native branch, not macro sites. Both gate values link (gate 1 unchanged — only a
+`#if 1` wrapper — gate 0 builds a no-op body that `(void)`s its params). The neutrality pair + positive
+control (`GFX=egl`) remains the open A/B for this file. Finding:
+[findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md)

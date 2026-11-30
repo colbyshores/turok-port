@@ -3858,6 +3858,11 @@ void COnScreen__Draw16BitTexture(Gfx **ppDLP,
 										int XPos, int YPos,
 										int TextureWidth, int TextureHeight)
 {
+/* ★ P5 (TUROK_GBI_DL): this function is a PURE GBI texrect emitter — its only callers are the
+ * `else` of the native 2-D staging branch in COnScreen__Draw16BitGraphic (:4083), so with the S10
+ * seam on it is never called. Gating the body removes the GBI instructions from the TU; the
+ * default build keeps them (gate=1) so the GBI arm is intact for the A/B. */
+#if TUROK_GBI_DL
 //	if (((DWORD) pTexture) & 7)
 //		rmonPrintf("pTexture:%x\n", pTexture);
 //	if (((DWORD) pOpacity) & 7)
@@ -3898,7 +3903,10 @@ void COnScreen__Draw16BitTexture(Gfx **ppDLP,
 							  ((XPos + TextureWidth) << 2), ((YPos + TextureHeight) << 2),
 							  G_TX_RENDERTILE,
 							  0, 0, (1 << 10), (1 << 10));
-
+#else
+	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
+	(void)TextureWidth; (void)TextureHeight;
+#endif
 }
 
 void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
@@ -3926,7 +3934,10 @@ void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
 	yPosInt = (int) (YPos * (1 << 2));
 	yBottomPosInt = (int) ((YPos + TextureHeight*YScale) * (1 << 2));
 
-
+/* ★ P5 (TUROK_GBI_DL): same class as COnScreen__Draw16BitTexture — pure GBI emit, only caller is
+ * the native `else` at :4128. Gate only the emit half; the rect arithmetic above is cheap and
+ * left in place so the `#else` below can reference every parameter. */
+#if TUROK_GBI_DL
 	_gDPLoadTextureBlock_4b((*ppDLP)++,
 									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
 									TextureWidth, TextureHeight, 0,
@@ -3956,6 +3967,10 @@ void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
 							  xRightPosInt, yBottomPosInt,
 							  G_TX_RENDERTILE,
 							  0, 0, xstep, ystep);
+#else
+	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
+	(void)TextureWidth; (void)TextureHeight; (void)XScale; (void)YScale;
+#endif
 }
 
 
