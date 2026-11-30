@@ -98,6 +98,18 @@ cell's difference is a different SET OF COVERING DRAWS (overdraw/order), not the
 
   tools/ppm_ab.py A.ppm B.ppm --owner ownermap.pgm --owner-loser ownloser.pgm --owner-log boot.log
 
+`--scanline Y,X0,X1` prints a 1-PIXEL horizontal slice: per-x luma for both arms, the signed
+`B-A`, and the best 1-D integer shift (identity-is-the-minimum, same test as `--shift` but
+restricted to x). This exists because a probe LATTICE aliases against a feature smaller than its
+spacing: iter 159's 6x4 lattice (8x12 px) inferred a "16.7 px displaced peak" from a 5x5 box mean
+whose own adjacent-probe residuals alternated +1.0/-36.0/-12.0 (a plane fit gave R^2=0.254). A
+1-px row is the sample interval the effect size asks for, and it settled the question in one
+offline read of the EXISTING pair (zero boots): the best 1-D dx is +0, so B is not A shifted —
+it is a different profile at the same place. See
+findings/3ds6-the-scanline-refutes-the-displacement-and-the-error-mass-is-the-world.md.
+
+  tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter130_B.ppm --scanline 303,0,48
+
   tools/ppm_ab.py A.ppm B.ppm [--metric max] [--thresh 10] [--cells 40] [--json]
 Exit: 0 = measured (always, unless an input is unreadable).
 """
@@ -144,8 +156,15 @@ def parse_region(s):
     return x0, y0, x1, y1
 
 
-def region_stats(w, h, pa, pb, reg):
-    """Per-arm mean RGB + luma sd, exact-equal fraction and mae over one half-open rect."""
+def region_stats(w, h, pa, pb, reg, metric='max', thresh=10):
+    """Per-arm mean RGB + luma sd, exact-equal fraction, mae, bad_pct and max_delta.
+
+    `bad_pct`/`max_delta` use the SAME definition as the frame-level verdict (`--metric`/`--thresh`,
+    default max>10) so a per-region table can be compared to the frame number without a second rule.
+    Iter 160 added them: ranking residual regions by `mae` alone is a mean-over-area and CANNOT be
+    added up across a partition (a large low-`mae` region out-masses a small high-`mae` one), so the
+    error-budget table needs `mae` *and* the bad fraction side by side.
+    """
     x0, y0, x1, y1 = reg
     x0, y0 = max(0, x0), max(0, y0)
     x1, y1 = min(w, x1), min(h, y1)
@@ -158,6 +177,8 @@ def region_stats(w, h, pa, pb, reg):
     sqa = sqb = 0.0
     dsum = 0
     eq = 0
+    bad = 0
+    maxd = 0
     for y in range(y0, y1):
         base = y * w
         for x in range(x0, x1):
@@ -170,7 +191,21 @@ def region_stats(w, h, pa, pb, reg):
             lb = (br + bg + bb) / 3.0
             sla += la; sqa += la * la
             slb += lb; sqb += lb * lb
-            dsum += abs(ar - br) + abs(ag - bg) + abs(ab - bb)
+            dr, dg, db = abs(ar - br), abs(ag - bg), abs(ab - bb)
+            dsum += dr + dg + db
+            m = dr if dr >= dg and dr >= db else (dg if dg >= db else db)
+            if m > maxd:
+                maxd = m
+            if metric == 'max':
+                isbad = m > thresh
+            elif metric == 'mean':
+                isbad = (dr + dg + db) / 3.0 > thresh
+            elif metric == 'sum':
+                isbad = (dr + dg + db) > thresh
+            else:
+                isbad = dr > thresh and dg > thresh and db > thresh
+            if isbad:
+                bad += 1
             eq += 1 if (ar == br and ag == bg and ab == bb) else 0
     def sd(s, sq):
         m = s / n
@@ -181,6 +216,7 @@ def region_stats(w, h, pa, pb, reg):
         'a_mean': (sir / n, sig / n, sib / n), 'b_mean': (sbr / n, sbg / n, sbb / n),
         'a_sd': sd(sla, sqa), 'b_sd': sd(slb, sqb),
         'mae': dsum / (3.0 * n), 'eq_pct': 100.0 * eq / n,
+        'bad_pct': 100.0 * bad / n, 'max_delta': maxd,
     }
 
 
@@ -332,6 +368,57 @@ def shift_stats(w, h, pa, pb, reg, rng):
     rows.sort(key=lambda r: r['mae'])
     ident = next(r for r in rows if r['dx'] == 0 and r['dy'] == 0)
     return rows, ident
+
+
+def scanline_stats(w, h, pa, pb, y, x0, x1):
+    """A 1-px horizontal slice: per-x luma for both arms, plus the best 1-D integer shift.
+
+    WHY THIS EXISTS (iter 160): iter 159 §5 named this as the next unit. A 6x4 probe lattice at 8x12 px
+    spacing aliased against a 6-16 px feature (its own residuals alternated +1.0/-36.0/-12.0 at 12 px
+    steps, R^2=0.254), so the "16.7 px displaced peak" it reported was an INFERENCE from a 5x5 box-mean,
+    not a measured shift. A 1-px row resolves the feature: the profiles below show whether B is A
+    SHIFTED (same shape, moved) or a different shape at the same place. The 1-D shift column is the
+    same identity-is-the-minimum test as `--shift`, restricted to x (a horizontal displacement is what
+    a viewmodel-stitch error would be). `--shift` already answers "any displacement" over 2-D; this
+    answers "what does the profile actually look like" for the reader who needs to see the edge.
+
+    Returns (rows, best) where rows = [(x, la, lb)] and best = {'dx','mae','gain','n'}.
+    """
+    x0, x1 = max(0, x0), min(w, x1)
+    if not (0 <= y < h) or x1 <= x0:
+        return [], None
+    rows = []
+    for x in range(x0, x1):
+        o = (y * w + x) * 3
+        la = (pa[o] * 77 + pa[o + 1] * 150 + pa[o + 2] * 29) >> 8
+        lb = (pb[o] * 77 + pb[o + 1] * 150 + pb[o + 2] * 29) >> 8
+        rows.append((x, la, lb))
+    # best 1-D shift d: B(x) vs A(x+d), excluding edges so every trial has the same support
+    span = x1 - x0
+    best = {'dx': 0, 'mae': None, 'gain': 0.0, 'n': 0}
+    ident_mae = None
+    for d in range(-span // 2, span // 2 + 1):
+        s = n = 0
+        for x in range(x0, x1):
+            xa = x + d
+            if xa < x0 or xa >= x1:
+                continue
+            oa = (y * w + xa) * 3
+            ob = (y * w + x) * 3
+            la = (pa[oa] * 77 + pa[oa + 1] * 150 + pa[oa + 2] * 29) >> 8
+            lb = (pb[ob] * 77 + pb[ob + 1] * 150 + pb[ob + 2] * 29) >> 8
+            s += abs(lb - la)
+            n += 1
+        if n < span // 2:
+            continue
+        m = s / n
+        if d == 0:
+            ident_mae = m
+        if best['mae'] is None or m < best['mae']:
+            best = {'dx': d, 'mae': m, 'gain': 0.0, 'n': n}
+    if ident_mae is not None and best['mae'] is not None:
+        best['gain'] = ident_mae - best['mae']
+    return rows, best
 
 
 def read_pgm(path):
@@ -631,6 +718,7 @@ def main(argv):
     owner_rgb = None
     owner_loser = None
     patch_log = None
+    scanline = None
     regions = []
     files = []
     k = 0
@@ -662,6 +750,12 @@ def main(argv):
             k += 1; owner_loser = args[k]
         elif a == '--patch-log':
             k += 1; patch_log = args[k]
+        elif a == '--scanline':
+            k += 1
+            p = args[k].split(',')
+            if len(p) != 3:
+                raise SystemExit(f"--scanline wants Y,X0,X1 (got {args[k]!r})")
+            scanline = (int(p[0]), int(p[1]), int(p[2]))
         elif a == '--json':
             as_json = True
         elif a in ('-h', '--help'):
@@ -736,9 +830,9 @@ def main(argv):
         if not as_json:
             print(f"  regions ({len(regions)}), half-open [x0,x1) x [y0,y1), capture pixels:")
             print(f"    {'rect':>16} {'n':>7}  {'A mean RGB':>17} {'B mean RGB':>17} "
-                  f"{'sd A/B':>13} {'eq%':>6} {'mae':>7}")
+                  f"{'sd A/B':>13} {'eq%':>6} {'mae':>7} {'bad%':>7} {'maxd':>5}")
         for reg in regions:
-            st = region_stats(w, h, pa, pb, reg)
+            st = region_stats(w, h, pa, pb, reg, metric, thresh)
             if st is None:
                 print(f"    {str(reg):>16}  (outside the frame)")
                 continue
@@ -746,12 +840,14 @@ def main(argv):
             if not as_json:
                 print(f"    {str(reg):>16} {st['n']:>7}  "
                   f"{am[0]:6.1f}/{am[1]:5.1f}/{am[2]:5.1f} {bm[0]:6.1f}/{bm[1]:5.1f}/{bm[2]:5.1f} "
-                  f"{st['a_sd']:6.1f}/{st['b_sd']:5.1f} {st['eq_pct']:6.1f} {st['mae']:7.2f}")
+                  f"{st['a_sd']:6.1f}/{st['b_sd']:5.1f} {st['eq_pct']:6.1f} {st['mae']:7.2f} "
+                  f"{st['bad_pct']:7.2f} {st['max_delta']:5d}")
             reg_out.append({'rect': list(reg), 'n': st['n'],
                             'a_mean': [round(v, 2) for v in am],
                             'b_mean': [round(v, 2) for v in bm],
                             'a_sd': round(st['a_sd'], 2), 'b_sd': round(st['b_sd'], 2),
-                            'eq_pct': round(st['eq_pct'], 2), 'mae': round(st['mae'], 4)})
+                            'eq_pct': round(st['eq_pct'], 2), 'mae': round(st['mae'], 4),
+                            'bad_pct': round(st['bad_pct'], 4), 'max_delta': st['max_delta']})
     owner_out = []
     if owner_path:
         own = read_pgm(owner_path)
@@ -829,6 +925,29 @@ def main(argv):
                             **{kk: t[kk] for kk in ('cc', 'fog', 'nst') if kk in t}})
 
     luma_out = []
+    scan_out = None
+    if scanline is not None:
+        sy, sx0, sx1 = scanline
+        rows, best = scanline_stats(w, h, pa, pb, sy, sx0, sx1)
+        if rows:
+            if not as_json:
+                print(f"  scanline y={sy} x=[{sx0},{sx1})  (per-x luma A/B; 1-D best shift)")
+                print(f"    {'x':>4} {'A':>4} {'B':>4} {'B-A':>5}")
+                for x, la, lb in rows:
+                    print(f"    {x:>4} {la:>4} {lb:>4} {lb - la:+5d}")
+                if best and best['mae'] is not None:
+                    idmae = next((abs(lb - la) for _, la, lb in rows), None)
+                    tag = ("  [identity is the minimum -> no 1-px horizontal displacement]"
+                           if best['dx'] == 0 else "")
+                    print(f"    1-D shift: best dx={best['dx']:+d} mae={best['mae']:.3f} "
+                          f"gain={best['gain']:.3f}{tag}")
+            scan_out = {'y': sy, 'x0': sx0, 'x1': sx1,
+                        'rows': [{'x': x, 'a': la, 'b': lb} for x, la, lb in rows],
+                        'best': (None if not best or best['mae'] is None else
+                                 {'dx': best['dx'], 'mae': round(best['mae'], 4),
+                                  'gain': round(best['gain'], 4)})}
+
+    luma_out = []
     patch_out = []
     if patch_log:
         # `--patch-log boot.log`: the iter-159 probe lattice joined to both captures. See patch_join.
@@ -892,7 +1011,7 @@ def main(argv):
             if not rows:
                 continue
             if not as_json:
-                st = region_stats(w, h, pa, pb, reg)
+                st = region_stats(w, h, pa, pb, reg, metric, thresh)
                 print(f"  by-luma over {str(reg)} (bucket = A's mean-channel luma)" +
                       (f"; region luma sd A/B = {st['a_sd']:.2f}/{st['b_sd']:.2f}" if st else "") + ":")
                 print(f"    {'A luma':>8} {'n':>7} {'A mean':>8} {'B mean':>8} "
@@ -975,6 +1094,8 @@ def main(argv):
             out['by_grad'] = grad_out
         if shift_out:
             out['shift'] = shift_out
+        if scan_out:
+            out['scanline'] = scan_out
         if patch_out:
             out['patch'] = patch_out
         print(json.dumps(out))

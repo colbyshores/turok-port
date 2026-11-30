@@ -1206,7 +1206,10 @@ typedef struct {
     int          fog_alpha;
     C3dTevStage  st[6];
     /* render-mode state, mirrored from tgfx_gl.c apply_render_state */
-    int blend, blend_src, blend_dst, depth_test, depth_write, cull, at_en, at_ref;
+    int blend, blend_src, blend_dst, depth_test, depth_write, cull;
+    /* `at_en` = the cutoff is ON, `at_ref` = its THRESHOLD (0..255). Before iter 160 `at_ref` was a
+     * second copy of the enable bit and every test ran at ref 0; see the 3DS-6 note where they are set. */
+    int at_en, at_ref;
     /* ★★★ 3DS-6 (iter 130) — THE TEXTURE WRAP, RESOLVED AT PLAN TIME AND RE-ASSERTED PER DRAW.
      * The wrap is a property of the C3D_Tex OBJECT, which this backend shares by CONTENT HASH
      * (`tgfx_tex_lookup`), and the upload stamps it once as GPU_REPEAT/GPU_REPEAT
@@ -1367,7 +1370,7 @@ static int c3d_sel_alpha_uses_shade(const unsigned char sel[16], int ncyc)
  * distance gradient (`c3d_nat_fog_alpha` reduces the span to one byte). That is not a rendering bug the
  * mask can hide: it is the difference between "fog" and "a flat tint", and it is exactly the shape of
  * the residual 3DS-6 was measuring. */
-static int c3d_plan_alpha_consumed(const C3dMatPlan *p) { return (p->blend || p->at_ref) ? 1 : 0; }
+static int c3d_plan_alpha_consumed(const C3dMatPlan *p) { return (p->blend || p->at_en) ? 1 : 0; }
 
 /* ★ 3DS-6 (iter 130) — the wrap mapping is the Fast3D 3DS arm's, verbatim (`cmToPica`,
  * gfx_citro3d.cpp:1745-1756), because that is the mapping this game's textures are already rendered
@@ -1528,7 +1531,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
         if (s->const_collide) p->unsupported++;
     }
     /* (the fog STAGE is appended after the render-mode block below: whether the factor may ride the
-     * shade alpha depends on `blend`/`at_ref`, i.e. on state this function resolves a few lines later —
+     * shade alpha depends on `blend`/`at_en`, i.e. on state this function resolves a few lines later —
      * see c3d_plan_alpha_consumed.) */
 
     /* ---- render-mode state: a 1:1 mirror of the GL backend's ground truth (tgfx_gl.c:1228).
@@ -1577,7 +1580,36 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * from the geometry mode), so when the native arm learns modulate it must clear `zero_cov` for
      * those draws and teach the selftest assertion the case. */
     p->zero_cov = (p->blend && !p->at_en) ? 1 : 0;
-    p->at_ref = (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : (p->at_en || p->zero_cov);
+    /* ★★★ 3DS-6 (iter 160) — THE ALPHA CUTOFF IS A NUMBER, and that number is the reference's.
+     * `at_ref` used to be a 0/1 FLAG whose only meaning was "enable the test at DEFAULT ref 0", so a
+     * `TGFX_RM_TEX_EDGE` draw discarded only `alpha == 0`. The Fast3D arm this path is measured against
+     * does something quite different on the same draws
+     * (`port/fast3d/gfx_citro3d.cpp:2431`, `:2425`):
+     *     cmd->alphaTest = prg->cc.opt_texture_edge || prg->cc.opt_alpha_threshold;
+     *     cmd->alphaRef  = prg->cc.opt_texture_edge ? 0xC0 : 0x08;
+     * i.e. a texedge draw discards `alpha <= 0xC0` — the project's HW-confirmed foliage anti-rim fix
+     * (CLAUDE.md §10, "3DS FOLIAGE BLUE RIM": raise the cutout so the bilinear faded-alpha edge the
+     * combiner tints toward ENV/PRIM is dropped instead of blended in). The native arm kept every
+     * fragment with `alpha > 0`, i.e. if it ever replaced Fast3D for foliage the faded leaf edge would
+     * come back as a rim ON THE CONSOLE — a class Mandarine's HLE blend cannot show, which is why this
+     * rule is carried for hardware rather than for the emulator.
+     * ★ HONEST SCOPE (iter 160, measured): this was ALSO tried as the explanation of 3DS-6's foliage
+     * stripe and it is NOT — the device A/B moved 72 of 96 000 px for `mae` unchanged, and the census
+     * shows why (`natatc cut=3 of 32`): the cutoff's population is 3 draws. The change is kept for the
+     * hardware rule, not for a parity win. See
+     * docs/gbi-free/findings/3ds6-the-texedge-cutoff-is-not-the-stripe-and-its-population-is-three-draws.md.
+     * The two inputs the reference branches on map 1:1 onto the two facts this planner already has, so
+     * the cutoff is resolved here for the same reason every other plan field is (replay must be pure
+     * playback):
+     *     TGFX_RM_*_TEX_EDGE / _NODEPTH  (opt_texture_edge)  -> 0xC0
+     *     TGFX_MF_ALPHA_MASK             (opt_alpha_threshold)-> 0x08
+     *     zero-coverage discard (3DS-5c, no coverage at all)-> 0x00
+     * `at_en` is the ENABLE and `at_ref` the threshold, so the dedup keys on both. */
+    if (p->at_en)                               p->at_ref = 0xC0;
+    else if (p->zero_cov)                       p->at_ref = 0x00;
+    else if (m->key.flags & TGFX_MF_ALPHA_MASK) p->at_ref = 0x08;
+    else                                        p->at_ref = 0x00;
+    if (p->zero_cov || (m->key.flags & TGFX_MF_ALPHA_MASK)) p->at_en = 1;
     /* ★ 3DS-6 (iter 129) — the fog factor's channel, decided with every fact in hand (see
      * c3d_plan_alpha_consumed). Mode 1 (per-vertex, riding PRIMARY.a) is the faithful one: it is the same
      * distance gradient the interpreter interpolates. Mode 2 (per-draw constant alpha) only exists for the
@@ -1947,10 +1979,10 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
         s_st.cull = p->cull;
         s_wr_state++;
     }
-    if (!s_st.valid || s_st.aten != p->at_ref) {
-        if (p->at_ref) C3D_AlphaTest(true, GPU_GREATER, 0);
-        else           C3D_AlphaTest(false, GPU_ALWAYS, 0);
-        s_st.aten = p->at_ref;
+    if (!s_st.valid || s_st.aten != p->at_en || s_st.atref != p->at_ref) {
+        if (p->at_en) C3D_AlphaTest(true, GPU_GREATER, p->at_ref);
+        else          C3D_AlphaTest(false, GPU_ALWAYS, 0);
+        s_st.aten = p->at_en; s_st.atref = p->at_ref;
         s_wr_state++;
     }
     s_st.valid = 1;
@@ -2107,8 +2139,8 @@ void tgfx_c3d_hw_selftest(void)
                 c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, &p);
                 if (!p.blend) continue;
                 nblend++;
-                if (p.at_en) ncut++;
-                else if (p.zero_cov) ndisc++;
+                if (p.zero_cov) ndisc++;
+                else if (p.at_en) ncut++;
                 else nodisc++;
             }
         }
@@ -2506,6 +2538,13 @@ static int       s_near_skip, s_near_strad;
  * cannot be a mip disagreement and the next lever is elsewhere; if it is a large share of the draws then
  * a chain is worth building. Printed by the per-frame census beside `wrapc`. */
 static int       s_mip_nr;
+/* ★ 3DS-6 (iter 160) — the ALPHA-CUTOFF population, by threshold. `at_ref` is a number now (it was a
+ * 0/1 enable flag), so the frames where this matters can be counted instead of assumed: `cut` =
+ * texedge cutouts (0xC0, the reference's own value), `zc` = zero-coverage discards (0x00), `mask` =
+ * the MATERIAL_MASK threshold (0x08), `off` = no test. Printed beside `natmipc`; it exists because
+ * iter 160 predicted the stripe's residual was the texedge cutoff and the only honest way to read the
+ * resulting A/B (72 px of 96 000 moved) was to know how many draws carry the cutoff at all. */
+static int       s_nat_cut, s_nat_zc, s_nat_mask, s_nat_atoff;
 /* ★ 3DS-6 (iter 139) — which fog CHANNEL each staged plan ended up with (0 = no fog stage, 1 =
  * per-vertex factor on PRIMARY.a, 2 = per-DRAW factor in the stage constant). The residual measured in
  * findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md is a mix toward a constant at a
@@ -2561,6 +2600,7 @@ void tgfx_c3d_native_frame_reset(void)
     /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
     c3d_census_frame_clear();
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
+    s_nat_cut = s_nat_zc = s_nat_mask = s_nat_atoff = 0;
     s_near_skip = 0; s_near_strad = 0;
     /* iter 157: the instrument's own clock/caps share the frame boundary with everything above, so the
      * lines it prints name THIS frame's draws (see the block comment at s_cen_frame_draw). The report
@@ -2615,6 +2655,11 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     }
     s_nat_mat_count++;
     if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
+    /* 3DS-6 (iter 160): the alpha-cutoff population, by class (see s_nat_cut). */
+    if (!p.at_en)                 s_nat_atoff++;
+    else if (p.at_ref == 0xC0)    s_nat_cut++;
+    else if (p.at_ref == 0x08)    s_nat_mask++;
+    else                          s_nat_zc++;
     if (p.fog && p.fog_stage > 0) s_nfog_pre++;   /* moved off the appended end (nativefogpre) */
     /* ★ 3DS-6 (iter 130) — NAME the first world materials that ask for a non-repeat wrap. This is the
      * falsifiable half of the change: if NO world material carries CLAMP/MIRROR then the wrap rule can
@@ -3658,6 +3703,12 @@ static void c3d_census_report(void)
     snprintf(line, sizeof line,
              "[tgfx3ds] natmipc f=%d mip=%d of %d native draws chains=%d uploads %d tex slots linFreeKB=%u",
              f, s_mip_nr, s_cen.draws, s_nmipchain, s_ntex, (unsigned) (linearSpaceFree() / 1024));
+    plat3dsBootLog(line);
+    /* iter 160: the alpha-cutoff population (see s_nat_cut). `cut` is the number of draws this frame
+     * whose coverage is decided by the texedge cutoff — the population iter 160's hypothesis needed. */
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natatc f=%d cut=%d zc=%d mask=%d off=%d of %d native draws",
+             f, s_nat_cut, s_nat_zc, s_nat_mask, s_nat_atoff, s_cen.draws);
     plat3dsBootLog(line);
     /* iter 139: the fog-channel population (see s_nfog_pv/s_nfog_pd). `pd` is the population the
      * per-draw-average hypothesis needs to be non-empty. */

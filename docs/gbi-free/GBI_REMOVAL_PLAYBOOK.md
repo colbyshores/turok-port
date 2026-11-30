@@ -3684,3 +3684,32 @@ loop (24× a 10⁴-triangle frame's transform work) — loop **triangle-then-pro
 the prune**, which keeps the census at the vertex loop's cost; and a measurement-only change owes an **md5 on the
 device pair**, not an inspection — here both arms reproduced the baseline captures byte-for-byte, which is what
 makes "`mae` unchanged" a result instead of a coincidence.
+
+## Iter 160 — turn the boolean into the quantity before you measure it, and report the population beside the metric
+
+iter 160 named a falsifiable pair (raise the native texedge cutoff to the reference's `0xC0`; if the stripe does
+not move, the mechanism is refuted) and this iteration ran it. The pair came back **negative**, and the reason it was
+decisive in one turn rather than five is that the same edit that changed the rule also made the rule *countable*:
+
+1. **A coverage/rule field stored as a boolean cannot answer "who does this affect?"** `C3dMatPlan.at_ref` held a
+   second copy of the enable bit, so every threshold question was unaskable and the arm could only ever discard
+   `alpha == 0`. Replacing it with the number it stands for (0..255, resolved at plan time, keyed in the dedup)
+   cost a dozen lines and produced both the alignment with the reference arm **and** the new census line
+   `natatc cut=… zc=… mask=… off=…`. The answer — 3 of 32 draws — is what refuted the hypothesis; a flat `mae`
+   alone would have been ambiguous between "wrong mechanism" and "lever never taken".
+2. **A render change and a residual change are two different measurements.** The arm md5 moved, so the change was
+   live; `mae` did not move, so it was not a fix; the *count* of changed pixels (72 of 96 000, all in one band)
+   said where it could and could not matter. Any two of those three without the third reads as either "no effect"
+   or "the fix".
+3. **A metric table must carry the rect it was measured over.** Two rows of the previous iteration's partition
+   had a `mae` transposed from an adjacent rect (8.01/8.50 vs the rects' own 8.06/9.04). The conclusion they
+   supported was right, which is precisely why nobody caught it: a correct conclusion is not evidence that the
+   number under it was measured.
+4. **When a region's statistics say "different content" and a crop says "same geometry, different colour", believe
+   the crop and go find the state.** Correlation 0.22 with identity shift at the minimum is compatible with a
+   dozen stories; the image narrowed it to colour-on-identical-geometry in one look. And the decisive structural
+   fact was in the mask, not the pixels: the sky seam is **unmasked**, so the sky is drawn by the *same* Fast3D
+   code in both arms, and a differing sky therefore cannot be a native shading rule — it is shared per-object GPU
+   state (the native arm re-asserts texture wrap/filter/LOD per draw *because* the object is shared and Fast3D
+   sets them at create time), or a translucent composite over different content. Check what each arm *draws*
+   before attributing a difference to how it draws.

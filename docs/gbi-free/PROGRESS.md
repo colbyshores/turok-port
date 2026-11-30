@@ -2407,3 +2407,47 @@ and re-weighted the residual by population, which named the next unit.
   x = 0..47 — so `ppm_ab.py` reads a contiguous A-vs-B slice of the same three materials and the edge offset is
   *measured* rather than inferred. Same census, same bbox-pruned cost class. Do **not** add a second lattice
   dimension first; and carry the shader's lit shade into the census before trusting `pred` on a `lit=1` draw.
+
+### Iter 160 (Phase 3DS-6) — the alpha cutoff becomes a number, and its population (3 of 32 draws) refutes the hypothesis it was aimed at
+
+Finding: [`findings/3ds6-the-texedge-cutoff-is-not-the-stripe-and-its-population-is-three-draws.md`](findings/3ds6-the-texedge-cutoff-is-not-the-stripe-and-its-population-is-three-draws.md)
+(vault: `10-projects/turok/findings/3ds6-the-texedge-cutoff-is-not-the-stripe-and-its-population-is-three-draws.md`).
+
+**Box still open.** This iteration carried **two units**. *(Ledger note: the first — the `ppm_ab.py --scanline`
+instrument and its finding, `3ds6-the-scanline-refutes-the-displacement-and-the-error-mass-is-the-world.md` — was
+already in the working tree from the start of this turn, with no PROGRESS row; it is recorded as this iteration's
+first unit, and its named NEXT is the unit below.)*
+
+- **The change.** `C3dMatPlan.at_ref` was a second copy of the enable bit, so *every* native coverage rule was
+  `discard alpha == 0`. It is now the THRESHOLD, resolved at plan time 1:1 with the arm this path is measured
+  against (`gfx_citro3d.cpp:2425`/`:2431`): texedge modes `0xC0` (the project's HW-confirmed foliage anti-rim
+  cutoff, CLAUDE.md §10), `TGFX_MF_ALPHA_MASK` `0x08` (also `8.0/256` in the GL arm), zero-coverage `0x00`. The
+  dedup keys on `(at_en, at_ref)` — the unused `s_st.atref` shadow field was already there.
+- **The measurement, device pair (`ralph_3ds_ab.sh`).** A `d1faf4ce…` unchanged; B `fea50491… → 9a9100fa…`, so the
+  lever is **live**; `mae 6.0475` **identical**, `bad_pct 27.3927 → 27.3875 %`; **72 of 96 000 px** differ (all at
+  row ≤ 50, max Δ 31), 36 closer to A / 34 further / 2 equal, `Σ|err|` 2345 → 2351. Region partition unmoved to
+  two decimals on **both** pairs (stripe 8.06, interior 1.32, top 9.04, bottom 9.11).
+- **Why the hypothesis was dead on arrival: the population.** New per-frame line `natatc f=300 cut=3 zc=1 mask=0
+  off=28 of 32 native draws` — **3** draws carry the texedge cutoff, covering 72 px, against a 23 040-px stripe.
+  Corroborated by `bandc band=23 of 32` and the `bandd` owners (mats 6,7,10,11,12,14,15,17, all `at=0/0`, opacity
+  rule = none). The population only became askable because the cutoff stopped being a boolean — the instrument
+  and the lever were the same edit.
+- **Retired:** the first unit's §4 — "the texedge alpha test at ref 0 blends in the semi-transparent leaf body and
+  that is the stripe." The code-level divergence was real and is fixed; the mechanism claim about the residual is
+  dead.
+- **Correction to the first unit's §2** (recorded, conclusions unchanged): two rows of that partition table quoted the
+  `mae` of a different rect (8.01 is `y 60..280`, 8.50 is `y<60`; the rects as written measure **8.06** and
+  **9.04**). Error shares move <1 %.
+- **NEW LEAD (from an image, not a table).** Cropped captures show the upper-left is the **same** geometry at the
+  same pixels with a **colour** difference (A blue-grey haze / dark foliage, B yellow-green, brighter). The sky
+  seam is **not in the mask**, i.e. the sky is Fast3D in *both* arms — so a `mae 9.04` / `eq 0.3 %` sky cannot be a
+  native shading rule. Only three things can do it: shared `C3D_Tex` per-object state (the native path re-asserts
+  wrap/filter/LOD per draw *because* the object is shared and the Fast3D arm sets them at create time), a
+  translucent sky composited over a different backdrop, or draw-list order.
+- **NEXT (named, one boot, arm B only, `debug 1`):** print, per texture object, `(filter, wrap_s, wrap_t,
+  maxLevel)` as the Fast3D arm believes it and as the object actually holds when its first draw binds a texture a
+  native draw touched, for the sky's texture. Disagreement ⇒ the seam is per-object sampling state and the fix is
+  per-draw on both arms; agreement ⇒ the sky difference is the translucent composite, i.e. content behind it.
+- Build: PC green, 3DS green (`make -f Makefile.3ds`); device arm B booted `BOOT_OK`, capture
+  `/tmp/iter160_B.ppm` md5 `9a9100fa…` (byte-identical to the pair's B, so the new census is inert); row appended
+  to `docs/gbi-free/ab/AB-3DS.md`.
