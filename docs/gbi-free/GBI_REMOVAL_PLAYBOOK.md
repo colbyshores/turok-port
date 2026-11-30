@@ -5140,3 +5140,37 @@ Verified: PC build rc=0 (the C3D TU is not in the PC build — `tools/build_port
 device under the shipped `TUROK_GBI_DL=1` (the path is inert there); a `TUROK_GBI_DL=0` + `native all` fogged-level
 boot is the device acceptance still owed.
 Finding: [findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md)
+
+## iter 309 — P5 step 6: the letterbox band clear reuses the 2-D fill transport (and the fill path was a silent no-op)
+
+The last named P5 transport gap — the 2-3 band letterbox clear under `TUROK_GBI_DL=0` — closed without a
+new mechanism. `C3D_FrameBufClear` is a `GX_MemoryFill` over the framebuffer backing store and cannot clear
+a *band* (iter 306), but a native quad re-applies its own depth/blend/alpha per command (`applyCmdState`,
+`port/fast3d/gfx_citro3d.cpp:2743`) and inherits nothing, so the bands are drawn as opaque screen-space
+quads through the SAME dynamic transport S10/S13 use. `tgfx_frame_clear_apply`
+(`port/src/tgfx_c3d.c:391`) already splits full-screen (one band → the iter-308 colour-door) from letterbox
+(2-3 bands → `c3d_stage_frame_clear_bands`, `:5785`), staged at frame-open so the quads sit in `sCmds`
+before the world's first draw — the position the reference arm's fill rects occupied.
+
+**★ The honest surprise was one call down: `tgfx_2d_fill` had been a silent NO-OP on C3D the whole time.**
+`c3d_2d_quad` passed `(const float *)0` as `mp` and `tgfx_draw_dyn_mvp` returns on `!mp`
+(`port/src/tgfx_c3d.c:5659`); the `QUADS_NDC` branch substitutes its own identity, so the NULL was never
+needed. Fixed to pass an explicit identity (`:5757`). Nothing in the shipped build called the immediate 2-D
+path (the HUD stages through `tgfx_native_stage_dyn`; `tgfx_fullscreen_tint` is a stub on C3D), so this
+changes no shipped rendering — it is what lets the band clear reuse the fill. **Lesson: a HAL "contract" path
+with no shipped caller rots silently; reusing it for a real feature is when the rot surfaces, and a call that
+does nothing looks implemented.**
+
+**The second lesson is per-frame state at frame-open.** `c3d_native_stage_mat` freezes the plan from the
+interpreter's LIVE word, but a frame-open call still reads the PREVIOUS frame's values: `s_dp_test` (the plan
+would otherwise depth-test the band against a far-cleared buffer and drop it), `s_cycle_2cyc`, and the
+stored `s_vp`/`s_sc` the clip rect comes from. All three are saved / set to what the draw needs / restored
+(`:5793`) — the same discipline the probe already uses (`tgfx_set_depth_state(0,0,0,0,…)` at `:5123`). The
+band is opaque (alpha 255), so `PASS_CLD_SURF_2D`'s blend is a mathematical no-op (`src_alpha·1 + dst·0`).
+
+Verified: 3DS `make -f Makefile.3ds` links; `tools/ralph_emu_check.sh --shot` → `BOOT_OK`. The band path is
+inert under the shipped `TUROK_GBI_DL=1` (`tgfx_frame_owned()==0`), so this proves compile/link, not the
+letterbox render — a `TUROK_GBI_DL=0` + `native all` letterboxed-cinematic boot is the remaining device
+acceptance (not a transport gap). The PC build is byte-identical (the C3D TU is guarded wholly behind
+`PLATFORM_3DS`, `port/src/tgfx_c3d.c:28`-`:5822`).
+Finding: [findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md)

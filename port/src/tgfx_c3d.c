@@ -371,7 +371,10 @@ void tgfx_set_scissor(int x, int y, int w, int h) { s_sc[0]=x; s_sc[1]=y; s_sc[2
  * (docs/gbi-free/findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-
  * scissored-clear.md). A letterboxed frame therefore still clears black here — a KNOWN residual, not
  * a silent one: the FGBI arm draws the fog band, so the two arms differ only in cinematics under
- * `TUROK_GBI_DL=0`. */
+ * `TUROK_GBI_DL=0`.
+ * ★ P5 STEP 6 (iter 309) — the letterbox residual is CLOSED: the 2-3 bands are now drawn as opaque
+ * screen-space quads through the dynamic transport (c3d_stage_frame_clear_bands, below), staged at
+ * frame-open so they land before the world. The full-screen case keeps the C3D_RenderTargetClear path. */
 static TGfxClearBand s_fcbands[4];
 static int           s_fcbandn;
 /* 5551 (GPACK_RGBA5551, the game's own packing) -> RGBA8 (what C3D_RenderTargetClear takes), the
@@ -384,6 +387,7 @@ static uint32_t c3d_fill5551_to_rgba8(uint32_t f)
     return (r8 << 24) | (g8 << 16) | (b8 << 8) | 0xffu;
 }
 extern void gfx_citro3d_native_frame_clear_color(uint32_t rgba8);   /* gfx_citro3d.cpp — the door */
+static void c3d_stage_frame_clear_bands(void);   /* defined with the 2-D transport below */
 void tgfx_frame_clear_apply(int target_w, int target_h)
 {
     TGfxFrameClear c;
@@ -399,11 +403,15 @@ void tgfx_frame_clear_apply(int target_w, int target_h)
      * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md). The depth half
      * rides the same C3D_CLEAR_ALL, exactly as the reference arm's clear does. */
     if (s_fcbandn == 1 && s_fcbands[0].x0 == 0 && s_fcbands[0].y0 == 0 &&
-        s_fcbands[0].x1 >= TGFX_SCREEN_WD && s_fcbands[0].y1 >= TGFX_SCREEN_HT)
+        s_fcbands[0].x1 >= TGFX_SCREEN_WD && s_fcbands[0].y1 >= TGFX_SCREEN_HT) {
         gfx_citro3d_native_frame_clear_color(c3d_fill5551_to_rgba8(s_fcbands[0].fill5551));
-    /* Letterbox (2-3 bands): no banded-clear transport exists on PICA (see the block comment
-     * above) — the frame owner clears black and the fog band is a known residual under
-     * TUROK_GBI_DL=0. */
+    } else if (s_fcbandn > 0) {
+        /* Letterbox (2-3 bands): `C3D_FrameBufClear` is a backing-memory fill and cannot clear a band,
+         * so the bands are drawn as opaque screen-space quads through the dynamic transport (see
+         * c3d_stage_frame_clear_bands). The frame owner still clears the whole target black, then the
+         * quads paint each band over it in stream order (staged here, at frame-open, before the world). */
+        c3d_stage_frame_clear_bands();
+    }
 }
 
 /* ============================ transforms ============================ */
@@ -5742,7 +5750,12 @@ static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
     m.tex_scale_s = 1.0f; m.tex_scale_t = 1.0f;
     m.tex_q_s = 0.0f; m.tex_q_t = 0.0f;
     { int i; for (i = 0; i < 4; i++) memcpy(q[i].rgba, rgba, 4); }
-    tgfx_draw_dyn_mvp(q, 4, &m, (const float *) 0, TGFX_PRIM_QUADS_NDC);
+    /* ★ P5 STEP 6 (iter 309) — `tgfx_draw_dyn_mvp` rejects a NULL `mp` (its top guard), so the old
+     * `(const float *) 0` here made every tgfx_2d_quad/tgfx_2d_fill a silent NO-OP on C3D. The
+     * QUADS_NDC branch never reads `mp` (it uses its own identity), so pass an explicit identity to
+     * satisfy the guard. This is what lets the P5 letterbox band clear reuse this fill path. */
+    { static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+      tgfx_draw_dyn_mvp(q, 4, &m, ident, TGFX_PRIM_QUADS_NDC); }
 }
 void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
                   float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
@@ -5750,6 +5763,52 @@ void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
 }
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
     c3d_2d_quad(TGFX_NULL, x, y, w, h, 0.0f, 0.0f, 0.0f, 0.0f, rgba, rm);
+}
+
+/* ★★ P5 STEP 6 (iter 309) — the LETTERBOX band transport. `C3D_FrameBufClear` (what
+ * C3D_RenderTargetClear inlines) is a `GX_MemoryFill` over the framebuffer's backing memory, so it
+ * ignores the scissor and cannot clear a band (measured: findings/p5-the-c3d-depth-reset-has-its-
+ * executor-and-the-band-clear-cannot-be-a-scissored-clear.md). For a letterboxed frame the fog wash is
+ * 2-3 bands (black bar / fog band / black bar), so draw each band as an OPAQUE screen-space quad through
+ * the same dynamic transport S10/S13 use, STAGED at record time (this runs from tgfx_frame_clear_apply at
+ * frame-open) so the quads land in sCmds BEFORE the world's first draw — the stream position the reference
+ * arm's fill rects occupied. The frame owner still clears the whole target black first; the quads paint the
+ * fog band over it. The black bars need no quad (the clear is already black) but are drawn anyway so the
+ * native arm matches the reference's clear-all-bands behaviour exactly.
+ *
+ * ★ The 2-D render modes disable depth on GL (tgfx_gl.c:1317-1320) but `c3d_plan_build` otherwise takes
+ * depth from the interpreter's LIVE word (`s_dp_test`), which at frame-open still holds the PREVIOUS
+ * frame's last draw — so depth is forced off here and restored. The band is opaque (alpha 255), so even
+ * though PASS_CLD_SURF_2D leaves blending on, src_alpha*1 + dst*0 == the band colour exactly (a
+ * mathematical no-op, not a coverage compromise). Viewport/scissor are likewise set full-screen/off and
+ * restored, because c3d_dyn_submit records the clip rect from the STORED s_vp/s_sc. */
+static void c3d_stage_frame_clear_bands(void)
+{
+    int i;
+    int sv_t = s_dp_test, sv_w = s_dp_write, sv_c = s_cycle_2cyc;
+    int sv_vp[4], sv_sc[4];
+    if (!s_nat_ready || s_fcbandn <= 0) return;
+    memcpy(sv_vp, s_vp, sizeof sv_vp);
+    memcpy(sv_sc, s_sc, sizeof sv_sc);
+    s_dp_test = 0; s_dp_write = 0; s_cycle_2cyc = 0;   /* a fill rect is 1-cycle, like the reference */
+    s_vp[0] = 0; s_vp[1] = 0; s_vp[2] = TGFX_SCREEN_WD; s_vp[3] = TGFX_SCREEN_HT;
+    s_sc[0] = s_sc[1] = s_sc[2] = s_sc[3] = 0;
+    tgfx_2d_begin(TGFX_SCREEN_WD, TGFX_SCREEN_HT);
+    for (i = 0; i < s_fcbandn; i++) {
+        uint32_t a8 = c3d_fill5551_to_rgba8(s_fcbands[i].fill5551);
+        uint8_t rgba[4];
+        rgba[0] = (uint8_t) ((a8 >> 24) & 0xff);
+        rgba[1] = (uint8_t) ((a8 >> 16) & 0xff);
+        rgba[2] = (uint8_t) ((a8 >>  8) & 0xff);
+        rgba[3] = 255;
+        tgfx_2d_fill((float) s_fcbands[i].x0, (float) s_fcbands[i].y0,
+                     (float) (s_fcbands[i].x1 - s_fcbands[i].x0),
+                     (float) (s_fcbands[i].y1 - s_fcbands[i].y0),
+                     rgba, TGFX_RM_PASS_CLD_SURF_2D);
+    }
+    s_dp_test = sv_t; s_dp_write = sv_w; s_cycle_2cyc = sv_c;
+    memcpy(s_vp, sv_vp, sizeof sv_vp);
+    memcpy(s_sc, sv_sc, sizeof sv_sc);
 }
 void tgfx_2d_end(void) { }
 void tgfx_fullscreen_tint(const uint8_t rgba[4]) { (void)rgba; }
