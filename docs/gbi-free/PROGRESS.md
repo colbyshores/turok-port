@@ -1837,6 +1837,28 @@
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
   - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
+  - **ITER 342 — the PRE-SWIZZLED payload's reader is landed (wiring-list step 2) with a contract gate
+    in the tree; the consumer (step 3) is the next step and nothing claims it works yet.**
+    `tgfx_bake_textures_open_swz`/`read_swz`/`close_swz` (`port/include/tgfx_texbake.h:58-78`,
+    `port/src/tgfx_texbake.c:245-371`) read `PREFIX.tswz.idx/.bin` and hand back the three things a
+    consumer cannot infer: `pw`/`ph` for `C3D_TexInit`, the payload `fmt`, and the bytes. The row must
+    carry them because the KEY pins neither — it hashes the cart's format word, while the tier is a
+    bake-time choice and 256 of 4728 keys pad to POT. The reader validates `len == pw*ph*bpp(fmt)`,
+    POT dims and a known format at open, **counts and prints refusals** (a row it cannot honour must
+    not read as a miss at 60 Hz), and refuses a capacity that is not the payload's exact BYTE length
+    (the iter-338 unit-mismatch class). ★ New: `tools/bake_swz_gate.sh` = compile the reader's own
+    `main` (`-DTGFX_TEXBAKE_SELFTEST`, `tgfx_texbake.c:392`) + bake both tiers + compare EVERY index
+    row against a direct read at the index's own offset + the two refusal paths + a
+    corrupted-provider falsifier (same key, flipped byte must come back flipped) — **4782/4782 rows
+    x 2 tiers, 0 refused, 44 s**, and falsified the same turn (bad index → `3 row(s) refused` + exit
+    1; all-bad index → open fails). PC + 3DS builds green; 3DS emu `BOOT_OK`. **Still open in the box:**
+    (a) step 3, the consumer seam at the create site (`src/PR/tengine/textload.c:542` /
+    `port/src/tgfx_c3d.c:1021`, hit = `C3D_TexInit(fmt)` + `memcpy`), (b) step 4, `c3d_texel_word`
+    learning the 16-bit layout in the same change or the 3DS-6 texel probe lies, (c) step 5, the
+    runtime `t->tex.data` dump — the ONLY way to prove PICA agrees with the baked tile order (a wrong
+    order round-trips through its own inverse), (d) the flash-size decision (product), (e) the mesh
+    half's own remaining items (pre-lit/perf/188 morph sections).
+  - → detail: [phase5b-the-swizzled-reader-ships-with-its-contract-gate.md](findings/phase5b-the-swizzled-reader-ships-with-its-contract-gate.md), [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.

@@ -6116,3 +6116,35 @@ one-shot tool only shows its cost on the whole population.
 
 Findings: [findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md) (§Update iter 341),
 vault `30-architecture/patterns/an-offline-bake-must-mirror-the-consumers-rule-not-the-reference-arms.md`.
+
+## iter 342 — Phase 5b: the pre-swizzled reader lands with a contract gate, not a promise
+
+Wiring-list step 2: `tgfx_bake_textures_open_swz` / `read_swz` / `close_swz`
+(`port/include/tgfx_texbake.h:58-78`, `port/src/tgfx_texbake.c:245-371`) read
+`PREFIX.tswz.idx`/`.tswz.bin` and return the three things a consumer cannot infer from the key —
+`pw`/`ph` for `C3D_TexInit`, the payload `fmt`, and the bytes. The row carries them by necessity:
+the key hashes the *cart's* format word, while the tier is a bake-time choice (`--swz16`), and
+padding is per-key (256 of 4728 non-POT). The reader therefore validates `len == pw*ph*bpp(fmt)`,
+POT dims and a known format name **at open**, counts and prints refusals (`tgfx_texbake.c:274,282,316`)
+— a row it cannot honour must not read as a miss at 60 Hz — and enforces the caller's capacity as
+the payload's exact BYTE length (`:337`), the iter-338 unit-mismatch class. It is a second table and
+file from the linear bake, since both may be open at once (the linear payload is what the decoder
+hashes/dumps, the tiled one is what a GPU upload consumes).
+
+★ The gate is a **contract test**: `tools/bake_swz_gate.sh` compiles the reader with its own `main`
+(`-DTGFX_TEXBAKE_SELFTEST`, `tgfx_texbake.c:392`), bakes both tiers, and compares **every** index
+row against a direct `fseek`/`fread` at the offset the index itself names, then asserts the two
+refusal paths and the vault-required falsifier (same key from a corrupted copy must come back
+corrupted). Result: 4782/4782 rows × 2 tiers, 0 refused, 44 s wall. Falsified the same turn — a
+hand-written index with a wrong length / non-POT width / unknown format yields `3 row(s) refused`
+and exit 1; an all-unusable index fails to open (absence is not a pass). The script's header states
+what it cannot prove: PICA's agreement with the baked tile order (a wrong permutation round-trips
+through its own inverse → needs the runtime `t->tex.data` dump, step 5), and that any consumer is
+wired at all (step 3).
+
+Why a second gate and not just the runtime one: the runtime dump gate only exercises the keys the
+game loads — 328 of 4728 in the iter-336 census — while the contract gate covers the whole
+population in under a minute. The two answer different questions.
+
+Findings: [findings/phase5b-the-swizzled-reader-ships-with-its-contract-gate.md](findings/phase5b-the-swizzled-reader-ships-with-its-contract-gate.md),
+vault `50-tooling/a-writer-and-a-reader-of-one-file-format-need-a-cross-check-gate.md`.

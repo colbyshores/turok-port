@@ -33,6 +33,50 @@ int tgfx_bake_textures_active(void);
  * length on a hit, or -1 on a miss / size mismatch / read failure (the caller then decodes). */
 int tgfx_bake_textures_read(unsigned long long key, void *dst, int cap);
 
+/* ---------- the PRE-SWIZZLED payload (Phase 5b wiring step 2) ----------
+ *
+ * `tools/bake_3ds.py --emit-swz PREFIX` writes `PREFIX.tswz.idx` + `PREFIX.tswz.bin`: the SAME
+ * keys as the linear bake, but the texels are already PICA-tiled (real texels placed in
+ * `c3d_tile_rgba8`'s 8x8/Morton order, ABGR in memory, POT-padded by edge CLAMP) in exactly the
+ * layout `C3D_TexInit` allocates. A hit is therefore `C3D_TexInit(fmt)` + one `memcpy` — no
+ * per-texel tile, no ABGR shuffle, and on the 16-bit tier no RGBA8->RGB565/RGBA4 repack either.
+ *
+ * ★ The row carries `pw ph fmt`, not just `off len`. `pw`/`ph` are the PADDED dimensions the
+ *   consumer must give `C3D_TexInit`, and `fmt` is the PAYLOAD's format — a property of how the
+ *   bake was made (`--swz16`), NOT of the key (the key hashes the cart's format word). A reader
+ *   inferring the tier from the payload length could `memcpy` 2-byte texels into a 4-byte
+ *   allocation, and the resulting garbage would read as a decode bug.
+ *
+ * ★ This is a SEPARATE table and file from the linear bake (both may be open at once): the linear
+ *   payload is what `turokNativeDecodeTexture` compares against and hashes, the swizzled one is
+ *   what a GPU upload consumes. They are the same image in different layouts, never alternatives
+ *   for the same call site.
+ *
+ * Views differ from the linear half with `tgfx_bake_textures_close()`: this table is opened and
+ * dropped by the 3DS backend's own upload path, so it has its own close.
+ */
+#define TGFX_SWZ_RGBA8   1   /* 4 bytes/texel  -> GPU_RGBA8  */
+#define TGFX_SWZ_RGB565  2   /* 2 bytes/texel  -> GPU_RGB565 */
+#define TGFX_SWZ_RGBA4   3   /* 2 bytes/texel  -> GPU_RGBA4  */
+
+/* Open `prefix`.tswz.idx / `prefix.tswz.bin`. `prefix == NULL` resolves $TUROK_BAKE_SWZPFX,
+ * else the same default as the linear half. Idempotent. Returns 1 if a swizzled bake loaded. */
+int tgfx_bake_textures_open_swz(const char *prefix);
+
+/* 1 if a swizzled bake is loaded, else 0. */
+int tgfx_bake_textures_swz_active(void);
+
+/* Look `key` up in the swizzled table and copy its payload into `dst`. `cap` is the caller's
+ * BYTE capacity (`pw * ph * bpp`) and must equal the row's length EXACTLY — a count-vs-bytes
+ * mismatch is the defect that made the mesh bake silently fall back once, so it is refused here
+ * rather than copied. On a hit returns the length and fills `*pw`, `*ph`, `*fmt` (TGFX_SWZ_*);
+ * on a miss / tier mismatch / read failure returns -1 and writes nothing. */
+int tgfx_bake_textures_read_swz(unsigned long long key, void *dst, int cap,
+                                int *pw, int *ph, int *fmt);
+
+/* Release the swizzled table and payload file. Safe to call when not open. */
+void tgfx_bake_textures_close_swz(void);
+
 /* Release the index table and the payload file. Safe to call when not open. */
 void tgfx_bake_textures_close(void);
 
