@@ -1542,6 +1542,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T213320Z.md`
 > sha256 of the pre-compaction file: `d6bd4167a2d245b5cffcf0004f7c00155da63876e5279c93042129199f16e2e2`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T214738Z.md`
+> sha256 of the pre-compaction file: `757f5e64ddc1cac25d69db00b7c852a025e2d71b077a0a1f6dd7805ef7a7d3d4`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1831,28 +1837,6 @@
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
   - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
-  - **ITER 341 — WIRING STEP 1 LANDED: the pre-swizzled payload is emitted, both tiers, and it
-    reproduces iter 340's census to the byte.** `tools/bake_3ds.py --emit-swz PREFIX [--swz16]` →
-    `PREFIX.tswz.idx`/`.tswz.bin`, same 4728 input-identity keys, payload already in
-    `C3D_TexInit`'s layout so the future upload is `C3D_TexInit(fmt)` + `memcpy(t->tex.data, row,
-    len)` instead of `c3d_tex_upload`'s per-texel tile + ABGR shuffle (`port/src/tgfx_c3d.c:803`).
-    Measured (`--rom baserom.us.v12.z64`): tiled RGBA8 **36 445 184 B (34.76 MiB, RGBA8 4728)**;
-    `--swz16` **18 222 592 B (17.38 MiB, RGB565 3492 / RGBA4 1236)**; 0 keys over PICA's 1024 cap.
-    Per key the tool proves its own packing — `_verify_plan` requires every real texel to be placed
-    and anything repeated to be an EDGE texel (a non-bijective order table is refused at plan build,
-    falsified), `_verify_payload` un-tiles the emitted bytes back to the linear decode — but it
-    cannot prove the tile ORDER against the PICA (its own inverse round-trips); that stays step 5's
-    runtime `t->tex.data` dump. ★ **Two premises moved: (a) the index carries `pw ph fmt`, not
-    `key off len` — the key pins (w,h) but NOT the tier, and a reader inferring the tier from `len`
-    would memcpy 2-byte texels into a 4-byte allocation; (b) the two render arms PAD a non-POT
-    texture differently — the native `c3d_tile_rgba8` CLAMPS (`port/src/tgfx_c3d.c:605`), the Fast3D
-    `swizzleTexture` WRAPS (`port/fast3d/gfx_citro3d.cpp:1701`) — so the bake mirrors the CONSUMER
-    (clamp), and those 256 of 4728 keys are a 3DS-6 residual input, not a bake bug.** Remaining
-    wiring steps: (2) `tgfx_bake_textures_read_swz` in `port/src/tgfx_texbake.c`, (3) the fast path
-    at the create site the caller reaches (textload.c holds the key), (4) `c3d_texel_word`
-    (`port/src/tgfx_c3d.c:651`) must learn the 16-bit layout in the same change, (5) `bake_check.py
-    --swz` with a deliberately corrupted payload to prove the lookup is exercised.
-  - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
