@@ -1815,6 +1815,19 @@ static void turokShadowCensus(int native)
 
 void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 {
+#if TUROK_GBI_DL
+	/* ★ P5 (iter 320) — PURE EMIT, so it leaves with the rasteriser. The two words this pair sends
+	 * are read by exactly two consumers: Fast3D's texture import (`gfx_dp_set_texture_image` + the
+	 * `gDPLoadTextureBlock` expansion's tile/tilesize/loadblock sequence) and `gfx_dp_set_prim_color`,
+	 * and both bodies are compiled out under `TUROK_GBI_RASTER == 0` (port/fast3d/gfx_pc.cpp, the
+	 * iter-317 gate) — the walker's `gfx_dead_state_word()` alarm names this site (the `0xfd 0xf5
+	 * 0xe6 0xf3 0xe6 0xf5 0xf2 0xfa` run) in an `=0` frame. The shadow's NATIVE material carries the
+	 * same information by construction: `turokNativeStageShadow()` sets `mat.tex` (the `shadow_texture`
+	 * decode), `TGFX_MF_CLAMP_S|T|FOG` (the block's G_TX_CLAMP pair), `mat.prim[0..3] = 255,255,255,
+	 * Alpha` (this prim colour) and the 0x8000 texture scale (its two LOD words). Gating it cannot
+	 * change an arm: at `=1` the preprocessed text is unchanged, and at `=0` nothing would read it.
+	 * The `gSPMatrix` below stays — it is state AUTHORITY, not a copy: the S7 marker reads the
+	 * interpreter's live modelview matrix as the shadow's MP. */
 	gDPLoadTextureBlock(((*ppDLP)++),
 							  RDP_ADDRESS(shadow_texture), G_IM_FMT_I, G_IM_SIZ_8b,
 							  16, 16, 0,
@@ -1826,6 +1839,7 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 						 256, 256,				// LOD stuff
 						 255, 255, 255,
 						 Alpha);
+#endif /* TUROK_GBI_DL */
 
   	gSPMatrix((*ppDLP)++,
 				 RSP_ADDRESS(pmShadow),

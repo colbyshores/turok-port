@@ -5430,3 +5430,29 @@ interpreter reads" defence has an expiry condition — the consumer being compil
 the interpreter might still use.
 
 Finding: [findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md)
+
+### P5 — the shadow decal's state pair is pure emit (iter 320)
+
+The iter-318 census ordered "gate the 12 live emit sites". This turn took the `geometry.c` one:
+`CGeometry__DrawShadow` (`src/PR/tengine/geometry.c:1816`) opened with a `gDPLoadTextureBlock` +
+`gDPSetPrimColor` pair emitted on **both** arms, while the native stage (`turokNativeStageShadow()`,
+`geometry.c:1751-1786`) had already rebuilt every value it carries — texture handle (`:1775`), the two
+CLAMP flags (`:1774`), the prim RGBA (`:1776-1777`) and the 0x8000 texture scale (`:1781-1783`). Under
+`TUROK_GBI_DL=0` its eight words had no reader at all (the `gfx_dp_set_texture_image` /
+`gfx_dp_set_prim_color` bodies are inside the iter-317 `TUROK_GBI_RASTER == 0` gate), so the pair is now
+behind `#if TUROK_GBI_DL` (`:1818`-`:1842`). **The `gSPMatrix` at `:1844` stays** — that is state
+authority: the S7 marker reads the interpreter's *live* modelview matrix as the shadow's MP.
+
+**The rule this turn sharpens:** an emit is deletable when (a) no consumer body survives the build flag
+**and** (b) the native path rebuilds its information from the same source constants. Write that table
+field-by-field; "the native draw looks the same" is not evidence, because it hides values the native
+material never had (here the material deliberately sets `TGFX_MF_FOG`, which the emit never carried).
+
+**A measurement caution worth keeping:** the warp-0 frame-120 capture is not reproducible run-to-run in
+the `=0` build (two runs of the same binary differed), so a PNG diff cannot be this gate's proof — the
+proof is preprocessed-text equality at `=1` (blank-line-only diff), a compiling `=0` build, and a `=0`
+render (`rc=0`, centre px `(83,91,109,255)`). After the edit the surviving `=0` dead words are
+`f2/f3/f5/fd` (HUD tiles + the static `mip_map*_dl` ramps), `0xed` (camera scissor, measured-blocked),
+`0xfc` and `0xfe` — five named classes instead of a smear.
+
+Finding: [findings/p5-the-shadow-decals-state-pair-is-pure-emit.md](findings/p5-the-shadow-decals-state-pair-is-pure-emit.md)
