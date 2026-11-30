@@ -353,6 +353,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	DWORD					nPaletteBytes = 0;
 	BYTE					*rgba;
 	int					nPalettes, w, h, n, i, nBitmapBytes;
+	static int			s_swzwant = -1;	/* Phase 5b: the pre-swizzled bake's own one-shot probe */
 	unsigned long long	bakeKey;
 	uint64_t				hash;
 
@@ -426,14 +427,33 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 			if (s_wanted)
 				fprintf(stderr, "[texbake] texture bake lookup ON\n");
 		}
-		if (s_wanted)
+		/* Phase 5b (wiring step 3): the PRE-SWIZZLED bake is a SEPARATE table holding the same
+		 * image in PICA's own layout (a hit is C3D_TexInit(fmt) + memcpy inside the 3DS upload,
+		 * instead of the upload's decode->tile pass). It needs the SAME input-identity key, so it
+		 * is opened and hashed here — the only site that has the raw cart bytes — and the key is
+		 * handed to the backend through `g_tgfx_pending_bake_key` (see tgfx_texbake.h: the two
+		 * hashes in play are not derivable from each other). */
+		if (s_swzwant < 0)
+		{
+			const char *env  = getenv("TUROK_BAKE_SWZ");
+			extern int  g_cfg_bake_swz;
+			int        want = env ? (env[0] != '0') : (g_cfg_bake_swz != 0);
+
+			if (want)
+				tgfx_bake_textures_open_swz(NULL);
+			s_swzwant = tgfx_bake_textures_swz_active() ? 1 : 0;
+			if (s_swzwant)
+				fprintf(stderr, "[texbake] pre-swizzled lookup ON\n");
+		}
+		if (s_wanted || s_swzwant)
 		{
 			nBitmapBytes = turokNativeBitmapBytes(pFormat->m_Format, n);
 			bakeKey = turokNativeTexKey(pFormat->m_Format, pFormat->m_WidthShift,
 			                            pFormat->m_HeightShift, nBitmap, nPalette,
 			                            pBitmap, nBitmapBytes,
 			                            (const BYTE*) pPalette, nPaletteBytes);
-			nBaked = (tgfx_bake_textures_read(bakeKey, rgba, n * 4) == n * 4);
+			if (s_wanted)
+				nBaked = (tgfx_bake_textures_read(bakeKey, rgba, n * 4) == n * 4);
 		}
 
 		if (!nBaked)
@@ -539,7 +559,11 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		for (i = 0; i < n * 4; i++) { hash ^= rgba[i]; hash *= 1099511628211ULL; }
 	}
 
+	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
+	 * and it is cleared here too so a later create can never inherit a stale key). */
+	g_tgfx_pending_bake_key = s_swzwant ? (unsigned long long) bakeKey : 0ULL;
 	g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, rgba, hash);
+	g_tgfx_pending_bake_key = 0;
 
 	free(rgba);
 	CIndexedSet__Destruct(&isPalettes);

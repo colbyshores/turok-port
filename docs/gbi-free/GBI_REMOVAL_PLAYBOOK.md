@@ -6148,3 +6148,39 @@ population in under a minute. The two answer different questions.
 
 Findings: [findings/phase5b-the-swizzled-reader-ships-with-its-contract-gate.md](findings/phase5b-the-swizzled-reader-ships-with-its-contract-gate.md),
 vault `50-tooling/a-writer-and-a-reader-of-one-file-format-need-a-cross-check-gate.md`.
+
+## iter 343 — Phase 5b: the swz CONSUMER is wired, and its blocker was the key, not the C3D calls
+
+Wiring steps 3 + 4. A pre-swizzled hit is now `C3D_TexInit(pw, ph, fmt)` + one `memcpy` into
+`t->tex.data` (`port/src/tgfx_c3d.c:866`), and the 3DS-6 texel probe decodes the resident 16-bit
+layout instead of assuming 32-bit words (`port/src/tgfx_c3d.c:670`, selected by the new
+`C3dTex.swzfmt` at `:116`).
+
+★ **The step was blocked on a KEY, and the obvious one is wrong.** `c3d_tex_upload` is reached from
+`tgfx_tex_create`, which is handed the *content hash* (FNV over the decoded RGBA8,
+`src/PR/tengine/textload.c:552`) while the bake index is keyed by the *input identity* (FNV over the
+raw cart bytes, `tools/bake_3ds.py:91`). Iter 329 already proved the two are not derivable — the
+content hash is computed after the decode the bake exists to skip — so a lookup keyed on what the
+create site has would have missed every row while looking finished. The key is handed over instead:
+`CTextureLoader__Load` arms `g_tgfx_pending_bake_key` immediately around the create
+(`textload.c:564`, defined `port/src/tgfx_texbake.c:321`, declared with the rationale at
+`port/include/tgfx_texbake.h:94`), and both sides clear it so a create that never uploads cannot
+leak a stale key into the next one (a stale key is a *wrong texture*, not a miss).
+
+The row's metadata is asked for before anything is allocated: `tgfx_bake_textures_swz_info`
+(`port/src/tgfx_texbake.c:323`) returns `pw ph fmt len` without copying, because `read_swz`'s
+capacity contract is an exact byte equality and the consumer cannot know the tier (`--swz16`) or the
+padding until it has asked — otherwise every 16-bit hit would `C3D_TexInit` on a guess and
+`C3D_TexDelete` it. A row that announces itself but cannot be read deletes the allocation and falls
+back to decode→tile, **counted and logged** (`port/src/tgfx_c3d.c:899`), the countermeasure to the
+silent-fallback class that hid the mesh bake's defect. The lever is `bake_swz` / `$TUROK_BAKE_SWZ`
+(`port/src/config.c:74`, `:618`), default off (flash-size decision), and deliberately incompatible
+with `nativemip 1`: a payload is level 0 only, so a hit keeps a single level.
+
+Verified this turn: `tools/build_port.sh` green, `make -f Makefile.3ds` links, and
+`tools/bake_swz_gate.sh` still PASS on both tiers (4782/4782 rows, capacity in bytes, corrupt
+payload visible). **Still open:** wiring step 5 (PICA's agreement with the baked tile order — needs a
+runtime `t->tex.data` dump at a known texel), the flash-size decision, and a boot with a bake
+installed on the device (nothing here is a rendered-frame claim).
+
+Finding: [findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md).

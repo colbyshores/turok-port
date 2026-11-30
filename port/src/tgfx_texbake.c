@@ -318,6 +318,29 @@ int tgfx_bake_textures_open_swz(const char *prefix)
     return 1;
 }
 
+unsigned long long g_tgfx_pending_bake_key;
+
+int tgfx_bake_textures_swz_info(unsigned long long key, int *pw, int *ph, int *fmt, int *len)
+{
+    int lo = 0, hi = s_swz_nrows - 1;
+
+    if (!tgfx_bake_textures_swz_active())
+        return 0;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (s_swz_rows[mid].key == key) {
+            if (pw)  *pw  = s_swz_rows[mid].pw;
+            if (ph)  *ph  = s_swz_rows[mid].ph;
+            if (fmt) *fmt = s_swz_rows[mid].fmt;
+            if (len) *len = (int) s_swz_rows[mid].len;
+            return 1;
+        }
+        if (s_swz_rows[mid].key < key) lo = mid + 1;
+        else                           hi = mid - 1;
+    }
+    return 0;
+}
+
 int tgfx_bake_textures_read_swz(unsigned long long key, void *dst, int cap,
                                 int *pw, int *ph, int *fmt)
 {

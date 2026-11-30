@@ -28,6 +28,10 @@
 #if defined(PLATFORM_3DS)
 
 #include "turok_gfx.h"
+/* Phase 5b wiring step 3: the pre-swizzled texture bake's reader + the pending input-identity key
+ * (see the header's note — the bake is keyed by the cart bytes, `tgfx_tex_create` is handed the
+ * post-decode content hash, so the decode site hands the key over here). */
+#include "tgfx_texbake.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -109,6 +113,13 @@ typedef struct {
      * 3DS linear heap is the budget this port has already run out of once (CLAUDE.md`s texture-OOM). */
     int     hasmips;
     int     maxlevel;
+    /* ★ Phase 5b wiring step 3/4 — the PRE-SWIZZLED bake's payload format (a TGFX_SWZ_* id), or 0
+     * for "this object came from the decode->tile path and `tex.data` is PICA-tiled ABGR8". It is
+     * stored because the 3DS-6 texel probe (`c3d_texel_word`) must decode the layout that is
+     * actually resident: a probe that assumes 32-bit words over a 16-bit payload would report a
+     * confident wrong colour, which is the "an instrument that answers a different question"
+     * failure that counter family exists to avoid. */
+    int     swzfmt;
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -651,8 +662,29 @@ static void c3d_untile_rgba8(const uint32_t *src, uint32_t *dst, uint32_t pw, ui
 static unsigned c3d_texel_word(const C3dTex *t, int tx, int ty)
 {
     int x2 = tx & 7, y2 = ty & 7;
+    /* The tile order is IDENTICAL for every PICA format (CLAUDE.md's CIA-memory note, and
+     * `tools/bake_3ds.py`'s `tile_tex16` relies on the same fact), so only the texel WIDTH and the
+     * channel packing differ between the 32-bit path and the pre-swizzled 16-bit tier. */
     int pos = ((ty >> 3) * (t->pw >> 3) + (tx >> 3)) * 64
             + c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)] + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
+    if (t->swzfmt == TGFX_SWZ_RGB565 || t->swzfmt == TGFX_SWZ_RGBA4) {
+        /* 16-bit tier: little-endian u16 words, R in the HIGH bits — the packing
+         * `tools/bake_3ds.py`'s `_pack16` writes and `gfx_citro3d.cpp:1115-1121`'s
+         * `pica8_to_rgb565`/`pica8_to_rgba4` produce. Expanded to 8 bits per channel, R low byte,
+         * which is the orientation `c3d_texel_sample` reads. */
+        unsigned v = ((const uint16_t *) t->tex.data)[pos];
+        unsigned r, g, b;
+        if (t->swzfmt == TGFX_SWZ_RGB565) {
+            r = ((v >> 11) & 0x1Fu) * 255u / 31u;
+            g = ((v >>  5) & 0x3Fu) * 255u / 63u;
+            b = ( v        & 0x1Fu) * 255u / 31u;
+        } else {
+            r = ((v >> 12) & 0xFu) * 17u;
+            g = ((v >>  8) & 0xFu) * 17u;
+            b = ((v >>  4) & 0xFu) * 17u;
+        }
+        return (r & 0xFFu) | ((g & 0xFFu) << 8) | ((b & 0xFFu) << 16);
+    }
     return c3d_rgba_to_abgr(((const uint32_t *) t->tex.data)[pos]);
 }
 
@@ -831,7 +863,55 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
         return;
     }
     t->hasmips = 0; t->maxlevel = 0;
+    /* ★ Phase 5b wiring step 3 — THE PRE-SWIZZLED FAST PATH. `tools/bake_3ds.py --emit-swz` ships the
+     * payload already in the exact byte layout `C3D_TexInit` allocates (8x8 Morton blocks, ABGR /
+     * 16-bit texels, POT-padded), so a hit here is `C3D_TexInit(fmt)` + one `memcpy` instead of the
+     * decode-site RGBA8 -> tile pass — and on the 16-bit tier it also skips the RGBA8->RGB565/RGBA4
+     * repack. The row carries `pw ph fmt len`, which is why the metadata is asked for FIRST: the
+     * reader's capacity contract is an exact byte equality (bytes vs count is the defect that made
+     * the mesh bake fall back silently once), so the consumer must allocate for the row's own three
+     * values rather than guess a tier and tear the allocation down again.
+     * ☒ NOT the mip path: a baked payload is level 0 only, so `nativemip 1`'s chain is deliberately
+     * skipped on a hit and the texture keeps a single level (a chain would have to be rebuilt from
+     * the linear image, which is what the bake exists to avoid). */
     {
+        unsigned long long bkey = g_tgfx_pending_bake_key;
+        g_tgfx_pending_bake_key = 0;
+        if (bkey) {
+            int bpw, bph, bfmt, blen;
+            if (tgfx_bake_textures_swz_info(bkey, &bpw, &bph, &bfmt, &blen) &&
+                bpw > 0 && bph > 0 && blen > 0 && bpw <= 1024 && bph <= 1024) {
+                GPU_TEXCOLOR gf = (bfmt == TGFX_SWZ_RGBA8)  ? GPU_RGBA8
+                                : (bfmt == TGFX_SWZ_RGB565) ? GPU_RGB565
+                                                            : GPU_RGBA4;
+                if (C3D_TexInit(&t->tex, (u16) bpw, (u16) bph, gf)) {
+                    if (tgfx_bake_textures_read_swz(bkey, t->tex.data, blen, 0, 0, 0) == blen) {
+                        static int s_swz_logged;
+                        t->pw = bpw; t->ph = bph; t->swzfmt = bfmt;
+                        if (s_swz_logged++ < 3) {
+                            char line[144];
+                            snprintf(line, sizeof line,
+                                     "[tgfx3ds] texbake: %dx%d swz hit fmt=%d (%d B) - memcpy, no tile",
+                                     t->w, t->h, bfmt, blen);
+                            plat3dsBootLog(line);
+                        }
+                    } else {
+                        /* The row was announced but its bytes could not be read: drop the
+                         * allocation and fall through to the decode->tile path, which is always
+                         * correct. Counted, because a silent fallback is how a dead bake hid here
+                         * before. */
+                        static int s_swzr_logged;
+                        C3D_TexDelete(&t->tex);
+                        if (s_swzr_logged++ == 0)
+                            plat3dsBootLog("[tgfx3ds] texbake: swz row unreadable - fell back to tile");
+                    }
+                }
+            }
+        }
+    }
+    if (t->swzfmt) {
+        pw = t->pw; ph = t->ph;
+    } else {
         extern int g_cfg_nativemip;
         int built = 0;
         if (g_cfg_nativemip) {

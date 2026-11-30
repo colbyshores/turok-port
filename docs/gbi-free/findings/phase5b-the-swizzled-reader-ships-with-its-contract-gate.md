@@ -14,7 +14,7 @@ tags: [finding, gbi-free, phase5b, bake, texture, swizzle, gate, contract]
 ## Finding
 
 Wiring-list step 2 of
-[phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md)
+`findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md`
 is landed: `port/include/tgfx_texbake.h:58-78` + `port/src/tgfx_texbake.c:245-371` read the
 `PREFIX.tswz.idx` / `.tswz.bin` pair that `tools/bake_3ds.py --emit-swz` (`:807`) writes, and hand
 back the three things a consumer cannot derive for itself: the **padded dimensions** to give
@@ -33,8 +33,8 @@ Three shape decisions were forced by facts already measured in this project, not
    cannot honour must not become a silent miss at 60 Hz, which is exactly how the mesh bake's
    capacity bug hid for a turn.
 2. **The capacity is BYTES and an exact match** (`port/src/tgfx_texbake.c:337`). This is the
-   iter-338 defect class (`phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-
-   lookup.md`: bytes compared against a count → every row refused → the gate could not see it).
+   iter-338 defect class (`findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md`:
+   bytes compared against a count → every row refused → the gate could not see it).
 3. **A separate table and file from the linear bake**, both openable at once. They are the same
    image in different layouts and serve different call sites: the linear payload is what
    `turokNativeDecodeTexture` compares, hashes and dumps; the swizzled one is what a GPU upload
@@ -101,7 +101,8 @@ Phase 5b (texture half, wiring step 2), and any offline-bake pair where two impl
   hash): the same key legitimately has two payloads (linear, tiled) and two tiers, so the index has
   to carry the layout, and the reader has to refuse a payload whose length disagrees with the
   layout it was told. Promoted to
-  `50-tooling/a-writer-and-a-reader-of-one-file-format-need-a-cross-check-gate.md`.
+  `50-tooling/a-writer-and-a-reader-of-one-file-format-need-a-cross-check-gate.md` (vault path:
+  `/mnt/nas/Vaults/port-docs/50-tooling/a-writer-and-a-reader-of-one-file-format-need-a-cross-check-gate.md`).
 - The gate is deliberately scoped: it is a **contract** gate (writer ⇄ reader) and it says so in
   its own header, because the runtime gate that will cover the rest (step 5) cannot cover this —
   a runtime dump only ever exercises the keys the game happens to load (328 of 4728 in the iter-336

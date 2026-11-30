@@ -74,6 +74,25 @@ int tgfx_bake_textures_swz_active(void);
 int tgfx_bake_textures_read_swz(unsigned long long key, void *dst, int cap,
                                 int *pw, int *ph, int *fmt);
 
+/* Row metadata WITHOUT copying the payload: fills `*pw`/`*ph`/`*fmt`/`*len` and returns 1 on a
+ * hit, 0 on a miss / no table. This exists because `read_swz`'s capacity contract is EXACT
+ * (bytes == `pw*ph*bpp`), and the consumer cannot know the bake's tier or padding until it has
+ * asked: the three values it must allocate for are precisely the three the row carries. Asking
+ * first also means a consumer never calls `C3D_TexInit` on a guess and has to tear it down again. */
+int tgfx_bake_textures_swz_info(unsigned long long key, int *pw, int *ph, int *fmt, int *len);
+
+/* ★ Phase 5b wiring step 3 — the bridge from the DECODE site to the UPLOAD site.
+ *
+ * `tgfx_tex_create` is handed the CONTENT hash (FNV over the decoded RGBA8) and the bake index is
+ * keyed by the INPUT identity (FNV over the raw cart bytes + format word — see
+ * `tools/bake_3ds.py:91`), and the two are not derivable from each other (iter 329: the content
+ * hash is computed on the far side of the decode the bake exists to skip). `CTextureLoader__Load`
+ * therefore sets this to the key it already computed, immediately before `tgfx_tex_create`, and
+ * the 3DS upload consumes-and-clears it. A backend with no pre-swizzled bake ignores it, and a
+ * stale value cannot survive a create: the upload clears it, and the decode site clears it too
+ * after the call. */
+extern unsigned long long g_tgfx_pending_bake_key;
+
 /* Release the swizzled table and payload file. Safe to call when not open. */
 void tgfx_bake_textures_close_swz(void);
 
