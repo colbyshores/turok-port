@@ -12,6 +12,7 @@ capture's FILENAME has never reliably identified its arm (iter 158 §1).
 | 2026-11-30T03:23Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
 | 2026-11-30T04:37Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
 | 2026-11-30T07:58Z | `native s1,s2,s3,s4,s5,s7` (iter 178: +`sub=`/`ref=` census fields) | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
+| 2026-11-30T10:26Z | `native s1,s2,s3,s4,s5,s7` (iter 191: pre-fix A md5 `d1faf4ce` scored 6.0475 on the same B `9a9100fa`) | 300 | 6.0923 | 27.6052 % | a1541468 | 9a9100fa |
 
 Two manual boots (iter 161, `ralph_emu_check.sh --no-build --capture-out`, guest cfg
 `warp 2000 / debug 1 / capture_frame 300`): arm B `native s1,s2,s3,s4,s5,s7` and arm A `native 0`.
@@ -347,3 +348,17 @@ The `[gbimp]` read names the residual's per-surface mechanism as *reference-owne
 imports of the same textures at `32 x 32`. Detail:
 `docs/gbi-free/findings/3ds6-the-42-row-height-is-the-engine-mip-pyramid-loaded-as-rows.md`.
 Guest cfg restored byte-for-byte (it was never mutated this turn: arm A's key was already `native 0`).
+
+## iter 191 — the mip-height repair collapses the substitution; the metric does not move
+
+Iter 190 changed the reference arm (`PLATFORM_3DS`-gated), so this row is a *new* A, not a new B:
+A is now `a1541468` (was `d1faf4ce`), B still `9a9100fa`. `mae 6.0923` vs `6.0475` on the pre-fix A
+against the *same* B — the repair did not improve parity. It did remove the texture-content
+divergence: the reference's boot census now carries **0** occurrences of the three arm-A-only hashes
+(`4bd95f5e`, `10b9d23f`, `ad1756b0`) and `915/610/1220` of the three arm-B hashes (`28c215a8`,
+`fb38e716`, `446630dd`) **with iter 188's exact channel sums**, so both arms now upload identical
+textures. Pre-fix A vs post-fix A is AC-neutral (`--by-grad` ratio 0.999…1.064) while the residual
+against B is a luma-dependent, sign-flipping contrast loss (whole-frame `--by-luma` `+8.44 … −44.19`
+through a pivot near luma 65). Post-fix A reproduces `a1541468` on a second boot (A/A). Detail:
+`docs/gbi-free/findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md`.
+Guest cfg restored (the AB tool's trap); the extra A/A boot used the restored `native 0` cfg.

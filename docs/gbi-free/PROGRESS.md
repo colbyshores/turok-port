@@ -3636,3 +3636,26 @@ it in the branch that ends the "quantiser vs different image" fork by refuting b
   shift is wrong and the native decode is the one to extend. The "two different images" branch is closed
   either way.
 - Finding: [findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md](findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md).
+- **iter 191 — the mip-height repair equalizes the texture source and the parity metric does not move (3DS-6, no box ticked).**
+  Executes iter 190 §4.1's named unit with `tools/ralph_3ds_ab.sh --mask s1,s2,s3,s4,s5,s7` on the standing
+  frame-locked cfg. The repaired reference is a **new** arm A (`a1541468`, was `d1faf4ce`; B unchanged
+  `9a9100fa`) and the row is `mae 6.0923 / bad_pct 27.6052 %` against the pre-fix pair's `6.0475 / 27.3875 %`
+  → **the repair did not improve parity (+0.045)**. A second A-only boot reproduced `a1541468` byte-for-byte.
+  The decisive read is the reference's own `[gbdraw]` census: the three arm-A-only hashes (`4bd95f5e`,
+  `10b9d23f`, `ad1756b0`, the 32×42 halves of iters 186–188's substitution) occur **0** times, and the three
+  arm-B hashes (`28c215a8`, `fb38e716`, `446630dd`) occur `915/610/1220` times **with iter 188's exact channel
+  sums** — so both arms now upload *identical* textures. Pre-fix A vs post-fix A is AC-neutral (`--by-grad`
+  ratio 0.999…1.064, 22.2 % of pixels moved, max_delta 51), while A↔B is a luma-dependent, sign-flipping
+  contrast loss (whole-frame `--by-luma` `+8.44 … −44.19` through a pivot near luma 65; `--by-grad`
+  `sdB/sdA` 0.930→0.811; `--cells` left edge `+7.9/+8.2` and two bottom cells `+10.5/+10.1`).
+- **Consequence:** the texture line is **closed** — iter 189 §6's "`mae 6.0475` prices a dimension mismatch,
+  not a shading one" is refuted by its own repair (the dimension was repaired and the metric is 6.0923). The
+  observation in iters 186–188 stands; its ownership claim does not. The residual's owner is the render
+  stage (iter 139's blend-toward-a-constant), now on a *constant texture source* — the control the shading
+  question needed.
+- **NEXT (named):** with the texture held constant, map *which texel each arm reads* at identical screen
+  positions for one on-panel shared content (extend `natcov`/`[gbdraw]` with the draw's UVs). A texel-offset
+  map names sampling coordinates (UV scale/bias, the `v/height` divisor); identical reads with different
+  output names combiner/TEV/fog. Caveat to carry: `sdB/sdA` is flat on the viewmodel band (iter 144) but
+  falls on the whole frame *for the same pair* — always state the region.
+- Finding: [findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md](findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md).

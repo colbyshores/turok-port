@@ -4375,3 +4375,33 @@ it narrowly enough that it cannot move a normal texture. The whole change is one
 Result: `VERDICT: BOOT_OK` on the device gate, `frame_capture.ppm` still renders (7,396 distinct colours), and the
 next unit is the honest parity `mae` on the standing A/B pair now that the reference no longer uploads a 32×42 mip
 pyramid as a texture.
+
+## Equalize the suspected cause, then re-measure: a repair can be its own ablation (iter 191)
+
+Iter 189/190 established that the reference arm uploaded a mip pyramid as a 32×42 texture, repaired it, and
+predicted the parity number would finally price shading. Iter 191 ran the A/B and the prediction failed:
+`mae 6.0475 → 6.0923`. That is not a setback — it is the cheapest possible elimination, and it should have been
+the *first* move.
+
+- **A repair of one arm is a natural experiment.** Post-fix A is a different oracle (`a1541468` vs `d1faf4ce`),
+  B is unchanged (`9a9100fa`), and the repaired reference's own `[gbdraw]` census shows the substitution
+  **gone**: 0 occurrences of the three arm-A-only hashes, and `915/610/1220` of the three arm-B hashes with
+  iter 188's exact channel sums. Both arms now upload identical textures — and the metric did not move. A
+  residual that survives equalization of its suspected cause is not owned by that cause.
+- **Distinguish "the repair altered contrast" from "the residual is a contrast loss."** `pre-fix A vs post-fix
+  A` is AC-neutral (`--by-grad` ratio 0.999…1.064 over 22.2 % of moved pixels), while `A vs B` is a
+  luma-dependent, sign-flipping contrast loss (`--by-luma` `+8.44 … −44.19` through a pivot near luma 65). So
+  the repair re-sampled content without losing contrast; the deficit belongs to the other arm's render stage.
+- **A repaired oracle invalidates old rows.** Never score a new arm-B capture against a stored old arm-A
+  capture: the reference's md5 changed, so the pre-fix `mae` is not the number this build produces. Record the
+  A md5 in the same row as the `mae` (the AB tool already does) and re-run the pair, not half of it.
+- **Keep identity in the census.** `thb=` (content hash) + per-channel sums is what makes "the substitution is
+  gone" a counted fact instead of an assertion — three hashes at 0 and three at 915/610/1220 in one boot.
+  An identity field costs nothing and turns a two-arm argument into a one-boot read.
+- **State the region whenever you quote a `sdB/sdA` shape.** The same pair's ratio is *flat* on the viewmodel
+  band (iter 144 retired the filter family there) and *falls* with gradient on the whole frame — the
+  sampling/filter signature per `tools/ppm_ab.py`'s own definition. Both are true; neither generalizes.
+
+Next unit: hold the texture constant (now true) and map *which texel each arm reads* at identical screen
+positions for one shared on-panel content — a texel-offset map names sampling coordinates, identical reads with
+different output name combiner/TEV/fog.
