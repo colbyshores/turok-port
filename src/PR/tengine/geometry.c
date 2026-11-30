@@ -1595,8 +1595,16 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			}
 		}
 
+#if TUROK_GBI_DL
 		if (!tgfxNativeDraw)
 			gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
+#else
+		/* ★ P5 (TUROK_GBI_DL=0): there is no section display list to submit — CGeometry__Decompress
+		 * no longer builds one — so a section the native path declines (morph node, or no S1/S2
+		 * mesh) draws NOTHING. That is a NAMED hole with a visible consequence, matching map.c /
+		 * fx.c, not a silent Fast3D fallback that P5 acceptance would have to keep alive. */
+		(void) tgfxNativeDraw;
+#endif
 	}
 #else
 	gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
@@ -2480,6 +2488,7 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						}
 					}
 
+#if TUROK_GBI_DL
 					// set up display list
    				pDLP = (Gfx*) pbDispList;
 
@@ -2589,6 +2598,21 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
                }
                ASSERT(cFacet == nFacets);
                ASSERT(cVertex == nVertices);
+#else
+				/* ★ P5 (TUROK_GBI_DL=0) — the Decompress DL BUILD is gone: no Gfx command list is
+				 * constructed for a section. The native S1 mesh (below) is the only consumer of
+				 * the decoded stream and the S2 marker is the only draw, so the vertex/facet walk
+				 * above (and the bounds-cull prologue inside it) has nothing left to emit.
+				 * The blob LAYOUT is untouched — the size pass still reserves dispListSize, so
+				 * every block offset (and block 1's {nVertices, vertexPtr} header that
+				 * CGeometry__Morph rewrites in place) is byte-for-byte the same as a =1 build.
+				 * Reclaiming the reserved space is a separate deletion. */
+				(void) pDLP;
+				(void) pbDispList;
+				(void) cVertexLoad;
+				(void) cFacet;
+				(void) vertexCount;
+#endif
 
 #ifdef PLATFORM_PORT
 				/* GBI-free S1: build the native HAL mesh from the same decoded stream.
@@ -2619,9 +2643,11 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				}
 #endif
 
+#if TUROK_GBI_DL
    			 	gSPEndDisplayList(pDLP++);
 
 					ASSERT((pDLP == (Gfx*)(((BYTE*)pbDispList) + dispListSize)));
+#endif
 
 					sectionOffset += newSectionSize;
 					CIndexedSet__SetBlockCount(&isNewSection, 2);

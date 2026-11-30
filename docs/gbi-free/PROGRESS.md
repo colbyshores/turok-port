@@ -1624,13 +1624,34 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 310) — ★ P5 STEP 7: the DECOMPRESS DL BUILD is deleted (the box's second half).**
+    `CGeometry__Decompress` no longer constructs a `Gfx` command list under `TUROK_GBI_DL=0`
+    (`src/PR/tengine/geometry.c:2491` open, `:2601` `#else`, `:2646` around `gSPEndDisplayList` + its
+    `pDLP == pbDispList + dispListSize` assertion), and the one submit that would point the interpreter
+    at the now-unwritten region is gated too (`:1598`; a native-declined morph section draws NOTHING —
+    a named hole, `map.c`/`fx.c` semantics). **The reservation is KEPT: the blob layout is live on both
+    arms** — `CGeometry__Morph` rewrites the destination vertex array in place through block 1's
+    `{nVertices, vertexPtr}` header (`:2832`) — so `dispListSize` stays in both size passes (`:2156`,
+    `:2376`) and only the builder goes; reclaiming the bytes is a separate deletion.
+    **Verification (GFX=egl, 640x480, TICK=0/FPS=0):** `TUROK_NATIVE=all` `w0` whole-tree `=1` vs `=0`
+    `mae 0.0000` (identical); `w6000` whole-tree shows `mae 0.0706 / max_delta 1` on 21.2 % of pixels
+    (rows 0-212, the sky gradient) but the **geometry.c-only** arm is byte-identical at `w6000` too — the
+    ±1 is another converted file's accumulation (forcing `TUROK_NATIVE_FRAMEOWN=1` on `=1` reproduces it,
+    so it is not the frame-clear switch either). Positive control, `TUROK_NATIVE=0` `w0`: whole-tree
+    `mae 52.93` / 93.7 % bad, geometry.c-only `mae 45.10` / 89.8 % bad → the lists were live and are gone.
+    Native arm still owns the frame (`=0` native vs `=0` gbi: `mae 53.03`, 93.7 %). Both gate values
+    compile: PC links (`/tmp/tr_dl1`, `/tmp/tr_dl0`); ARM `geometry.c` by hand 29 868 → 27 508 B (2 360 B
+    of builder removed); `tools/ralph_emu_check.sh` → `BOOT_OK` (reached the game loop). **Still open:**
+    the "interpreter state authority" emit class (the `DrawSection` state words the native material / C3D
+    plan read back — `s_dl_ac_thresh`, `s_dp_*`, `s_oc_*`), which needs a direct state publication before a
+    gate; then P5 acceptance.
   - **PARTIAL (iter 309) — ★ P5 STEP 6: the LETTERBOX band clear now has a C3D transport (the last named
     shape with none).** For `s_fcbandn > 1` (2-3 letterbox bands) `tgfx_frame_clear_apply` now stages each
     band as an opaque screen-space quad via `tgfx_2d_fill` (`port/src/tgfx_c3d.c:5785`
     `c3d_stage_frame_clear_bands`), at frame-open so the quads land in `sCmds` before the world's first
     draw — the stream position the reference arm's fill rects occupied. The full-screen case keeps the
     iter-308 `C3D_RenderTargetClear` colour-door (`port/src/tgfx_c3d.c:391`). **★ The enabler was a latent
-  - → detail: [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md) … (+1 more in findings/)
+  - → detail: [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

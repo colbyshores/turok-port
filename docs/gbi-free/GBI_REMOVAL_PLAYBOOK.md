@@ -5174,3 +5174,31 @@ letterbox render — a `TUROK_GBI_DL=0` + `native all` letterboxed-cinematic boo
 acceptance (not a transport gap). The PC build is byte-identical (the C3D TU is guarded wholly behind
 `PLATFORM_3DS`, `port/src/tgfx_c3d.c:28`-`:5822`).
 Finding: [findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md)
+
+## iter 310 — P5 step 7: the Decompress display-list BUILD is deleted, and the isolated TU refutes the residual it "caused"
+
+`CGeometry__Decompress` was the last place in the game that *constructs* GBI (one `Gfx` command list per
+section from the poly stream). It is now gated (`src/PR/tengine/geometry.c:2491`-`:2646`), together with the
+one submit that would otherwise point the interpreter at unwritten memory (`:1598`). **The gating unit is the
+builder, not the reservation:** the blob's byte plan is load-bearing on both arms — `CGeometry__Morph`
+rewrites a destination section's vertex array in place every frame and reaches it through block 1's
+`{nVertices, vertexPtr}` header (`:2832`) — so the size pass keeps reserving `dispListSize` and the header
+writes stay ungated; reclaiming the bytes is a separate deletion (same call as the `textload.c` mip DLs).
+
+**★ The measurement is the interesting half.** The whole-tree `TUROK_GBI_DL=1` vs `=0` pair is byte-identical
+on `w0` but on `w6000` reads `mae 0.0706`, `max_delta 1`, 21.2 % of pixels moved, confined to rows 0-212 —
+the sky/fog gradient, i.e. exactly the shape of "the sky lost a 1-LSB term". Two controls refuted it: forcing
+the native frame clear on the `=1` build (`TUROK_NATIVE_FRAMEOWN=1`) reproduces the same numbers, and the
+**isolated-TU arm** (copy the `=1` obj dir, recompile only `geometry.c` at `=0`, relink — `cmp` the binary
+first, it must differ) is **byte-identical** at `w6000`. The ±1 belongs to another converted file. **Lesson:
+a whole-tree gate pair is an accumulated claim; attributing a residual to the file you just touched needs the
+isolated TU. A ±1-LSB residual with a large spatial population at one scene is a rounding signature, not
+geometry.** The positive control still works the same way: on the `TUROK_NATIVE=0` arm this file's gate alone
+removes the world (`mae 45.10`, 89.8 % of the frame).
+
+Both gate values compile (PC links as `/tmp/tr_dl1` and `/tmp/tr_dl0`; ARM `geometry.c` compiled by hand at
+both: 29 868 → 27 508 B, i.e. 2 360 B of builder really gone), and `tools/ralph_emu_check.sh` on the default
+build is `BOOT_OK` (reached the game loop). Remaining P5 work is the "interpreter state authority" emit class
+(the `DrawSection` state words the native material / C3D plan read back), which needs a direct state
+publication before a gate — then P5 acceptance.
+Finding: [findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md)
