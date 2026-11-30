@@ -810,6 +810,7 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
+  - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md) (iter 180: in-frame control + high-pass split)
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+4 more in findings/)
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
@@ -3344,3 +3345,33 @@ at `warp 2000` frame 300, arm B `native s1,s2,s3,s4,s5,s7`, row [`ab/AB-3DS.md:1
   the `prim`/`env` `c3d_mat_apply` actually writes, the TEV stage count, and which of the reference's three chains
   the draw would take — i.e. the *state programming and submission* half that the rule/chain/value retirements
   leave as the only remaining space, with `md5 B 9a9100fa` as the inertness check.
+
+### Iter 180 — the residual is native-owned (in-frame control) and it ATTENUATES detail — a sampling signature
+
+Nothing was ticked and nothing was booted: **3DS-6 stays open, baseline untouched** (`mae 6.0475` /
+`bad_pct 27.3875 %`, `warp 2000` frame 300, arm B `native s1,s2,s3,s4,s5,s7`, [`ab/AB-3DS.md:12`](ab/AB-3DS.md)).
+This iteration attacked the attribution itself, because the arm leaves S8-S12 on the interpreter and therefore
+**every capture already contains a control nobody had used**: the reference-owned pixels must be bit-identical.
+
+- **Instrument (new, offline):** `tools/ppm_hfprobe.py` — per-cell local high-pass energy `luma − gaussian(σ=1.5)`
+  with the ratio `std(hp_B)/std(hp_A)`, cells classified by their own `max |d luma|` into reference-owned (`0`),
+  native-owned (`> 2`) and ambiguous. Cell, not pixel, because the boundary is a draw boundary.
+- **Result on the standing pair** (`/tmp/iter161_A.ppm` vs `/tmp/iter161_B.ppm`, the md5s the row records):
+  `reference-owned 37 cells, mae 0.0000, hp ratio 1.000` · `native-owned 202 cells, mae 26.91/cell, hp ratio
+  0.611` · `ambiguous 1`. So (a) the control is exact — nothing scene-side can be the residual; (b) the residual
+  is 100 % native-owned; (c) the native draw **loses 39 % of the reference's high-frequency energy at the same
+  mean**, which a rule/chain/constant difference cannot do and a *sampling* difference can. That single shape
+  explains why every value lever since iter 156 was inert.
+- **Prime suspect named from the code, right sign and right magnitude:** the sampler filter. The native path sets
+  `GPU_LINEAR` for every texture at create ([`../port/src/tgfx_c3d.c:809`](../port/src/tgfx_c3d.c), whose own
+  comment says a point-sampled draw "still gets bilinear here", inert at the HUD's 2× *magnification* in iter 82)
+  while the reference honours per-draw `TEXTFILT` ([`../port/fast3d/gfx_citro3d.cpp:1809-1814`](../port/fast3d/gfx_citro3d.cpp)).
+  Native bilinear vs reference nearest ⇒ native smoother, exactly as measured; and bilinear-vs-nearest is inert at
+  magnification but large at minification, which is the regime every band region is in. The native path already
+  *computes* the flag and never applies it (`ud->point`, [`../port/src/tgfx_c3d.c:3113`](../port/src/tgfx_c3d.c)).
+- Finding: `docs/gbi-free/findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md`.
+- **NEXT (named, one boot):** apply the recorded `TGFX_MF_TEX_POINT` at the native BIND site beside the existing
+  mip-filter line ([`../port/src/tgfx_c3d.c:2970`](../port/src/tgfx_c3d.c)), behind a cfg lever so the default
+  stays byte-identical, and read the three outcomes: ratio→1 with `mae` down ⇒ it is the filter; ratio **above** 1
+  ⇒ the material key marks POINT draws the reference samples linearly; no movement ⇒ the flag is not on the band
+  owners and the attenuation is a LOD effect (`nativemip 1` is the same experiment on the other axis).
