@@ -5868,3 +5868,50 @@ remaining gap is "which configuration ships", say so in the tracking item instea
 measurement into a tick.
 
 Finding: [findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md)
+
+## iter 334 — Phase 5b: the three bake misses are coherent TEXTURE data, which refutes the stale-pointer story
+
+Iter 331 named the three decodes the bake cannot account for and inferred a *transient/stale
+texture-set block pointer during level construction*. The observation stands; **the mechanism does
+not**, and this turn measured the residue inputs instead of reasoning about them — no rebuild, using
+the `<key>.raw` files the `TUROK_BAKE_DUMP_RAW` instrument (`textload.c:346`) had already written to
+`/tmp/bd2`.
+
+Four measurements, each of which the stale-pointer story predicts differently:
+
+1. **The full bitmap is in neither cart, searched at *every* byte offset.** Iter 331 searched
+   `0/8/16/32/64` inside each decompressed root-3 set; over the whole 6.49 MB cart slice
+   (`tools/section_census.py:508`) all three bitmaps (2048/2048/512 B) have **0 hits**, and so does
+   the **whole 8 MB ROM** — which matters because the slice ends at `0x6323F8`, leaving ~1.8 MB of
+   ROM that every census in `tools/` never looks at — and the v49 `src/PR/cartdata.dat`.
+2. **They are not garbage.** Nibble entropy **3.77 / 2.71 / 2.24** of 4, high-nibble adjacency
+   coherence **0.17 / 0.35 / 0.39**, zero-byte fraction **2 % / 0 % / 18 %** — against a real fmt-3
+   64×64 cart bitmap at 3.67 / 0.19 / 3 %. Stale pool memory or a freed struct reads zero-heavy and
+   clustered; this reads as a dithered CI4 image.
+3. **The palette IS cart data.** Residue 1's 32-byte palette occurs at 6 cart offsets; residues 2
+   and 3's palettes match **323** bake records (set 1's shared CI4_IA ramp). So the runtime held a
+   structurally perfect set — right block counts, right block sizes, a genuine palette.
+4. **Not a 4-bit or read-offset shift either:** zero matches against all 757 fmt-3 records at a
+   nibble left/right shift, longest in-cart common prefix 18 B / 0 B / 13 B of 2048 / 512.
+
+**A wrong pointer cannot produce (2)+(3)+(1) at once** — it gives non-texture bytes *or* a wrong
+structure. The surviving reading is the inverse: the set and palette were right and the **bitmap
+buffer's contents were produced at runtime**, which is what a *silently dropped block load* looks
+like in this engine (`CCartCache__Alloc` returns NULL under pool pressure and `RequestBlock`'s
+`if (pData || alreadyRetreiving)` guard discards the notify — the mechanism `CLAUDE.md` §10 already
+records for level-2 invisible enemies).
+
+Transferable rules: (1) **"absent from the asset" must be searched exhaustively over every slice
+and every offset the runtime can read** — an 8-byte-shift search is sparse, and the bytes past the
+last slice your tools load are still readable by a mis-offset block pointer; (2) **characterise the
+mystery bytes before naming a mechanism** — a nibble histogram, an adjacency coherence and a
+zero-byte fraction cost four lines and separate "foreign asset" from "stale memory"; (3) **a
+structurally perfect record is evidence** — good set + good palette + absent bitmap points at a bad
+*buffer* behind a good *set*, so the probe is `RequestBlock`'s drop, not a pointer re-acquire guard.
+
+Next probe (named): on a miss, compare the decoded buffer against **all** bitmaps of
+`pThis->m_pceTextureSet` and against every texture the run already decoded — a hit proves a prior
+occupant (dropped load / reused allocation); a miss leaves runtime synthesis, whose probe is to feed
+one residue block through `tools/bake_3ds.py:decode_rgba` and diff it against the runtime `<key>.bin`.
+
+Finding: [findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md)
