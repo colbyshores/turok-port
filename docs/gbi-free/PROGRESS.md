@@ -1446,6 +1446,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T200156Z.md`
 > sha256 of the pre-compaction file: `671669c5294cd2811b171acc5af2c721a9c56f2a437015873b24647864ec017c`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T200506Z.md`
+> sha256 of the pre-compaction file: `ec0035b452ee5b8d3426c059222e0841af50cda0bf1361f2e4ad490bf67f44c7`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1724,22 +1730,6 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - **PARTIAL (iter 325) — conjunct 2's residue is now SIZED and NAMED: 12 functions, not "the interpreter".**
-    `build_3ds_native` (`TUROK_GBI_DL=0`) already sheds **60.8 % of the interpreter object's text**
-    (`gfx_pc.cpp.o` text **40 840 → 15 904 B**; whole-ELF text **950 468 → 909 668**, −40 800), so the
-    40.8 KB of rasteriser code is genuinely absent from the shipped image; what survives is an exact
-    **12-function / 17-data-word global closure** (intersection of the object's 84 globals with the
-    linked ELF): walker+frame `gfx_run`/`gfx_start_frame`/`gfx_end_frame`; plumbing the native path
-    itself reuses `gfx_init`/`gfx_set_framebuffer`/`gfx_set_mipmap_filter`/`gfx_copy_framebuffer`;
-    texture cache `gfx_texture_cache_clear`/`_delete`/`reset_texture_state`; 2-D publication
-    `turok_gfx_scissor_rect`/`turok_gfx_viewport_rect`. **Only three of the twelve are the marker
-    tee** — that is the whole architectural step, and it is a split, not a rewrite.
-    ★ The honest cost to fix in the same split: **BSS did not shrink** (object `130 544 → 130 774`),
-    and the map file names it — `.bss._ZL3rdp` 21 352 B + `.bss._ZL3rsp` 8 776 B = 30 128 B of live
-    interpreter state, of which `rsp.loaded_vertices[136]` (~4.3 KB) is rasteriser-only and must go
-    with the walker or a "Fast3D-free" claim is only about text.
-    Conjunct (b) (flip `release`/`archive` to native-only) is unchanged:
-    `BLOCKED: needs the 3DS-6 verdict (parked, HANDOFF-3DS6.md) or an explicit user call`.
   - → detail: [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
