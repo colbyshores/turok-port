@@ -5009,3 +5009,33 @@ GBI draw consumes re-serialises the interpreter's state and silently drops that 
 its whole state set with it (the bar also needs the render mode — already ungated — and
 `COnScreen__Init16BitDraw`'s `G_TF_POINT`/`G_TP_NONE`), so those are off-limits too until the bar is staged.
 Finding: [findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md](findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md)
+
+## iter 304 — P5: the last raw-GBI 2-D draw is staged (and its 200-iteration failure was a missing state half)
+
+`COnScreen__DrawBarGraphic` (`src/PR/tengine/onscrn.c:2544`) — the health/boss/air bar — was the last
+2-D consumer still drawing with a raw `gSPTextureRectangle`, and iter 303 proved why that mattered: it
+*consumed* the interpreter's combine word, so `CGeometry__SetCombineMode`'s emit could not be gated
+without deleting the boss bar. It is now staged, and **no new machinery was needed**: the bar is the
+same two-tile `G_CC_MULTIBIT_ALPHA` pair the font uses (`src/PR/tengine/geometry.h:102-104`), so it rides
+the two-unit stager written for glyphs — `onfont_tex2` (`onscrn.c:3530`) for the texture pair,
+`s_on16_tex1` (`onscrn.c:326`) for the pending tile 1, and `on16_stage_uv(..., u1 = width/BAR_WIDTH)`
+(`onscrn.c:3594`) for the clipped-left rect, the `u1` contract that function already documented.
+Which block is which tile is read off the DL, not guessed: `_gDPLoadTextureBlock_4b` takes the TMEM
+address as its 4th argument (`lib/ultralib/include/PR/gbi.h:3762`) — BarGradient parks at 256, the manual
+`gDPSetTile(…, tmem 256, tile 1, …)` (`onscrn.c:2611`) re-declares that tile, and the plain
+`gDPLoadTextureBlock_4b` (TMEM 0) lands GradientOverlay in tile 0; Fast3D indexes loaded images by TMEM
+address (`rdp.loaded_texture[tmem]`, `port/fast3d/gfx_pc.cpp:1384`), so TEXEL0 = the coverage,
+TEXEL1 = the ramp.
+**★ The lesson (and the reason this took 200 iterations):** iter 95's measurement ("the fold RUNS but the
+quad is flat at ~40") was correct and its *inference* was wrong — the fold was fine, the bar simply never
+published its own `gDPSetPrimColor`/`gDPSetEnvColor` pair to the native latches, so a staged bar inherited
+`COnScreen__Init16BitDraw`'s white ramp (`onscrn.c:3897`) instead of PRIM→ENV. Staging a draw means
+publishing every DL value the folded material reads, not just the texture (same class as
+`p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md`). Latched at
+`onscrn.c:2575`-`2576`, the staged bar is **pixel-identical** to the texrect it replaces
+(`TUROK_NATIVE=all` vs `=all TUROK_NATIVE_FONT=0` → AE 0 on `w6000` frame 120, full frame), so the whole
+2-D layer is now native and pixel-exact. Gate neutrality `TUROK_GBI_DL=1` vs `=0` at `TUROK_NATIVE=all`:
+`w0` AE 0; `w6000` AE 65029 with **max_delta 1/255 and 0 px >10/255** — a global ±1 LSB residual from
+emits gated in earlier iterations (named, imperceptible, not this seam: the bar is staged in both arms).
+3DS `tools/ralph_emu_check.sh --shot` = BOOT_OK.
+Finding: [findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md](findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md)

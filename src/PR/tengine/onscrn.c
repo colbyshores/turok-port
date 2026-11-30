@@ -2549,6 +2549,53 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
 	if ((width == 0) && (pos !=0.0))
 		width = 1 ;
 
+#ifdef PLATFORM_PORT
+	/* ★★ S10 (iter 304) — THE BAR IS STAGED (it was the LAST 2-D GBI draw).
+	 *
+	 * The bar is the same two-tile `G_CC_MULTIBIT_ALPHA` pair the font uses (geometry.h:102-104), so
+	 * it rides the TWO-UNIT stager that already exists for glyphs (`onfont_tex2` + `s_on16_tex1`,
+	 * onscrn.c:3530 / :3594): tile0 = `GradientOverlay` (the coverage, i.e. the alpha row
+	 * `TEXEL0*ENV`) and tile1 = `BarGradient` (the `(ENV-PRIM)*TEXEL1+PRIM` rgb ramp). Which block
+	 * is which tile is not guessed: `_gDPLoadTextureBlock_4b` takes the TMEM address as its 4th
+	 * argument (lib/ultralib/include/PR/gbi.h:3762), the first call parks BarGradient at 256, the
+	 * manual `gDPSetTile(tile 1, tmem 256)` (:2569) re-declares that same tile 1, and the second
+	 * load (the plain `gDPLoadTextureBlock_4b`, TMEM 0) becomes tile 0 — and Fast3D indexes loaded
+	 * images by TMEM address (`rdp.loaded_texture[tmem]`, port/fast3d/gfx_pc.cpp:1384), so the
+	 * reference's TEXEL1 really is BarGradient.
+	 *
+	 * ★ THE MISSING STATE HALF: this function re-sets PRIM (139,78,59) and ENV (193,172,106,opacity)
+	 * but had never published them to the native latches, so a staged bar inherited whatever
+	 * `COnScreen__Init16BitDraw` left (`on16_env(255,255,255,opacity)`, onscrn.c:1057) — a white ramp.
+	 * The reference's own DL state after these two emits IS the bar's pair, so latching them here is
+	 * the correct mirror, not an override (every later 2-D consumer latches its own first).
+	 *
+	 * `u1 = width/BAR_WIDTH` because the texrect spans `X .. X+width` (108*pos px) across a 112-wide
+	 * block at 1 texel/pixel, i.e. it draws a CLIPPED LEFT part of the gradient (the `u1` contract
+	 * documented at onscrn.c:3571). */
+	on16_prim(139, 78, 59);
+	on16_env(193, 172, 106, (int) opacity);
+	if (on16_native_on() && on16_font_on())
+	{
+		TGfxTex	t0, t1;
+
+		if (onfont_tex2(RDP_ADDRESS(GradientOverlay), RDP_ADDRESS(BarGradient),
+		                BAR_WIDTH, BAR_HEIGHT, &t0, &t1))
+		{
+			s_on16_tex1 = t1;
+			if (on16_stage_uv(ppDLP, t0, (float) X, (float) Y,
+			                  (float) width, (float) BAR_HEIGHT,
+			                  (float) width / (float) BAR_WIDTH))
+				return;
+			s_on16_tex1 = TGFX_NULL;
+		}
+	}
+#endif /* PLATFORM_PORT */
+
+/* ★ P5 (TUROK_GBI_DL=0): with the bar staged above, this whole body is a dead GBI consumer and
+ * compiles out. It was the LAST one — unstaging it is what lets `CGeometry__SetCombineMode`'s emit
+ * be gated too (iter 303 measured that deleting that emit while this texrect survived dropped the
+ * boss bar: AE 3888 on `walk6000`). */
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++);
 	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
@@ -2585,7 +2632,14 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
 							  G_TX_NOMASK, G_TX_NOMASK,
 							  G_TX_NOLOD, G_TX_NOLOD);
 #ifdef PLATFORM_PORT
-	/* ★★ S10 (iter 95) — THE BAR IS NOT STAGED YET, and this comment is the measurement that says so.
+	/* ★★ S10 (iter 95) — THE MEASUREMENT THAT KEPT THIS BAR ON THE GBI PATH FOR 200 ITERATIONS.
+ * ★ SUPERSEDED (iter 304): the bar IS staged now — the block at the head of this function. The
+ * observation below stands (the iter-95 fold really did render a flat bar) but its INFERENCE did
+ * not survive: the fold was fed the WRONG PRIM/ENV (the bar never published its own pair to
+ * `s_on16_prim`/`s_on16_env`, so it inherited `COnScreen__Init16BitDraw`'s white), and it was the
+ * single-texture precombine rather than the two-unit combiner the reference evaluates. Both are
+ * fixed; the numbers are re-measured in findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md.
+ * OLD NOTE, KEPT VERBATIM AS THE RECORD:
  * `COnScreen__DrawBarGraphic` is the health / boss / air bar: the SAME `G_CC_MULTIBIT_ALPHA` pair as
  * the font (:2500), with tile1 = `BarGradient` (the PRIM->ENV ramp) and tile0 = `GradientOverlay`
  * (the coverage), so `onfont_tex(GradientOverlay, BarGradient, BAR_WIDTH, BAR_HEIGHT, ...)` folds it
@@ -2603,16 +2657,19 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
  * Leaving it on the GBI path is the honest state: a faint-but-wrong bar is worse than the measured
  * 0.05 mae the GBI arm already delivers.
  *
- * ★ CONSEQUENCE (iter 303): because this texrect is still a raw GBI draw, it CONSUMES the
- * interpreter's combine word — so `CGeometry__SetCombineMode`'s emit is NOT gateable by
- * `TUROK_GBI_DL` until this bar is staged or Fast3D is unlinked (see the note over that function in
- * geometry.c; gating it made the boss bar disappear from a `TUROK_GBI_DL=0` build, AE 3888). */
+ * ★ CONSEQUENCE (iter 303, RESOLVED iter 304): while this texrect was still a raw GBI draw it
+ * CONSUMED the interpreter's combine word, so `CGeometry__SetCombineMode`'s emit was NOT gateable by
+ * `TUROK_GBI_DL` (gating it made the boss bar disappear from a `TUROK_GBI_DL=0` build, AE 3888).
+ * The bar is staged now (the block at the head of this function), so this body is dead under
+ * `TUROK_GBI_DL=0` and the combine emit is the next deletable — see
+ * findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md. */
 #endif
    gSPTextureRectangle((*ppDLP)++,
 							  X<<2, Y<<2,
 							  (X+width)<<2, (Y+BAR_HEIGHT)<<2,
 							  G_TX_RENDERTILE,
 							  0, 0, 1<<10, 1<<10);
+#endif /* TUROK_GBI_DL */
 
 }
 
