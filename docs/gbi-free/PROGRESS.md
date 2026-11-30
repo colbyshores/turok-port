@@ -1824,7 +1824,17 @@
     state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md) … (+1 more in findings/)
+  - **ITER 340 — the flash-size decision that gated the PRE-SWIZZLED / 16-bit payload is measured, and it
+    is not close: +64 KiB for the swizzle, −16.6 MiB for the 16-bit tier.** Census over the retail cart
+    (4782 pairs, 4728 unique keys, 6.3 s): linear RGBA8 34.69 MiB; **PICA-tiled RGBA8 34.76 MiB** (only
+    256 keys are non-POT and pad at all); **tiled 16-bit 17.38 MiB**; and 3492 opaque keys → RGB565 vs
+    1236 alpha keys → RGBA4, i.e. the same rule `scratchToLo16` already applies
+    (`port/fast3d/gfx_citro3d.cpp:1123`). Nothing was wired this turn: the remaining work is a five-item
+    wiring list (emitter section, `tgfx_bake_textures_read_swz`, the `tgfx_tex_create` fast path at the
+    key's own call site — `c3d_tex_upload` at `port/src/tgfx_c3d.c:803` does not know the key — the
+    `c3d_texel_word` probe at `:651` learning the 16-bit layout, and a `--swz` gate with a corrupted-
+    payload falsifier), recorded in the finding below.
+  - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md) … (+2 more in findings/)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.

@@ -6063,3 +6063,28 @@ flash-size decision, on-device perf, and the 188 morph nodes that fall back by r
 
 Findings: [findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md](findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md),
 vault `50-tooling/an-equality-gate-over-a-cache-proves-the-cached-bytes-not-that-the-cache-is-read.md`.
+
+## iter 340 — Phase 5b: the pre-swizzled payload's price is +64 KiB, and the 16-bit tier halves it
+
+The last two Phase 5b items ("pre-swizzled RGBA5551/RGB565", "flash-size decision") were gated on a
+size question, so this turn measured the cart before writing a line of code. Over 4782 (bitmap,
+palette) pairs / 4728 unique keys: linear RGBA8 **34.69 MiB**, PICA-tiled RGBA8 (`c3d_tile_rgba8`'s
+POT-padded layout, `port/src/tgfx_c3d.c:590`) **34.76 MiB** — a **+64 KiB** premium, because only
+256 of 4728 keys are non-POT — and PICA-tiled 16-bit **17.38 MiB**, i.e. **−16.6 MiB**. Alpha split:
+3492 keys fully opaque (→ RGB565, no banding) vs 1236 with alpha (→ RGBA4), the same rule
+`scratchToLo16` already applies (`port/fast3d/gfx_citro3d.cpp:1123`).
+
+The generalisable half: **a bake's flash cost is the POT-padded, post-swizzle size — and since the
+runtime path is already padding to POT, that number is usually within rounding of the payload you
+already ship.** The expensive-looking variant here is the 16-bit one, and it *shrinks* the bake while
+removing the OG-3DS repack. So a "we need to decide whether we can afford this" gate on a derived
+payload should be answered by measuring the padded size, not by intuition about swizzle overhead.
+
+Nothing was wired: the remaining work is a five-item list, and one item is a trap worth naming — the
+fast path cannot live in `c3d_tex_upload` (`port/src/tgfx_c3d.c:803`), because that function receives
+decoded linear pixels and never sees the bake key; the seam belongs at the caller
+(`src/PR/tengine/textload.c:436`), which is where the key is computed. The 3DS-6 texel probe
+(`c3d_texel_word`, `:651`) reads 4-byte words and must learn the 16-bit layout in the same change, or
+it reports on an image layout the GPU is not sampling.
+
+Finding: [findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md)
