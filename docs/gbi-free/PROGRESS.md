@@ -1242,6 +1242,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T152411Z.md`
 > sha256 of the pre-compaction file: `ab0311f458565bf9ab54603b98ad562c526a6fd4a725d3368ee5b388c8151215`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T152934Z.md`
+> sha256 of the pre-compaction file: `ba13622b713ffe24f0f312c2869620eb2a20067eac0cc5907e3def18770477f9`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1515,18 +1521,6 @@
     display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
     sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
     the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
-    and the samples are marked far). Gating it is therefore **neutral by reachability, not by pixels**, and the evidence
-    is stronger than a capture: `gcc -E` shows the 33 emit lines present at `TUROK_GBI_DL=1` and gone at `=0`, while the
-    TU's object file is **byte-identical at both values on both targets** (`gcc -m32` 7392 B @ -O0 / 6752 B @ -O1,
-    `arm-none-eabi-gcc` 7304 B) — i.e. codegen already dropped the tail, exactly as the reachability argument predicts.
-    A pixel A/B on this file would have been **vacuous by construction** and is deliberately not run (vault:
-    `a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`); the gate still matters because it
-    removes the GBI source the port must never be able to fall back to, and keeps `TUROK_GBI_DL=0` honest.
-    `CTextureLoader__InvalidateTextureCache()` stays outside the gate (a cache decision, not an emit).
-    `map.c` is the fourth conversion class: the prologue is PURE emit (no state the native material reads —
-    `MapNativeFlush` names `G_CC_SHADE` + `G_RM_AA_XLU_LINE`'s net effect itself), the `MAP_VTX`/`MAP_LINE`
-    GBI branches compile away under `TUROK_GBI_DL=0`, but **both `gSPMatrix(MODELVIEW)` loads stay** and so does
-    the `gSPMatrix(mtx_map, PROJECTION)` one — they are the map's MVP authority (the batches replay at their
   - → detail: [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
