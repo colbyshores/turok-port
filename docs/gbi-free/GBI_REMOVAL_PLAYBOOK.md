@@ -5089,3 +5089,25 @@ Verified: PC `GFX=egl` build rc=0; 3DS `tools/ralph_emu_check.sh --shot` = BOOT_
 `[gbdraw]`, the native path live). The executor itself is unexecuted on device until a `TUROK_GBI_DL=0` +
 `native all` 3DS boot with the weapon out — stated as such.
 Finding: [findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md)
+
+**iter 307 — two facts that shrink that remaining unit, both read out of the code rather than guessed.**
+(1) `TUROK_GBI_DL=0` is a *supported* build, not an aspiration: `TUROK_GBI_DL=0 tools/build_port.sh`
+→ **rc=0**, all 77 game TUs + 105 libaudio TUs compile and link with every gated emit compiled out. So the
+P5 endgame no longer has a missing-symbol class to discover on PC — what is left is behavioural, and the
+gate is exercised by a build flag with no source edit (`tools/build_port.sh:50`).
+(2) The `QUADS_NDC` band option is **not** the risky one the note above assumes. The vault's
+`30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md` is about *Fast3D's*
+quad-emulated clear inheriting the **interpreter's** raster state. A native draw through `c3d_dyn_submit`
+(`port/src/tgfx_c3d.c:5564`) carries its own material, its own program and re-applies depth/blend/alpha per
+cmd at replay (`applyCmdState`, `port/fast3d/gfx_citro3d.cpp:2737`) — it inherits nothing. And the transport
+already exists: `c3d_2d_quad`/`tgfx_2d_fill` (`port/src/tgfx_c3d.c:5692`) emits a solid, untextured
+`TGFX_CC_PRIMITIVE` screen-space quad, already used by S10/S13. The band fill is that call with the band
+rect expressed in the 320x240 ortho. Two preconditions are on the record so they need not be re-derived:
+`tgfx_draw_dyn_mvp` returns early on a NULL `mp` (`:5623`, pass an explicit identity), and `c3d_dyn_submit`
+takes its clip rect from the *stored* `s_vp`/`s_sc` (`:5596-5600`), which at frame-open still hold the
+previous frame's rect.
+
+**Generalizable lesson: before classifying a primitive as "the risky one", check WHOSE state it inherits.**
+A backend whose native draws re-apply their own state per command makes an emulated-by-quad clear safe,
+while an interpreter whose quads ride the live raster state makes it unsafe — same primitive, opposite
+verdict, and the difference is one `applyCmdState` call site.

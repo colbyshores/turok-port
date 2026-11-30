@@ -86,7 +86,8 @@ build (`tgfx_frame_owned()` defaults to 0 because `TUROK_GBI_DL` defaults to 1).
 
 * `C3D_FrameBufClear` is `GX_MemoryFill`: the disassembly above (`framebuffer.o` from
   `/opt/devkitpro/libctru/lib/libcitro3d.a`); the same object confirms `C3D_RenderTargetClear` is only the
-  inline `C3D_FrameBufClear(&target->frameBuf, ...)` wrapper (`include/c3d/renderqueue.h:72`).
+  inline `C3D_FrameBufClear(&target->frameBuf, ...)` wrapper
+  (`/opt/devkitpro/libctru/include/c3d/renderqueue.h:72`).
 * The transport it wraps exists and is the reference's own depth reset: `gfx_dp_fill_rectangle` z branch
   (`port/fast3d/gfx_pc.cpp:3213`) → `clear_framebuffer(false, true)` → `gfx_citro3d_clear_framebuffer`
   records a 6-vertex clip-space quad with `c->clearDepth = true` (`port/fast3d/gfx_citro3d.cpp:4094`), which
