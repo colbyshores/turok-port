@@ -1266,6 +1266,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T155345Z.md`
 > sha256 of the pre-compaction file: `3b206183c770f292f7cd52aacf5d723b91eb443730ae879f427e04ee72cbe23a`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T160042Z.md`
+> sha256 of the pre-compaction file: `cc49bd91df2834c9b02dcfe55fd2f4405698a7014102ab4ffbf859ca6a63be97`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1538,20 +1544,7 @@
     `onscrn.c` (93 macro sites — the biggest file, and the count is a red herring): only `COnScreen__Draw16BitTexture`
     (`onscrn.c:3853`) and `COnScreen__Draw16BitScaledTexture` (`:3904`) are dead-when-native — each has ONE caller,
     the `else` of `COnScreen__Draw16BitGraphic`/`…ScaledGraphic`'s native `if (on16_native_on())` branch
-    (`:4083`/`:4128`); `on16_native_on()` is 1 deterministically under `TUROK_NATIVE=all`. Gated both bodies
-    (`#if TUROK_GBI_DL`, `#else` `(void)`s the params). The other ~91 sites are the ENV/prim latched into
-    `s_on16_env` (the native precombine reads it, `on16_hash`) + the `TGFX_NATIVE_TAG_MASK` markers + the setup
-    pass — state, not draws. **Both gate values link** (`TUROK_OUT=/tmp/turok_ralph` gate 1; `TUROK_GBI_DL=0`
-    gate 0). **OPEN: the `GFX=egl` neutrality pair + positive control** (gate 1 vs 0 at `TUROK_NATIVE=all` = MAE 0;
-    at `TUROK_NATIVE=0` ≠ 0) did not fit this turn's clock — run via `tools/golden_ab.sh`.
-    Also classified no-gate-needed: `camera.c` (projection/viewport/scissor/lookat = MVP authority), `options.c`
-    (`gDPNoOpTag` 0xB077 bottom-screen markers + ENV state), `mantis.c` (`gSPSetLights1` = authority), `loadsave.c`
-    (the `gSPVertex`/`gSP2Triangles` are inside a comment block — dead reference code).
-    `sun.c` is the FIFTH conversion class: **a GBI block the port can never reach**. `CSun__ReadZDepth`'s z-readback
-    display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
-    sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
-    the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
-  - → detail: [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md), [p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md), [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md), [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md) … (+1 more in findings/)
+  - → detail: [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md), [p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md](findings/p5-geometry-c-the-combine-emit-is-gateable-because-the-marker-never-reads-it.md), [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
