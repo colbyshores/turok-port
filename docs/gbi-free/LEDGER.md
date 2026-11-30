@@ -190,3 +190,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T07:31:27Z | 176 | deepseek-v4.1-flash-th | ran | n/a | b01529b | 4 | Builds: PC `sdl2` rc=0, PC `egl` rc=0 (no source changed; 3DS untouched). |
 | 2026-11-30T07:44:06Z | 177 | deepseek-v4.1-flash-th | done | n/a | 0d9eb70 | 6 | 3DS-6 `tools/cc_const_compare.py` per-operand selector decode with the reference's real env/envC/envS chain selection — done (combiner RULE space retired for cc=12/cc=13; residual narrowed to state programming) — build green [review:FAIL] |
 | 2026-11-30T07:56:00Z | 178 | deepseek-v4.1-flash-th | done | green | 49aef53 | 5 | 3DS-6 chain-selection census — done — build green [emu:BOOT_OK] |
+| 2026-11-30T08:02:06Z | 179 | deepseek-v4.1-flash-th | done | n/a | 0d25293 | 4 | 3DS-6 — const-register VALUE join (iter-178 NEXT) — done — build green |
