@@ -3802,3 +3802,31 @@ mass IS in the term's population — but the top-share bucket is *not* the worst
 exact in one place and 4× worse at the frame's edges (interior 2.50, top band 11.18, bottom 9.86), which is a
 **screen-position** fact rather than a magnitude one. *A conditioning axis that crosses the arms (rather than
 staying inside the reference) is what turns "which mechanism" into "which population".*
+
+### 3DS-6 iter 164 — one population can be two mechanisms; scope the instrument by (region × term-share) before believing a shared optimum
+
+Three iterations treated the frame's two vertical bands as *one* heavy-fog population because they shared a
+fog-share bucket and a similar `s`-sweep optimum (1.25 vs 1.30). Scoping the owner lattice by region **and**
+by the ablated term's own share split them into different owners (bottom = `mat 10/8/22/23`, top = `mat 4/2/6`,
+interior = `mat 15/6`) — and then a projection-with-nulls per region killed the "same mechanism" reading outright:
+the **bottom** band's residual is on the fog axis (**+9.0 pp** over null), the **top** band's is not (**+1.7 pp
+≈ null**), the interior's is anti-aligned (**−4.6 pp**). Same scalar optimum, two mechanisms, one of which is
+not the term at all. *A shared sweep optimum is a collision, not a shared cause — read the lever per region and
+per population, and give the attribution instrument the same region × share scoping the metric has.*
+
+**(1) Separate amount from colour with a SIGNED `k`, and check its per-channel spread.** The sign-free projection
+says "on the fog axis" but not "more or less". For a terminal lerp, `k = <A−B, B−C>/<B−C,B−C> = f_A/f_B − 1`; a
+channel-consistent `k = +0.54` means the reference's fog factor is **1.54×** the native's (a pure AMOUNT
+deficit), while a wide per-channel spread would instead mean the fog **constant/colour** is wrong. The distinction
+selected the mechanism for free: amount, not colour.
+
+**(2) An attribute your shader computes at the vertex must match the CPU arm at the INVALID vertices too.**
+The reference computes the fog factor on the CPU and has a deliberate special case the GPU path lacked:
+`if (winv < 0) winv = INT16_MAX` ([`gfx_pc.cpp:1752`](../../port/fast3d/gfx_pc.cpp)) — a vertex **behind the
+camera** is force-saturated. The native vertex shader computes `rcp(w)` on the negative `w` and under-fogs there.
+The tell is *where* the error lives: near geometry at the frame's **bottom** has behind-camera vertices (its
+triangles cross the near plane); distant geometry at the **top** does not and is exact. So "the same formula,
+per-vertex, on both arms" is not enough — **the degenerate/behind-camera branch of that formula is part of the
+contract**, and a GPU rewrite silently drops it. Bisect by the geometry class (near/far, straddling/not), not by
+the term's magnitude. (Ruled out here by argument, not boot: the near-clip triangulation is
+interpolation-invariant for per-vertex attributes, so only the `winv<0` substitution changes the field.)

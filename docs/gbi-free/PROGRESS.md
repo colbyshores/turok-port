@@ -2616,3 +2616,53 @@ way, and the two of them **retire two families and one attribution method by ari
   `tgfx_c3d.c:1281`) remains the standing programme and is **not** indicated here.
 - Playbook: "Predict the lever's whole family before booting it" + "A per-pixel free parameter is not
   evidence — design the null into the instrument".
+
+### Iter 164 (Phase 3DS-6) — the twin bands are NOT one mechanism: the bottom is a 1.54× fog-AMOUNT deficit, the top is not fog
+
+Finding: [`findings/3ds6-the-twin-bands-are-not-twin-mechanisms-the-bottom-is-a-fog-amount-deficit.md`](findings/3ds6-the-twin-bands-are-not-twin-mechanisms-the-bottom-is-a-fog-amount-deficit.md).
+
+**Box still open** (`mae 6.0475` — no renderer change). The unit is iter 163 §5's named NEXT: run the owner
+lattice restricted to the two heavy-fog populations and ask whether their owners are the interior's. It took
+one small tool addition (scoped owner tables) and then answered the question *and* split the two bands apart,
+at zero boot cost (A `d1faf4ce…`, B `9a9100fa…`, C `4db069ea…`, owner map `/tmp/iter157_own.pgm` all on disk).
+
+- **The tool.** `--owner`/`--owner-loser`/`--owner-rgb` gain scoping through one shared predicate
+  (`owner_cell_in_scope`): `--owner-rect X0,Y0,X1,Y1` (cell-centre region test) and `--owner-cond C.ppm
+  --owner-share N` (cell-centre `|B−C|` share floor). They compose, so one run asks "same fog share, different
+  screen position — same owners?".
+- **★ The named question is answered AND it splits the bands.** Heavy-fog (share ≥ 16) owners per region:
+  interior = **mats 15/6** (`mae` 1.66 / 4.29); bottom band = **mats 10/8/22/23** (none in the interior's
+  set; mat 10 alone `mae` 12.49); top band = **mats 4/2/6**. Owners differ ⇒ but **overdraw is not the cause**:
+  the bottom `mat 8` and top `mat 2`/`6` cells are `loser=0` single surfaces carrying `mae` 10–18. And the
+  material **key** is byte-identical across the split (mat 10 bottom vs mat 15 interior = `cc12 fl5 tex5`, same
+  UV) ⇒ the NEXT's own rule sends the search to the vertex stage.
+- **★ Region-resolved fog scale.** `--sweep-scale --region`: interior optimum **s = 1.00** (exactly, mae
+  1.3180 unchanged), bottom band **1.25** (9.11 → 8.32), top band **1.30** (9.04 → 8.42), stripe 0.85. iter
+  163 §3's whole-frame 1.05 is revealed as the collision of a perfect interior, a stripe wanting 0.85, and
+  two bands wanting ~1.27.
+- **★ …and the similar band optima are a COINCIDENCE.** `--project --region` with nulls: bottom band real
+  **87.1 %** vs null 78.0 % = **+9.0 pp** (residual is on the fog axis); top band 76.9 vs 75.1 = **+1.7 pp ≈
+  null** (NOT fog); interior 69.0 vs 73.6 = **−4.6 pp** (worse than null; tiny, 2.71). The top band is a
+  base/texture unit (owners `mat 4` = only share≥16 owner with `mip=0`, 64×64; plus `mat 2`/`6`), not a fog
+  one.
+- **★ The signed `k` names the mechanism.** For the bottom band, `k = <A−B, B−C>/<B−C, B−C> = f_A/f_B − 1` is
+  **+0.538** (min +0.22, max +0.93) with per-channel spread **0.056** ⇒ **`f_A ≈ 1.54 · f_B`, a PURE fog
+  AMOUNT deficit** (not colour), varying triangle to triangle (per-cell `s` 1.20–1.85, mean 1.53). The cause
+  is the reference's `winv<0 → int16_max` rule ([`gfx_pc.cpp:1752`](../../port/fast3d/gfx_pc.cpp)): a vertex
+  **behind the camera** is force-saturated to 0/255, which the native shader has no equivalent for
+  ([`tgfx_native.v.pica:215-235`](../../port/fast3d/shaders/tgfx_native.v.pica)). The near ground plane at the
+  frame's bottom is exactly where visible triangles have behind-camera vertices; the interior doesn't, hence
+  its `s = 1.00` and its non-fog residual; the top band is distant, never crosses, hence not fog-aligned.
+  Ruled out: the near-clip SPLIT (interpolation-invariant), f24 precision (VS is f32), the remap sign (checked).
+- Build: **PC and 3DS untouched** — `tools/ppm_ab.py` is host-side only; `git status --porcelain` lists no
+  C/C++ and no Makefile change, so `build_3ds/turok.3dsx` (last `BOOT_OK`) and the PC tree are the artifacts
+  the numbers came from.
+- **NEXT (named, one unit, one boot):** reproduce `winv<0 → 32767` in the native path — a conditional in the
+  shader's `fog_en` block, or (safer) a CPU per-vertex factor computing the reference formula on the retained
+  VBO's transformed vertices — then one boot and confirm the bottom band's signed `k → 0` and its `s → 1.00`
+  with the interior unchanged. Predicted: bottom-band `mae` 9.11 → <3 and the frame `mae` off 6.0475. The
+  **top band** (mats 4/2/6, `mat 4` `mip=0`) is a separate, non-fog unit.
+- Playbook: "A visual split your tool calls one population can be two mechanisms — scope the attribution
+  instrument (region × term-share) before believing a shared optimum"; "A free scalar sweep optimum is a
+  collision of regions — read it per region"; "Signed `k` (amount) vs per-channel spread (colour) separates a
+  fog-amount deficit from a combiner-colour error."

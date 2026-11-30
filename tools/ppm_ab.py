@@ -140,6 +140,18 @@ cell's difference is a different SET OF COVERING DRAWS (overdraw/order), not the
 
   tools/ppm_ab.py A.ppm B.ppm --owner ownermap.pgm --owner-loser ownloser.pgm --owner-log boot.log
 
+`--owner-rect X0,Y0,X1,Y1` and `--owner-cond C.ppm --owner-share N` SCOPE any `--owner*` analysis before it
+accumulates: `--owner-rect` keeps only lattice cells whose capture-space CENTRE is inside the rect, and
+`--owner-share` keeps only cells whose centre's `|B - C|` mean-channel luma (the same definition `--by-cond`
+buckets) clears `N`. The two compose, which is what lets one run ask *are the heavy-fog cells at the frame's
+vertical extremes owned by the same materials as the interior's?* -- same fog-share band, different screen
+position -- instead of only "which material owns the whole frame". Iter 164 used this to split the twin
+bands: the bottom band's owners were different draws AND a pure ~1.54x fog-AMOUNT deficit, while the top
+band turned out to be a different (non-fog) mechanism the aggregate table had hidden.
+
+  tools/ppm_ab.py A.ppm B.ppm --owner ownermap.pgm --owner-cond fog0.ppm --owner-share 16 \
+      --owner-log boot.log --owner-rect 0,280,240,400
+
 `--scanline Y,X0,X1` prints a 1-PIXEL horizontal slice: per-x luma for both arms, the signed
 `B-A`, and the best 1-D integer shift (identity-is-the-minimum, same test as `--shift` but
 restricted to x). This exists because a probe LATTICE aliases against a feature smaller than its
@@ -679,8 +691,35 @@ def read_ownmat_log(path):
     return tab
 
 
-def owner_stats(w, h, pa, pb, own, win):
-    """Per-material residual over the owner lattice. See the `--owner` doc block."""
+def owner_cell_in_scope(cx, cy, pm, rect, cond, share_min):
+    """Lattice-cell scope filter for the `--owner*` analyses (iter 164).
+
+    `rect` restricts by the cell's capture-space CENTER, so a band/partition rect selects exactly the
+    cells whose probe window sits in that region. `cond`+`share_min` keep only cells whose window MEAN
+    |B - C| luma (the ablated term's own share, same definition `--by-cond` buckets) is at least
+    `share_min`. The two compose, which is what lets one run ask the iter-163 §5 question -- *are the
+    heavy-fog cells at the frame's vertical extremes owned by the same materials as the interior's?* --
+    without a second instrument: same share band, different screen Position.
+    """
+    if rect is not None:
+        x0, y0, x1, y1 = rect
+        if not (x0 <= cx < x1 and y0 <= cy < y1):
+            return False
+    if cond is not None and share_min is not None:
+        w, h, pc = cond
+        # a 1-px probe at the cell centre: cheap, and the cell's window is already averaged below.
+        o = (cy * w + cx) * 3
+        share = (abs(pm[o] - pc[o]) + abs(pm[o + 1] - pc[o + 1]) +
+                 abs(pm[o + 2] - pc[o + 2])) / 3.0
+        if share < share_min:
+            return False
+    return True
+
+
+def owner_stats(w, h, pa, pb, own, win, pm=None, rect=None, cond=None, share_min=None):
+    """Per-material residual over the owner lattice. See the `--owner` doc block.
+
+    `pm` is the arm the cond-share is measured against (the ablated C for `--owner-cond`)."""
     ow, oh, om = own
     sx, sy = max(1, w // ow), max(1, h // oh)
     acc = {}
@@ -693,6 +732,8 @@ def owner_stats(w, h, pa, pb, own, win):
             x0, x1 = max(0, cx - win), min(w, cx + win + 1)
             y0, y1 = max(0, cy - win), min(h, cy + win + 1)
             if x0 >= x1 or y0 >= y1:
+                continue
+            if not owner_cell_in_scope(cx, cy, pm if pm is not None else pb, rect, cond, share_min):
                 continue
             s = n = 0
             la = []
@@ -932,6 +973,9 @@ def main(argv):
     owner_win = 2
     owner_rgb = None
     owner_loser = None
+    owner_rect = None
+    owner_cond = None
+    owner_share = None
     patch_log = None
     scanline = None
     partition = False
@@ -973,6 +1017,12 @@ def main(argv):
             k += 1; owner_rgb = args[k]
         elif a == '--owner-loser':
             k += 1; owner_loser = args[k]
+        elif a == '--owner-rect':
+            k += 1; owner_rect = parse_region(args[k])
+        elif a == '--owner-cond':
+            k += 1; owner_cond = args[k]
+        elif a == '--owner-share':
+            k += 1; owner_share = float(args[k])
         elif a == '--patch-log':
             k += 1; patch_log = args[k]
         elif a == '--scanline':
@@ -1096,11 +1146,19 @@ def main(argv):
     owner_out = []
     if owner_path:
         own = read_pgm(owner_path)
-        rows = owner_stats(w, h, pa, pb, own, owner_win)
+        cond = read_ppm(owner_cond) if owner_cond else None
+        rows = owner_stats(w, h, pa, pb, own, owner_win,
+                           pm=pb, rect=owner_rect, cond=cond, share_min=owner_share)
         tab = read_ownmat_log(owner_log) if owner_log else {}
         if not as_json:
+            scope = []
+            if owner_rect:
+                scope.append(f"rect {owner_rect}")
+            if owner_cond:
+                scope.append(f"cond {owner_cond} share>={owner_share}")
             print(f"  per-material residual over the owner lattice {owner_path} "
-                  f"({own[0]}x{own[1]}, window +-{owner_win}):")
+                  f"({own[0]}x{own[1]}, window +-{owner_win})"
+                  + (f" [{'; '.join(scope)}]" if scope else "") + ":")
             print(f"    {'mat':>5} {'probes':>7} {'mae':>7} {'sdA':>6} {'sdB':>6} {'sdB/sdA':>8} "
                   f"{'signed':>7}  cc  flags")
         for r in rows:
