@@ -2036,6 +2036,16 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	}
 #endif
 
+#if TUROK_GBI_DL
+	/* ★ P5 (TUROK_GBI_DL=0): this fallback is pure EMIT with no decision half — the native arm
+	 * above already returns whenever it stages the tint, and `tgfx_native_stage_tint` builds its
+	 * OWN material (`tgfx_common.c`: combine TGFX_CC_PRIMITIVE, render TGFX_RM_PASS_CLD_SURF_2D),
+	 * so neither the `CGeometry__Set*Mode` memo nor the interpreter's other-mode state is what the
+	 * native quad is shaded with. Nothing downstream reads a `current_*_mode` this block sets.
+	 * At TUROK_GBI_DL=0 the "fall through to the GBI fill when the stage pool is full" arm of the
+	 * X comment above no longer exists: a full stage pool DROPS the tint instead of drawing it. That
+	 * is the declared P5 endgame invariant — a TUROK_GBI_DL=0 frame is only correct under
+	 * `TUROK_NATIVE` with every seam carrying its transport, and the pool is sized for that frame. */
 	gDPPipeSync(pThis->m_pDLP++);
 
 	gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);
@@ -2049,6 +2059,7 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 						 Color[3]);											// a
 
 	gDPScisFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD, SCREEN_HT);
+#endif /* TUROK_GBI_DL */
 }
 
 // Checks camera mode before rendering tint

@@ -69,7 +69,7 @@ each rc=0):
 - Both gate values compile and link on PC (4 builds above, rc=0 each) and the gate really removes
   code from the object (table, last column).
 - Reader proof, not just black-box: `port/fast3d/gfx_pc.cpp:3524` (marker → `tgfx_native_replay(idx,
-  rsp.MP_matrix)`), `port/src/tgfx_common.c:862-918` (`tgfx_native_replay` forwards `mp` straight
+  rsp.MP_matrix)`), `port/src/tgfx_common.c:862-903` (`tgfx_native_replay` forwards `mp` straight
   into `tgfx_draw_mesh_mvp` / `tgfx_draw_dyn_mvp`), `port/include/turok_gfx.h:544` (the staging
   record has no matrix field).
 

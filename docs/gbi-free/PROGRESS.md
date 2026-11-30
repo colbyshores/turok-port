@@ -1558,6 +1558,23 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 299) — TWELVE files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11,
+    `sun.c` S12, `scene.c` S6, `geometry.c` S2, `pause.c` S10, `onscrn.c` S10, `options.c` S10, `camera.c` S4, and
+    now `tengine.c` S13 — 8 of its 74 sites). `CEngineApp__RenderTint`'s GBI body (`tengine.c:2039`-`tengine.c:2062`)
+    is the pure-emit class: the S13 arm returns before it and `tgfx_native_stage_tint` builds its own material
+    (`tgfx_common.c`), so nothing reads the `current_*_mode` memo it sets. Pixel-neutral proven at the OBJECT
+    level, not by a two-render diff: `-c` at `TUROK_GBI_DL=1` from `HEAD` vs the tree gives a byte-identical
+    `.text`, and `CEngineApp__RenderTint` shrinks 0x119 → 0x6a at `TUROK_GBI_DL=0`; both builds link green.
+    **The rest of `tengine.c` (66 hits) is NOT a sweep and is now classified:** `SetupDraw`'s fog/filter emits +
+    the `rspinit_dl`/`rdpinit_dl` pushes are interpreter state the native marker reads back
+    (`port/fast3d/gfx_pc.cpp:3468`); `gDPFullSync`/`gSPEndDisplayList`/`gSPSegment` are framing for the marker
+    list (the list still exists at `TUROK_GBI_DL=0`); and the frame CLEARS (`tengine.c:940`-`tengine.c:1013`,
+    `tengine.c:1047`-`tengine.c:1056`) are ONE owed S4 transport — `tgfx_frame_clear_apply`
+    (`port/src/tgfx_gl.c:636`, `port/src/tgfx_c3d.c:341`) exists in both backends and is called from NOWHERE, so
+    gating the fills first would leave every frame uninitialised. That transport is the next step here.
+    `romstruc.c` is classified-no-gate (its 9 emits are the marker's MP/lights); `loadsave.c`/`mantis.c` likewise.
+    A vacuous `golden_ab.sh --no-build --bin <sdl2>` `mae 0.00` on `tint` was REVERTED rather than filed (the tool
+    builds `GFX=egl` itself, `tools/golden_ab.sh:99`).
   - → detail: [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 

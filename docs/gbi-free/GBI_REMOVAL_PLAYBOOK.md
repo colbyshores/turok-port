@@ -4844,9 +4844,10 @@ Finding: [findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.
 
 `romstruc.c`'s 24 `gS[PD]*` hits are **9 live emits** (17 more sit inside the `#ifdef BOUNDS_HULKS` probe block,
 `romstruc.c:2426-2526`, and `BOUNDS_HULKS` is commented out at `romstruc.c:51`): the simple-instance orientation
-(`:1726`), the animated-instance orientation (`:8916`), the two `gSPSetLights1` (`:9210` glare, `:9276` actor),
-the four `CGameObjectInstance__DoDraw` node matrices (`:10435/:10441/:10453/:10459`) and the matching pop
-(`:10497`). None is deletable, for a *source-level* reason: **the native draw transforms with the interpreter's
+(`romstruc.c:1726`), the animated-instance orientation (`romstruc.c:8916`), the two `gSPSetLights1`
+(`romstruc.c:9210` glare, `romstruc.c:9276` actor), the four `CGameObjectInstance__DoDraw` node matrices
+(`romstruc.c:10435`, `romstruc.c:10441`, `romstruc.c:10453`, `romstruc.c:10459`) and the matching pop
+(`romstruc.c:10497`). None is deletable, for a *source-level* reason: **the native draw transforms with the interpreter's
 live MP, not with the HAL matrix stack** — `port/fast3d/gfx_pc.cpp:3524` calls `tgfx_native_replay(idx,
 rsp.MP_matrix)`, `port/src/tgfx_common.c:862` hands that `mp` straight to `tgfx_draw_mesh_mvp`, and
 `tgfx_native_stage(TGfxMesh, const TGfxMaterial *)` (`port/include/turok_gfx.h:544`) has **no matrix field**.
@@ -4867,3 +4868,25 @@ is an S3 sub-step measurable with this same gate-vs-gate A/B.** Added the vault 
 `30-architecture/patterns/a-native-draw-that-reads-the-interpreter-state-makes-the-emits-the-transport.md`
 (the other direction of `a-native-object-must-leave-the-state-its-display-list-left.md`).
 Finding: [findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md)
+
+## iter 299 — P5 file 13 (`tengine.c`): 8 of 74 sites are gateable; the frame CLEARS are the transport P5 still owes
+
+`tengine.c`'s 74 `gS[PD]*` hits are four classes plus a cheat-only fifth, and only one is safe to delete.
+**Gateable (8):** `CEngineApp__RenderTint`'s GBI body (`tengine.c:2039`-`tengine.c:2062`) — the S13 native arm
+returns before it and `tgfx_native_stage_tint` builds its own material, so no `current_*_mode` it sets is read.
+**Never gate, state authority (9):** `CEngineApp__SetupDraw`'s fog emits (`tengine.c:1428`, `tengine.c:1431`,
+`gDPSetFogColor`), the filter/dither other-mode words, and the `rspinit_dl`/`rdpinit_dl` pushes
+(`tengine.c:3131`, `tengine.c:3136`) — the marker publishes `tgfx_set_fog`/`tgfx_set_geom_fog` out of exactly
+that state (`port/fast3d/gfx_pc.cpp:3468`). **Never gate, DL framing:** `gDPFullSync`/`gSPEndDisplayList`
+(`tengine.c:3371`, `tengine.c:3372`, `tengine.c:3405`, `tengine.c:3406`) and `gSPSegment` (`tengine.c:917`) — the
+list still exists at `TUROK_GBI_DL=0`, it is what carries the markers. **Owed transport:** the frame CLEARS
+(`CEngineApp__ClearBuffers` `tengine.c:940`-`tengine.c:1013`, `CEngineApp__ClearZBuffer` `tengine.c:1047`-
+`tengine.c:1056`) record their intent through S4 (`tgfx_clear_depth_rect`, `tengine.c:1037`) but
+`tgfx_frame_clear_apply` (`port/src/tgfx_gl.c:636`, `port/src/tgfx_c3d.c:341`) has **no caller** — gating the
+fills without wiring the executor leaves every `TUROK_GBI_DL=0` frame uninitialised. Verified object-level
+(not by a two-render diff): the `.text` section at `TUROK_GBI_DL=1` is byte-identical to `HEAD`, and
+`CEngineApp__RenderTint` shrinks 0x119 → 0x6a at `TUROK_GBI_DL=0`; both builds link green.
+**Trap:** `golden_ab.sh --no-build --bin <sdl2 build>` returns a vacuous `mae 0.00` (the tool builds `GFX=egl`
+itself, `tools/golden_ab.sh:99`); that run's report was reverted, not filed.
+Finding: [findings/p5-tengine-c-the-tint-fallback-is-pure-emit-and-the-clears-are-the-transport-owed.md](findings/p5-tengine-c-the-tint-fallback-is-pure-emit-and-the-clears-are-the-transport-owed.md)
+
