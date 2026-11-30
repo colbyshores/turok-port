@@ -1248,6 +1248,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T152934Z.md`
 > sha256 of the pre-compaction file: `ba13622b713ffe24f0f312c2869620eb2a20067eac0cc5907e3def18770477f9`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T153847Z.md`
+> sha256 of the pre-compaction file: `bb3700863693467aa0f10dff3b7d2da5fe6c2d59fda09f621f5a429199e68539`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1521,17 +1527,6 @@
     display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
     sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
     the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
-  - **iter 292 — `pause.c` is the FIRST file that needs a NEW transport before it can be converted, and the transport
-    does not land yet: measured, then backed out.** `CPause__InitPolygon`'s emit prologue is gated (both gate values
-    compile; PC `=1` 141,100 B vs `=0` 139,868 B, so the emits really go) and its **two matrix loads stay ungated**
-    (MVP authority — the `map.c`/`particle.c` rule). `CPause__DrawBar`'s `G_CC_SHADE` bar stays **ungated**: a
-    `TGFX_PRIM_TRIS` stage of the same 18 triangles was written and instrumented, it *stages* (28 calls / 150 frames,
-    `nv=54`, marker emitted in the `gSPVertex` position) but `tgfx_draw_dyn_mvp` never receives it —
-    `TUROK_NATIVE_DYNLOG=1` at the pause frame lists every other dynamic draw and no `nv=54`, and
-    `TUROK_NATIVE_INDEXLOG=1` shows **no** index desync — while the `pause` A/B row stays byte-for-byte the standing
-    one (`mae 0.88 / bad 0.0000 % / max 18 / diff 48.1904 %`), i.e. **the golden `pause` scene does not contain the
-    bar** (same vacuity class as `map`). 6 files touched, 4 fully convertible so far (`fx`, `textload`, `particle`,
-    `map`, `sun`); `pause` is held at the prologue.
   - → detail: [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md), [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
