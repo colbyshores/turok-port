@@ -355,3 +355,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T21:33:19Z | 340 | deepseek-v4.1-flash | done | n/a | f6ceda7 | 2 | Phase 5b texture-payload cost — done (measured, not wired) — build green (no source changed). |
 | 2026-11-30T21:47:38Z | 341 | deepseek-v4.1-flash | done | n/a | 6d37768 | 3 | Phase 5b wiring step 1 (pre-swizzled texture emit) — done — build green |
 | 2026-11-30T21:55:45Z | 342 | deepseek-v4.1-flash | done | green | ef09789 | 5 | Phase 5b wiring step 2 (pre-swizzled payload reader + contract gate) — done — build green [emu:BOOT_OK] |
+| 2026-11-30T22:02:46Z | 343 | deepseek-v4.1-flash | done | green | f8ebcb9 | 8 | Phase 5b wiring steps 3+4 (swz consumer + 16-bit texel probe) — done — build green [emu:BOOT_OK] [review:FAIL] |
