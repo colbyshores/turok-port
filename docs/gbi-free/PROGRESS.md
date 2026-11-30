@@ -1206,6 +1206,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T144144Z.md`
 > sha256 of the pre-compaction file: `e3440b2f7d4e5c6c2ffec50be324bb1a521dac962c6abff7a61ffac93221da1a`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T144817Z.md`
+> sha256 of the pre-compaction file: `fe4bd1f95037df9696a438a6a73fb3a28d560363ab6e150306b4700300f61be8`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1467,10 +1473,8 @@
   - **DONE (iter 284).** `tgfx_draw_dyn_mvp`'s `TGFX_PRIM_LINES` branch is the transport: each `gSPLine3D` pair is expanded at RECORD time by `c3d_expand_lines` (`port/src/tgfx_c3d.c`) with the interpreter's own formula …
   - → detail: [3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md](findings/3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md)
 - [x] **3DS-7e — S13 screen tint: `tgfx_native_stage_tint` → `QUADS_NDC`.** Declared `port/include/turok_gfx.h:627`; rides `tgfx_draw_dyn_mvp` (`:4738`). Acceptance: a tint scene device A/B row (PC leg `tint` measured `mae 0.45`), staged in the DL's stream position — not appended at the end of the frame (the iter-127 trap).
-  - **DONE (iter 285).** No new transport was needed — the tint is a 4-vertex `TGFX_PRIM_QUADS_NDC` stage (`port/src/tgfx_common.c:820`, material `TGFX_CC_PRIMITIVE` + `TGFX_RM_PASS_CLD_SURF_2D`, both already in the C3D plan table at `port/src/tgfx_c3d.c:1719`), so the landing is `case TGFX_SEAM_S13` in `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c:2581`) plus the scene lever: `turok.cfg forcetint r,g,b,a` (`port/src/config.c` `g_cfg_forcetint`, consumed at `src/PR/tengine/tengine.c:1727` beside the PC-only `TUROK_QA_TINT` env hook it mirrors — `getenv` is NULL on 3DS, so the device arm could not produce the scene otherwise; alpha 0 = inert).
-  - **Device row (AB-3DS 14:46Z)** `--mask s1,s2,s3,s4,s5,s7,s10,s13 --set forcetint=255,0,0,255`, `warp 2000 f300`, both `BOOT_OK`: whole-frame **`mae 0.6928 / bad_pct 1.151 %`**, and the split is decisive — **outside the HUD bbox (93 941 px) `mae 0.0000 / bad_pct 0.0`**; every edge row/column pixel tint-red in BOTH arms (3840/3840), so the native quad covers the whole panel (not the 4:3 rect), matching the interpreter's full-screen-fill broadening. Alpha 255 was chosen deliberately so the row measures the fill, not the parked 3DS-6 shading residual.
-  - **Stream position PROVED:** arm-B `boot.log` stages `[tgfx3ds] native dyn QUEUED nv=6 mat=76 cc=25 2d` (cc 25 = `TGFX_CC_PRIMITIVE`, 4 verts fanned to 6) once per frame immediately BEFORE the HUD glyphs (`cc=35`), and replays as `[c3d] replay native idx=2 cmd=3 verts=6 flags=00000004` (`NATF_2D`) between the world (`idx=1`) and the HUD (`idx=3`) — under the HUD, not appended at end-of-frame.
-  - **Still open (carried to 3DS-7f):** the entire residual is the 2 059-px HUD box (`mae 32.3`) = the S10 placement/AA residual (a concrete, localized target). Detail: `docs/gbi-free/findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md`.
+  - **DONE (iter 285).** No new transport was needed — the tint is a 4-vertex `TGFX_PRIM_QUADS_NDC` stage (`port/src/tgfx_common.c:820`, material `TGFX_CC_PRIMITIVE` + `TGFX_RM_PASS_CLD_SURF_2D`, both already in the C3D …
+  - → detail: [3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md](findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md)
 - [ ] **3DS-7f — open the capability gate: extend `tgfx_native_seam_supported()` (`:2381`) for every seam whose transport now exists, and re-point `tgfx_native_draw_supported()` (`:2364`).** Acceptance: `TUROK_NATIVE=all` boots (`BOOT_OK`) and there is one A/B row per scene showing the whole frame from the native path. This box does **not** require 3DS-6's `mae ≤ 2`; it requires every transport to exist and each to carry a measured A/B row.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
