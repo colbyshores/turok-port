@@ -5039,3 +5039,27 @@ publishing every DL value the folded material reads, not just the texture (same 
 emits gated in earlier iterations (named, imperceptible, not this seam: the bar is staged in both arms).
 3DS `tools/ralph_emu_check.sh --shot` = BOOT_OK.
 Finding: [findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md](findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md)
+
+## iter 305 — P5: the two emitters that were waiting on the bar (and the no-op macro that must be variadic)
+
+The combine-mode switch and the 2-D prologue were the residue iter 303 had to *un*-gate once it measured
+that `COnScreen__DrawBarGraphic`'s texrect consumed the interpreter's combine word. Iter 304 staged that
+bar, so both go now — and the shape of the gate is the lesson: **gate the EMIT, keep the DECISION.**
+`CGeometry__SetCombineMode` (`src/PR/tengine/geometry.c:219`) loses its ~60-case
+`turokEmitCombineMode` body under `TUROK_GBI_DL=0` but keeps `current_combine_mode = mode`
+(`src/PR/tengine/geometry.c:236`), because that field IS the native material's input
+(`src/PR/tengine/geometry.c:916`). `COnScreen__Init16BitDraw` (`src/PR/tengine/onscrn.c:3896`) loses
+`gDPPipeSync`/`G_CYC_2CYCLE`/`gDPSetEnvColor`/`gSPTexture`/`G_TT_NONE`/`G_TP_NONE`/`G_TF_POINT` but keeps
+both `CGeometry__Set*Mode` calls and both native latches (`on16_env`, `s_on16_tex_point`,
+`src/PR/tengine/onscrn.c:3899`).
+**★ The mechanical trap:** the no-op form of `turokEmitCombineMode` **must be variadic**
+(`#define turokEmitCombineMode(...) ((void)0)`). A combine half is a comma list of eight mux tokens
+(`G_CC_PASS2`, `lib/ultralib/include/PR/gbi.h:535`) that only reaches `gDPSetCombineLERP`'s 17 parameters
+because those commas are *separators* (`lib/ultralib/include/PR/gbi.h:3107`), so a fixed 3-parameter no-op
+fails to compile ("passed 17 arguments, but takes just 3") — the same failure iter 303 saw from the other
+direction when forwarding *through* `gDPSetCombineMode`.
+Gate neutrality (`TUROK_NATIVE=all`, `GFX=egl` 640x480, `TUROK_GBI_DL=1` vs `=0`): **AE 0** on `w0` (f120),
+`pause` (f90), `map` (f200), `tint` (f60); `w6000` (f120) `AE 65029 / mae 0.071 / max_delta 1/255 / 0 px
+>10/255`, i.e. the *pre-existing* ±1 LSB residual iter 304 named (unchanged, not this seam). 3DS
+`tools/ralph_emu_check.sh --shot` = BOOT_OK. `=1` arms are byte-unchanged, so no A/B instrument moved.
+Finding: [findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md)

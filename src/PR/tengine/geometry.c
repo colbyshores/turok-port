@@ -184,6 +184,14 @@ void CGeometry__ResetDrawModes(void)
  * state authority no matter how few readers it has left.
  * ⇒ the last delete of this file, to be done WITH the bar's native staging (or with Fast3D's
  * unlink), not before. The default build is unchanged either way. */
+/* ★★ UPDATE (iter 305): the bar WAS staged (iter 304), so the emit is now gated — under
+ * `TUROK_GBI_DL=0` `turokEmitCombineMode` expands to a no-op (see the macro below) and only the
+ * DECISION (`current_combine_mode`) survives. The observation above stays true and is why the
+ * sequence had to be staging-first: a *surviving* GBI draw reads this emit, a *migrated* one does
+ * not. Measured after the gating: `TUROK_GBI_DL=1` vs `=0`, `TUROK_NATIVE=all`, AE 0 on w0, pause,
+ * map and tint; w6000 (the bar's own scene) is `AE 65029 / mae 0.071 / max_delta 1/255 / 0 px
+ * >10/255`, i.e. the same pre-existing +-1 LSB dither residual iter 304 recorded, not this emit.
+ * So no GBI texrect or 3-D draw is left to consume the interpreter's combine word on the native arm. */
 /* ★ The gate macro must NOT parenthesise `a`/`b` and must NOT forward through
  * `gDPSetCombineMode`: a combine half like `G_CC_PASS2` is itself a COMMA LIST of eight mux
  * tokens (`lib/ultralib/include/PR/gbi.h:535`) that `defs.h:137` and friends use the same way,
@@ -194,7 +202,20 @@ void CGeometry__ResetDrawModes(void)
  * macro layer (measured both ways: forwarding through `gDPSetCombineMode` from inside the wrapper
  * gives "passed 17 arguments, but takes just 3"; forwarding through `gDPSetCombineLERP` compiles
  * to the same word as before). */
+#if TUROK_GBI_DL
 #define turokEmitCombineMode(p, a, b)	gDPSetCombineLERP((p)++, a, b)
+#else
+/* ★ P5 (iter 305) — `TUROK_GBI_DL=0`: the emit is gone, the DECISION (`current_combine_mode =
+ * mode`, below) stays. This is now legal because the last surviving raw-GBI consumer of the
+ * interpreter's combine word — `COnScreen__DrawBarGraphic`'s texrect — was staged in iter 304
+ * (findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md). Measured: `=1` vs `=0`,
+ * `TUROK_NATIVE=all`, AE 0 on w0/pause/map/tint (w6000 = the pre-existing 1-LSB dither).
+ * ★ It MUST be variadic: a combine half is itself a comma list of eight mux tokens
+ * (`G_CC_PASS2`, lib/ultralib/include/PR/gbi.h:535) that this macro only ever worked with because those commas reach
+ * gDPSetCombineLERP as separators — a fixed 3-parameter no-op would receive 17 arguments
+ * ("passed 17 arguments, but takes just 3"). */
+#define turokEmitCombineMode(...)	((void)0)
+#endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 {

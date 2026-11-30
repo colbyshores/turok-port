@@ -2661,7 +2661,7 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
  * CONSUMED the interpreter's combine word, so `CGeometry__SetCombineMode`'s emit was NOT gateable by
  * `TUROK_GBI_DL` (gating it made the boss bar disappear from a `TUROK_GBI_DL=0` build, AE 3888).
  * The bar is staged now (the block at the head of this function), so this body is dead under
- * `TUROK_GBI_DL=0` and the combine emit is the next deletable — see
+ * `TUROK_GBI_DL=0` and the combine emit is the next deletable (DONE iter 305) — see
  * findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md. */
 #endif
    gSPTextureRectangle((*ppDLP)++,
@@ -3903,12 +3903,21 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 	 * vs bilinear 1.48 / 0.5615 %. */
 	s_on16_tex_point = 1;
 #endif
+/* ★ P5 (iter 305) — the rest of this prologue is a PURE texrect emitter: with the HUD/text layer
+ * fully staged (iter 304) no GBI texrect is emitted under `TUROK_GBI_DL=0`, so the point-sampling
+ * / no-perspective / 2-cycle RDP state only ever fed the interpreter. The two `Set*Mode` calls
+ * STAY — they are the DECISION half (they set `current_combine_mode`/`current_render_mode`, which
+ * every staged 2-D quad copies into its `TGfxMaterial`), and so do the two latches above
+ * (`on16_env`, `s_on16_tex_point`) which mirror the opacity + `G_TF_POINT` into the native arm. */
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++);
 	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
+#endif
 
 	CGeometry__SetCombineMode(ppDLP, G_CC_16RGBA_4A__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_XLU_SURF2);
 
+#if TUROK_GBI_DL
   gDPSetEnvColor((*ppDLP)++,
 						 255, 255, 255,	// rgb
 						 opacity);			// a
@@ -3921,6 +3930,7 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 
 	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
 	gDPSetTextureFilter((*ppDLP)++, G_TF_POINT);
+#endif
 }
 
 // --------------------------------------------------------------------------
