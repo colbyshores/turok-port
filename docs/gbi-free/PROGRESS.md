@@ -1434,6 +1434,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T194109Z.md`
 > sha256 of the pre-compaction file: `2a7ec8602d5d3b514c5e930e9a98b4cba7ce3021ded242ca3349e31519492c5c`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T195520Z.md`
+> sha256 of the pre-compaction file: `7fea17d38c6407c93564b78927fafc8ca442f8749e7a312e3180252af9c71902`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1703,29 +1709,7 @@
 
 - [x] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
   - **DONE (iter 323) — the build flag is now a real configuration, not a lever nobody pulls.**
-    Two changes, both build-time-gated so the `=1` A/B arm is untouched: the runtime mask's INITIAL
-    value is the build flag (`port/src/tgfx_common.c:36-39` — `=1` keeps `0u`, `=0` starts at
-    `TGFX_SEAM_ALL`, because with the rasteriser compiled out the native transport is the only
-    renderer), and `Makefile.3ds:247-258` adds `make -f Makefile.3ds native-only` (force-clean +
-    `TUROK_GBI_DL=0`; the clean is load-bearing because objects are keyed by source path only).
-    **Measured:** `GFX=egl TUROK_GBI_DL=0` builds and captures the w0 frame (17 050 colours) and is
-    **byte-identical to the `=1` build at `TUROK_NATIVE=all` (mae 0.0000, bad>10 0.0000 %, max 0)**;
-    `tools/golden_ab.sh --mask all --only w0` still reports `mae=0.91 PASS` (reference arm
-    unperturbed); the native-only 3DS artifact (`BUILD=build_3ds_native`) links and boots
-    **BOOT_OK** with a rendered 426×255 game band (6 845 distinct non-black colours). **★ The trap
-    this closed:** the staged device `turok.cfg` already contains `native 0`, and
-    `tgfx_native_init`'s `strcmp(e,"0") != 0` guard (`port/src/tgfx_common.c:141-147`) is what keeps
-    the build default; making that parse unconditional would black a native-only build on exactly
-    the consoles that have a cfg.
-  - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
-  - **PARTIAL (iter 322) — the file-by-file emit work is COMPLETE. `onscrn.c` and `scene.c` now emit
-    zero raster-state words at `TUROK_GBI_DL=0` (only `G_NOOP` markers + `G_RDPPIPESYNC` no-ops).**
-    ★ A CORRECTION to iter 321: its census table enumerated only `fd/f5/f3/f2/e6/e4/fa` and missed
-    `0xfb` (`G_SETENVCOLOR`) / `0xf6` (`G_FILLRECT`), so four lens-flare+weapon-select env emits
-    (`onscrn.c:1538,1562,1619,1630`) and the box `onbox_fill` GBI fallback (`:2274`) survived it;
-    all are gated now, as is the sky CI4_IA env emit (`scene.c:4040`, whose S6 material rebuilds
-    `mat.env` from the same `m_LevelInfo.m_WhiteColor[]`). Together they are the **publish-first
-  - → detail: [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md) … (+1 more in findings/)
+  - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md), [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
