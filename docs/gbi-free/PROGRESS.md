@@ -1765,14 +1765,24 @@
   - **DONE (iter 323) — the build flag is now a real configuration, not a lever nobody pulls.**
   - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md), [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
-  - **PARTIAL (iter 324) — conjunct 1 MET, conjunct 2 measured NOT MET (the walker is the residue).**
-    Golden set: `AB-REPORT.md` (2026-11-30T19:52Z, `mask=all`) = **16/16 PASS**, worst `mae 1.14`,
-    worst `bad_pct 0.0010 %`. Native-only artifact: `arm-none-eabi-nm build_3ds_native/turok.elf`
-    shows the whole rasteriser family gone (`gfx_sp_*`, `gfx_dp_*`, `gfx_import_texture`,
-    `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
-    half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
-    `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - → detail: [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md)
+  - **ITER 333 — the engineering half is complete AND self-enforcing; the box stays open on one human decision.**
+    (1) `AB-REPORT.md` (2026-11-30T19:52Z, `mask=all`) = **16/16 PASS**, worst `mae 1.14` / `bad_pct 0.0010 %`.
+    (2) `make -f Makefile.3ds native-only` rebuilt from HEAD: `check_no_fast3d.sh` = **0 rasteriser
+    symbols**, residue exactly the 12-function contract — and the artifact **BOOTS**: `BOOT_OK` with
+    **1052 `[tgfx3ds]` native draw records** in `boot.log` plus a non-black capture (400x240 band, 4242
+    distinct colours), so the records cannot come from a rasteriser absent from the binary. ★ **What is
+    new is that conjunct 2 can no longer drift:** the `native-only` target now asserts it itself
+    (`Makefile.3ds:255-265`, `NM=$(PREFIX)nm tools/check_no_fast3d.sh $(OUTPUT).elf`) — previously the
+    same census was run by hand each turn — and the tool fails on a *new* undeclared `gfx_*` dependency,
+    not only on known rasteriser symbols. Verified end-to-end in one command in 30 s.
+  - **BLOCKED (human product call, not engineering): which renderer the SHIPPED artifact uses.**
+    `make`/`release` still default `TUROK_GBI_DL=1`, and at `=1` `port/src/tgfx_common.c:36` starts
+    `g_turok_native = 0`, i.e. **the release CIA renders through Fast3D today**. Moving it to the native
+    renderer is one flag (`release: TUROK_GBI_DL=0`), but it is a user-facing renderer switch that would
+    ship the parked, non-zero device residual (3DS-6; `AB-3DS.md` standing `mae 6.9673 / bad_pct 29.48 %`)
+    — and it would retire the on-device A/B's reference arm (`tools/ralph_3ds_ab.sh` needs both arms from
+    ONE 3dsx). So the decision is the user's; the loop should not flip it.
+  - → detail: [p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md), [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.

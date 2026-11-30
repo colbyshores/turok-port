@@ -5677,7 +5677,7 @@ because the ELF was proven newer than its sources first: `build_3ds_native/turok
 (`tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx` → `BOOT_OK`, boot.log last line
 `[tgfx3ds] vmd #3 …` = the tee replayed a native record, 8.9 % of the capture above near-black), so the
 configuration is runtime-viable, not a link-map trophy. **The gap that remains is not code:**
-`Makefile.3ds:270` `release` / `:286` `archive-upload` still build the default `=1`, and `=0` is not a
+`Makefile.3ds:276` `release` / `:292` `archive-upload` still build the default `=1`, and `=0` is not a
 cosmetic flag — `port/src/tgfx_common.c:38` starts `=0` at `g_turok_native = TGFX_SEAM_ALL` (`:36` `=1`
 starts at 0, GBI renders), so a native-only release swaps the console's renderer and ships the parked
 3DS-6 residual (`docs/gbi-free/ab/AB-3DS.md:525`, `mae 6.9673 / bad_pct 29.48 %`; frozen in `HANDOFF-3DS6.md`). Box left open with a `BLOCKED:` line naming the device
@@ -5835,3 +5835,36 @@ subset), the device-side ms figure (PC 4.03 s vs 3.99 s over 400 frames = noise;
 on hardware), and the mesh half (blocked on the iter-329 light-state decision).
 
 Finding: [findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
+
+## iter 333 — P5 acceptance: attach the link gate to the target that BUILDS the artifact
+
+The census that decides conjunct 2 ("Fast3D not linked") had been re-run **by hand** in at least
+three turns (iter 324/326/329), which is a measurement, not a gate: it lapses the moment someone adds
+one Fast3D call to make a fix compile. This turn moved the assertion into the recipe that produces
+the artifact — `Makefile.3ds`'s `native-only` target now runs
+`NM=$(PREFIX)nm tools/check_no_fast3d.sh $(OUTPUT).elf` after the link. Two details are load-bearing:
+`NM` must be passed because devkitARM is not on `PATH` (the toolchain is `$(PREFIX)`-qualified, and the
+gate exits 2 otherwise, which invites a future reader to delete the line), and the gate already fails
+on a **new undeclared `gfx_*` symbol**, not only on the known rasteriser family — that second half is
+what stops gradual re-entry.
+
+Re-ran the whole chain from HEAD as one command (30 s): clean → `TUROK_GBI_DL=0` link → gate **PASS
+(0 rasteriser symbols, 12/12 residue inside the declared contract)** → `ralph_emu_check.sh --no-build`
+→ **BOOT_OK**, with **1052 `[tgfx3ds]` native draw records** in `boot.log` and a non-black capture.
+The draw census matters: a link map alone cannot distinguish "native renderer" from "links nothing,
+draws nothing", and the rasteriser is absent, so those records can only be the native arm.
+
+**The box stays open, and the reason is now precise.** iter 329 already booted a `=0` artifact and
+left it open because `make`/`release` build `=1` — and at `=1` the runtime mask starts at `0`, i.e.
+**the shipped CIA renders through Fast3D**. Flipping release to `=0` is one flag but it swaps the
+console's renderer and ships the parked 3DS-6 residual (`AB-3DS.md` standing `mae 6.9673 /
+bad_pct 29.48 %`), while retiring the reference arm `tools/ralph_3ds_ab.sh` depends on (it needs both
+arms from ONE 3dsx). That is a product decision, so it is recorded as `BLOCKED:` under the box rather
+than taken by the loop.
+
+Transferable rule: **an acceptance predicate that names a build configuration belongs in that build
+target's recipe, and it must fail on new dependencies as well as known-bad symbols** — plus, when the
+remaining gap is "which configuration ships", say so in the tracking item instead of converting a
+measurement into a tick.
+
+Finding: [findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md)
