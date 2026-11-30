@@ -1230,6 +1230,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T150832Z.md`
 > sha256 of the pre-compaction file: `ccc7c2e1b9840f37a1f2360a900db1e2040982f21c4a9d1b49c969dc04181aaa`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T151423Z.md`
+> sha256 of the pre-compaction file: `953db8df9d297784fd07bcc4c1d4538819469985f49244005733b01effc033a1`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1504,14 +1510,6 @@
     instrument alive. `src/PR/tengine/fx.c` is converted (S9): the prologue's EMITS are gated but its two
     `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
     (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
-  - **PARTIAL (iter 289) — `textload.c` (S2, pure-emit class) + `particle.c` (S8, the "emit that is also an
-    INPUT" class).** `particle.c` gated: prologue 9 emits, epilogue, and the per-particle `gSPTextureL`/`gDPSetEnvColor`/
-    `gSPVertex`/`gDPSetPrimColor`/`gSP2Triangles`. **NOT gated: `gSPMatrix`** — the S2 marker replays with the
-    interpreter's LIVE MP (`port/fast3d/gfx_pc.cpp` G_NOOP handler), so that LOAD is the native path's MVP input,
-    not an emit; nor `gDPNoOpTag` (the transport). Verified on `pflame` (w6000 f64, the S8-owning scene per
-    `s8-particle-oracle-was-vacuous.md`): whole-tree gate 1-vs-0 at `TUROK_NATIVE=all` = **mae 0, AE 0**, and a
-    **particle.c-only** gated build at `TUROK_NATIVE=0` = **mae 0.99, AE 55** (the emits were live) with the native
-    arm unchanged (0). Both gate values compile on PC **and ARM**; 3DS emu gate `BOOT_OK`. 11 files remain.
   - → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
