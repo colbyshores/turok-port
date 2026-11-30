@@ -1512,6 +1512,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T210336Z.md`
 > sha256 of the pre-compaction file: `1ae19d82887effcf090f7b9c24ed936ce341fc89317bc503acf0e06903790275`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T211048Z.md`
+> sha256 of the pre-compaction file: `b2d9aab1abeec56a8ad7c4f108b508f0cd4222d5317b47c16c1cb34bd928bb2d`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1800,18 +1806,7 @@
     state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-    global-only bake: same dump → 3 NOT-IN-BAKE + exit 1 (it was exit 0 before).
-    **Still open in the box, and not equality questions:** the mesh half (per-section
-    vertex/index blobs — needs the runtime-light decision) and the literal "pre-swizzled
-    RGBA5551/RGB565" payload (the bake ships RGBA8; the 16-bit repack + Morton swizzle still happens
-    at upload).
-  - **★ SPEC CORRECTION, MEASURED BEFORE ANY CODE (iter 329): "keyed by the runtime content hash" is not an
-    implementable key.** Both content hashes are computed on the far side of the work the bake exists to skip —
-    the mesh hash over the decoded, byte-swapped, **light-baked** `newVertices` (`geometry.c:2003`), the texture hash
-    over the decoded RGBA8 (`textload.c:317-326`) — so a lookup keyed on them cannot skip a decode. The key must be
-    an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
-    Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
-  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md)
+  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md) … (+1 more in findings/)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
