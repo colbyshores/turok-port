@@ -376,3 +376,46 @@ constant moves **56.8 %** of the frame. The band's fog factor is therefore clamp
 `6.71` vs A's `11.87`). Detail:
 `docs/gbi-free/findings/3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md`.
 | 2026-11-30T11:12Z | `native s1,s2,s3,s4,s5,s7 + nativeshade=1` | 300 | 7.5579 | 35.8000 % | a1541468 | 35c7e3f5 |
+| 2026-11-30T13:55Z | `native s1,s2,s3,s4,s5,s6,s7` | 300 | 6.9948 | 29.6438 % | a1541468 | c5e9c13e |
+| 2026-11-30T13:56Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0923 | 27.6052 % | a1541468 | 9a9100fa |
+
+## 3DS-7a — the dynamic transport lands: S6 sky is native, measured against the same A
+
+The first of the six Phase-3DS-7 transports. `tgfx_draw_dyn_mvp` (was a `(void)` stub) now expands a
+`TGfxVtxDyn` list into the **same** 10-float VBO layout the retained-mesh path writes, stages the **same**
+material plan at the **same** record-time marker, and queues the **same** `NATF_WORLD` cmd — so replay has
+one path (`tgfx_c3d_apply_native_draw` + the shared viewport/clip rect + `DrawArrays`) and the sky lands in
+DL stream order and per-eye like a world section. `tgfx_native_seam_supported()` now reports S6. Only
+`TGFX_PRIM_TRIS` is accepted; the sky stages triangles (`scene.c` expands each sky quad), so that is the
+whole shape S6 needs, and a non-TRIS prim is REFUSED rather than drawn as independent triangles.
+
+| date (UTC) | arm B mask | frame | mae | bad_pct | A md5 | B md5 |
+|---|---|---|---|---|---|---|
+| 2026-11-30T13:55Z | `native s1,s2,s3,s4,s5,s6,s7` | 300 | 6.9948 | 29.6438 % | a1541468 | c5e9c13e |
+| 2026-11-30T13:56Z | `native s1,s2,s3,s4,s5,s7` (control, no S6) | 300 | 6.0923 | 27.6052 % | a1541468 | 9a9100fa |
+
+Both arms `BOOT_OK`; the control row reproduces the standing B md5 `9a9100fa` **exactly**, so the pair is
+controlled (same A md5 `a1541468`, same cfg, same boot path) and the only moved variable is the S6 seam. The
+two B captures differ ⇒ the dynamic transport **executed** (a no-op would have reproduced `9a9100fa`).
+
+Per-band A-vs-B `mae` (40-row bands of the 240x400 capture; sky is the upper/middle band):
+
+| band (rows) | mae, no S6 | mae, S6 | bad% no S6 | bad% S6 |
+|---|---|---|---|---|
+| 0-40 | 9.20 | 9.22 | 36.7 | 36.9 |
+| 40-80 | 6.07 | 7.22 | 18.4 | 22.6 |
+| 80-120 | 3.90 | 5.81 | 10.5 | 16.6 |
+| 120-160 | 3.66 | 4.19 | 12.8 | 12.8 |
+| 160-200 | 3.29 | 3.70 | 11.5 | 11.5 |
+| 200-240 | 3.39 | 4.12 | 12.2 | 12.4 |
+| 240-280 | 3.97 | 5.61 | 13.3 | 15.2 |
+| 280-320 | 8.17 | 10.75 | 21.7 | 28.5 |
+| 320-360 | 8.64 | 8.71 | 34.6 | 34.9 |
+| 360-400 | 10.63 | 10.61 | 42.9 | 42.4 |
+
+The sky **renders** (top-120 mean luma 61.4 vs the reference's 60.2, 0 % near-black on both arms — not a
+missing/black fan), and its own residual is larger than the GBI sky's on this frame (+0.9 whole-frame `mae`,
+concentrated in rows 40-320). This box's acceptance is "the transport exists and carries a measured A/B
+row" (3DS-6's `mae ≤ 2` is parked and not a prerequisite), so the residual is recorded, not chased here.
+Detail: `docs/gbi-free/findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md`.
+Guest cfg restored by the tool after both arms.

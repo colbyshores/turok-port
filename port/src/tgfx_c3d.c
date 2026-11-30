@@ -2545,11 +2545,11 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  * create, material plan, uniforms, replay-in-stream draw), and so are the two other consumers of the
  * SAME transport: the shadow decal (a static quad mesh staged through the identical path, S7) and the
  * seams that add no GPU transport of their own (S1 mesh build, S3 node transforms, S5 orchestration).
- * Everything that needs a different transport is NOT supported yet, and each is named with the stub
- * that is missing:
- *   S6  sky        -> staged through tgfx_draw_dyn_mvp (C3D stub at :2409)
- *   S8  particles  -> tgfx_draw_dyn_mvp (same stub)
- *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp (same stub)
+ * Everything that needs a different transport is NOT supported yet, and each is named with the shape
+ * that is missing (3DS-7a added the DYNAMIC transport, `tgfx_draw_dyn_mvp`, TRIANGLES, and with it S6):
+ *   S6  sky        -> tgfx_draw_dyn_mvp, TRIS (3DS-7a; seam enabled below)
+ *   S8  particles  -> tgfx_draw_dyn_mvp, TRIS exists (3DS-7a); enabled with 3DS-7b's acceptance
+ *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, same (3DS-7b)
  *   S10 HUD/text   -> tgfx_2d_quad / tgfx_2d_fill (C3D stubs at :2416/:2420)
  *   S11 automap    -> tgfx_draw_lines (C3D stub at :2407)
  *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (same stub)
@@ -2563,6 +2563,7 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S2:   /* world section  — tgfx_draw_mesh_mvp              */
         case TGFX_SEAM_S3:   /* node transforms — consumes the S2 transport      */
         case TGFX_SEAM_S5:   /* orchestration  — no GPU transport                */
+        case TGFX_SEAM_S6:   /* sky           — tgfx_draw_dyn_mvp (TRIS, 3DS-7a)  */
         case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
             return 1;
         default:
@@ -5278,12 +5279,99 @@ void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
 void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (void)nv; (void)width_px; }
-/* S6/S8: the sky/particles/fx all arrive through this one dynamic transport, which is still a stub
- * here — `tgfx_native_seam_supported()` reports 0 for those seams, so a caller never stages one and
- * Turok's sky + particles + HUD stay on Fast3D on the device. */
+/* ==================== 3DS-7a: the DYNAMIC transport (S6 sky first) ====================
+ *
+ * The world path (tgfx_draw_mesh_mvp) draws a RETAINED mesh: positions are s16 object-space ints pulled
+ * from an index list. A dynamic draw has neither — the game hands float world-space vertices that change
+ * every frame — so the two cannot share a mesh. They CAN share everything downstream of the vertex
+ * source, and that is the whole point of this function: expand the caller's TGfxVtxDyn into the SAME
+ * 10-float VBO layout the mesh path writes (pos4 + uv2 + rgba4, rgba as 0..255 floats because the native
+ * program divides by 255 itself), stage the SAME material plan at the SAME record-time marker, and queue
+ * the SAME `NATF_WORLD` cmd. Replay therefore has one code path (tgfx_c3d_apply_native_draw + the shared
+ * viewport/clip rect + DrawArrays), so a dynamic draw lands in DL stream order and per-eye exactly like a
+ * world section — no second renderer, no second state block.
+ *
+ * ★ WHAT IS UNITS-IDENTICAL TO THE WORLD PATH, and therefore inherited rather than re-derived: the
+ * uv convention. The sky's staged verts carry the RAW 10.5 texcoord the GBI fan puts in its Vtx
+ * (`scene.c` sky staging: `pd->u = (float) pv->v.tc[0]`, with the material's tex_scale carrying
+ * `mult/65536/32/texW`), which is exactly what a world section's `TGfxVtxN64.s` is. So the same
+ * `uvx[0].xy = tex_scale * (w/pw)` + half-texel bias + integer quantiser in `tgfx_c3d_apply_native_draw`
+ * serve both, and the 3DS-4 padded-dimension correction applies unchanged.
+ *
+ * ★ PRIMITIVES: only TGFX_PRIM_TRIS exists so far, and that is sufficient for the seam this lands
+ * (S6 sky — `scene.c` expands every sky quad to two triangles before staging, so the staged list is
+ * already a triangle list). The other transports are separate units with their own acceptance, and each
+ * is gated off in `tgfx_native_seam_supported()` until its shape exists here; drawing them through a
+ * TRIANGLES draw would render garbage rather than fail, so a non-TRIS prim is REFUSED (the seam gate is
+ * the reason a caller never stages one — this is the belt to that suspenders).
+ *
+ * ★ NO NEAR-PLANE CLASSIFICATION, deliberately: the world path can drop a section whose AABB is wholly
+ * behind the eye because a retained mesh has an AABB (C3dMesh.mn/mx). A per-frame float list has none,
+ * and the seams that ride this transport are screen-covering or billboard geometry that the reference
+ * also clips per-triangle only. When S11's line expansion and S13's NDC quad arrive they carry their own
+ * conventions (see tgfx_draw_lines / the QUADS_NDC branch on GL); they are not this unit. */
 void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                        const float *mp, int prim)
-{ (void)v; (void)nv; (void)mat; (void)mp; (void)prim; }
+{
+    int mi, k, vpx, vpy, vpw, vph;
+    const int *sc;
+    if (!s_nat_ready || !v || !mat || !mp || nv < 3) return;
+    if (prim != TGFX_PRIM_TRIS) {
+        /* Refuse rather than draw a strip/quad/line list as independent triangles (garbage). */
+        { extern int g_cfg_debug;
+          static int s_pl;
+          if (g_cfg_debug && s_pl < 3) {
+              char lb[128];
+              snprintf(lb, sizeof lb, "[tgfx3ds] native dyn: prim=%d not implemented (draw skipped)", prim);
+              plat3dsBootLog(lb); s_pl++;
+          } }
+        return;
+    }
+    if (nv > s_exp_cap) {
+        float *ne = (float *) realloc(s_exp, (size_t) nv * 10 * sizeof(float));
+        if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: expansion alloc FAILED"); return; }
+        s_exp = ne; s_exp_cap = nv;
+    }
+    for (k = 0; k < nv; k++) {
+        const TGfxVtxDyn *q = &v[k];
+        float *d = &s_exp[k * 10];
+        d[0] = q->x; d[1] = q->y; d[2] = q->z; d[3] = 1.0f;
+        d[4] = q->u; d[5] = q->v;
+        d[6] = (float) q->rgba[0]; d[7] = (float) q->rgba[1];
+        d[8] = (float) q->rgba[2]; d[9] = (float) q->rgba[3];
+    }
+    /* Same request as the world path, same reason: the per-draw fog factor (plan mode 2) is a function
+     * of THIS draw's vertices and mp, so the plan is staged after the expansion. */
+    s_cen_frame_draw++;          /* keep the frame's draw ordinal unique across both transports */
+    mi = c3d_native_stage_mat(mat, s_exp, nv, mp);
+    if (!mi) {
+        { extern int g_cfg_debug; static int s_nm;
+          if (g_cfg_debug && s_nm < 4) {
+              char lb[128];
+              snprintf(lb, sizeof lb, "[tgfx3ds] native dyn: NO PLAN cc=%u verts=%d",
+                       (unsigned) mat->key.combine, nv);
+              plat3dsBootLog(lb); s_nm++;
+          } }
+        return;
+    }
+    /* The game's own clip rect, identically to the world path (3DS-6 iter 132): a native draw must not
+     * fall back to the full panel when the RDP viewport/scissor is narrower. */
+    vpx = s_vp[0]; vpy = s_vp[1]; vpw = s_vp[2]; vph = s_vp[3];
+    sc = (s_sc[2] > 0 && s_sc[3] > 0) ? s_sc : NULL;
+    if (vpw <= 0 || vph <= 0) { vpx = vpy = vpw = vph = 0; }
+    if (!gfx_citro3d_native_queue(s_exp, nv, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                  vpx, vpy, vpw, vph, sc, mi)) {
+        if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
+        return;
+    }
+    { extern int g_cfg_debug; static int s_ok;
+      if (g_cfg_debug && s_ok < 8) {
+          char lb[160];
+          snprintf(lb, sizeof lb, "[tgfx3ds] native dyn QUEUED nv=%d mat=%d cc=%u",
+                   nv, mi, (unsigned) mat->key.combine);
+          plat3dsBootLog(lb); s_ok++;
+      } }
+}
 
 /* ============================ 2D ============================ */
 void tgfx_2d_begin(int w, int h) { (void)w; (void)h; }

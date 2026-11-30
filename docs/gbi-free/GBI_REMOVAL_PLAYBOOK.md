@@ -4458,3 +4458,19 @@ records its sign and size (`≤ ndir` LSB, one-sided), which a mean cannot: `ref
 `0.0011` looks the same whether it is a rounding or a systematic bias. Print the inputs on the same line
 (`nrm`, `i0`, `amb`, `L0C`, `L0K`) so "same inputs" is a measured claim, not an assumption — a degenerate mean
 normal would have moved the suspect to the attribute decode in the same boot.
+
+## 3DS-7a — the dynamic transport is the mesh transport with a float vertex source (iter 282)
+
+On the record/replay Citro3D backend a per-frame **dynamic** draw needs no second renderer: expand the
+float list into the same 10-float VBO layout the retained mesh writes, call the same
+`c3d_native_stage_mat` (the plan/material/light-set freeze at the record-time marker), and queue the same
+`NATF_WORLD` cmd — replay then has one path and the draw keeps DL stream order and per-eye correctness for
+free. What has to be *checked* rather than assumed is the uv unit: Turok's sky stages the raw 10.5 texcoord
+from the GBI fan, identical to a world section's `TGfxVtxN64.s`, so the existing
+`tex_scale*(w/pw)+half-texel-bias+quantiser` serves both. What must NOT be assumed is the primitive: the
+native replay draw is fixed at `GPU_TRIANGLES`, so a strip/quad/line list is a different transport shape and
+its seam must stay unsupported (the stub's `(void)` becomes an explicit refusal) until it has its own
+expansion. Measured: control arm reproduces the standing B md5 exactly, the S6 arm differs (transport ran)
+and paints a sky (top-band luma 61.4 vs 60.2, 0 % black), whole-frame `mae 6.09 → 6.99` — a recorded
+residual, not a blocked step, because this phase's gate is "transport exists + carries a measured row".
+Finding: `docs/gbi-free/findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md`.
