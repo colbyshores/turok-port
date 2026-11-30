@@ -312,3 +312,24 @@ token stream is identical across the arms (753 tokens, diff = 18 trailing events
 the arms walk the same sources — the divergence is in **how that event's texture is produced/bound**, not which
 sections were drawn. Detail:
 `docs/gbi-free/findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md`.
+
+### Iter 188 — the three substituted pairs, priced (same frame, both arms)
+
+Both arms booted `BOOT_OK` on the identical frame-locked cfg (`warp 2000`, `tick 0`, `fps 0`,
+`capture_frame 300`, `debug 1`); captures are the standing pair — A `d1faf4ce184ad37ca05fdeff03834481`,
+B `9a9100fa63e0bcd313c47465b5ca1a13`. The instrument (four channel sums on both per-draw lines) moved no pixel,
+which is the null this read required.
+
+| arm A content (reference) | dims / n | sums r,g,b,a | arm B content (native) | dims / n | sums r,g,b,a |
+|---|---|---|---|---|---|
+| `4bd95f5e` | 32x42 / 1344 | 65832, 79851, 50410, 342720 | `28c215a8` | 32x32 / 1024 | 50995, 61605, 39254, 261120 |
+| `10b9d23f` | 32x42 / 1344 | 45583, 44912, 39820, 342720 | `fb38e716` | 32x32 / 1024 | 35497, 35001, 31013, 261120 |
+| `ad1756b0` | 32x42 / 1344 | 114848, 112225, 92119, 342720 | `446630dd` | 32x32 / 1024 | 88251, 86278, 70936, 261120 |
+| `8722d239` (shared) | 64x64 / 4096 | 88772, 135068, 49553, 402900 | `8722d239` | 64x64 / 4096 | 88772, 135068, 49553, 402900 |
+| `e5640a42` (shared) | 64x64 / 4096 | 159389, 229010, 116671, 689265 | `e5640a42` | 64x64 / 4096 | 159389, 229010, 116671, 689265 |
+
+Verdict: **texel-count divergence, not palette and not a different image.** Alpha sums are exactly `255*n` on
+all six divergent sides (= both fully opaque) and the alpha ratio is exactly `1344/1024 = 1.3125`; RGB sums
+ratio 1.284–1.301 with per-texel means agreeing to 0.8–2.2 %. The two shared rows cancel in all four channels
+— the control that makes the difference readable. Detail:
+`docs/gbi-free/findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md`.

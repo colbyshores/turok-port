@@ -458,6 +458,12 @@ static uint64_t sTexBHash[TEX_POOL_SIZE]; // 3DS-6 (iter 184): BYTES-ONLY decode
                                           // w,h then the decoded RGBA32) computed identically to the native arm's
                                           // `C3dTex.bhash`, so `[gbdraw] thb=` and `natdraw thb=` are directly
                                           // comparable per draw. 0 = unbound / no texels (both arms print 0).
+/* ★ 3DS-6 (iter 188) — the per-channel byte sums of the decoded RGBA32 this arm uploaded into the slot,
+ * the same four quantities the native arm now stores on C3dTex (computed over its `texels` by
+ * `c3d_bytes_sums`). `[gbdraw]` prints them, `natcov` prints the native arm's, so a per-draw pair can be
+ * PRICED: sums within a few LSB ⇒ one image through a different quantiser; far apart ⇒ a different image.
+ * Only filled under `debug 1` (the same gate as sTexBHash), so a play build fills nothing. */
+static uint32_t sTexSum[4][TEX_POOL_SIZE];
 static bool    sTexHasMips[TEX_POOL_SIZE]; // §21.11: this level texture got a real mip chain from the
                                             // game's N64 tex_lod bit → enable the PICA hardware LOD filter.
 static uint32_t sTexNext = 1; // 0 reserved as "none"
@@ -1050,6 +1056,7 @@ static uint32_t gfx_citro3d_new_texture(void) {
     }
     sTexValid[id] = false;
     sTexBHash[id] = 0;
+    sTexSum[0][id] = sTexSum[1][id] = sTexSum[2][id] = sTexSum[3][id] = 0;
     sTexScaleS[id] = 1.f; sTexScaleT[id] = 1.f;
     // Free only this slot's kept SOURCE (the registry bake is content-keyed and persists).
     if (sBakeSrc[id]) { free(sBakeSrc[id]); sBakeSrc[id] = NULL; sBakeSrcW[id] = 0; sBakeSrcH[id] = 0; }
@@ -1646,6 +1653,11 @@ static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, ui
         size_t nb = (size_t) width * height * 4;
         for (size_t k = 0; k < nb; k++) { x ^= bp[k]; x *= 1099511628211ULL; }
         sTexBHash[id] = x;
+        /* iter 188: the identical four byte sums c3d_bytes_sums computes on the native arm's texels. */
+        { uint32_t n = width * height; unsigned long long sr = 0, sg = 0, sb = 0, sa = 0;
+          for (uint32_t k = 0; k < n; k++) { sr += bp[4*k+0]; sg += bp[4*k+1]; sb += bp[4*k+2]; sa += bp[4*k+3]; }
+          sTexSum[0][id] = (uint32_t) sr; sTexSum[1][id] = (uint32_t) sg;
+          sTexSum[2][id] = (uint32_t) sb; sTexSum[3][id] = (uint32_t) sa; }
       }
     }
     sFacUpCu = sFacUpCv = 0; // consume the arm
@@ -2009,10 +2021,13 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
      * captured frame. Guarded so a play build pays nothing and the log cannot flood. */
     { extern int g_cfg_debug;
       if (g_cfg_debug && sGbDrawLog < 24) {
-        char lb[160];
-        unsigned long long thb = ((tex0 > 0 && tex0 < TEX_POOL_SIZE) ? sTexBHash[tex0] : 0);
-        snprintf(lb, sizeof lb, "[gbdraw] o=%d f=%u tex=%d tex1=%d thb=%016llx sh=%016llx",
-                 sCmdCount, (unsigned) sBakeFrame, tex0, tex1, thb, (unsigned long long) prg->shader_id0);
+        char lb[256];
+        bool ok0 = (tex0 > 0 && tex0 < TEX_POOL_SIZE);
+        unsigned long long thb = ok0 ? sTexBHash[tex0] : 0;
+        snprintf(lb, sizeof lb, "[gbdraw] o=%d f=%u tex=%d tex1=%d thb=%016llx sh=%016llx tr=%u tg=%u tb=%u ta=%u",
+                 sCmdCount, (unsigned) sBakeFrame, tex0, tex1, thb, (unsigned long long) prg->shader_id0,
+                 ok0 ? sTexSum[0][tex0] : 0u, ok0 ? sTexSum[1][tex0] : 0u,
+                 ok0 ? sTexSum[2][tex0] : 0u, ok0 ? sTexSum[3][tex0] : 0u);
         plat3dsBootLog(lb);
         sGbDrawLog++;
       }

@@ -4267,3 +4267,31 @@ change census (`[gbitex]`, `src/PR/tengine/textload.c:439`) is code **both** arm
 streams across the two boots (753 tokens here) prove the arms walked the same sections and the same texture
 set/bitmap/palette sequence. That converts "different content bound" from "maybe they drew different geometry"
 into "the same event produced two different bound contents" — which is a far smaller space.
+
+## Price a difference before you name it: a uniform ratio across four channels is GEOMETRY (iter 188)
+
+Iter 186/187 could only say two arms bound *different* contents (a hash proves differentness, never *how*).
+The instant the four per-channel byte sums were printed **on the same line as the hash**, the fork "same image
+through a different quantiser vs a different image" turned out to be a third thing neither arm could express:
+**the same image at a different number of texels** (32x42 = 1344 vs 32x32 = 1024). The tell is a single
+arithmetic property — the sums scale by the *texel-count* ratio in every channel, and in the alpha channel the
+ratio is exact (`255*1344 / 255*1024 = 1.3125`) when both textures are fully opaque, while the per-texel means
+agree to ~1 %. Anyone reading a "different content" verdict should ask for the price next, because the price
+tells you which of the three it is:
+
+- per-texel means equal, sums ratio = count ratio ⇒ **dimension/decode geometry** (look for a height)
+- per-texel means equal, count equal ⇒ the same image, and the residual is not the texture at all
+- per-texel means differ materially ⇒ a genuinely different image; go to the source-address question
+
+Two supporting rules, both paid for here:
+
+1. **Put the price and the identity on ONE line, where both exist.** Iter 187's sums were on the upload line
+   (no identity) and its identity on the draw line (no sums) — a join that can only be done by hand and cannot
+   be verified. One extra field per line replaced an entire experiment.
+2. **Establish the currency with a control that must cancel.** Two *shared* draws whose dims and all four sums
+   match exactly is what licenses reading the three that differ; without them a 1.31 ratio could just as well be
+   an artefact of encoding order or of the instrument's scale.
+3. **A non-power-of-two height can only come from a byte-span derivation.** When one arm shows `h=42` and the
+   engine's own format struct holds only width/height *shifts* (`romstruc.h`), the height was invented by the
+   arm that divides bytes by a line size — name that site (here `gfx_pc.cpp` `tex_size_bytes / line_size`)
+   before suspecting the engine's data.

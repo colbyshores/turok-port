@@ -84,6 +84,11 @@ typedef struct {
      * content to this draw; unequal => different content (or a different texture entirely).
      * 0 = no texels / no texture bound (the one state the reference also prints as 0). */
     uint64_t bhash;
+    /* 3DS-6 (iter 188) - the per-channel byte sums of the SAME decoded RGBA32 `bhash` folds, so the
+     * bound content can be PRICED (not merely identified) against the reference arm's upload of its
+     * texture: sums within a few LSB = the same image arriving through a different quantiser;
+     * materially different sums = a different image reached the draw. uint32 is ample (1024*1024*255 < 2^28). */
+    uint32_t cr, cg, cb, ca;
     /* 3DS-4: the GPU's view of this texture. `ok` = C3D_TexInit succeeded and `tex.data` is a
      * PICA-TILED ABGR8 image; citro3d OWNS that allocation, so it is released with C3D_TexDelete
      * and must never be linearFree'd a second time here (C3D_TexDelete already does it).
@@ -939,6 +944,18 @@ static uint64_t c3d_bytes_hash(int w, int h, const void *texels) {
     return x;
 }
 
+/* 3DS-6 (iter 188): per-channel byte sums of the decoded RGBA32 - the SAME quantity the reference arm
+ * already prints as `[gbitx] r= g= b= a=`, so the two arms' bound content can be priced, not just hashed. */
+static void c3d_bytes_sums(int w, int h, const void *texels, uint32_t *r, uint32_t *g, uint32_t *b, uint32_t *a) {
+    *r = *g = *b = *a = 0;
+    if (!texels || w <= 0 || h <= 0) return;
+    const unsigned char *bp = (const unsigned char *) texels;
+    unsigned long long sr = 0, sg = 0, sb = 0, sa = 0;
+    long n = (long) w * h;
+    for (long k = 0; k < n; k++) { sr += bp[4*k+0]; sg += bp[4*k+1]; sb += bp[4*k+2]; sa += bp[4*k+3]; }
+    *r = (uint32_t) sr; *g = (uint32_t) sg; *b = (uint32_t) sb; *a = (uint32_t) sa;
+}
+
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
@@ -986,6 +1003,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             t->w = w; t->h = h; t->fmt = (int)fmt;
             t->hash = content_hash; t->used = 1; t->refs = 1;
             t->bhash = c3d_bytes_hash(w, h, texels);
+            c3d_bytes_sums(w, h, texels, &t->cr, &t->cg, &t->cb, &t->ca);
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
             if (texels && w > 0 && h > 0
                 && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS)))
@@ -4410,23 +4428,31 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
            * coverage. `d=` is the per-frame draw ordinal (`didx`), so lines pair with `bandd`/`vmd`.
            * `debug 1` only; a play build computes none of it. */
           if (s_natcen_want && didx <= 64) {
-              char cl[256];
+              char cl[320];
               unsigned long long thb = 0;
               unsigned cc = 0;
+              unsigned long tsr = 0, tsg = 0, tsb = 0, tsa = 0;
               if (mi > 0 && mi <= s_nat_mat_count) {
                   TGfxTex th = s_nat_mats[mi - 1].mat.tex;
                   int ti2 = (int) th - 1;
                   cc = (unsigned) s_nat_mats[mi - 1].mat.key.combine;
-                  if (th > TGFX_NULL && ti2 >= 0 && ti2 < s_ntex && s_textures[ti2].used)
+                  if (th > TGFX_NULL && ti2 >= 0 && ti2 < s_ntex && s_textures[ti2].used) {
                       thb = s_textures[ti2].bhash;
+                      /* 3DS-6 (iter 188) - the bound content's PRICE, on the same line as its identity:
+                       * the reference's [gbdraw] now carries the identical four sums, so the substituted
+                       * pairs are priced in one boot without an offline join. */
+                      tsr = s_textures[ti2].cr; tsg = s_textures[ti2].cg;
+                      tsb = s_textures[ti2].cb; tsa = s_textures[ti2].ca;
+                  }
               }
               snprintf(cl, sizeof cl,
                        "[tgfx3ds] natcov f=%d d=%d mat=%d pan=%d band=%d vm=%d str=%d "
-                       "nx=%.2f..%.2f ny=%.2f..%.2f thb=%016llx cc=%u verts=%d",
+                       "nx=%.2f..%.2f ny=%.2f..%.2f thb=%016llx cc=%u verts=%d "
+                       "tr=%lu tg=%lu tb=%lu ta=%lu",
                        turokGfxRenderFrame(), didx, mi, (flags & 8) ? 1 : 0,
                        flags & 1, (flags & 2) ? 1 : 0, (flags & 4) ? 1 : 0,
                        (double) bb[0], (double) bb[1], (double) bb[2], (double) bb[3],
-                       thb, cc, ni);
+                       thb, cc, ni, tsr, tsg, tsb, tsa);
               plat3dsBootLog(cl);
           }
           /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the

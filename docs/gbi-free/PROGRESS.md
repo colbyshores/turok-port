@@ -3566,3 +3566,55 @@ on-screen set. Debug-only change; the play frame is proven byte-identical (the e
   materially different sums ⇒ a different image reaches the draw, and the follow-up is the stale-address
   question. Only then is a default changed.
 - Finding: [findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md](findings/3ds6-the-on-panel-world-binds-a-three-way-substituted-texture-set.md).
+
+### Iter 188 — 3DS-6: PRICE the three substituted pairs — they are one source decoded at two HEIGHTS (32x42 vs 32x32), so it is neither the palette nor a different image
+
+**No box ticked** (3DS-6 still needs a real-hardware verdict). This closes iter 187 §5's named unit and answers
+it in the branch that ends the "quantiser vs different image" fork by refuting both: the divergence is the
+**number of decoded texels**. Debug-only, and proven pixel-neutral on the standing pair (md5s
+`d1faf4ce…` / `9a9100fa…` unchanged).
+
+- **The change (two arms, three small edits):** `C3dTex` gained the four per-channel byte sums (`cr/cg/cb/ca`)
+  computed by a new `c3d_bytes_sums` beside `c3d_bytes_hash` on the *same* decoded RGBA32
+  ([`../port/src/tgfx_c3d.c:949`](../port/src/tgfx_c3d.c), filled at [`:1006`](../port/src/tgfx_c3d.c)); the
+  reference arm keeps the identical four sums per pool slot (`sTexSum[4][TEX_POOL_SIZE]`,
+  [`../port/fast3d/gfx_citro3d.cpp:466`](../port/fast3d/gfx_citro3d.cpp), filled beside `sTexBHash`
+  [`:1659`](../port/fast3d/gfx_citro3d.cpp), cleared on slot free [`:1059`](../port/fast3d/gfx_citro3d.cpp));
+  and **both per-draw lines now print them** (`natcov … tr= tg= tb= ta=`
+  [`:4444`](../port/src/tgfx_c3d.c), `[gbdraw] … tr= tg= tb= ta=`
+  [`../port/fast3d/gfx_citro3d.cpp:2027`](../port/fast3d/gfx_citro3d.cpp)) so identity *and* price coexist on
+  one line per draw, in one boot, with no offline join. (iter 187's sums lived on the upload line — which
+  carries no identity — and its identity on the draw line — which carried no sums; that join could only be
+  done by hand.)
+- **The read (two frame-locked boots, `warp 2000`, `tick 0`, `fps 0`, `capture_frame 300`, `debug 1`, both
+  `BOOT_OK`):** all three reference-only world contents are uploaded at **32x42 = 1344 texels**
+  (n=1344, `a=342720 = 255*1344`), all three native-only ones at **32x32 = 1024** (`a=261120 = 255*1024`).
+  Sums ratio R/G/B = 1.284–1.301, **alpha = exactly 1.3125 = 1344/1024**; per-texel RGB means differ by only
+  **0.8–2.2 %** (reference slightly darker). The two **shared** contents are byte-identical on both arms
+  (64x64, all four sums equal, including partial alpha `a=402900`) — that control is what licenses reading
+  the three that differ.
+- **So the fork is closed:** not a quantiser (`v*255/31` would move sums by <1 %, not by 31 %), not a different
+  image (per-texel means agree to 2 %), not a binding-order bug (already excluded, iter 187). It is a
+  **decode-height difference**, and 42 cannot come from the engine: `CROMTextureFormat` holds only
+  `m_WidthShift`/`m_HeightShift` ([`../src/PR/tengine/romstruc.h:1048`](../src/PR/tengine/romstruc.h)) and the
+  native decode is literally `1 << shift` ([`../src/PR/tengine/textload.c:239`](../src/PR/tengine/textload.c));
+  the only place in either arm that can emit a non-POT height is the reference's byte-span derivation
+  `tex_height = tex_size_bytes / line_size` ([`../port/fast3d/gfx_pc.cpp:2043`](../port/fast3d/gfx_pc.cpp),
+  [`:2050`](../port/fast3d/gfx_pc.cpp)).
+- **And it explains the symptom that has driven the last two iterations:** the sampler divides V by the
+  reference's own `tex_height` ([`../port/fast3d/gfx_pc.cpp:2249`](../port/fast3d/gfx_pc.cpp)), so a 42-row
+  decode spanning the same UV range as a 32-row one is **vertically compressed by 1.31x** — i.e. more spatial
+  frequency, which is exactly the "the native arm attenuates detail" reading (iters 180–182). The mechanism is
+  on the *reference* side; the earlier observations stand, only the interpretation "a different/differently
+  quantised image reaches the draw" is retracted.
+- **Honest limits:** same-source is inferred from arithmetic (per-texel means + the 753-token identical
+  `[gbitex]` stream), not yet from a source-address join; and the 42 itself has not been explained
+  mechanically (`lrs`/`line_size_bytes`/`orig_size_bytes` at those three loads would name it).
+- **NEXT (named, one print + one boot):** add `addr=`/`lrs=`/`linesz=`/`nbytes=` to the reference's load-block
+  path and `bmp=`/`fmt=`/`w=`/`h=` to `natcov`, then re-boot the same frame-locked pair. `nbytes` = the 84
+  words a 42-row CI4/CI8/MM16 load needs while the format says `HeightShift 5` ⇒ the reference over-reads
+  (divergence **reference-owned**, and the parity target itself becomes a decision: match the interpreter's
+  over-read or document the deliberate difference); a source that really holds 1344 texels ⇒ the engine's
+  shift is wrong and the native decode is the one to extend. The "two different images" branch is closed
+  either way.
+- Finding: [findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md](findings/3ds6-the-substituted-pairs-differ-in-decoded-texel-count-not-in-palette.md).
