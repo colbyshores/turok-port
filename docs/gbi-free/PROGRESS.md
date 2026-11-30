@@ -2457,3 +2457,47 @@ first unit, and its named NEXT is the unit below.)*
 - Build: PC green, 3DS green (`make -f Makefile.3ds`); device arm B booted `BOOT_OK`, capture
   `/tmp/iter160_B.ppm` md5 `9a9100fa…` (byte-identical to the pair's B, so the new census is inert); row appended
   to `docs/gbi-free/ab/AB-3DS.md`.
+
+### Iter 161 (Phase 3DS-6) — the fog-channel gate is proved to agree, and arm B has no reference for the world it measures
+
+- **The unit.** iter 160 §7's named probe (dump per-texture-object sampler state as the Fast3D arm believes it beside
+  what the object holds) rested on the two arms sharing a `C3D_Tex`. **They do not** — the native backend owns its own
+  array (`s_textures`, `port/src/tgfx_c3d.c:101`, filled by `c3d_tex_upload` `:724`, sampler policy `:806-812`,
+  handed out by `tgfx_c3d_tex_gpu` `:951`) while the Fast3D arm binds its own `sTexPool`
+  (`port/fast3d/gfx_citro3d.cpp:2782`), so a per-object param word cannot cross. Replaced with the audit iter 139 §5
+  named and no iteration ran: **do the two arms agree on the fog channel?**
+- **Instrument.** `gfx_citro3d_fog_population` / `_reset` (`port/fast3d/gfx_citro3d.cpp:372-384`) count the Fast3D
+  arm's own `perDrawFog`/`perVertexFog`/hw-FogLut at the one place those fields are set (`:2364-2372`); the census
+  prints `natfogref` beside `natfogc` (`port/src/tgfx_c3d.c:3725`, `:3740`), both cleared at one boundary (`:2617`).
+- **Measurement** (one device boot, `native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`, `debug 1`):
+  `natfogc pervertex=32 perdraw=0 off=0 of 32 native draws` and
+  `natfogref pervertex=0 perdraw=0 hw=2 fogged=2 of 8 fast3d cmds`.
+- **GATE RETIRED, by rule direction + an empty population rather than by a second boot.** The native mode-2 condition
+  (`port/src/tgfx_c3d.c:1619-1622`, predicates `:1373`/`:1345`/`:1391`) is `rgb_uses_shade_alpha || (alpha_consumed &&
+  alpha_uses_shade)`; the reference's is `alphaUsed && alphaUsesShade` (`port/fast3d/gfx_citro3d.cpp:2219-2226`). The
+  reference's set is a **subset**, and the native set is empty on this frame ⇒ the reference's is empty ⇒ both arms fog
+  every world draw **per-vertex**. No divergence. (The Fast3D arm's 2 fogged draws land in `hw`, the legacy f24 FogLut
+  class `:2684` — but they are Fast3D in both arms, so that is a statement about the reference's non-world content.)
+- **★★ STRUCTURAL, and it re-reads two earlier readings.** With the world native, arm B records only **8** Fast3D
+  cmds beside 32 native draws. So (i) the interior's `mae 1.32` / `eq 58.7 %` is content the two arms render with the
+  **same code**, not a quality statement about the native path; and (ii) iter 160 §5's lead — "the sky seam is not in
+  the mask, so a `mae 9.04` top band cannot be a native shading rule" — is **wrong on its premise**: the top band's
+  *sky* is Fast3D in both arms while the world geometry under it is native, so a translucent sky composited over a
+  differently-rendered world moves without any sky draw differing. Derived limit for the rest of 3DS-6: **arm B has no
+  in-frame reference for the 32 draws that carry the residual**; attribution must come from the native side alone.
+- **Mip family retired FRAME-WIDE** (offline, `iter151_B` vs `iter151_mip1` vs `iter130_A`, no boot): `nativemip 1`
+  moves all four regions by the same 2-3 % — stripe 8.06→7.79, interior 1.32→1.27, topband 9.04→8.93, botband
+  9.11→8.99. Uniform ⇒ a frame-wide chain correction, not a region mechanism (re-scopes iter 158's 48-px rect to the
+  whole frame, so it cannot be offered again as an edge explanation).
+- **Neutrality asserted first:** arm B's capture `9a9100fa…` is `cmp`-identical to iter 160's (mae 6.0475 / bad_pct
+  27.3875 %), arm A's is identical to `iter130_A.ppm` (`d1faf4ce…`) — after a **full rebuild**, which also re-proves
+  the frame lock across a recompile.
+- **NEXT (named, one boot, arm B):** the contradictory pair on these same draws — `nativefog 0` improved the weapon
+  band (10.77→9.68, iter 139 §3) while a uniform ×0.85 factor scale made every region worse (iter 153 §3; stripe
+  8.06→8.16 reproduced again here). A stage whose *presence* hurts and whose *magnitude* wants to grow is a **stage
+  position** question, not a factor error. Score `nativefog 0` on the four named regions (never run — iter 139 scored
+  the whole frame and the weapon band only); if the stripe improves, `nativefogpre` (`port/src/config.c:139`) is the
+  arm that tests placement; if it worsens, the residual is downstream of the stage.
+- Finding: `docs/gbi-free/findings/3ds6-the-world-is-the-mask-and-the-fog-gate-agrees.md`. Row appended to
+  `docs/gbi-free/ab/AB-3DS.md`. Build: 3DS green (`make -f Makefile.3ds`); PC untouched by these two TUs
+  (`tgfx_c3d.c`/`gfx_citro3d.cpp` are 3DS-only) and re-verified below.

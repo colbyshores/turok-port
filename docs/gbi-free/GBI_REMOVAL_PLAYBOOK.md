@@ -3713,3 +3713,37 @@ decisive in one turn rather than five is that the same edit that changed the rul
    state (the native arm re-asserts texture wrap/filter/LOD per draw *because* the object is shared and Fast3D
    sets them at create time), or a translucent composite over different content. Check what each arm *draws*
    before attributing a difference to how it draws.
+
+## Iter 161 — a superset relation plus an empty population is a proof; and say which draws an arm can even compare
+
+The two lessons from one iteration, both cheaper than the boot they avoided.
+
+**1. Check the rule's DIRECTION before you spend a boot on agreement.** The native fog-channel rule is
+`rgb_uses_shade_alpha || (alpha_consumed && alpha_uses_shade)`; the Fast3D rule is
+`alpha_used && alpha_uses_shade`. That is a superset relation, so a measured **empty** native per-draw
+population proves the reference's per-draw population is empty too — no arm-A boot, no second counter. When
+two implementations of a decision are about to be compared, write the two conditions side by side first: if
+one is a subset of the other, an extreme population on the superset side settles the question by itself, and
+only overlapping-but-not-nested rules need the second measurement.
+
+**2. A parity metric over a frame where the two builds draw DISJOINT sets cannot be attributed per region
+until it is decomposed by population.** With the world masked, arm B records **8** Fast3D cmds beside **32**
+native draws. Two published readings died on that one line:
+
+* "the interior is nearly exact (`mae 1.32`, `eq 58.7 %`)" was being read as *a quality statement about the
+  native path*. Those pixels are drawn by the **same** code in both arms — they are exact because nothing
+  differs there, not because the native path is nearly right.
+* "the sky seam is unmasked, so a `mae 9.04` top band cannot be a native shading rule" (iter 160 §5) is
+  wrong on its premise: the *sky* is Fast3D in both arms, but the **world geometry under it** is native, and a
+  translucent sky composited over a differently-rendered world moves without any sky draw differing.
+
+The derived limit is what makes this a rule and not a correction: **arm B has no in-frame reference for the
+draws that carry the residual.** Attribution must come from the native side alone (`--owner`, `bandd`,
+`patchc`); the reference is only ever the *other build's* pixels, and a whole-frame `mae` therefore mixes a
+majority of identical code with a minority of compared code. State the population split beside the number, or
+the number will be read as if the whole frame were compared.
+
+**3. A hypothesis that dies in the code costs nothing.** iter 160 §7's probe (per-texture-object sampler
+state) rested on the native and Fast3D arms sharing a `C3D_Tex`. Two separate arrays
+(`port/src/tgfx_c3d.c:101` vs `port/fast3d/gfx_citro3d.cpp:2782`) settle it in one grep. A boot spent there
+would have produced a null result that looked like evidence.

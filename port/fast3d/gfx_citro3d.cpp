@@ -358,6 +358,31 @@ typedef struct {
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
 
+// ★ 3DS-6 (iter 161) — THE REFERENCE'S OWN FOG-CHANNEL POPULATION, counted at RECORD time.
+//
+// The native planner picks the fog factor's channel with a rule of its own
+// (`c3d_plan_alpha_consumed` + `c3d_sel_rgb_uses_shade_alpha` + `c3d_sel_alpha_uses_shade`,
+// port/src/tgfx_c3d.c:1366-1380,1619-1622), and prints its result as `natfogc pervertex=/perdraw=`.
+// Nothing has ever printed what THIS arm decides for the same draws, so "the two gates agree" was an
+// assumption, not a measurement — and a gate that disagrees is a per-draw divergence whose signature is
+// exactly a flat fog factor where the reference interpolates a gradient (or the reverse: a shade alpha
+// overwritten by a fog factor on a translucent draw). The counters below are the arm's own decision,
+// incremented where `cmd->perDrawFog`/`perVertexFog` are set, so one boot reads both populations side
+// by side.
+static int sRefFogPd, sRefFogPv, sRefFogHw, sRefFogEn, sRefFogN;
+extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n)
+{
+    if (pd) *pd = sRefFogPd; if (pv) *pv = sRefFogPv;
+    if (hw) *hw = sRefFogHw; if (en) *en = sRefFogEn; if (n) *n = sRefFogN;
+}
+/* Zeroed from the SAME place the native arm's own per-frame counters are zeroed
+ * (`tgfx_c3d_native_frame_reset`, which reads both before clearing them), so the two populations in the
+ * `natfogc`/`natfogref` pair always describe one frame. */
+extern "C" void gfx_citro3d_fog_population_reset(void)
+{
+    sRefFogPd = sRefFogPv = sRefFogHw = sRefFogEn = sRefFogN = 0;
+}
+
 // ---------------------------------------------------------------------------
 // ★ GBI-free 3DS-3b — the native draw QUEUE.
 // ---------------------------------------------------------------------------
@@ -2338,6 +2363,13 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
     cmd->modulate = stModulate;
     cmd->perVertexFog = perVertexFog;
     cmd->perDrawFog   = perDrawFog;
+    /* ★ 3DS-6 (iter 161) — the arm's own fog-channel decision, counted (see sRefFogPd). `hw` is the
+     * residual class: a draw that still falls back to the banding hardware FogLut. */
+    if (perDrawFog)        sRefFogPd++;
+    else if (perVertexFog) sRefFogPv++;
+    else if (stFogEnable)  sRefFogHw++;
+    if (stFogEnable)       sRefFogEn++;
+    sRefFogN++;
     cmd->chainSel = chainSel;
 #ifdef BK_TRACE
     /* Comprehensive per-draw dump for the dissolve frames (2 lines per draw):

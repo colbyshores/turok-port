@@ -2392,6 +2392,12 @@ int  tgfx_native_seam_supported(uint32_t seam)
 extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
+/* ★ 3DS-6 (iter 161) — what the Fast3D arm decided for ITS OWN draws this frame (port/fast3d/
+ * gfx_citro3d.cpp, counted where `cmd->perDrawFog`/`perVertexFog` are set). Read by the census
+ * (`natfogref`, beside `natfogc`) and cleared from the same frame boundary, so the two answer the same
+ * question about one frame. */
+extern void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n);
+extern void gfx_citro3d_fog_population_reset(void);
 
 /* ==================== 3DS-3c: THE MATERIAL, RETAINED PER NATIVE CMD ====================
  *
@@ -2608,6 +2614,9 @@ void tgfx_c3d_native_frame_reset(void)
     s_cen_frame_draw = 0; s_cen_report_calls = 0;
     s_cen_blog = 0; s_cen_vmlog = 0; s_cen_nomat = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
+    /* iter 161: the Fast3D arm's own fog tally is zeroed here too, so `natfogc` and `natfogref` always
+     * describe one frame (both are read by the report at the top of this function). */
+    gfx_citro3d_fog_population_reset();
 }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
@@ -3716,6 +3725,22 @@ static void c3d_census_report(void)
              "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d of %d native draws",
              f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale, s_cen.draws);
     plat3dsBootLog(line);
+    /* ★ 3DS-6 (iter 161) — THE OTHER ARM'S DECISION, beside it. `natfogc` is what the NATIVE planner chose;
+     * this line is what the Fast3D 3DS backend chose for every draw it recorded in the same frame
+     * (`gfx_citro3d_fog_population`, port/fast3d/gfx_citro3d.cpp — the same rule as
+     * gfx_citro3d.cpp:2219-2226). A pair whose `perdraw`/`pervertex` split disagrees is a real per-draw
+     * divergence: the arm with the per-vertex factor interpolates a distance gradient over the triangle
+     * where the other holds one flat factor, or (the other direction) writes a fog factor into the shade
+     * alpha of a draw whose alpha is still consumed. `hw` is the residual class on that arm — draws that
+     * still fall back to the banding f24 FogLut. Two gates that agree is the null result this line exists
+     * to make assertable instead of assumed. */
+    {   int rpd = -1, rpv = -1, rhw = -1, ren = -1, rn = -1;
+        gfx_citro3d_fog_population(&rpd, &rpv, &rhw, &ren, &rn);
+        snprintf(line, sizeof line,
+                 "[tgfx3ds] natfogref f=%d pervertex=%d perdraw=%d hw=%d fogged=%d of %d fast3d cmds",
+                 f, rpv, rpd, rhw, ren, rn);
+        plat3dsBootLog(line);
+    }
     /* iter 141: the shade census (c3d_census_shade). `shade` is the mean shade this program computes for
      * the lit draws, `amb` the mean ambient-only shade over the same vertices, `dir` the mean best n.l.
      * shade == amb with dir > 0 means the directional terms are cancelling/failing at the INPUT (the
