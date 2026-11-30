@@ -362,3 +362,16 @@ against B is a luma-dependent, sign-flipping contrast loss (whole-frame `--by-lu
 through a pivot near luma 65). Post-fix A reproduces `a1541468` on a second boot (A/A). Detail:
 `docs/gbi-free/findings/3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md`.
 Guest cfg restored (the AB tool's trap); the extra A/A boot used the restored `native 0` cfg.
+| 2026-11-30 | `s1,s2,s3,s4,s5,s7 + nativefogscale 25` | 300 | 12.1624 | 54.5312 % | a1541468 | b41920a2 |
+
+Iter 193's arm is a **no-code** probe of the fog lever's *range*: the standing arm-B mask plus
+`nativefogscale 25` (a 4× reduction of the native fog factor). It is the third arm of a
+three-way comparison against the two captures already on disk (A `a1541468`, B `9a9100fa`), so the
+`mae 12.16` above is *A vs B′* — B′ is much worse than B's `6.09`, as expected for a lever whose
+optimal value is near 100. The number that matters is the region table: **B vs B′ is bit-identical in
+the whole near band** (`x<40` of the capture, all rows, `0/16000` pixels, `max|Δ| = 0`) while the same
+constant moves **56.8 %** of the frame. The band's fog factor is therefore clamp-pinned, which retires
+`nativefogscale` as a band instrument and splits the band's residual into a fog bias (removed by
+`nativefog 0`, mean `+6.24 → +1.33`) over a contrast deficit that survives fog-off (local detail
+`6.71` vs A's `11.87`). Detail:
+`docs/gbi-free/findings/3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md`.

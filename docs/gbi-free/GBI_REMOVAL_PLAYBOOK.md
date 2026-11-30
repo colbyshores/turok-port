@@ -4405,3 +4405,33 @@ the *first* move.
 Next unit: hold the texture constant (now true) and map *which texel each arm reads* at identical screen
 positions for one shared on-panel content — a texel-offset map names sampling coordinates, identical reads with
 different output name combiner/TEV/fog.
+
+## A lever that is inert by clamping says nothing about a magnitude: retire it (iter 193)
+
+The near band's residual looked like a fog *amount* error: `nativefog 0` restores the band's mean to within
+`+0.1` luma of the reference, and the original `nativefogscale 85` arm had shown "the band is unchanged". Both
+readings are wrong, and a single 4× arm shows why.
+
+- **Take the lever past the clamp before quoting it as neutral.** `c3d_fog_factor` is
+  `clamp(zw*fm + fo, 0, 255)/255`. Multiplying the pre-clamp value by 0.85 leaves every saturated vertex at
+  the clamp, so an "unchanged" region may be *pinned*, not *insensitive*. `nativefogscale 25` answers it
+  cleanly: the band is **bit-identical** (`0/16 000` px, `max|Δ| = 0`) while the same constant moves **56.8 %**
+  of the frame. Inside `(0, 1020)` the lever acts; outside it, it cannot. A null from a clamped lever is
+  evidence about a *pin*, never about a magnitude — and it retires the lever for that region.
+- **Separate "the stage is wrong" from "the stage's amount is wrong" by ablation *and* scale.** Ablating the
+  stage (`nativefog 0`) fixed the band's **bias** (`+6.24 → +1.33`) and left two thirds of its **detail**
+  deficit (`6.71` vs `11.87`). So the band carries a fog bias *over* a contrast loss the fog does not own —
+  and the contrast loss is the bigger, frame-wide term (iter 191's `B ≈ 0.71·A + 21`). Chasing the fog would
+  have optimised 1/6 of the frame's smaller term.
+- **A pinned per-vertex factor across a whole draw points at the interpolant, not the formula.** With the
+  formula verified term-for-term against the reference, a clamp-saturated *interpolated* value means one
+  vertex is poisoning the lane — the classic behind-camera (`w ≤ 0`) vertex, which the reference clips away
+  and the native arm hands to the PICA unclipped. The cheap discriminator is not a constant but the existing
+  per-draw lane (`fog_mode = 2`), which cannot be poisoned by one vertex.
+- **Record the region's detail statistic with the bias.** `mean` and `mae` disagreed here for three
+  iterations: removing fog moved the mean by 5 luma and the `mae` by 1. A local-gradient number on the same
+  region is what turned "the band is fog" into "the band is a bias over a contrast loss".
+
+Next unit: `nativeshade 1` on the standing arm, scored by `--by-grad` plus the band's local-detail measure —
+either outcome names an owner for the contrast term (`TGFX_CC_*`'s light term vs `c3d_plan_build`'s stage
+select for the LIGHTED family).
