@@ -1612,6 +1612,21 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 308) — ★ P5 STEP 3: the S4 frame-COLOUR clear now executes on C3D by COLOUR, not by band.**
+    `gfx_citro3d_native_frame_clear_color(uint32_t rgba8)` (`port/fast3d/gfx_citro3d.cpp:4155`) stores the
+    fog colour at record time from `tgfx_frame_clear_apply` (`port/src/tgfx_c3d.c:403`, full-screen band
+    only — `s_fcbandn == 1 && … >= TGFX_SCREEN_WD/HT`); `end_frame` consumes it ONCE (`:3903`) and feeds the
+    backend's own `C3D_RenderTargetClear` that already ran every frame (`:3908`/`:3921`), so no clear
+    mechanism was built. ★ The same colour also had to be threaded into the EFFECT path: `useIndirect`
+    frames (lens flare / scope / blur) clear `sGameFbRT` + the eye inside `renderEyeIndirect`, where the
+    colour was hard-coded black (`:3813`/`:3837`) — now a parameter, both call sites pass it (`:3906`/`:3919`).
+    Still NOT transported: the 2-3 band letterbox clear (the `QUADS_NDC` unit iter 307 costed out).
+    Verified: PC rc=0 (`gfx_citro3d.cpp` is not in the PC build, `tools/build_port.sh:91`); 3DS
+    `tools/ralph_emu_check.sh --shot` = `BOOT_OK` before and after the effect-path half. Runtime-unexercised
+    under the shipped `TUROK_GBI_DL=1` (inert there) — a `TUROK_GBI_DL=0` + `native all` fogged-level device
+    boot is the acceptance still owed. The `forcemap` on-device instrument (`src/PR/tengine/tmove.c:7481`),
+    until now carried dirty in the tree, is committed here so the 3DS-7d map A/B row stops depending on an
+    uncommitted edit.
   - **PARTIAL (iter 305) — TWO more emitters gated, both of which had been waiting on the bar: the
     combine-mode switch and the 2-D prologue's RDP state.** `CGeometry__SetCombineMode`
     (`src/PR/tengine/geometry.c:219`) no longer emits under `TUROK_GBI_DL=0` — `turokEmitCombineMode`
@@ -1620,7 +1635,7 @@
     `turokMaterialFromSection` copies into every staged material (`:916`).
     `COnScreen__Init16BitDraw` (`src/PR/tengine/onscrn.c:3896`) loses its `gDPPipeSync` /
     `G_CYC_2CYCLE` / `gDPSetEnvColor` / `gSPTexture` / `G_TT_NONE` / `G_TP_NONE` / `G_TF_POINT`
-  - → detail: [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md)
+  - → detail: [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

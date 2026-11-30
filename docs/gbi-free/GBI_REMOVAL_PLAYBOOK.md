@@ -5111,3 +5111,32 @@ previous frame's rect.
 A backend whose native draws re-apply their own state per command makes an emulated-by-quad clear safe,
 while an interpreter whose quads ride the live raster state makes it unsafe — same primitive, opposite
 verdict, and the difference is one `applyCmdState` call site.
+
+## iter 308 — P5 step 3: the frame-COLOUR clear was a colour seam, not a clear seam (and the effect path cleared a second target)
+
+The depth half landed last turn; the colour half turns out not to need a primitive at all. `tgfx_frame_clear_bands`
+(`port/src/tgfx_common.c:624`) returns a **single full-screen band** on every non-letterboxed frame (`:633`), and the
+3DS frame owner **already** issues that exact clear — `C3D_RenderTargetClear(left, C3D_CLEAR_ALL, BK_CLEAR_COLOR,
+0xFFFFFFFF)` (`port/fast3d/gfx_citro3d.cpp:3908`). So the transport is one stored value plus one consumer: a door
+`gfx_citro3d_native_frame_clear_color(uint32_t rgba8)` (`:4155`) stores the fog colour, `end_frame` consumes it **once**
+(`:3903`) and hands it to the clear, and `tgfx_frame_clear_apply` calls the door at **record** time
+(`port/src/tgfx_c3d.c:403`, reached from `port/fast3d/gfx_pc.cpp:4099`) only when the band is the whole 320x240.
+`c3d_fill5551_to_rgba8` (`port/src/tgfx_c3d.c:380`) uses the same 5→8 expansion as the GL band loop
+(`port/src/tgfx_gl.c:719`-`:721`), and RGBA8 is `R<<24|G<<16|B<<8|A` (why the existing opaque black `0x000000FF`
+reads as it does).
+**★ The interesting defect was one call down.** `end_frame` has two render shapes; on any frame carrying a
+`copy_framebuffer` op / blur sample (`useIndirect`, `:3876` — lens flare, scope, motion blur) the scene goes through
+`sGameFbRT` and the clears live inside `renderEyeIndirect`, which had `0x000000FF` hard-coded **twice** (`:3813`
+sGameFbRT, `:3837` eye). The stored colour would have been consumed and then dropped on precisely the cinematic/effect
+frames where the fog wash is most visible. Fix: the helper takes the colour as a parameter and both call sites
+(`:3906`, `:3919`) pass the once-consumed value — passing it, rather than re-reading the stored intent, is what keeps
+"one intent" meaning one consumer.
+**Named residual (not silent):** 2-3 band letterbox clears still do not execute on C3D — that is the `QUADS_NDC` band
+unit iter 307 costed out (`port/src/tgfx_c3d.c:5720` `c3d_2d_quad`, `:5751` `tgfx_2d_fill`), not a one-liner, and it is
+the next unit. Also landed here: the `forcemap` on-device instrument (`src/PR/tengine/tmove.c:7481`) stops being an
+uncommitted dependency of the 3DS-7d map A/B row (`docs/gbi-free/ab/AB-3DS.md`, row 14:38Z).
+Verified: PC build rc=0 (the C3D TU is not in the PC build — `tools/build_port.sh:91`); 3DS
+`tools/ralph_emu_check.sh --shot` → `BOOT_OK`, run both before and after the effect-path half. Runtime-unexercised on
+device under the shipped `TUROK_GBI_DL=1` (the path is inert there); a `TUROK_GBI_DL=0` + `native all` fogged-level
+boot is the device acceptance still owed.
+Finding: [findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md)

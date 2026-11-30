@@ -360,7 +360,6 @@ typedef struct {
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
-
 // ★ 3DS-6 (iter 161) — THE REFERENCE'S OWN FOG-CHANNEL POPULATION, counted at RECORD time.
 //
 // The native planner picks the fog factor's channel with a rule of its own
@@ -626,6 +625,13 @@ static DVLB_s *sShaderDVLB = NULL;
 static shaderProgram_s sShaderProg;
 static int sUniTransform = -1;   // the per-eye `transform` mat4 uniform (vshader bones→transform)
 static bool sInFrame = false;
+/* ★ P5 STEP 5 (iter 308) — the S4 frame-COLOUR clear, stored by the HAL executor the reference arm's
+ * frame-open invokes (tgfx_c3d.c `tgfx_frame_clear_apply` → `gfx_citro3d_native_frame_clear_color`) and
+ * CONSUMED by `gfx_citro3d_end_frame`'s own `C3D_RenderTargetClear`. Declared here (not next to the door
+ * below) because end_frame, which reads it, appears earlier in the file than the door. See the door's
+ * comment for why this is a clear COLOUR and not a banded clear. */
+static uint32_t sNativeFrameClearRGBA8 = 0;
+static bool     sNativeFrameClearSet = false;
 static int  sFrameCounter = 0;   // monotonic frame counter (heartbeat)
 
 // ---------------------------------------------------------------------------
@@ -3795,12 +3801,16 @@ static void gfx_citro3d_start_frame(void) {
 // scene) → eye (base scene blit + the lens, which samples sGameFbTex DIRECTLY with a per-vertex UV remap).
 // Each FrameDrawOn flushes the prior target, so the sample is "after one switch" = the stable 3a pattern.
 // copyIdx<0 ⇒ no effect this frame ⇒ degenerates to the plain 3a path (scene → sGameFbRT → eye blit).
-static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copyIdx, bool capture) {
+static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copyIdx, bool capture, uint32_t clearColor) {
     // FIX A (no snapshot): only TWO targets, ONE forward switch. The lens samples sGameFbTex DIRECTLY
     // (the already-stable eye-blit read — no snapshot tex to land stale under motion → no twitch). The
     // rotation/un-pad is applied as a per-vertex UV remap on the lens verts (draw_triangles, sSnapOrient +
     // sub-rect) instead of an un-rotating render pass.
-    C3D_RenderTargetClear(sGameFbRT, C3D_CLEAR_ALL, 0x000000FF, 0xFFFFFFFF);
+    /* ★ P5 STEP 5: the scene target gets the SAME clear colour as the direct path, so a native frame
+     * clear is honoured on effect frames too (lens flare / scope / blur route the scene through
+     * sGameFbRT). Passing it in rather than re-reading the stored intent keeps ONE consumption per
+     * frame (end_frame already took it). */
+    C3D_RenderTargetClear(sGameFbRT, C3D_CLEAR_ALL, clearColor, 0xFFFFFFFF);
     C3D_FrameDrawOn(sGameFbRT);
     replayRange(tf, 0, copyIdx < 0 ? sCmdCount : copyIdx);     // scene up to the lens → sGameFbRT
     sGameFbValid = true;                                       // sGameFbTex holds a real scene (heartbeat diag)
@@ -3824,7 +3834,7 @@ static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copy
         sBlurBlit = 2;
 #endif
     }
-    C3D_RenderTargetClear(eye, C3D_CLEAR_ALL, 0x000000FF, 0xFFFFFFFF);
+    C3D_RenderTargetClear(eye, C3D_CLEAR_ALL, clearColor, 0xFFFFFFFF);
     C3D_FrameDrawOn(eye);                                      // forward switch (flushes the prior target → coherent)
     fbBlit(&sGameFbTex, 0, sUvS0, sUvS1, sUvT0, sUvT1, TOP_W, TOP_H);  // base scene → eye (the lens covers it where opaque)
     if (copyIdx >= 0)
@@ -3886,10 +3896,16 @@ static void gfx_citro3d_end_frame(void) {
 #else
 #define BK_CLEAR_COLOR 0x000000FF
 #endif
+    /* ★ P5 STEP 5 — the native frame-colour clear, when the HAL executor stored one this frame (see
+     * gfx_citro3d_native_frame_clear_color above). Same op as the default clear, only the colour
+     * differs, so the depth half and the whole-target extent are unchanged. Consumed once: the
+     * intent is per frame, and a frame that stored none must clear black. */
+    const uint32_t clearRGBA8 = sNativeFrameClearSet ? sNativeFrameClearRGBA8 : BK_CLEAR_COLOR;
+    sNativeFrameClearSet = false;
     if (useIndirect) {
-        renderEyeIndirect(left, &tf, copyIdx, doCapture);
+        renderEyeIndirect(left, &tf, copyIdx, doCapture, clearRGBA8);
     } else {
-        C3D_RenderTargetClear(left, C3D_CLEAR_ALL, BK_CLEAR_COLOR, 0xFFFFFFFF);
+        C3D_RenderTargetClear(left, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
         C3D_FrameDrawOn(left);
         replayRange(&tf, 0, sCmdCount);
     }
@@ -3900,9 +3916,9 @@ static void gfx_citro3d_end_frame(void) {
         if (right) {
             buildTransform(&tf, 1.f, level, g_turok_warp_zoom);
             if (useIndirect) {
-                renderEyeIndirect(right, &tf, copyIdx, false);   // re-renders the shared sGameFbTex per eye (no re-capture)
+                renderEyeIndirect(right, &tf, copyIdx, false, clearRGBA8);   // re-renders the shared sGameFbTex per eye (no re-capture)
             } else {
-                C3D_RenderTargetClear(right, C3D_CLEAR_ALL, 0x000000FF, 0xFFFFFFFF);
+                C3D_RenderTargetClear(right, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
                 C3D_FrameDrawOn(right);
                 replayRange(&tf, 0, sCmdCount);
             }
@@ -4113,6 +4129,33 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
  * Inert in every shipped build: `tgfx_clear_depth_apply` returns early unless `tgfx_frame_owned()`, which
  * is `TUROK_GBI_DL == 0` (port/src/tgfx_common.c). */
 extern "C" void gfx_citro3d_native_depth_clear(void) { gfx_citro3d_clear_framebuffer(false, true); }
+
+/* ★ P5 STEP 5 (iter 308) — the S4 frame-COLOUR half reaches the C3D transport through THIS hook.
+ *
+ * What it is NOT: a banded clear. The finding that named this gap
+ * (`docs/gbi-free/findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-
+ * scissored-clear.md`) MEASURED that `C3D_FrameBufClear` compiles to a `GX_MemoryFill` over the
+ * framebuffer's backing memory (`framebuffer.o`, `C3D_FrameBufClear`), so it ignores
+ * `C3D_SetScissor` entirely — a per-band colour clear is a memory fill with hand-computed
+ * 8×8-Morton tile-row extents, which is a transport that does not exist yet.
+ *
+ * What it IS: the FULL-SCREEN case (the overwhelmingly common one — every frame that is not a
+ * letterboxed cinematic), where the native intent's band IS the whole target. There the reference
+ * arm's own clear is already exactly this call: `gfx_citro3d_end_frame` issues
+ * `C3D_RenderTargetClear(left, C3D_CLEAR_ALL, BK_CLEAR_COLOR, 0xFFFFFFFF)` before replay, which is a
+ * colour+depth clear of the whole target. So the native arm does not need a new mechanism — it needs
+ * the CLEAR COLOUR to be the game's fog colour instead of black. This hook stores that colour (RGBA8,
+ * the same packing `BK_CLEAR_COLOR`/`0x000000FF` use) for the next `end_frame` to consume, then
+ * forgets it, so a frame that records no intent still clears black.
+ *
+ * Called from `tgfx_c3d.c`'s `tgfx_frame_clear_apply` (the HAL executor the reference arm's frame-open
+ * already invokes, gfx_pc.cpp:4099) at RECORD time — i.e. before `end_frame` replays — which is why
+ * storing is the correct verb here and drawing is not. Inert in every shipped build:
+ * `tgfx_frame_owned()` is `TUROK_GBI_DL == 0` (port/src/tgfx_common.c), so a GBI build never calls it. */
+extern "C" void gfx_citro3d_native_frame_clear_color(uint32_t rgba8) {
+    sNativeFrameClearRGBA8 = rgba8;
+    sNativeFrameClearSet = true;
+}
 
 static void gfx_citro3d_resolve_msaa_color_buffer(int dst, int src) { (void)dst; (void)src; }
 static void *gfx_citro3d_get_framebuffer_texture_id(int fb) {

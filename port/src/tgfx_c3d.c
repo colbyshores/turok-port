@@ -360,10 +360,30 @@ void tgfx_set_scissor(int x, int y, int w, int h) { s_sc[0]=x; s_sc[1]=y; s_sc[2
  * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md, PD §44.312).
  * C3D_Clear ignores raster state, which is why it is the right primitive here; per-band colour
  * fills need the scissor, exactly like the GL backend.
- * Until then it records the decomposition so the future replay pass (and the FRAMELOG trace) can
- * show the intent, and returns without touching the GPU. */
+ * ★ P5 STEP 5 (iter 308) — the FULL-SCREEN half is now executed: when the native path owns the frame
+ * and the recorded intent's band IS the whole screen (no letterbox), the clear colour is handed to
+ * the frame owner's own `C3D_RenderTargetClear` via `gfx_citro3d_native_frame_clear_color` — the same
+ * C3D_CLEAR_ALL op the backend already issues, with the fog colour instead of black. The scanline
+ * band decomposition is still recorded for the FRAMELOG trace and for the letterbox case, which is
+ * the one shape that has NO transport: `C3D_FrameBufClear` was MEASURED to be a `GX_MemoryFill` over
+ * the framebuffer's backing memory (`framebuffer.o`, `C3D_FrameBufClear`), so it ignores the scissor
+ * and cannot clear a band
+ * (docs/gbi-free/findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-
+ * scissored-clear.md). A letterboxed frame therefore still clears black here — a KNOWN residual, not
+ * a silent one: the FGBI arm draws the fog band, so the two arms differ only in cinematics under
+ * `TUROK_GBI_DL=0`. */
 static TGfxClearBand s_fcbands[4];
 static int           s_fcbandn;
+/* 5551 (GPACK_RGBA5551, the game's own packing) -> RGBA8 (what C3D_RenderTargetClear takes), the
+ * SAME 5-bit -> 8-bit expansion the GL backend's band loop does (tgfx_gl.c:717-720), so the two
+ * backends' fog washes are the same colour to the LSB. */
+static uint32_t c3d_fill5551_to_rgba8(uint32_t f)
+{
+    uint32_t r5 = (f >> 11) & 0x1f, g5 = (f >> 6) & 0x1f, b5 = (f >> 1) & 0x1f;
+    uint32_t r8 = (r5 * 255u + 15u) / 31u, g8 = (g5 * 255u + 15u) / 31u, b8 = (b5 * 255u + 15u) / 31u;
+    return (r8 << 24) | (g8 << 16) | (b8 << 8) | 0xffu;
+}
+extern void gfx_citro3d_native_frame_clear_color(uint32_t rgba8);   /* gfx_citro3d.cpp — the door */
 void tgfx_frame_clear_apply(int target_w, int target_h)
 {
     TGfxFrameClear c;
@@ -373,9 +393,17 @@ void tgfx_frame_clear_apply(int target_w, int target_h)
     s_fcbandn = tgfx_frame_clear_bands(&c, s_fcbands, 4);
     (void)target_w; (void)target_h;
     if (!tgfx_frame_owned()) return;   /* gfx_3ds / Fast3D own the frame today */
-    /* Phase 5: C3D_Clear(GPU_RGBA8_from(fill5551), depth?GX_MAX_DEPTH:0, ...) per band with
-     * C3D_SetScissor; the depth clear is one full-target C3D_Clear beforehand (the game fills the
-     * z-buffer to G_MAXFBZ over the whole screen before the colour pass). */
+    /* The full-screen case: one band, and it is the fog-colour band. Hand its colour to the frame
+     * owner's own clear (`end_frame`'s C3D_RenderTargetClear) — a REAL clear, not a quad, so it
+     * cannot inherit a previous draw's TEV/alpha-test/cull (vault
+     * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md). The depth half
+     * rides the same C3D_CLEAR_ALL, exactly as the reference arm's clear does. */
+    if (s_fcbandn == 1 && s_fcbands[0].x0 == 0 && s_fcbands[0].y0 == 0 &&
+        s_fcbands[0].x1 >= TGFX_SCREEN_WD && s_fcbands[0].y1 >= TGFX_SCREEN_HT)
+        gfx_citro3d_native_frame_clear_color(c3d_fill5551_to_rgba8(s_fcbands[0].fill5551));
+    /* Letterbox (2-3 bands): no banded-clear transport exists on PICA (see the block comment
+     * above) — the frame owner clears black and the fog band is a known residual under
+     * TUROK_GBI_DL=0. */
 }
 
 /* ============================ transforms ============================ */
