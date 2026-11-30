@@ -40,6 +40,8 @@ Usage
 -----
   tools/bake_3ds.py --verify                       # walk + key census, no files written
   tools/bake_3ds.py --emit build_3ds_bake/tex      # write tex.idx + tex.bin
+  tools/bake_3ds.py --emit-swz build_3ds_bake/tex  # + tex.tswz.idx/.bin (PICA-tiled RGBA8)
+  tools/bake_3ds.py --emit-swz P --swz16           # + the 16-bit tier (RGB565/RGBA4) instead
   tools/bake_3ds.py --emit-mesh build_3ds_bake/mesh  # write mesh.idx + mesh.bin
   tools/bake_3ds.py --verify --cartdata FILE       # use a cartdata.dat instead of the ROM
 
@@ -155,6 +157,187 @@ def bitmap_nbytes(fmt, w, h):
     n = w * h
     num, den = FMT_BPP_NUM[fmt], FMT_BPP_DEN[fmt]
     return (n * num + den - 1) // den
+
+
+# ── PICA tiling: a Python port of c3d_tile_rgba8 / c3d_rgba_to_abgr / c3d_next_pot ────────────
+# `--emit-swz` ships the payload ALREADY in the layout `C3D_TexInit` allocates, so the runtime
+# upload becomes `memcpy(t->tex.data, row, len)` instead of the per-texel tile + channel shuffle
+# `c3d_tex_upload` runs today (port/src/tgfx_c3d.c:803 -> c3d_tile_rgba8 at :590). The sizes were
+# measured before writing any of this (findings/phase5b-the-preswizzled-payload-costs-64-kib-and-
+# the-16-bit-tier-halves-it.md): tiled RGBA8 is +64 KiB over the linear payload because only 256
+# of 4728 keys are non-POT, and the 16-bit tier HALVES it.
+#
+# ★ The C is the authority, not this mirror. The only non-tautological check is the runtime one
+# (step 5 of the wiring list: dump `t->tex.data` and compare against the payload). What this file
+# can prove on its own is that the emitted bytes are a PACKING of the linear payload and not a
+# scrambling of it — see `_verify_payload`.
+
+# c3d_tile_order (port/src/tgfx_c3d.c:583): the 4x4 sub-block permutation.
+C3D_TILE_ORDER = (0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15)
+
+# PICA dimension register is log2, so the GPU accepts powers of two only. Port of c3d_next_pot
+# (port/src/tgfx_c3d.c:573), floor of 8 included.
+
+_TILE_PLANS = {}
+
+
+def c3d_next_pot(v):
+    if v < 8:
+        return 8
+    if (v & (v - 1)) == 0:
+        return v
+    return 1 << (v - 1).bit_length()
+
+
+def _tile_plan(pw, ph, w, h):
+    """Source texel index (``y*w + x``) for each destination slot, in destination order.
+
+    Term for term what c3d_tile_rgba8 does: 8x8 blocks walked row-major over (pw/8, ph/8), and
+    inside a block the c3d_tile_order permutation. Source reads are CLAMPED to [0,w) x [0,h),
+    which IS the pad rule — the last real row/column repeats, so a bilinear tap that reaches a pad
+    texel filters the edge instead of bleeding to black. Cached: a pure function of the four ints.
+    """
+    ck = (pw, ph, w, h)
+    plan = _TILE_PLANS.get(ck)
+    if plan is not None:
+        return plan
+    plan = []
+    for y in range(0, ph, 8):
+        for x in range(0, pw, 8):
+            slots = [None] * 64
+            for i in range(64):
+                x2, y2 = i & 7, i >> 3
+                pos = (C3D_TILE_ORDER[(x2 & 3) + ((y2 & 3) << 2)]
+                       + ((x2 >> 2) << 4) + ((y2 >> 2) << 5))
+                sx = min(x + x2, w - 1)
+                sy = min(y + y2, h - 1)
+                slots[pos] = sy * w + sx
+            if any(s is None for s in slots):
+                raise SystemExit("tile plan incomplete at %dx%d -> %dx%d" % (w, h, pw, ph))
+            plan.extend(slots)
+    plan = tuple(plan)
+    _TILE_PLANS[ck] = plan
+    return plan
+
+
+def _verify_plan(pw, ph, w, h):
+    """Prove the plan is the pad rule and not a lossy map.
+
+    Every real texel must appear at least once, and anything that appears TWICE must be an edge
+    texel (that is exactly the clamp). A plan that dropped a texel would tile a texture with a
+    hole in it; one that repeated an interior texel would stretch the art — both read as "the
+    bake is corrupt" on the device days later, which is why this runs on every non-POT size.
+    """
+    plan = _tile_plan(pw, ph, w, h)
+    if len(plan) != pw * ph:
+        return "plan length %d != %d" % (len(plan), pw * ph)
+    counts = {}
+    for si in plan:
+        counts[si] = counts.get(si, 0) + 1
+    for si in range(w * h):
+        c = counts.get(si, 0)
+        if c == 0:
+            return "texel %d never placed" % si
+        if c > 1:
+            x, y = si % w, si // w
+            if not (x == w - 1 or y == h - 1):
+                return "interior texel %d repeated %dx" % (si, c)
+    return None
+
+
+def tile_rgba8(rgba, w, h, pw, ph):
+    """Linear RGBA8 -> PICA-tiled ABGR8, pw x ph. Byte-for-byte c3d_rgba_to_abgr's result.
+
+    ★ A GPU_RGBA8 texel is ABGR IN MEMORY, so the four bytes per slot come out A,B,G,R while the
+    source (textload.c's contract) is R,G,B,A. Same reorder the Fast3D route's swizzleTexture
+    does; getting it wrong tints every texture blue and reads as a PICA bug.
+    """
+    plan = _tile_plan(pw, ph, w, h)
+    out = bytearray(pw * ph * 4)
+    o = 0
+    for si in plan:
+        b = si << 2
+        out[o] = rgba[b + 3]
+        out[o + 1] = rgba[b + 2]
+        out[o + 2] = rgba[b + 1]
+        out[o + 3] = rgba[b]
+        o += 4
+    return bytes(out)
+
+
+def _pack16(rgba, b, opaque):
+    """pica8_to_rgb565 / pica8_to_rgba4 (port/fast3d/gfx_citro3d.cpp:1115-1121).
+
+    The tier is picked PER TEXTURE by the caller from `opaque` (all alpha 0xFF), which is exactly
+    the rule the Fast3D upload path applies (`texOpaque` -> `loFmt`). RGB565 cannot express alpha
+    at all, so an alpha texture in that format is a silently solid sprite.
+    """
+    r, g, bl, a = rgba[b], rgba[b + 1], rgba[b + 2], rgba[b + 3]
+    if opaque:
+        return ((r >> 3) << 11) | ((g >> 2) << 5) | (bl >> 3)
+    return ((r >> 4) << 12) | ((g >> 4) << 8) | ((bl >> 4) << 4) | (a >> 4)
+
+
+def tile_tex16(rgba, w, h, pw, ph, opaque=None):
+    """Linear RGBA8 -> PICA-tiled 16-bit (RGB565 or RGBA4). Returns (payload, fmt_name).
+
+    The 8x8 tile order is IDENTICAL for every format (CLAUDE.md's CIA-memory note), so this is
+    the same plan as the 32-bit path with a per-texel pack instead of a byte shuffle. `opaque` is
+    passed in when the caller already knows (and must agree with `_verify_payload`'s).
+    """
+    if opaque is None:
+        opaque = _is_opaque(rgba)
+    plan = _tile_plan(pw, ph, w, h)
+    out = bytearray(pw * ph * 2)
+    o = 0
+    for si in plan:
+        v = _pack16(rgba, si << 2, opaque)
+        out[o] = v & 0xFF
+        out[o + 1] = v >> 8
+        o += 2
+    return bytes(out), ("RGB565" if opaque else "RGBA4")
+
+
+def _verify_payload(payload, rgba, w, h, pw, ph, bpp, opaque=True):
+    """Un-tile the emitted payload and compare it to the linear source.
+
+    This catches an emit-loop defect (a short write, a wrong stride, a mixed-up block). It does
+    NOT validate the tile ORDER against the PICA — the C's own order is the authority for that and
+    the PICA-truth gate is the runtime payload comparison (wiring-list step 5). Stated plainly so
+    a green line here is never read as more than it is.
+
+    `opaque` is the texture's alpha verdict, passed in rather than re-derived per texel: deriving it
+    inside the loop made this O(w*h * w*h) and turned a 20 s bake into a 7 min one (measured).
+    """
+    plan = _tile_plan(pw, ph, w, h)
+    if len(payload) != pw * ph * bpp:
+        return "payload %d B != %dx%dx%d" % (len(payload), pw, ph, bpp)
+    seen = bytearray(w * h)
+    if bpp == 2:
+        want = [0] * (w * h)
+        for si in range(w * h):
+            want[si] = _pack16(rgba, si << 2, opaque)
+    for slot, si in enumerate(plan):
+        if seen[si]:
+            continue
+        seen[si] = 1
+        if bpp == 4:
+            o, b = slot << 2, si << 2
+            if (payload[o + 3], payload[o + 2], payload[o + 1], payload[o]) != \
+                    (rgba[b], rgba[b + 1], rgba[b + 2], rgba[b + 3]):
+                return "texel %d (slot %d) differs" % (si, slot)
+        else:
+            o = slot << 1
+            if (payload[o] | (payload[o + 1] << 8)) != want[si]:
+                return "texel %d (slot %d) differs" % (si, slot)
+    return None
+
+
+def _is_opaque(rgba):
+    for i in range(3, len(rgba), 4):
+        if rgba[i] != 255:
+            return False
+    return True
 
 
 def _decomp(raw):
@@ -621,18 +804,93 @@ def emit(blob, out_prefix):
     return idx_path, bin_path, len(written), offset
 
 
+def emit_swz(blob, out_prefix, sixteen=False):
+    """Write the PRE-SWIZZLED texture payload: PREFIX.tswz.idx + PREFIX.tswz.bin.
+
+    One row per unique key: ``key pw ph fmt off len``. `pw`/`ph`/`fmt` are carried because the
+    consumer needs them to pick `C3D_TexInit`'s format and to sanity-check its own size — the
+    wiring-list sketch said `key off len` was enough, but the key pins (w,h) only, NOT the tier,
+    and a reader that has to guess the tier would silently memcpy 16-bit bytes into a 32-bit
+    allocation. `fmt` is the payload's own name, never the source format (`rec["fmt"]` is the
+    cart's encoding, which the payload no longer carries).
+
+    Returns (idx_path, bin_path, n_unique, total_bytes, stats).
+    """
+    idx_path = out_prefix + ".tswz.idx"
+    bin_path = out_prefix + ".tswz.bin"
+    written = {}
+    records = []
+    offset = 0
+    skipped = 0
+    stats = {"RGBA8": 0, "RGB565": 0, "RGBA4": 0}
+    plans = set()
+    with open(bin_path, "wb") as fb:
+        for rec in walk_texture_sets(blob):
+            if "error" in rec:
+                raise SystemExit("bake failed: set %d: %s" % (rec["set"], rec["error"]))
+            key = rec["key"]
+            if key in written:
+                records.append(dict(written[key]))
+                continue
+            w, h = rec["w"], rec["h"]
+            pw, ph = c3d_next_pot(w), c3d_next_pot(h)
+            if pw > 1024 or ph > 1024:
+                # `c3d_tex_upload` refuses these outright (tgfx_c3d.c:824, PICA's log2 dim field
+                # tops out at 1024), so a payload here would be a lookup the consumer can never
+                # honour. Count it instead of shipping bytes nothing can use.
+                skipped += 1
+                continue
+            if (pw, ph, w, h) not in plans:
+                plans.add((pw, ph, w, h))
+                err = _verify_plan(pw, ph, w, h)
+                if err:
+                    raise SystemExit("tile plan %dx%d -> %dx%d: %s" % (w, h, pw, ph, err))
+            rgba = decode_rgba(rec["fmt"], w, h, rec["bitmap"], rec["palette"])
+            opaque = _is_opaque(rgba)
+            if sixteen:
+                payload, fmt = tile_tex16(rgba, w, h, pw, ph, opaque)
+                bpp = 2
+            else:
+                payload = tile_rgba8(rgba, w, h, pw, ph)
+                fmt, bpp = "RGBA8", 4
+            err = _verify_payload(payload, rgba, w, h, pw, ph, bpp, opaque)
+            if err:
+                raise SystemExit("swz payload key 0x%016x: %s" % (key, err))
+            fb.write(payload)
+            row = {"key": "0x%016x" % key, "pw": pw, "ph": ph, "fmt": fmt,
+                   "off": offset, "len": len(payload)}
+            written[key] = row
+            records.append(dict(row))
+            stats[fmt] = stats.get(fmt, 0) + 1
+            offset += len(payload)
+    with open(idx_path, "w") as fi:
+        fi.write("# turok 3ds texture bake, PICA-TILED payload — same key as the linear index\n")
+        fi.write("# (FNV-1a 64 over the RAW decoder inputs). pw/ph are the POT-padded dims the\n")
+        fi.write("# runtime's C3D_TexInit allocates; fmt is the PAYLOAD format, not the cart's.\n")
+        fi.write("# A hit is C3D_TexInit(fmt) + memcpy(t->tex.data, row, len) — no tile, no shuffle.\n")
+        fi.write("# key\tpw\tph\tfmt\toff\tlen\n")
+        for r in records:
+            fi.write("%s\t%d\t%d\t%s\t%d\t%d\n" % (r["key"], r["pw"], r["ph"], r["fmt"],
+                                                     r["off"], r["len"]))
+    return idx_path, bin_path, len(written), offset, skipped, stats
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--emit", metavar="PREFIX")
+    ap.add_argument("--emit-swz", metavar="PREFIX",
+                    help="write PREFIX.tswz.idx/.bin — the PICA-tiled payload (RGBA8)")
+    ap.add_argument("--swz16", action="store_true",
+                    help="with --emit-swz: ship the OG-3DS 16-bit tier (RGB565/RGBA4)")
     ap.add_argument("--emit-mesh", metavar="PREFIX")
     ap.add_argument("--rom", default=ROM_PATH)
     ap.add_argument("--cartdata")
     ap.add_argument("--json")
     a = ap.parse_args(argv)
 
-    if not a.verify and not a.emit and not a.emit_mesh:
-        ap.error("one of --verify / --emit / --emit-mesh is required")
+    if not a.verify and not a.emit and not a.emit_swz and not a.emit_mesh:
+        ap.error("one of --verify / --emit / --emit-swz / --emit-mesh is required")
     if a.cartdata:
         blob, src = open(a.cartdata, "rb").read(), a.cartdata
     else:
@@ -672,6 +930,16 @@ def main(argv):
         idx, bn, n, total = emit(blob, a.emit)
         print("emitted           : %s (%d unique), %s (%.2f MiB)"
               % (idx, n, bn, total / (1 << 20)))
+
+    if a.emit_swz:
+        if rep["errors"]:
+            print("refusing to emit with census errors", file=sys.stderr)
+            return 1
+        idx, bn, n, total, skipped, stats = emit_swz(blob, a.emit_swz, a.swz16)
+        print("swz emitted       : %s (%d unique), %s (%.2f MiB, skipped %d >1024)"
+              % (idx, n, bn, total / (1 << 20), skipped))
+        print("swz formats       : %s"
+              % ", ".join("%s %d" % (k, v) for k, v in sorted(stats.items()) if v))
 
     mesh = None
     if a.verify or a.emit_mesh:

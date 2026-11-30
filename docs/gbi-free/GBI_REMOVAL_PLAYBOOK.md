@@ -6088,3 +6088,31 @@ decoded linear pixels and never sees the bake key; the seam belongs at the calle
 it reports on an image layout the GPU is not sampling.
 
 Finding: [findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md)
+
+## iter 341 — Phase 5b: the tiled payload is emitted (34.76 / 17.38 MiB), and the two arms pad differently
+
+Wiring-list step 1 landed: `tools/bake_3ds.py --emit-swz PREFIX [--swz16]` writes
+`PREFIX.tswz.idx`/`.tswz.bin` — the same 4728 input-identity keys, payload already in
+`C3D_TexInit`'s layout, so the eventual upload is `C3D_TexInit(fmt)` + `memcpy(t->tex.data, row,
+len)` instead of `c3d_tex_upload`'s per-texel tile + ABGR shuffle (`port/src/tgfx_c3d.c:803`).
+Both tiers reproduce iter 340's independent census **exactly**: tiled RGBA8 36 445 184 B (34.76 MiB,
+RGBA8 4728) and the 16-bit tier 18 222 592 B (17.38 MiB, RGB565 3492 / RGBA4 1236), 0 keys skipped
+for exceeding PICA's 1024 cap. Per key the tool proves its own packing (the tile plan must cover
+every real texel and repeat only edge texels — a broken order table is refused at plan build — and
+the un-tiled payload must byte-match the linear decode). It **cannot** prove the tile order against
+the PICA; that stays wiring-list step 5's runtime dump.
+
+Two premises moved. (1) The index carries `pw ph fmt`, not the sketch's `key off len`: the key pins
+`(w,h)` but **not the tier** — `--swz16` is a payload choice made at bake time — and a reader
+inferring the tier from `len` could memcpy 2-byte texels into a 4-byte allocation. (2) ★ **The two
+render arms pad a non-POT texture differently** — the native `c3d_tile_rgba8` CLAMPS the pad reads
+(`port/src/tgfx_c3d.c:605`), the Fast3D `swizzleTexture` WRAPS them (`port/fast3d/gfx_citro3d.cpp:1701`)
+— so the bake mirrors the consumer's clamp, and 256 of 4728 non-POT keys are a divergence the 3DS-6
+residual should account for rather than a bake bug.
+
+Also a tooling defect worth the line: the first 16-bit run took **7 min 6 s** for 22 s of work
+because the alpha test sat inside the per-texel verify loop. An instrument on the inner loop of a
+one-shot tool only shows its cost on the whole population.
+
+Findings: [findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md) (§Update iter 341),
+vault `30-architecture/patterns/an-offline-bake-must-mirror-the-consumers-rule-not-the-reference-arms.md`.
