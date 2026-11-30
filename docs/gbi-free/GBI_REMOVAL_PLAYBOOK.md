@@ -3927,3 +3927,22 @@ the *ordering* (backup + `trap restore` before the first mutation), assert it wi
 boots anything (arm the cfg, restore, grep that the key is gone), and after any experiment run re-read the
 restored file rather than trusting the trap. Any earlier claim that an arm "restored the cfg byte-for-byte" is
 unverified for exactly the keys that arm set.
+
+**(6) "Compare the constant word" must first ask whether EITHER arm reads a constant.** 3DS-6's named next was
+to print the band-owner materials' folded `C3D_TexEnvColor` word beside the constant the reference's own rule
+(`recConst`) folds from the same 16 selectors. Done offline (both rules are pure functions of selectors +
+prim/env): [`tools/cc_const_compare.py`](../../tools/cc_const_compare.py). The result is not "words differ" or
+"words equal" — it is that **the constant lane is unused on both band owners in the arm the reference actually
+runs** (the `env` TEV chain, `chainSel=0`; every const-capable operand there is `GPU_PRIMARY_COLOR`, so nothing
+is folded). The two registers that *do* differ are the **operand sources**, not the constant: (a) cc=12 cycle-1
+`COMBINED*SHADE` — native reads the interpolated shade (`PRIMARY`), the reference env chain reads `PREVIOUS`
+(`COMBINED²`, the documented one-interpolant approximation); (b) cc=13 cycle-0 alpha `TEXEL0*PRIM.a` — native
+folds the real `PRIM` constant, the reference reads the interpolated **shade alpha** because its per-pipe input
+numbering makes `G_ACMUX_PRIMITIVE` `INPUT_1` and `tevSrc` is pipe-agnostic. Both divergences fold to the same
+*value* on opaque, flat-lit geometry (prim.a = shade.a = 255; shade ≈ cycle-0 near flat lighting) and grow
+exactly where the shade gradient is steep (the near-ground band) or on translucent draws — which is the residual's
+shape. Two lessons: (i) a `*** DIFFER` on a stage's constant register can be entirely spurious when the divergent
+arm routes the same selector to a non-constant source — read the operand **source per pipe**, and separate the
+register from the value; (ii) `tevSrc` being pipe-agnostic while `shader_input_mapping` is per-pipe means the
+reference can read the wrong register when a pipe's first input-numbered token is not the shade. Retire a
+"folded constant" family by checking that the fold is *read* before blaming its value.

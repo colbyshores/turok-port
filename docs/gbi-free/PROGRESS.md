@@ -2841,3 +2841,41 @@ against the Fast3D reference.
 - Playbook: "A translation preserves the distribution — a `sd` change names a MULTIPLICATIVE lane, never a
   sampling position" and "measure the effect size of the family you are retiring (here 0.5 texel = `mae 2.69`)
   before spending a boot on one point of it."
+
+### Iter 168 (Phase 3DS-6) — the band-owner constant lane is unused; the difference is the cycle-1 SHADE operand
+
+Finding: [`findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md`](findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md)
+(vault: `10-projects/turok/findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md`).
+
+**Box still open** (`mae 6.0475`). The unit is iter 167's named NEXT, executed **offline** — both rules are pure
+functions of the 16 selectors + prim/env, so no device boot and no render change. New tool
+[`tools/cc_const_compare.py`](../../tools/cc_const_compare.py) (hermetic, every table cites its source line).
+
+- **Owners** (decoded, `src/PR/tengine/geometry.c:641`): cc=12 = `G_CC_TRILERP__G_CC_MODULATERGB2`; cc=13 =
+  `G_CC_ROB_LIGHTED_TEXTURE__G_CC_FXMODE_NONE`.
+- **The constant WORD is unused on both owners in the arm the reference runs** (the `env` TEV chain,
+  `chainSel=0`, [`gfx_citro3d.cpp:2150-2158`](../../port/fast3d/gfx_citro3d.cpp): every const-capable operand is
+  `GPU_PRIMARY_COLOR`, nothing folded). The two real `*** DIFFER` rows are **operand sources**, not words:
+  1. **cc=12 cycle-1 `COMBINED*SHADE`** — native `PRIMARY` (interpolated shade,
+     [`tgfx_c3d.c:1160`](../../port/src/tgfx_c3d.c)); reference `env` maps cycle-1 `SHADER_INPUT_2` (SHADE) to
+     `PREVIOUS` ([`gfx_citro3d.cpp:666-668`](../../port/fast3d/gfx_citro3d.cpp)) = `COMBINED²`, the documented
+     one-interpolant approximation.
+  2. **cc=13 cycle-0 alpha `TEXEL0*PRIM.a`** — native folds the real `PRIM` constant
+     ([`tgfx_c3d.c:1833`](../../port/src/tgfx_c3d.c), matches the recorded `cv=ff000000` dump); the reference
+     reads the interpolated **shade alpha** because the per-pipe input numbering makes `G_ACMUX_PRIMITIVE`
+     `INPUT_1` ([`gfx_pc.cpp:808-814`](../../port/fast3d/gfx_pc.cpp)) and `tevSrc` is pipe-agnostic
+     ([`gfx_citro3d.cpp:662-664`](../../port/fast3d/gfx_citro3d.cpp)).
+- **Why it is band-shaped, not global:** both fold to the same *value* on opaque flat-lit geometry
+  (`prim.a = shade.a = 255`; shade ≈ cycle-0) and diverge exactly where the shade gradient is steep (near-ground
+  band) or on translucent draws (`blend=1 at=1/1`). So the residual's multiplicative lane has a **name** that is
+  an operand source, and the finding's dichotomy resolves to a third case: not "word differs" nor "texel value",
+  but "constant unused, register named elsewhere".
+- Build: n/a for render — this iteration changes **no C/C++/Makefile**; the tool is Python and the docs are
+  markdown. PC and 3DS trees unchanged (working tree carries only the new tool + finding + playbook/progress/
+  vault prose). The loop's post-turn emu gate is unaffected.
+- **NEXT (named, two levers, one boot pair each):** `nativeshadeprev 1` (cc=12 cycle-1 2nd-mult operand →
+  `PREV`) and `nativeaprimshade 1` (cc=13 alpha `PRIM` → shade alpha), each a `turok.cfg`/`--set` lever gated
+  `!= 0` (byte-identical off), scored with `tools/ralph_3ds_ab.sh`. Whichever moves `mae` names the lane; if
+  neither, the residual is the texel value → native texture-byte census keyed by content hash.
+- Playbook: "Compare the constant word must first ask whether either arm reads a constant — read the operand
+  source per pipe, and separate register from value."
