@@ -1636,6 +1636,20 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 312) — ★ THE `pause` BLOCKER WAS THE GOLDEN SCENE, NOT THE MISSING TRANSPORT.**
+    The scene row `pause|90|150|` captured a frame in which the pause overlay is **not up**: that frame is
+    BYTE-IDENTICAL (`mae 0.0000`, `diff_pct 0.0000`, 0 differing pixels) to the same frame with no fake
+    input at all, so the stored `golden/pause.png` — and therefore every `pause` row in `AB-REPORT.md` —
+    has been a plain warp-0 world frame. Row is now `pause|200|300|` and the golden was regenerated from
+    that pose (`sha e43aa460…04bcc`): at frame 200 the menu is up (`mae 15.83 / bad_pct 42.20 %` vs the
+    no-input frame) and `CPause__DrawBar` owns real pixels (`TUROK_BARALPHA=255` vs `0` on that pose:
+    `mae 0.81 / bad_pct 2.33 %`; on the old pose the same lever is inert). **This withdraws the iter-292
+    INFERENCE that the bar's staged NOOP marker "never reaches the G_NOOP replay" — that reading came
+    from a frame with no bar in it, so nothing was falsified and the transport question is OPEN.** Two
+    capture-only probes land in `pause.c` (`TUROK_BARALPHA`, `TUROK_BARLOG`) and the block comment above
+    the draw was rewritten to carry the measurement. **Next:** re-add the `TGFX_PRIM_TRIS` stage and A/B
+    the frame-200 pose (then gate the emit under `TUROK_GBI_DL` only if the staged bar lands).
+  - → detail: [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md)
   - **PARTIAL (iter 311) — ★ P5 STEP 8: `DrawSection`'s RDP-STATE emits are gated, and the file's terminal boundary is named.**
     Five of six state words had **no native reader** once traced (`tex_lod` → `TGFX_MF_NO_MIP` from the texture FORMAT,
     texture-off → the material's `TGFX_NULL`, prim colour → the `turokRecord*` capture + `m_pFormat->m_Effect`, blend

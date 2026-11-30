@@ -1654,34 +1654,30 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	polyvertex = 0 ;
 }
 
-/* ★★ P5 (iter 292) — THE BAR HAS NO WORKING TRANSPORT YET, AND THIS COMMENT IS THE MEASUREMENT.
- * `CPause__DrawBar` emits 3 columns x 6 `gSP2Triangles` of `G_CC_SHADE` under the pause ortho and
- * stays on the GBI path in BOTH arms, so gating its emit under `TUROK_GBI_DL` would delete visible
- * pixels on the native arm — the one mistake the P5 series exists to prevent
- * (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md §8).
+/* ★★ P5 (iter 312, superseding the iter-292 note that stood here) — THE BLOCKER WAS THE GOLDEN
+ * SCENE, NOT THE TRANSPORT. `CPause__DrawBar` emits 3 columns x 6 `gSP2Triangles` of `G_CC_SHADE`
+ * under the pause ortho and stays on the GBI path in BOTH arms, so gating its emit under
+ * `TUROK_GBI_DL` would delete visible pixels if the bar owns any — the one mistake the P5 series
+ * exists to prevent (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-
+ * method.md §8).
  *
- * What was tried and what it revealed. A `TGFX_PRIM_TRIS` stage of the same 18 triangles (the
- * particle transport: pixel-space verts, per-vertex `cn` colour, replay under the interpreter's
- * live MP, which at this point IS the pause MVP) is geometrically right and needs no new HAL
- * primitive — and it was built and instrumented this turn. It stages (28 calls over 150 frames,
- * `nv=54`, marker `gDPNoOpTag(TGFX_NATIVE_TAG_MASK|idx)` emitted in place of the gSPVertex block)
- * but `tgfx_draw_dyn_mvp` never sees it: `TUROK_NATIVE_DYNLOG=1` at the pause frame lists every
- * other dynamic draw (the HUD quads, the particles) and NO `nv=54` line, and
- * `TUROK_NATIVE_INDEXLOG=1` reports no index desync — i.e. the marker is not reaching the
- * interpreter's G_NOOP replay at all for this DL. Until that is explained the stage stays OUT:
- * a staged draw whose marker is never replayed draws nothing, which is strictly worse than a
- * measured 0.88 mae from the GBI arm.
+ * MEASURED THIS TURN, and it retracts the iter-292 INFERENCE (not its observation): the `pause`
+ * golden scene captured frame 90 with `TUROK_FAKEINPUT=9`, and that frame is BYTE-IDENTICAL
+ * (mae 0.0000, 0 differing pixels) to the same frame with NO fake input at all — i.e. the pause
+ * overlay was not up yet, so the scene has been a plain world frame wearing a pause label. Both
+ * arms therefore agreed about a frame with no bar in it, which is why a staged-then-deleted bar
+ * "changed nothing": nothing could have changed. Capture frame 200 instead and the menu IS there
+ * (mae 15.83 / 42.2 % of pixels differ from the no-input frame), and on THAT frame the bar owns
+ * real pixels: forcing its vertex alpha from 0 to 255 (`TUROK_BARALPHA`) moves mae 0.81 /
+ * bad_pct 2.33 %.
  *
- * NEXT PROBE (do this before converting `pause.c`): does the pause overlay's display list reach
- * `gfx_run` at all on the native arm? `TUROK_FAKEINPUT=9` + `TUROK_NATIVE_DYNLOG=1` at frames
- * 20..200 shows the pause BOXES (`[hud] box px=(70,30 180x1) ...`) but the pause scene's A/B row
- * (`pause|90|150`) is byte-identical to the pre-change row — including `diff_pct`, which a real
- * staged-then-deleted bar could not be. That points at the `pause` GOLDEN SCENE not containing the
- * bar (the same vacuity class as the `map` scene, findings/the-golden-map-scene-does-not-contain-
- * the-map.md), so the census must come first; then bisect marker-vs-walk with
- * `TUROK_NATIVE_RANGE`/`TUROK_NATIVE_INDEXLOG`. */
-
-
+ * ⇒ the iter-292 stage (TGFX_PRIM_TRIS, pixel-space verts, replay under the interpreter's live MP)
+ * was never falsified; the question "does the marker replay" is still OPEN and now measurable on a
+ * scene that contains the draw. Do that before gating: `TUROK_BARLOG=1` prints the bar's rect per
+ * emit, `TUROK_BARALPHA=255` is the "does this draw own pixels" lever, and the scene table's
+ * `pause` row is now frame 200 / max 300 (tools/golden_capture.sh).
+ * (vault: 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-
+ * differently.md + docs/gbi-free/findings/the-golden-map-scene-does-not-contain-the-map.md) */
 
 void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 {
@@ -1890,6 +1886,43 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 	vtxs[polyvertex].v.cn[3] = 0 ;
 	polyvertex++ ; 
 
+#ifdef PLATFORM_PORT
+	/* ★ P5 SCENE-OWNERSHIP PROBES (iter 312) — both default OFF, capture-only.
+	 * `TUROK_BARALPHA=<0..255>` overwrites the bar's vertex alpha. Every vertex written above sets
+	 * `cn[3] = 0` and the bar's render mode (G_RM_XLU_SURF, set by a DIRECT gDPSetRenderMode in
+	 * CPause__InitPolygon) blends with the input alpha, so alpha 0 should paint nothing. Forcing it
+	 * to 255 is the one-line answer to "does this draw own any pixels in this scene"
+	 * (vault: 30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-
+	 * differently.md). MEASURED at capture frame 200 (the pose the `pause` golden scene now uses):
+	 * mae 0.81 / bad_pct 2.33 % vs the alpha-0 frame — the bar is real and owns pixels. At the old
+	 * frame 90 the same lever is byte-identical — because that frame contains no pause overlay at
+	 * all (findings/the-pause-golden-scene-was-a-world-frame.md).
+	 * `TUROK_BARLOG=1` prints the bar's rect + vertex alpha per emit, and — the datum iter 292 could
+	 * not get on a bar-less frame — how many emits there are. */
+	{
+		extern char *getenv(const char *) ;
+		extern int atoi(const char *) ;
+		extern int fprintf(void *, const char *, ...) ;
+		extern void *stderr ;
+		static int s_pb = -1 ;
+		if (s_pb < 0) s_pb = getenv("TUROK_BARLOG") ? 1 : 0 ;
+		{
+			const char *ba = getenv("TUROK_BARALPHA") ;
+			if (ba)
+			{
+				int av = atoi(ba) ;
+				int k ;
+				for (k = 0; k < polyvertex; k++)
+					vtxs[k].v.cn[3] = av ;
+			}
+		}
+		if (s_pb)
+			fprintf(stderr, "[pausebar] poly=%d v0=(%.1f,%.1f) v7=(%.1f,%.1f) rect=(%.1f,%.1f %.1fx%.1f) a=%.2f\n",
+				(int) polyvertex, (double) vtxs[0].v.ob[0], (double) vtxs[0].v.ob[1],
+				(double) vtxs[7].v.ob[0], (double) vtxs[7].v.ob[1],
+				(double) x, (double) y, (double) w, (double) h, (double) a) ;
+	}
+#endif
 	/* NOT gated: no native transport yet — see the comment above CPause__DrawBar. */
 	gSPVertex((*ppDLP)++,
      			 RSP_ADDRESS(vtxs),

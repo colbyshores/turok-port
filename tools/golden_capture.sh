@@ -109,6 +109,12 @@ fi
 # mode onto every world section. It changes the SCENE for BOTH arms of an A/B and never one
 # renderer — which is exactly what makes the fx prim/env publication measurable rather than
 # asserted (findings/s2-fx-mode-prim-env-publication.md).
+# ★ `pause` captures FRAME 200, not 90 (iter 312). At 90 the pause overlay is not up yet: that
+# frame was measured BYTE-IDENTICAL (mae 0.0000, 0 differing pixels) to the same frame with no
+# fake input at all, so the scene was a plain world frame and every `pause` A/B row measured the
+# world, not the menu. At 200 the menu is up (mae 15.83 / 42.2 % of pixels differ from the
+# no-input frame) and the selection bar owns 2.33 % bad_pct of the frame (TUROK_BARALPHA lever).
+# See docs/gbi-free/findings/the-pause-golden-scene-was-a-world-frame.md.
 # `title` is the SEAM-OWNERSHIP scene for S14 (title / attract front-end). It is the ONLY scene
 # that boots the REAL front-end: with no TUROK_WARP the engine takes its normal MODE_RESETGAME path
 # -> legal screen -> Acclaim/Iggy/bow intros -> zoom-to-logo -> MODE_TITLE (the title menu drawn by
@@ -133,7 +139,7 @@ w0-nohud|120|200|TUROK_WARP=0 TUROK_HUD=0
 w2000|120|220|TUROK_WARP=2000
 w6000|120|220|TUROK_WARP=6000
 w8000|120|220|TUROK_WARP=8000
-pause|90|150|TUROK_WARP=0 TUROK_FAKEINPUT=9
+pause|200|300|TUROK_WARP=0 TUROK_FAKEINPUT=9
 map|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=10
 sun|60|120|TUROK_WARP=0 TUROK_QA_SUN=1 TUROK_QA_PITCH=1.0
 tint|60|120|TUROK_WARP=0 TUROK_QA_TINT=255,0,0,128

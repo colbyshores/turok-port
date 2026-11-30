@@ -5231,3 +5231,18 @@ association with the file. The publish-or-gate decision is per WORD. Also: `paus
 `CPause__DrawBar` is the one remaining `DrawSection`-era GBI emit in both arms, and it is blocked on a
 diagnosis (its staged marker is never replayed), not on the gate.
 Finding: [findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md)
+
+### P5 — the `pause` golden scene was a world frame (iter 312)
+
+`golden_capture.sh`'s `pause` row captured frame 90, which is **before** the overlay comes up: the
+stored `golden/pause.png` was byte-identical (`mae 0.0000`, 0 differing pixels) to the same frame
+with no fake input, so every `pause` A/B row measured the world. Row is now `pause|200|300|`
+(menu is up: `mae 15.83` vs the no-input frame) and the golden was regenerated. This **withdraws the
+iter-292 inference** that `CPause__DrawBar`'s staged NOOP marker never reaches the `G_NOOP` replay —
+that measurement ran on a frame with no bar in it, so nothing was falsified. On the new pose the bar
+provably owns pixels (`TUROK_BARALPHA=255` vs `0`: `mae 0.81 / bad_pct 2.33 %`), so gating its emit
+blind would delete them. New capture-only levers in `pause.c`: `TUROK_BARALPHA`, `TUROK_BARLOG`.
+Finding: [findings/the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md).
+**Rule:** a scene row is a claim that the feature is on screen — prove it by capturing the scene with
+and WITHOUT the input that arms the feature and requiring them to differ (`sun` and `map` are the
+next two rows to check).
