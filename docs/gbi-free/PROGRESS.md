@@ -1410,6 +1410,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T190229Z.md`
 > sha256 of the pre-compaction file: `e63515b2f0a951a08f1c17b5b56a7dae9610065cc6d030091697bf8b1d20d5f3`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T190913Z.md`
+> sha256 of the pre-compaction file: `07e9aa3c9e90cef0c2e11c229a1503269937cbc2b52da5296a8e4ad222aac844`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1684,22 +1690,7 @@
     `backtrace()` from the walker's `gfx_dead_state_word()` (`port/fast3d/gfx_pc.cpp:53-68`) — all ten
     words print the identical `gfx_run_dl → gfx_run → turokGfxRun → osSpTaskStartGo → scSendCommand →
     CEngineApp__SendGraphicsTask → CEngineApp__UpdateGAME` stack, because the DL was built EARLIER in the
-  - **PARTIAL (iter 319) — step (1) of that ordering is done: the frame clear's RDP STREAM STATE is gated.**
-    `CEngineApp__ClearBuffers` / `CEngineApp__ClearZBuffer` emit neither `G_SETCIMG` nor `G_SETFILLCOLOR`
-    under `TUROK_GBI_DL=0` — one macro pair at `src/PR/tengine/tengine.c:966-971`, eight sites
-    (`:986`, `:1004`, `:1114`, `:1131` colour image; `:992`, `:1036`, `:1046`, `:1056`, `:1120` fill
-    colours). The iter-318 census predicted exactly these two opcode classes, and the walker's
-    `gfx_dead_state_word()` alarm confirms it: a `=0` warp-0 frame-120 run goes from **10** dead-word
-    classes (`ed fe ff f7 fd f5 f3 f2 fa fc`) to **8** (`ff`, `f7` gone, nothing else moved) while the
-    frame is **byte-identical** (`compare -metric AE` = 0 at 320x240 and 640x480, old `=0` binary vs new,
-    same config, `rc=0`). The `=1` arm is unchanged by construction; re-measured A/B with the new binary:
-    `title 0.27 / w0 0.91 / w2000 0.95`, `bad_pct 0.0000` → PASS. **NOT gated: the letterbox 2-px
-    correction's `gDPSetPrimColor` (`tengine.c:1185`) — a live 2D fill with no native transport, so its
-    `0xfa` alarm is correct.** Remaining, in order: (2) `onscrn.c`/`geometry.c` texture-block sites
-    (`0xfd/0xf5/0xf2/0xf3` + `geometry.c:1825`'s `0xfa`, native twin = the S7 shadow material),
-    (3) `camera.c:1165`'s scissor at `=0` only, (4) the STATIC-DL class (`rdpinit_dl`, `mip_map*_dl`) by
-    symbol — never `rspinit_dl`.
-  - → detail: [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md), [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md) … (+2 more in findings/)
+  - → detail: [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md), [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
