@@ -157,3 +157,4 @@ SHADE — so it drops to a flat factor and reads shade.a where the N64 reads PRI
 faithful side of both.** Detail:
 `docs/gbi-free/findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md`.
 Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).
+| 2026-11-30T06:55Z | `native s1,s2,s3,s4,s5,s7 + nativefogref=1 + nativeaprimshade=1` | 300 | 6.0611 | 27.4354 % | d1faf4ce | 68014ba2 |

@@ -768,7 +768,7 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-reference-fog-lane-can-be-mirrored-and-it-moves-no-pixel.md](findings/3ds6-the-reference-fog-lane-can-be-mirrored-and-it-moves-no-pixel.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+3 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
@@ -2981,9 +2981,51 @@ read on arm B, where it describes the eight cmds the native mask leaves over —
   interior 1.32 / **0.00 (100.0 % bit-identical, maxΔ 2, n=18890)**, top band 9.04 / 6.37, bottom band 9.11 /
   18.99 (on 7.7 %). Bounded reading: the interior's fog-inert subset is largely the unmasked `s6` sky, which
   *the reference* draws in both arms, so it bounds the fog-inert interior rather than proving native exactness.
-- **NEXT (named):** the union lever neither half of which has been measured together — `nativeaprimshade 1`
-  (inert alone, `6.0475 → 6.0452`, iter 169) **plus** per-draw fog on the same cc=13 translucent population. It
-  is parity-*emulating*, and its prediction is falsifiable without a population mask: those pixels should move
-  toward A while the rest of the frame stays byte-identical to the standing arm.
+- **NEXT (named) → MEASURED AND REFUTED in iter 173** (see the iter-173 entry): the union lever — `nativeaprimshade 1`
+  (inert alone, `6.0475 → 6.0452`, iter 169) **plus** per-draw fog on the same cc=13 translucent population. The
+  rule was implemented verbatim as `nativefogref 1`, it engaged (`natfogc perdraw 0 → 4`, the two named cc=13
+  draws `fog=2`), and the frame moved `6.0475 → 6.0611` — the prediction is falsified, not the wiring.
 - Playbook: "An instrument behind an `if (!draws) return;` cannot measure the arm that draws nothing — and when
   two arms' counts disagree, print the **predicates** each decision is a function of on the same line."
+
+### Iter 173 — the union lever (reference fog lane + PRIM→shade): it engages on the named draws and moves no pixel
+
+Named by iter 172's "NEXT (named)". Both halves are now measured and the branch is **refuted**, with the census
+proving the lever engaged rather than silently inert. **3DS-6 stays open** (`mae 6.0611`, 0.0136 worse than the
+standing 6.0475).
+
+- **New lever `nativefogref 1`** ([`port/src/config.c:247`](../../port/src/config.c), applied at plan time in
+  [`port/src/tgfx_c3d.c:1695`](../../port/src/tgfx_c3d.c)): the reference's fog-lane *rule*, mirrored. `nativefog 2`
+  (force per-draw everywhere) is not it — the reference's choice is `alphaUsed && alphaUsesShade`, and its
+  `alphaUsesShade` is "`SHADER_INPUT_1` in the alpha pipe", which [`gfx_pc.cpp:717-818`](../../port/fast3d/gfx_pc.cpp)
+  numbers **per pipe** (the alpha switch is `:805-816`) ⇒ "the alpha pipe names any of
+  `{PRIMITIVE, SHADE, ENVIRONMENT}`". That is `c3d_sel_alpha_uses_pipe_input`
+  ([`port/src/tgfx_c3d.c:1449`](../../port/src/tgfx_c3d.c)), including the reference's own `(a==b || c==0)`
+  reduction ([`gfx_pc.cpp:677-686`](../../port/fast3d/gfx_pc.cpp)) so a reduced-away token cannot fool it. Its
+  `alphaUsed` reads the material key (`blend`, `TGFX_MF_ALPHA_MASK`, the three `TEX_EDGE` render ids) and NOT
+  `p->at_en`, because this planner forces `at_en` for the 3DS-5(c) zero-coverage discard
+  ([`port/src/tgfx_c3d.c:1647`](../../port/src/tgfx_c3d.c)).
+- **Measurement** (`tools/ralph_3ds_ab.sh --no-build --set nativefogref=1 --set nativeaprimshade=1 -- --partition`,
+  frame-locked `warp 2000` f=300, cfg restored by the harness trap): A `d1faf4ce…` (standing) vs B `68014ba2…`,
+  **`mae 6.0475 → 6.0611`**, `bad_pct 27.4354 %`. Per region: stripe 8.06 → **8.06**, interior 1.32 → 1.33,
+  top band 9.04 → 9.15, bottom band 9.11 → **9.11**.
+- **It engaged** (the half that makes the null a measurement): arm B's frame-locked census
+  `natfogc pervertex=28 perdraw=4 of 32` (was `perdraw=0`), and `natdraw mat=3`/`mat=4 cc=13 blend=1 at=1/192`
+  are now `fog=2` — the same population iter 172 named as the reference's. Four draws changed lane **and** PRIM
+  register; the frame moved by +0.0136.
+- **Reading:** the iter-172 prediction is falsified in the direction it made falsifiable. Both halves of the
+  fog/PRIM lane are now measured (`nativeaprimshade` alone −0.0023, the union +0.0136), so neither the
+  flat-vs-gradient factor nor the PRIM→shade fold is what those pixels read. Hypothesis for why, **explicitly
+  unmeasured**: a small translucent instance spans almost no fog distance, so its per-draw average equals the
+  per-vertex factor it replaced — the rules differ, the values agree.
+- **NEXT (named, and it is the instrument that would turn that hypothesis into a number):** per-plan fog-factor
+  **spread** (`max - min` over the draw's vertices, the reduction `c3d_nat_fog_alpha`
+  ([`port/src/tgfx_c3d.c:2532`](../../port/src/tgfx_c3d.c)) already performs) printed as a histogram at the
+  frame-locked census. Falsifiable: if the four `nativefogref` draws sit in the sub-1/255 bucket the fog lane is
+  value-neutral here and retires from 3DS-6; if they carry a wide spread the flat lane really discards gradient
+  and the same draws' texel value (iter 168) is the remaining owner.
+- Finding: `docs/gbi-free/findings/3ds6-the-reference-fog-lane-can-be-mirrored-and-it-moves-no-pixel.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "a lever that emulates another
+  implementation's approximation must be validated twice — that it engaged (census, not code path) and that the
+  emulated difference was numerically large enough to observe; print a MAGNITUDE beside the DECISION or a
+  rule-difference whose values coincide reads exactly like an inert lever."

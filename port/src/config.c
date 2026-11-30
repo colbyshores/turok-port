@@ -229,6 +229,22 @@ int   g_cfg_nativeuvbias = 0;        /* turok.cfg `nativeuvbias <tenths>` — 3D
    native texture-byte census keyed by content hash (the 3DS twin of the PC `[texcensus]`). */
 int   g_cfg_nativeshadeprev  = 0;    /* turok.cfg `nativeshadeprev <0|1>` — 0 shipped, 1 reference-shaped */
 int   g_cfg_nativeaprimshade = 0;    /* turok.cfg `nativeaprimshade <0|1>` — 0 shipped, 1 reference-shaped */
+/* ★ 3DS-6 (iter 173) — THE REFERENCE-SHAPED FOG LANE. `natdraw`/`natfogc` show the native planner taking the
+   per-VERTEX fog branch on every one of the frame's 32 draws, while `natfogref`/`[gbreffog]` show the reference
+   taking the per-DRAW branch on 3 of its 15 world draws — and 0 times on the opaque ones (iter 172). The cause is
+   a naming mismatch, not a modelling one: gfx_pc.cpp:717-818 numbers each pipe's shared inputs from the SAME
+   starting id, so `SHADER_INPUT_1` is "the first of {PRIMITIVE, SHADE, ENVIRONMENT} this PIPE mentions" — in an
+   alpha pipe of `TEXEL0,0,PRIMITIVE,0` that is the PRIMITIVE. gfx_citro3d.cpp:2266-2274 tests for exactly that id
+   and calls the answer `alphaUsesShade`, so the reference drops to a flat factor on draws whose alpha is
+   `texel.a*prim.a` — where no shade is involved at all (finding §4 of
+   docs/gbi-free/findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md).
+   `nativefogref 1` applies that rule verbatim (tgfx_c3d.c `c3d_sel_alpha_uses_pipe_input`): per-draw when the
+   draw's alpha is consumed AND its alpha pipe names any of the three shared inputs, per-vertex otherwise. It is
+   a PARITY-MAXIMISING lever, not a fidelity one — the native arm's per-vertex gradient and its `TEXEL0.a*PRIM.a`
+   are the faithful side of both substitutions (the same finding's direction call), so an arm that asks for it is
+   choosing the reference's approximation. `nativeaprimshade 1` is its other half; both are measured together
+   because each one alone was measured inert to within 0.003 mae. 0 = shipped. */
+int   g_cfg_nativefogref = 0;        /* turok.cfg `nativefogref <0|1>` — 0 = the native lane, 1 = the reference's */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -562,6 +578,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "nativeshadeprev"))  g_cfg_nativeshadeprev  = (int)val ? 1 : 0; /* iter 169 */
         else if (!strcmp(key, "nativeaprimshade")) g_cfg_nativeaprimshade = (int)val ? 1 : 0; /* iter 169 */
+        else if (!strcmp(key, "nativefogref"))    g_cfg_nativefogref    = (int)val ? 1 : 0; /* iter 173 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -646,6 +663,7 @@ void turokConfigSave(void)
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "nativeshadeprev %d\n",    g_cfg_nativeshadeprev);
     fprintf(f, "nativeaprimshade %d\n",   g_cfg_nativeaprimshade);
+    fprintf(f, "nativefogref %d\n",       g_cfg_nativefogref);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

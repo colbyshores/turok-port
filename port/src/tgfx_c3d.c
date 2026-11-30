@@ -1436,6 +1436,32 @@ static int c3d_sel_rgb_uses_shade_alpha(const unsigned char sel[16], int ncyc)
     return 0;
 }
 
+/* ★ 3DS-6 (iter 173) — THE REFERENCE'S `alphaUsesShade`, MIRRORED LITERALLY. `c3d_sel_alpha_uses_shade`
+ * above asks the N64 question ("does the alpha pipe name the SHADE token") and that is the right question for
+ * the faithful plan. The reference asks a different one, because gfx_pc.cpp:717-818 numbers each pipe's shared
+ * inputs from the SAME starting id `SHADER_INPUT_1`, so its "SHADER_INPUT_1" resolves per PIPE: the shade in a
+ * pipe that mentions only the shade, the PRIMITIVE in a pipe that mentions only the primitive. Its test at
+ * gfx_citro3d.cpp:2266-2274 is therefore "the alpha pipe names ANY of {PRIMITIVE, SHADE, ENVIRONMENT}" — the
+ * three tokens that share that numbering (see the alpha switch at gfx_pc.cpp:805-816) — and this function is
+ * that test, including the same (a==b || c==0) reduction the reference itself applies before numbering
+ * (gfx_pc.cpp:677-686, mirrored by c3d_plan_build): a reduced quad keeps only `d`, so a reduced `a`/`b`/`c`
+ * cannot make the reference see a shared input even though it appeared in the raw selector word. */
+static int c3d_sel_alpha_uses_pipe_input(const unsigned char sel[16], int ncyc)
+{
+    int cyc, i;
+    for (cyc = 0; cyc < ncyc; cyc++) {
+        unsigned char al[4];
+        for (i = 0; i < 4; i++) al[i] = sel[cyc * 8 + 4 + i];
+        if (al[0] == al[1] || al[2] == G_ACMUX_0) { al[0] = al[1] = al[2] = G_ACMUX_0; }
+        for (i = 0; i < 3; i++)
+            if (al[i] == G_ACMUX_PRIMITIVE || al[i] == G_ACMUX_SHADE || al[i] == G_ACMUX_ENVIRONMENT)
+                return 1;
+        if (al[3] == G_ACMUX_PRIMITIVE || al[3] == G_ACMUX_SHADE || al[3] == G_ACMUX_ENVIRONMENT)
+            return 1;
+    }
+    return 0;
+}
+
 /* Append the fog stage (see the FOG block above). PICA INTERPOLATE(a,b,c) = (a-b)*c + b, so
  *   a = the fog COLOUR (the stage constant), b = PREVIOUS, c = the factor.
  * The factor's source is the whole decision: PRIMARY (op SRC_ALPHA) is per-vertex and free, while
@@ -1658,6 +1684,23 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     if (fog_mode && (c3d_sel_rgb_uses_shade_alpha(sel, ncyc)
                      || (c3d_plan_alpha_consumed(p) && c3d_sel_alpha_uses_shade(sel, ncyc))))
         fog_mode = 2;
+    /* ★ 3DS-6 (iter 173) — `nativefogref 1`: the REFERENCE's lane, applied verbatim (see
+     * c3d_sel_alpha_uses_pipe_input for why it is a different predicate, and config.c's block for the
+     * measurement that makes it an arm). The reference's `alphaUsed` is `stUseAlpha | opt_texture_edge |
+     * opt_alpha_threshold`; its other two terms are read from the material key rather than from `p->at_en`
+     * because this planner forces `at_en` for the 3DS-5(c) zero-coverage discard, which the reference does
+     * NOT count as alpha consumption — testing `p->at_en` here would put every blended draw on the flat
+     * lane and measure the merge of two rules instead of this one. */
+    { extern int g_cfg_nativefogref;
+      if (g_cfg_nativefogref && fog_mode == 1) {
+          const int ref_alpha_used =
+              p->blend
+              || (m->key.flags & TGFX_MF_ALPHA_MASK)
+              || m->key.render == TGFX_RM_TEX_EDGE
+              || m->key.render == TGFX_RM_TEX_EDGE_NODEPTH
+              || m->key.render == TGFX_RM_FOG_SHADE_A_TEX_EDGE;
+          if (ref_alpha_used && c3d_sel_alpha_uses_pipe_input(sel, ncyc)) fog_mode = 2;
+      } }
     c3d_plan_fog(p, fog_mode);
     if (fog_pre) c3d_plan_fog_first(p);
     if (p->nstages > 6) p->over_budget = 1;

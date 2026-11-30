@@ -4048,3 +4048,24 @@ Two rules, both cheap:
 3. **A parity residual can be the reference's documented approximation.** Before spending a lever on matching it,
    check whether the N64 semantics are on your side: here they are, so the parity-maximising move is to *emulate*
    the approximation (both substitutions at once, since each half alone was measured inert).
+
+### 3DS-6 iter 173 — when emulating the other arm's approximation, gate the lever twice
+
+Item 3 above ("emulate the approximation, both substitutions at once") was **measured and refuted**: the union
+lever (`nativefogref 1` = the reference's flat fog lane, verbatim, plus `nativeaprimshade 1`) engaged on exactly
+the draws it was meant to claim — the frame-locked census went `natfogc perdraw 0 → 4 of 32`, with the two named
+`cc=13` draws showing `fog=2` — and moved `mae` by **+0.0136** (`6.0475 → 6.0611`), i.e. nothing, in the *wrong*
+direction. Detail: `docs/gbi-free/findings/3ds6-the-reference-fog-lane-can-be-mirrored-and-it-moves-no-pixel.md`.
+
+The reusable part is the two-sided validation, because one side alone is indistinguishable from a bug:
+
+1. **Prove the lever ENGAGED, from a counter, not from the code path.** A rule-difference that changes no pixel
+   and a lever that never fired produce the same `mae`. The census (`perdraw 0 → 4`, the per-draw `fog=2` line)
+   is what turns "the frame did not move" into a statement about the renderer.
+2. **Prove the difference was large enough to observe.** Emulating another implementation's approximation only
+   pays if the approximation's *magnitude* is material on that population. Here a small translucent instance spans
+   almost no fog distance, so the per-draw average equals the per-vertex factor it replaced: the rules differ, the
+   values agree. **Print a magnitude beside the decision** (the fog-factor spread, not just the lane) or you will
+   keep re-testing a difference that cannot exist numerically.
+3. **A refuted lever is still a result and belongs in the record with its counter**, because "the fog lane cannot
+   own this residual" is what retires a branch of the hunt — the same value an empty region in a census has.
