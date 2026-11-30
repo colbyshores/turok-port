@@ -4193,3 +4193,30 @@ does not own the residual" if the axis was exercised; check the population first
 this one was, and reading it that way cost nothing. (3) A harness that guards against "A == B means the mask did
 nothing" also needs "B == the standing B means the *lever* did nothing": `tools/ralph_3ds_ab.sh` now takes
 `--baseline-b <md5>` and prints `★ LEVER INERT` when the arm reproduces it.
+
+### iter 182 — ask what RELATIONSHIP the residual is in, and split it by band first
+
+Twenty-five iterations of 3DS-6 ablated one axis at a time — combiner rule, chain selector, stage constant,
+prim/env register, shade lane, fog lane, texedge, mip range, per-draw filter, half-texel uv — and every one came
+back inert or worth ~1–2 %. The blind spot was structural: nothing in the record claimed the residual was **one**
+mechanism, so each lever was being asked to explain the whole of `mae 6.0475` while owning at most a fraction of
+it. A band split answered it in one instrument (`tools/ppm_scale_split.py`, no boot, no renderer change):
+
+* a 17×17 low-pass of both arms is an **affine pair at gain 0.830 with `r² 0.887`** — 44 % of the raw mae, one
+  pure coarse contrast deficit, i.e. a per-vertex mix lane (fog or shade) and not a sampling question at all;
+* the remaining 56 % is fine detail the arms **do not share**: `luma − box(r=3)` correlation **0.222**, sd ratio
+  0.751, and a ±4 px shift search that removes **0.0 %**. That kills both predictors of the sampling family
+  (a filter/LOD/uv change preserves the fine pattern) and of the position family (a projection/zoom error is a
+  shift) in two numbers;
+* and a frame-wide affine between these two arms reads `slope 0.69, r² 0.63` — between the two bands, describing
+  neither. **Fit a gain on the band that carries it.**
+
+Three rules worth carrying: (1) **name the shape before ablating the axis** — position / resampling / content
+are mutually exclusive, each is computable from the pair you already have, and the answer redirects the whole
+queue. (2) **Every discriminator needs a self-test that reaches all of its verdicts.** The first cut of this
+tool's `--selftest` FAILED two of three cases: it compared a low-band shift mae against the *raw* mae (so a pure
+blur scored as a 93.7 % "shift win") and it built the `RESAMPLING` control out of *white* detail, which a second
+blur necessarily changes into a different image. A control must be an input for which the property under test can
+hold. (3) A "content" verdict is an *instrumented* claim, not a shrug: it says the next comparison has to be
+per-draw **binding** (which content each arm binds to draw N), which is precisely what two whole-cache censuses
+never compared.

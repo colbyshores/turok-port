@@ -241,3 +241,31 @@ and stays as the lever that becomes live the day a world section publishes the b
 `--baseline-b <md5>` so an arm that reproduces a known baseline prints `★ LEVER INERT` instead of reading as
 "neutral". Detail:
 `docs/gbi-free/findings/3ds6-the-filter-family-is-dead-by-population-and-the-lod-ceiling-owns-2-2-percent.md`.
+
+### iter 182 — the SHAPE of the residual, from the standing pair (no boot, no render change, no new row)
+
+Not a device run: the standing pair already on disk was re-scored with a new instrument,
+`tools/ppm_scale_split.py` (splits each arm into a 17×17 low band and a `luma − box(r=3)` high band, then names
+the relationship: `POSITION` / `RESAMPLING` / `CONTENT`, each of which the tool's `--selftest` reaches on
+synthetic input). Arm A `/tmp/iter181/A.ppm` = `d1faf4ce…`, arm B `/tmp/iter181/B.ppm` = `9a9100fa…` — the
+standing row above, unmodified; the tool only reads the two files:
+
+```
+  raw        mae   5.9480
+  COARSE  r=8 mae   2.6444   slope  0.830   r2 0.887   after-affine   2.4752
+  FINE    r=3 sd A   6.059 B   4.552  ratio 0.751  corr  0.222   ac-x  0.16/ 0.48   ac-y  0.53/ 0.69
+  SHIFT  low-band mae   3.4391 ->   3.4391 at (+0,+0)  removes   0.0 %
+VERDICT: CONTENT
+```
+
+**Verdict: the residual is two mechanisms and neither is a resampling.** 44 % of the raw `mae` survives a
+17×17 low-pass and is an affine pair at gain **0.830** (`r² 0.887`) — a measured coarse contrast deficit, the
+first clean estimate of it, because every earlier affine fit was frame-wide and landed at `slope 0.69, r² 0.63`
+between the two bands. The other 56 % is fine detail the two arms do not share (**correlation 0.222**, sd ratio
+0.751) and no shift explains it (±4 px search returns `(+0,+0)`, removes 0.0 %). So the sampling family's two
+predictors both fail — a filter/LOD/uv difference would keep the fine band correlating, a geometry/projection
+difference would be a shift — and the value/mix family is confined to the coarse half. Detail:
+`docs/gbi-free/findings/3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md`. The next
+unit is named there: a per-draw `[natdraw]`/`[gbdraw]` line (draw ordinal + texture content hash + `cc`) on both
+arms, to compare which content each arm BINDS to draw N — the one comparison the two texture censuses (iter
+170 contents, iter 171 events) never made. No lever, no default change, and the standing row above is unchanged.
