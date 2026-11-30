@@ -1659,6 +1659,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
                           C3dMatPlan *p)
 {
     int cyc, i, ncyc = two_cyc ? 2 : 1;
+    int at_ref_019 = 0;   /* S11: this render id's cutout is the REFERENCE's 0.19, not the HW 0xC0 */
     /* ★ The material's own second-tile flag, resolved ONCE (see c3d_plan_stage). */
     const int have_tex1 = (m->key.flags & TGFX_MF_TEX1) ? 1 : 0;
 
@@ -1723,6 +1724,15 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
             p->blend = 1; p->depth_write = 1; p->at_en = 1; break;
         case TGFX_RM_TEX_EDGE_NODEPTH:
             p->blend = 1; p->depth_write = 0; p->at_en = 1; break;
+        /* ★ S11 (3DS-7d) — the automap's line quads: the reference's texedge rule is a COVERAGE test
+         * that leaves the survivors OPAQUE (`alpha > 0.19 -> alpha = 1.0`, so the blend it leaves on
+         * multiplies by 1). Two facts stop TEX_EDGE_NODEPTH from being that on this backend: its cutout
+         * is the HW-confirmed 0xC0 foliage rule (not 0.19), and it cannot also force the TEV alpha to 1
+         * — so a dim map region (map.c authors opac down to 75) would be DISCARDED, i.e. missing.
+         * The preset is therefore "cutout at the reference's own 0.19, then write it opaque": blend
+         * off + a 0x30 threshold. 0.19*255 = 48.45, so `alpha > 48` is `alpha > 0.19` exactly. */
+        case TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH:
+            p->blend = 0; p->depth_write = 0; p->at_en = 1; at_ref_019 = 1; break;
         case TGFX_RM_NOOP: case TGFX_RM_VISCVG:
             p->blend = 0; p->depth_write = 0; break;
         default:
@@ -1769,7 +1779,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      *     TGFX_MF_ALPHA_MASK             (opt_alpha_threshold)-> 0x08
      *     zero-coverage discard (3DS-5c, no coverage at all)-> 0x00
      * `at_en` is the ENABLE and `at_ref` the threshold, so the dedup keys on both. */
-    if (p->at_en)                               p->at_ref = 0xC0;
+    if (p->at_en)                               p->at_ref = at_ref_019 ? 0x30 : 0xC0;
     else if (p->zero_cov)                       p->at_ref = 0x00;
     else if (m->key.flags & TGFX_MF_ALPHA_MASK) p->at_ref = 0x08;
     else                                        p->at_ref = 0x00;
@@ -2552,9 +2562,10 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  *   S6  sky        -> tgfx_draw_dyn_mvp, TRIS (3DS-7a)
  *   S8  particles  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — one staged quad per particle, 6 verts)
  *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — per-rung matrices baked CPU-side, world-space)
- *   S10 HUD/text   -> tgfx_2d_quad / tgfx_2d_fill (C3D stubs at :2416/:2420)
- *   S11 automap    -> tgfx_draw_lines (C3D stub at :2407)
- *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (same stub)
+ *   S10 HUD/text   -> tgfx_draw_dyn_mvp, QUADS_NDC (3DS-7c — screen-space, 4 verts -> 6, MONO transform)
+ *   S11 automap    -> tgfx_draw_dyn_mvp, LINES (3DS-7d — CPU NDC expansion to quads, then the 2-D submit)
+ *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (transport landed with 3DS-7c;
+ *                     the seam itself is 3DS-7e, which must also prove the tint's stream position)
  * S12 (sun/z-read) is CPU-side (`Sun__NativeOpacity`): it needs no GPU transport, but it is left out
  * of this set until the sky arm it describes is native too, so the mask cannot create a half-arm.
  * Returning 0 for a path is the FAIL-SAFE: the caller keeps the Fast3D gSPDisplayList. */
@@ -2569,6 +2580,8 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
         case TGFX_SEAM_S8:   /* particles     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
         case TGFX_SEAM_S9:   /* fx/swoosh     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
+        case TGFX_SEAM_S10:  /* HUD/text/menus — tgfx_draw_dyn_mvp (QUADS_NDC, 3DS-7c) */
+        case TGFX_SEAM_S11:  /* automap lines  — tgfx_draw_dyn_mvp (LINES -> NDC quads, 3DS-7d) */
             return 1;
         default:
             return 0;
@@ -3014,6 +3027,15 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
  * time with the frame's render target bound and this cmd's viewport already set — the same contract as
  * tgfx_c3d_apply_native_uv, which it generalises (that one is now the material-less probe path).
  * `tfm` is the eye transform of the pass being replayed (see tgfx_c3d_apply_native_uv / 3DS-5a). */
+/* ★ 3DS-7c — "this replayed draw is 2-D". Set by the replay (gfx_citro3d.cpp) immediately before
+ * `tgfx_c3d_apply_native_draw` for a cmd carrying TGFX3DS_NATF_2D, cleared right after. It exists
+ * instead of a fourth parameter because the ONE thing it changes inside the material apply is the
+ * half-texel centre bias lane, and threading a flag through the (probe-shared) signature for a single
+ * `bs = bt = 0` would make every probe caller state a 2-D-ness it does not have. Reset to 0 at the end
+ * of every apply, so a later 3-D draw can never inherit it. */
+static int s_nd2d;
+void tgfx_c3d_native_draw_2d(int on) { s_nd2d = on ? 1 : 0; }
+
 void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
@@ -3070,6 +3092,27 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
               C3D_TexSetFilter((C3D_Tex *) gtex, f, f);
           } }
         C3D_TexBind(0, (C3D_Tex *) gtex);
+    }
+    /* ★ 3DS-7c — UNIT 1, the second TILE. Until now this backend bound unit 0 only, so a material that
+     * named `TEXEL1` had to be mapped onto unit 0 (see the `c3d_plan_stage` note at :1349) — correct for
+     * the world, whose `G_CC_TRILERP` names a tile it does not have, and WRONG for the one seam that
+     * genuinely uses two tiles: the HUD's two-unit glyph combiner (`G_CC_MULTIBIT_ALPHA`, staged by
+     * onscrn.c as `TGFX_CC_MULTIBIT_ALPHA_PASS2` + `TGFX_MF_TEX1`). S10 becomes native on this backend in
+     * this change, so the bind lands with it — the vertex stage already writes `outtc1` (same uv, exactly
+     * as the RDP drives both tiles from one s/t) and `c3d_plan_stage` already resolves a `C3D_S_TEX1`
+     * selector to `GPU_TEXTURE1`, so the missing half was this one register write. The per-draw wrap
+     * re-assert is unconditional for the same reason as unit 0's: the parameters live on a texture object
+     * shared by content hash. A material without `TEX1` leaves unit 1 alone — its plan never reads
+     * `GPU_TEXTURE1`, so a stale binding there cannot substitute a texture. */
+    if (nm->mat.tex1 > TGFX_NULL) {
+        const void *gtex1 = NULL;
+        float us1 = 1.0f, vs1 = 1.0f;
+        tgfx_c3d_tex_gpu(nm->mat.tex1, &gtex1, &us1, &vs1);
+        if (gtex1) {
+            C3D_TexSetWrap((C3D_Tex *) gtex1, (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_s,
+                                        (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_t);
+            C3D_TexBind(1, (C3D_Tex *) gtex1);
+        }
     }
     /* ★ 3DS-6: NAME the resolved plan for the first few world draws. The remaining 3DS-6 surface is
      * "state" (depth map / alpha pipe / blend), and a claim about state that cannot be read back out of
@@ -3202,6 +3245,12 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                 bt += dt / (float) s_textures[ti].ph;
             } }
     }
+    /* ★ 3DS-7c — the 2-D (texrect twin) convention: NO half-texel centre bias. The interpreter builds a
+     * texrect's four verts straight from the U10.2 coordinates and samples the texel corner
+     * (gfx_pc.cpp gfx_dp_texture_rectangle; the GL arm zeroes its uvBias for the same draw class at
+     * tgfx_gl.c:2785). A 3-D draw keeps the bias — its texcoords are continuous and the half-texel
+     * centre is what the reference's `+0.5f` corner->centre correction produces there. */
+    if (s_nd2d) { bs = 0.0f; bt = 0.0f; }
     uvx[0][2] = bs;
     uvx[0][3] = bt;
     qs = nm->mat.tex_q_s; qt = nm->mat.tex_q_t;
@@ -3271,6 +3320,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, nm->plan.fog_mul, nm->plan.fog_off,
                       uv_quant, texgen_en, light_en, fog_en);
+    s_nd2d = 0;   /* 3DS-7c: the flag is per DRAW — never let the next replayed draw inherit it */
 }
 
 /* 3DS-3c record path: expand a retained mesh into the shared streaming-VBO layout and QUEUE it with its
@@ -5265,24 +5315,172 @@ void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]) {
     memcpy(s_lookat, coeffs, sizeof s_lookat);
     s_lookat_valid = 1;
 }
-/* Same: the C3D native draw (which will own a CPU pre-projection) lands with the rest of the C3D
- * consumer; nothing here projects, so the aspect mirror has no consumer yet. */
+/* ★ 3DS-7c — the interpreter's live X aspect operands, published at every native marker
+ * (gfx_pc.cpp:3522) with the SAME four values tgfx_gl.c consumes. The 2-D HUD needs them: the reference
+ * builds a texrect's NDC with `(ofs*w + x) * scale / ratio` and then the widescreen pillarbox, so a 2-D
+ * quad that skipped them would be offset/wider than the arm it is replacing. Stored, not consumed by a
+ * CPU pre-projection (the C3D transport hands `mp` to the shader); `tgfx_hud_ndc` is the consumer. */
+static float s_ar_ofs, s_ar_scale = 1.0f, s_ar_ratio = 1.0f;
+static int   s_ar_fb;
 void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active) {
-    (void)ofs; (void)scale; (void)ratio; (void)fb_active;
+    s_ar_ofs = ofs; s_ar_scale = scale;
+    s_ar_ratio = (ratio != 0.0f) ? ratio : 1.0f;   /* the interpreter divides by it; never 0 there */
+    s_ar_fb = fb_active ? 1 : 0;
+}
+/* gfx_pc.cpp:1458-1461 verbatim (a render-to-texture pass skips it). */
+static inline float c3d_aspect_adjust_x(float x, float w) {
+    if (s_ar_fb) return x;
+    return (s_ar_ofs * w + x) * s_ar_scale / s_ar_ratio;
+}
+/* gfx_pc.cpp:1676-1682 verbatim (`gfx_ws_pillarbox`): scale a clip-space X into the CENTRED 4:3 region so
+ * 2-D content stays undistorted on a wide output. The interpreter applies it to every vertex of a 2-D
+ * (ortho) projection (`gfx_pc.cpp:1728`), i.e. the HUD texrects, the menu ortho tris and the automap's
+ * line endpoints alike — so both of this backend's 2-D consumers share ONE spelling of it here. */
+static inline float c3d_ws_pillarbox(float x) {
+    extern int g_cfg_widescreen;
+    extern float g_turok_aspect;
+    if (g_cfg_widescreen && g_turok_aspect > 1.3334f) return x * (4.0f / 3.0f) / g_turok_aspect;
+    return x;
 }
 
-/* S10: the C3D backend is a stub for the native 2-D dynamic path (tgfx_draw_dyn_mvp below draws
- * nothing), so this is the plain screen->NDC mapping without the aspect/pillarbox correction the
- * GL backend applies. Keep the two in step when the C3D dyn path lands. */
+/* ★ S10 (HUD/2D) — an N64 screen PIXEL -> device NDC, the C3D half of tgfx_gl.c:877. Same three steps the
+ * reference's texrect build uses (gfx_pc.cpp gfx_dp_texture_rectangle): `x/160 - 1`, `-(y/120) + 1`, the
+ * interpreter's X aspect adjustment, then the widescreen 2-D pillarbox. This function is the game's ONLY
+ * source of the staged 2-D quad's coordinates (onscrn.c:3591/3775), so if the two backends disagree here
+ * the whole HUD moves — it is not a per-element offset. */
 void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
-    if (ox) *ox = px * (1.0f / 160.0f) - 1.0f;   /* HALF_SCREEN_WIDTH, see tgfx_gl.c */
-    if (oy) *oy = 1.0f - py * (1.0f / 120.0f);   /* HALF_SCREEN_HEIGHT */
+    /* The divisor is HALF the screen (the interpreter's `x / (4*HALF_SCREEN_WIDTH) - 1` with
+     * SCREEN_WIDTH = 320, i.e. `x / 160 - 1`); dividing by 320 would shrink the HUD toward the centre. */
+    float x = px * (1.0f / 160.0f) - 1.0f;
+    float y = 1.0f - py * (1.0f / 120.0f);
+    x = c3d_aspect_adjust_x(x, 1.0f);
+    x = c3d_ws_pillarbox(x);
+    if (ox) *ox = x;
+    if (oy) *oy = y;
 }
 
 /* ============================ dynamic geometry ============================ */
+/* A retained vertex pool is not needed by this backend: every dynamic consumer stages through
+ * `tgfx_native_stage_dyn` (which COPIES into the frame pool) and replays through `tgfx_draw_dyn_mvp`.
+ * These stay as the documented no-ops the HAL allows (a caller that allocates and then draws through
+ * `tgfx_dyn_alloc` is using the PC-only immediate path, which has no C3D arm). */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
 void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
-void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (void)nv; (void)width_px; }
+/* The shared dynamic submit (3DS-7c) lives below with the transport it belongs to, so the
+ * immediate line entry above it can still route through it. */
+static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                           const float *mp, int is2d);
+
+/* ★ 3DS-7d (S11) — the automap's gspL3DEX segments.
+ *
+ * Turok draws the map with the line microcode: each `gSPLine3D` is rasterised by the RDP as a SCREEN-SPACE
+ * segment of width (1.5 + wd/2) N64 pixels, and the interpreter reproduces that by expanding the segment
+ * into a quad in NDC (`gfx_sp_line3d`, gfx_pc.cpp:2488-2523). The expansion cannot happen at the emit site
+ * — the map's MVP is only live when the NOOP marker replays — so it happens here, in the same place and
+ * with the same formula the GL arm uses (`expand_lines_ndc`, tgfx_gl.c:2710). Keeping the formula rather
+ * than inventing one is what makes the two native arms agree with the reference: the endpoints are the
+ * PROJECTED ones (`x/w`), the perpendicular is taken in screen-PIXEL space so the line has a uniform width
+ * in any direction, and the two triangles are the interpreter's own (0,1,2)+(1,3,2).
+ *
+ * ★ TWO THINGS THIS BACKEND MUST DO THAT THE GL ARM DOES NOT, because the panel is 5:3 and widescreen is
+ * on there: the interpreter's X aspect adjustment and its 2-D pillarbox are applied to the CLIP-SPACE x of
+ * every vertex of a 2-D projection BEFORE the divide (`gfx_pc.cpp:1724-1728`), so the reference's map lines
+ * land in the centred 4:3 band. Skipping them would place the map off-centre and ~25 % wide in device -
+ * > reference terms, which is exactly the class of "the transport draws, but not where the reference does"
+ * residual the A/B exists to catch.
+ *
+ * `wd` is 0 at every Turok call site, so the width is the constant 1.5 N64 px scaled with the viewport
+ * height exactly like the reference. Returns vertices written (a multiple of 6), 0 = nothing to draw. */
+static TGfxVtxDyn *s_lnv; static int s_lncap;
+static int c3d_expand_lines(const TGfxVtxDyn *v, int nv, const float *mp, float width_px)
+{
+    /* The panel, not 320x240: this is the C3D backend, so the fallback (a mask without S4, whose
+     * tgfx_set_viewport feed is what supplies s_vp) is the DEVICE resolution the interpreter would use. */
+    const float vw = (s_vp[2] > 0) ? (float) s_vp[2] : 400.0f;
+    const float vh = (s_vp[3] > 0) ? (float) s_vp[3] : 240.0f;
+    const float hw = vw * 0.5f, hh = vh * 0.5f;
+    const float n64_px = (width_px > 0.0f) ? width_px : 1.5f;   /* gfx_sp_line3d's (1.5 + wd/2), wd == 0 */
+    const float half_px = n64_px * 0.5f * (vh / 240.0f);
+    extern int g_turok_proj_is_2d;
+    const int is2d = (g_turok_proj_is_2d != 0);
+    int i, n = 0;
+
+    if (nv < 2) return 0;
+    if (((nv / 2) * 6) > s_lncap) {
+        const int nc = (nv / 2) * 6 + 64;
+        TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_lnv, (size_t) nc * sizeof(*nd));
+        if (!nd) return 0;
+        s_lnv = nd; s_lncap = nc;
+    }
+    for (i = 0; i + 1 < nv; i += 2) {
+        const TGfxVtxDyn *ea = &v[i], *eb = &v[i + 1];
+        float ax, ay, az, aw, bx, by, bz, bw, dx, dy, len, nx, ny;
+        /* The four corners live in their OWN array: the fan-out below writes s_lnv[n..n+5], so an
+         * aliased corner would be overwritten before it is read (the S11 "half-width lines" bug
+         * tgfx_gl.c documents at its q[4] — same trap, same fix). */
+        TGfxVtxDyn q[4];
+        static const float sgn[4] = { 1.0f, -1.0f, 1.0f, -1.0f };
+        static const int   tri[6] = { 0, 1, 2, 1, 3, 2 };
+        int k;
+
+        ax = ea->x*mp[0] + ea->y*mp[4] + ea->z*mp[8]  + mp[12];
+        ay = ea->x*mp[1] + ea->y*mp[5] + ea->z*mp[9]  + mp[13];
+        az = ea->x*mp[2] + ea->y*mp[6] + ea->z*mp[10] + mp[14];
+        aw = ea->x*mp[3] + ea->y*mp[7] + ea->z*mp[11] + mp[15];
+        bx = eb->x*mp[0] + eb->y*mp[4] + eb->z*mp[8]  + mp[12];
+        by = eb->x*mp[1] + eb->y*mp[5] + eb->z*mp[9]  + mp[13];
+        bz = eb->x*mp[2] + eb->y*mp[6] + eb->z*mp[10] + mp[14];
+        bw = eb->x*mp[3] + eb->y*mp[7] + eb->z*mp[11] + mp[15];
+        if (aw <= 0.0f || bw <= 0.0f) continue;       /* behind the eye (gfx_sp_line3d) */
+        /* The interpreter applied these two to the vertex's clip x before projecting it, so the
+         * divide must happen AFTER them (see the note above). */
+        ax = c3d_aspect_adjust_x(ax, aw); if (is2d) ax = c3d_ws_pillarbox(ax);
+        bx = c3d_aspect_adjust_x(bx, bw); if (is2d) bx = c3d_ws_pillarbox(bx);
+        ax /= aw; ay /= aw; az /= aw;
+        bx /= bw; by /= bw; bz /= bw;
+
+        dx = (bx - ax) * hw; dy = (by - ay) * hh;
+        len = sqrtf(dx * dx + dy * dy);
+        if (len < 1e-6f) continue;                    /* degenerate segment */
+        nx = (-dy / len) * half_px / hw;
+        ny = ( dx / len) * half_px / hh;
+
+        for (k = 0; k < 4; k++) {
+            const TGfxVtxDyn *src = (k < 2) ? ea : eb;
+            const float px = (k < 2) ? ax : bx, py = (k < 2) ? ay : by, pz = (k < 2) ? az : bz;
+            q[k] = *src;
+            q[k].x = px + sgn[k] * nx;
+            q[k].y = py + sgn[k] * ny;
+            q[k].z = pz;
+        }
+        for (k = 0; k < 6; k++) s_lnv[n + k] = q[tri[k]];
+        n += 6;
+    }
+    return n;
+}
+
+void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px)
+{
+    /* HAL immediate entry. No game caller uses it (the automap stages through
+     * tgfx_native_stage_dyn so its lines replay at their DL marker, in order); it exists for the HAL
+     * contract, so the vertices are taken as already CLIP-SPACE (identity MVP), which is the only space
+     * an un-staged caller could be in without a matrix. Colour comes from the per-vertex shade, so the
+     * material is the same untextured PRIMITIVE one the map stages — with blend on and depth off, the
+     * state an `*_LINE` render mode carries (the map's own G_RM_AA_XLU_LINE). */
+    static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    TGfxMaterial m;
+    int n;
+    if (!s_nat_ready || !v || nv < 2) return;
+    n = c3d_expand_lines(v, nv, ident, width_px);
+    if (n < 3) return;
+    memset(&m, 0, sizeof m);
+    m.key.combine = (uint16_t) TGFX_CC_PRIMITIVE;
+    m.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;   /* blend on, depth off */
+    m.tex = TGFX_NULL; m.tex1 = TGFX_NULL;
+    m.env[0] = m.env[1] = m.env[2] = m.env[3] = 255;
+    m.tex_scale_s = m.tex_scale_t = 1.0f;
+    c3d_dyn_submit(s_lnv, n, &m, ident, 1);
+}
 /* ==================== 3DS-7a: the DYNAMIC transport (S6 sky first) ====================
  *
  * The world path (tgfx_draw_mesh_mvp) draws a RETAINED mesh: positions are s16 object-space ints pulled
@@ -5314,23 +5512,18 @@ void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) { (void)v; (vo
  * and the seams that ride this transport are screen-covering or billboard geometry that the reference
  * also clips per-triangle only. When S11's line expansion and S13's NDC quad arrive they carry their own
  * conventions (see tgfx_draw_lines / the QUADS_NDC branch on GL); they are not this unit. */
-void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
-                       const float *mp, int prim)
+/* ★ 3DS-7c — THE SHARED SUBMIT: expand a caller's vertex list into the 10-float VBO layout, stage the
+ * material plan, and queue the cmd. Every dynamic consumer (world-space TRIS from S6/S8/S9, the
+ * screen-space QUADS_NDC of S10/S13) funnels through here, so there is exactly ONE place that decides the
+ * vertex units, the viewport/clip rect and the queue flags — the same discipline the world mesh path
+ * follows with `c3d_native_stage_mat` + `gfx_citro3d_native_queue`.
+ * `is2d` marks a screen-space draw: its vertices are already clip-space (so `mp` is the identity) and the
+ * replay must use the MONO transform, not the eye's (TGFX3DS_NATF_2D). */
+static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                           const float *mp, int is2d)
 {
     int mi, k, vpx, vpy, vpw, vph;
     const int *sc;
-    if (!s_nat_ready || !v || !mat || !mp || nv < 3) return;
-    if (prim != TGFX_PRIM_TRIS) {
-        /* Refuse rather than draw a strip/quad/line list as independent triangles (garbage). */
-        { extern int g_cfg_debug;
-          static int s_pl;
-          if (g_cfg_debug && s_pl < 3) {
-              char lb[128];
-              snprintf(lb, sizeof lb, "[tgfx3ds] native dyn: prim=%d not implemented (draw skipped)", prim);
-              plat3dsBootLog(lb); s_pl++;
-          } }
-        return;
-    }
     if (nv > s_exp_cap) {
         float *ne = (float *) realloc(s_exp, (size_t) nv * 10 * sizeof(float));
         if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: expansion alloc FAILED"); return; }
@@ -5363,28 +5556,130 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     vpx = s_vp[0]; vpy = s_vp[1]; vpw = s_vp[2]; vph = s_vp[3];
     sc = (s_sc[2] > 0 && s_sc[3] > 0) ? s_sc : NULL;
     if (vpw <= 0 || vph <= 0) { vpx = vpy = vpw = vph = 0; }
-    if (!gfx_citro3d_native_queue(s_exp, nv, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
-                                  vpx, vpy, vpw, vph, sc, mi)) {
+    if (!gfx_citro3d_native_queue(s_exp, nv, mp, 0xFFFFFFFFu,
+                                  TGFX3DS_NATF_WORLD | (is2d ? TGFX3DS_NATF_2D : 0u),
+                                  NULL, 1.0f, 1.0f, vpx, vpy, vpw, vph, sc, mi)) {
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
         return;
     }
     { extern int g_cfg_debug; static int s_ok;
       if (g_cfg_debug && s_ok < 8) {
           char lb[160];
-          snprintf(lb, sizeof lb, "[tgfx3ds] native dyn QUEUED nv=%d mat=%d cc=%u",
-                   nv, mi, (unsigned) mat->key.combine);
+          snprintf(lb, sizeof lb, "[tgfx3ds] native dyn QUEUED nv=%d mat=%d cc=%u%s",
+                   nv, mi, (unsigned) mat->key.combine, is2d ? " 2d" : "");
           plat3dsBootLog(lb); s_ok++;
       } }
 }
 
+void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                       const float *mp, int prim)
+{
+    /* ★ 3DS-7d: LINES take PAIRS, so the minimum is 2, not 3. The S11 map stages one vertex per
+     * segment ENDPOINT (map.c MAP_LINE appends two), and a scope that happens to carry a single
+     * segment (a two-region map) is legal — the shared `nv < 3` guard silently dropped it. Every
+     * other primitive below still refuses fewer than 3 at its own branch. */
+    if (!s_nat_ready || !v || !mat || !mp || nv < 2) return;
+    /* ★★ 3DS-7c (S10/S13) — SCREEN-SPACE QUADS. The caller's 4 verts are ALREADY clip-space
+     * (`ul, ll, ur, lr`; the game builds them with `tgfx_hud_ndc`), so the GL arm draws them under an
+     * IDENTITY MVP with culling off and no uv bias (tgfx_gl.c:2785-2805). PICA has no quad primitive in
+     * this transport — the replay issues GPU_TRIANGLES — so the quad is fanned into the interpreter's own
+     * two triangles ((ul,ll,ur) + (ll,lr,ur), gfx_pc.cpp gfx_dp_texture_rectangle) here, at RECORD time,
+     * and submitted as a 6-vertex list. The identity `mp` is passed through to the queue so the replay's
+     * `c3d_native_mvp` composes `tf x I` = the panel transform alone, exactly like a Fast3D texrect whose
+     * verts are handed to buildTransform. */
+    if (prim == TGFX_PRIM_QUADS_NDC) {
+        static const int tri[6] = { 0, 1, 2, 1, 3, 2 };
+        TGfxVtxDyn six[6];
+        float id[16];
+        int k;
+        if (nv < 4) return;
+        for (k = 0; k < 6; k++) six[k] = v[tri[k]];
+        memset(id, 0, sizeof id);
+        id[0] = id[5] = id[10] = id[15] = 1.0f;   /* column-major identity (the same either way up) */
+        c3d_dyn_submit(six, 6, mat, id, 1);
+        return;
+    }
+    if (prim == TGFX_PRIM_LINES) {
+        /* ★ 3DS-7d (S11) — the automap. Expand the segments to screen-space quads with the
+         * interpreter's own formula (c3d_expand_lines), then submit the resulting triangle list as a
+         * SCREEN-SPACE (2-D) draw: identity MVP, the MONO transform on replay and no half-texel bias,
+         * exactly like the QUADS_NDC branch above — a line quad has no facing and no parallax, and the
+         * Fast3D arm flattens the same draws (the map's projection is ortho, gfx_citro3d.cpp:2586). */
+        float id[16];
+        const int n = c3d_expand_lines(v, nv, mp, 0.0f);   /* wd == 0 at every Turok call site */
+        { extern int g_cfg_debug; static int s_ll;
+          /* ★ 3DS-7d acceptance — BOTH MATRIX SCOPES. The map stages one LINES batch per scope
+           * (map.c:1007 the mMap region/player/enemy batch, :1054 the mIdent compass batch), so a
+           * boot with `forcemap 1` must show a PER-FRAME pair of these lines with very different
+           * segment counts (hundreds vs six). One number would be a half-transport (the iter-132
+           * clip-rect class), so this is the observation the box asks for, not a guess. */
+          if (g_cfg_debug && s_ll < 16) {
+              char lb[160];
+              snprintf(lb, sizeof lb, "[tgfx3ds] native lines QUEUED segs=%d nv=%d quads=%d 2d",
+                       nv / 2, nv, n / 6);
+              plat3dsBootLog(lb); s_ll++;
+          } }
+        if (n < 3 || !mat) return;
+        memset(id, 0, sizeof id);
+        id[0] = id[5] = id[10] = id[15] = 1.0f;
+        c3d_dyn_submit(s_lnv, n, mat, id, 1);
+        return;
+    }
+    if (prim != TGFX_PRIM_TRIS) {
+        /* Refuse rather than draw a strip/quad/line list as independent triangles (garbage). */
+        { extern int g_cfg_debug;
+          static int s_pl;
+          if (g_cfg_debug && s_pl < 3) {
+              char lb[128];
+              snprintf(lb, sizeof lb, "[tgfx3ds] native dyn: prim=%d not implemented (draw skipped)", prim);
+              plat3dsBootLog(lb); s_pl++;
+          } }
+        return;
+    }
+    c3d_dyn_submit(v, nv, mat, mp, 0);
+}
+
 /* ============================ 2D ============================ */
-void tgfx_2d_begin(int w, int h) { (void)w; (void)h; }
+/* ★ 3DS-7c — the HAL's immediate 2-D path, mirroring tgfx_gl.c's `tgfx_2d_begin`/`emit_quad`: the caller
+ * supplies N64 SCREEN PIXELS under the ortho that `tgfx_2d_begin(w,h)` declares, and the backend turns
+ * each rect into the same screen-space quad the staged S10 consumer stages. (The game's HUD does NOT use
+ * this path — it stages through `tgfx_native_stage_dyn` so its draws replay at their DL marker; these
+ * exist for the HAL contract and for `tgfx_fullscreen_tint`.) */
+static int s_2d_w = 320, s_2d_h = 240;
+void tgfx_2d_begin(int w, int h) { if (w > 0) s_2d_w = w; if (h > 0) s_2d_h = h; }
+static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
+                        float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm)
+{
+    TGfxVtxDyn q[4];
+    TGfxMaterial m;
+    const float x1 = x + w, y1 = y + h;
+    const float hw = 0.5f * (float) s_2d_w, hh = 0.5f * (float) s_2d_h;
+    /* the tgfx_2d_begin ortho (pixel -> NDC), evaluated on the CPU because the transport's 2-D branch
+     * takes clip-space vertices and an identity `mp`. */
+    q[0].x = x / hw - 1.0f;  q[0].y = 1.0f - y / hh;   q[0].u = u0; q[0].v = v0; q[0].z = 0.0f;
+    q[1].x = x / hw - 1.0f;  q[1].y = 1.0f - y1 / hh;  q[1].u = u0; q[1].v = v1; q[1].z = 0.0f;
+    q[2].x = x1 / hw - 1.0f; q[2].y = 1.0f - y / hh;   q[2].u = u1; q[2].v = v0; q[2].z = 0.0f;
+    q[3].x = x1 / hw - 1.0f; q[3].y = 1.0f - y1 / hh;  q[3].u = u1; q[3].v = v1; q[3].z = 0.0f;
+    memset(&m, 0, sizeof m);
+    m.key.render = (uint16_t) rm;
+    m.key.combine = (t != TGFX_NULL) ? (uint16_t) TGFX_CC_MODULATERGBA : (uint16_t) TGFX_CC_PRIMITIVE;
+    m.key.flags = (t != TGFX_NULL) ? (uint32_t) (TGFX_MF_CLAMP_S | TGFX_MF_CLAMP_T) : 0u;
+    m.tex = t;
+    m.tex1 = TGFX_NULL;
+    memcpy(m.prim, rgba, 4);
+    m.env[0] = m.env[1] = m.env[2] = m.env[3] = 255;
+    m.prim_lod = 0;
+    m.tex_scale_s = 1.0f; m.tex_scale_t = 1.0f;
+    m.tex_q_s = 0.0f; m.tex_q_t = 0.0f;
+    { int i; for (i = 0; i < 4; i++) memcpy(q[i].rgba, rgba, 4); }
+    tgfx_draw_dyn_mvp(q, 4, &m, (const float *) 0, TGFX_PRIM_QUADS_NDC);
+}
 void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
                   float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
-    (void)t; (void)x; (void)y; (void)w; (void)h; (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba; (void)rm;
+    c3d_2d_quad(t, x, y, w, h, u0, v0, u1, v1, rgba, rm);
 }
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
-    (void)x; (void)y; (void)w; (void)h; (void)rgba; (void)rm;
+    c3d_2d_quad(TGFX_NULL, x, y, w, h, 0.0f, 0.0f, 0.0f, 0.0f, rgba, rm);
 }
 void tgfx_2d_end(void) { }
 void tgfx_fullscreen_tint(const uint8_t rgba[4]) { (void)rgba; }

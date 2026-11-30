@@ -4491,3 +4491,37 @@ md5); a frame-wide shading shift would instead have implicated the material plan
 residual here inherits the parked 3DS-6 material residual (a particle is a translucent alpha-blended
 depth-tested draw), so it is recorded, not chased: the phase gate is "transport exists + a measured row".
 Finding: `docs/gbi-free/findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md`.
+
+## 3DS-7d — a seam that covers 0.5 % of the frame must be scored on its own footprint, not the frame's `mae` (iter 284)
+
+The automap is `gspL3DEX` lines: each segment is a screen-space quad of width `1.5 + wd/2` N64 px,
+expanded by the interpreter's own `gfx_sp_line3d` formula. The native transport
+(`tgfx_draw_dyn_mvp`'s `TGFX_PRIM_LINES` branch → `c3d_expand_lines` → the shared `c3d_dyn_submit`
+as a MONO-transform 2-D draw) reproduces it **exactly** on the device: on the map's own 498 pixels
+the two arms are byte-identical (`mae 0.0`, `max_delta 0`), while the row's whole-frame `mae 8.803`
+is the standing 3DS-6 world-shading residual (`mae 8.849` off-footprint). Whole-frame `mae` could
+never have shown that — the seam is 0.5 % of the pixels and the residual owns the rest.
+
+Three reusable pieces came out of it:
+
+1. **A scene-lever instrument for a HID-less harness.** The device runs inject no input, so the map
+   could not be opened at all. `turok.cfg forcemap 1` holds `MapToggle` in `CTMove__UpdateMap`
+   (scene state only, never a render detail) and is set for **both** arms, so it cannot bias the
+   diff. The map's footprint then comes from diffing two boots of the SAME arm (`forcemap 1` vs
+   `0`): 498 px in a 193x122 bbox at 2.12 % fill — the thin-line signature, not a panel and not zero.
+2. **Prove "both scopes", do not assume it.** `DoDrawMap` stages one LINES batch per matrix scope
+   (`mMap`: region edges + player/enemy markers; `mIdent`: the compass). A single `QUEUED` line
+   would be a half-transport. The boot log must show a per-frame PAIR with different segment counts
+   (`segs=2` player marker + `segs=6` compass, later `segs=17` + `segs=6`).
+3. **A preset is not reusable just because the names rhyme.** The map's reference render mode is
+   `G_RM_AA_XLU_LINE`, whose net effect is "cut out at 0.19, then write the survivors OPAQUE".
+   PICA's `TEX_EDGE_NODEPTH` is the HW-confirmed `0xC0` foliage cutout and does **not** force alpha
+   to 1 — reusing it discards the map's dim regions (map.c authors opacity down to 75). Hence
+   `TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH`, realized in both backends in the same change
+   (`tgfx_gl.c` cutout/no-blend; `tgfx_c3d.c` `at_ref 0x30` = `0.19*255` + blend off).
+
+Also fixed a latent guard bug this seam exposed: `tgfx_draw_dyn_mvp` refused `nv < 3`, which
+silently dropped a legal **single-segment** (2-vertex) LINES batch — the one primitive whose
+minimum is a pair.
+
+Finding: `docs/gbi-free/findings/3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md`.

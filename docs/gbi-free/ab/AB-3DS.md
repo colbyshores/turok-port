@@ -438,3 +438,52 @@ material residual's surface — recorded, not chased (3DS-6's `mae ≤ 2` is not
 **Still open:** the frame-190 control (mask without `s9`) so S9's own contribution is attributed the
 same way, plus a `[tgfx3ds] native dyn QUEUED` population line from a `debug 1` boot.
 Detail: `docs/gbi-free/findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md`.
+| 2026-11-30T14:14Z | `native s1,s2,s3,s4,s5,s7,s10 + warp=0 + capture_frame=64` | 64 | 9.0181 | 37.9760 % | c98bb37e | 60375417 |
+| 2026-11-30T14:16Z | `native s1,s2,s3,s4,s5,s7,s10 + warp=0 + capture_frame=300` | 300 | 8.8212 | 37.7719 % | d71c198c | 2d9b83ea |
+
+**3DS-7c (S10 HUD/text/menus) — transport rows.** Mask `s1,s2,s3,s4,s5,s7,s10`, `warp=0`, two frames.
+Both arms `BOOT_OK`; in arm B's `boot.log` the staged 2-D draws reach the rasterizer
+(`[tgfx3ds] native dyn QUEUED nv=6 mat=100..107 cc=35 2d`, i.e. the two-tile glyph combiner
+`TGFX_CC_MULTIBIT_ALPHA_PASS2` resolved a plan, with no `NO PLAN` / `QUEUE REJECTED` / `not implemented`
+lines), so S10's transport is live — but **these rows are no-regression datapoints, not a parity verdict**:
+at `warp 0` frames 64 and 300 *neither* arm has HUD pixels (count of `min(rgb) > 150`: A=1, B=0), so there
+is nothing HUD-shaped for the diff to attribute. The S10 parity target is carried to **3DS-7f**, which must
+include a frame with the HUD up (and a menu frame) — `mae 8.8` here is the standing 3DS-6 material residual's
+range, not a 2-D measurement.
+
+| UTC | arm B | frame | mae | bad_pct | A md5 | B md5 |
+|---|---|---|---|---|---|---|
+| 2026-11-30T07:13Z | `native s1,s2,s3,s4,s5,s7,s10 + warp=0 + capture_frame=64` | 64 | 9.0181 | 37.9760 % | c98bb37e | 60375417 |
+| 2026-11-30T07:14Z | `native s1,s2,s3,s4,s5,s7,s10 + warp=0 + capture_frame=300` | 300 | 8.8212 | 37.7719 % | — | — |
+
+Detail: `docs/gbi-free/findings/3ds7c-the-screen-space-quad-is-a-record-time-fan-and-a-mono-replay.md`.
+
+| 2026-11-30T14:25Z | `native s1,s2,s3,s4,s5,s7,s10,s11 + forcemap=1` | 300 | 6.3301 | 28.5688 % | d9924624 | 5b38237e |
+| 2026-11-30T14:26Z | `native s1,s2,s3,s4,s5,s7,s10 + forcemap=1` | 300 | 6.3301 | 28.5688 % | d9924624 | 5b38237e |
+| 2026-11-30T14:38Z | `native s1,s2,s3,s4,s5,s7,s10,s11 + forcemap=1 + capture_frame=300 + warp=0 + debug=1` | 300 | 8.8030 | 37.7052 % | 9adaf3f1 | 1d1e8150 |
+
+## 3DS-7d (S11 automap) — an exact transport under a world-shading residual
+
+Row 14:38Z above is this seam. Mask `s1,s2,s3,s4,s5,s7,s10,s11`, `warp=0`, `forcemap=1`,
+`capture_frame=300`, both arms `BOOT_OK`, captures differ. Two facts make the row a verdict
+rather than a boot:
+
+- **The map is in the scene.** `forcemap` (`tmove.c CTMove__UpdateMap`) holds `MapToggle` — a scene
+  lever both arms share, so it cannot bias the diff. Diffing two boots of the SAME native arm
+  (`forcemap 1` vs `0`, same frame) gives the map's footprint: **498 px**, bbox `(5,139)-(197,260)`,
+  **2.12 % bbox fill** (thin lines, not a panel).
+- **S11 is pixel-exact there.** On those 498 px, `mae(A,B) = 0.0`, `max_delta = 0`. Off-footprint
+  `mae = 8.849`, so the row's whole-frame `mae 8.8030` is entirely the standing 3DS-6 world-shading
+  residual — S11 contributes zero.
+- **Both matrix scopes drawn.** `DoDrawMap` stages one LINES batch per scope (`mMap` at `map.c:1007`,
+  `mIdent` compass at `:1054`). The device log shows a per-frame pair with different segment counts:
+  `native lines QUEUED segs=2` (player marker) + `segs=6` (compass), later `segs=17` (revealed
+  region edges) + `segs=6`. No `NO PLAN`, no `QUEUE REJECTED`.
+
+**Retraction of the earlier map rows (14:25Z and 14:26Z):** both reported the same pair of md5s
+(`d9924624` / `5b38237e`) for the mask WITH and WITHOUT `s11`. Identical captures across a mask
+change mean the seam was inert at the time (S11 was not yet in `tgfx_native_seam_supported()` /
+not staged), i.e. those two rows measured the map **absent**, not S11 parity. The observations
+stand as recorded; the inference "S11 adds nothing" is retracted and superseded by 14:38Z.
+
+Detail: `docs/gbi-free/findings/3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md`.
