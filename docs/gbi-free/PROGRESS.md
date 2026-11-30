@@ -3257,3 +3257,49 @@ default. The unit's result is a *retirement*, and it also corrects the instrumen
   `cc=12` draw whose shade varies but whose native plan folds a constant (or vice versa) is a *state* defect
   the operand decode above cannot see — and the per-material residual table (iter 151: `mat 29 = 25.59`) is
   already the population to rank against.
+
+### Iter 178 — the chain choice is real, per-batch, and provably value-neutral; `unsup=0` never meant "nothing substituted"
+
+Executed iter 177's named NEXT: a census field for which of the reference's three TEV chains the same
+combiner would select. **3DS-6 stays open** (`mae 6.0475` / `bad_pct 27.3875 %`, both arms md5-identical
+to the committed baseline). Two retirements and one instrument repair, in `tgfx_c3d.c` only.
+
+- **Added (measurement only):** `natdraw … sub=%d ref=%d lit=%d`. `sub` is a NEW plan counter
+  (`c3d_plan.subst`, set where an unnamed selector is drawn as the shade — `C3dTevStage.substituted`),
+  reported BESIDE `unsup` so no recorded number changes meaning. `ref` is computed at STAGING time by
+  [`c3d_ref_chain`](../../port/src/tgfx_c3d.c) from the two inputs the reference uses (`cyc1UsesI2`,
+  and whether the batch's shade lane varies) and frozen on the retained material
+  (`C3dNatMat.ref_chain`) — the plan is per-material and has no chain to record. `natdraw` also names
+  the first six `cc=12` draws now (the other band-owner class), not just the first three plus `cc=13`.
+- **Retired:** "the missing `env/envC/envS` chain selection is the band's state defect." In ONE frame the
+  same `cc=12` combiner realizes through `envC` on mats 1/2/8 (their batch's shade lane is constant) and
+  `envS` on mats 5/6/7/9/10 (it varies) — a per-batch state the native planner cannot express, and one
+  that cannot move a pixel: `envC` is reachable only through the same `i2Varies` test that makes folding
+  the lane to a constant lossless ([`gfx_citro3d.cpp:2165`](../../port/fast3d/gfx_citro3d.cpp) →
+  [`:2170`](../../port/fast3d/gfx_citro3d.cpp)).
+- **Retired, and it is the sharper one:** the four largest per-material residuals are `cc=13`
+  (mats 29/30/31, iter 151 `mat 29 = 25.59`) and they read `ref=0` — their combiner never names
+  cycle-1 INPUT_2, so the reference selects `env` and the chain question does not exist for them. The
+  band is not a chain difference, including on the draws that hurt most.
+- **Repaired:** `unsup=0` never meant "no operand was substituted". The boot shows `cc=12` draws at
+  `unsup=0 sub=1` (100 % of them: `LOD_FRACTION`, which `c3d_cls_rgb` cannot name) and `cc=13` at
+  `0/0`. Benign here (iter 177: `TEXEL1`→`TEXTURE0` collapse makes the lerp
+  `INTERPOLATE(t,t,f) == t`) — but "benign" and "absent" were indistinguishable in every artifact from
+  iter 151 to 177.
+- **The instrument's own defect, kept as the lesson:** the first cut declared `c3d_ref_chain`'s second
+  parameter a cycle COUNT and passed the planner's FLAG (0/1), so `ncyc < 2` fired on every draw and
+  `ref` read `0` — a legal value, so invisible. Found by printing the field AT STAGING time beside the
+  raw selector row (`refstage i=1 cc=12 ref=0 n=24 ncyc=2 sz=772` + `selr row=2,1,13,1,2,1,0,1,0,31,4,31,7,7,7,4`);
+  two boots. Both readings are in the artifact, deliberately.
+- Artifact: [`ab/iter178-refchain-census.md`](ab/iter178-refchain-census.md) — three boots verbatim plus
+  the inertness proof (`md5 B 9a9100fa…` = the committed arm-B baseline). `ab/AB-3DS.md` gained the row.
+- Finding: `docs/gbi-free/findings/3ds6-the-chain-choice-is-real-per-batch-and-cannot-reach-the-band-owners.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "print a new census field at the
+  point it is computed, at least once", "a per-draw difference is not a defect until the VALUE side is
+  checked", "a census field may not be narrower than its name".
+- **NEXT (named, offline first):** `c3d_stage_const`'s folded constant versus the value the reference
+  actually loads for the same stage, for the four largest-residual materials. Iter 177 compared *which
+  register* each operand reads; it never compared the register's **value** for `cc=13`'s PRIMITIVE /
+  ENVIRONMENT lanes against the interpreter's `prim_color`/`env_color` at the same draw ordinal. That is
+  a join between the already-printed per-stage dump (`mat prim=… env=…`, `cv=…`) and the interpreter's
+  `ownmat`/`[gbref]` prim/env — the last *value* lever inside iter 176's two-file bound.

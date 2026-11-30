@@ -4130,3 +4130,20 @@ natfogd ord=3 alpha=127 spread= 72 nv=48     <- mid weight, 28 % of range
    lattice cell was the viewmodel's edge entering the ±2 px window around a cell at the rect's bottom border —
    its `ndc (-1.93..-0.63)` is the viewmodel's place, not the stripe's. Report a probe's geometry beside its
    residual or a boundary bleed reads as a mechanism.
+
+### Rules from the chain-selection census (iter 178)
+
+1. **Print a new census field at the point it is computed, at least once.** The first cut of `ref=` passed the
+   planner's FLAG (`s_cycle_2cyc`, 0/1) where the function declared a cycle COUNT (`ncyc < 2`), so the guard fired
+   on every draw and the field read `ref=0` — a perfectly legal reading for `env`, and therefore invisible. The
+   one-line staging print (`refstage i=1 cc=12 ref=0 n=24 ncyc=2`) beside the raw selector row is what turned it
+   into a two-boot fix instead of an iteration of wrong conclusions.
+2. **A per-draw difference is not a defect until the VALUE side is checked.** The reference's `env/envC/envS`
+   chain is chosen per BATCH, so the same `cc=12` combiner realizes through two different chains in one frame —
+   which looks exactly like a state bug. It cannot be one, because `envC` is only reachable through the very
+   `i2Varies` test that makes folding a constant lossless. Before levering "the two arms pick different state per
+   draw", state the predicate that makes the two choices agree.
+3. **A census field may not be narrower than its name.** `natdraw … unsup=0` counted only constant-register
+   COLLISIONS, never the `C3D_S_UNSUP -> shade` substitution, which fires on 100 % of `cc=12` band-owner draws. Add
+   the new number beside the old one (`sub=`) and leave the old one's meaning untouched, so recorded artifacts stay
+   comparable and the distinction becomes visible from here on.

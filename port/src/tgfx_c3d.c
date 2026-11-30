@@ -1213,10 +1213,18 @@ typedef struct {
     int rgb_op[3],  a_op[3];         /* GPU_TEVOP_RGB_* / GPU_TEVOP_A_* */
     int rgb_const, a_const;          /* C3D_S_CPRIM/CENV/CLIT/CZERO folded here, C3D_S_UNSUP = none */
     int const_collide;               /* two different constants wanted by one pipe in this stage */
+    /* ★ 3DS-6 (iter 178) — an OPERAND the classifier could not name was SUBSTITUTED with the shade
+     * (the `default:` arm of c3d_plan_stage), which is a different event from a constant collision.
+     * `unsupported` has always counted only the collision, so every recorded `unsup=0` reads as "no
+     * operand was substituted" when it only ever meant "no constant collided" — the census field was
+     * narrower than its name. Counted separately and reported separately so recorded artifacts keep
+     * their meaning (iter 177 named this defect and deliberately did not redefine `unsupported`). */
+    int substituted;                 /* an unnamed selector was drawn as the shade colour */
 } C3dTevStage;
 
 typedef struct {
     int          nstages, over_budget, unsupported;
+    int          subst;          /* stages whose operand was substituted (see C3dTevStage.substituted) */
     int          fog;            /* 0 = none, 1 = per-vertex (PRIMARY.a), 2 = per-draw (CONSTANT.a) */
     int          fog_stage;      /* index of the appended fog stage, -1 when fog == 0 */
     /* ★ 3DS-3d — the fog is FROZEN with the plan, like the material. `fog_rgba` is the G_FOG colour
@@ -1364,7 +1372,9 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, 
                     break;
                 default:
                     /* NOISE/K4/K5/LOD/centre: not modelled. Draw as the shade colour rather than
-                     * as black, and let the caller count it (c3d_plan.unsupported). */
+                     * as black, and SAY SO (`substituted`) instead of letting the constant-collision
+                     * counter stand in for it (iter 178 — `unsupported` never counted this). */
+                    s->substituted = 1;
                     srcc = GPU_PRIMARY_COLOR; break;
             }
             fsrc[i] = srcc; fop[i] = op;
@@ -1388,6 +1398,48 @@ static int c3d_sel_alpha_uses_shade(const unsigned char sel[16], int ncyc)
         for (i = 0; i < 4; i++)
             if (sel[cyc * 8 + 4 + i] == G_ACMUX_SHADE) return 1;
     return 0;
+}
+
+/* ★ 3DS-6 (iter 178) — WHICH OF THE REFERENCE'S THREE TEV CHAINS WOULD THIS COMBINER SELECT?
+ *
+ * The Citro3D reference builds three chains (`env`/`envC`/`envS`, gfx_citro3d.cpp:833/:836/:839) and
+ * picks one per DRAW (:2170 `chainSel`), because PICA interpolates exactly ONE colour. The native
+ * planner has no such choice: it always sends the shade to `GPU_PRIMARY_COLOR` (interpolated) and the
+ * constants to `GPU_CONSTANT`. Iter 177 showed the two rule SETS agree on every operand the band
+ * owners read, but the chain SELECTION is a state fact those rules cannot express — so it is measured
+ * here, from the same two inputs the reference uses:
+ *
+ *   cyc1UsesI2  = cycle 1 names the shade (Turok's combiners put the shade at INPUT_2 when it is there:
+ *                 cc=12 rgb names LOD_FRACTION at INPUT_1 and SHADE at INPUT_2; cc=13 never names it)
+ *   i2Varies    = does that lane vary across this batch
+ *
+ * `envC` (flat INPUT_2 folded to a constant) is only reachable when `i2Varies` is false, so it can
+ * only fire on a batch where the lane is uniform — where interpolating a constant and folding it agree
+ * bit-for-bit. This field therefore BOUNDS the chain question instead of assuming it: `ref=1` (envC)
+ * is a draw the reference flattens and the native arm interpolates with provably equal value; `ref=2`
+ * (envS) is a draw both arms interpolate. `lit` qualifies the evidence: on a lit draw this file's
+ * `cn` lane is an int8 NORMAL, and the shade is a function of it alone (frozen light set, iter 156),
+ * so a CONSTANT normal proves a constant shade (sound); a varying normal is only a bound in the other
+ * direction, and is reported as `envS` — the reading that can be wrong in the direction that matters.
+ * ★ 3DS-6 (iter 141)'s `c3d_census_shade` walks the same lane with the shading formula; this is the
+ * cheap per-draw bound the chain question needs, not a second shading model. */
+static int c3d_ref_chain(const unsigned char sel[16], int two_cyc, const float *v, int n)
+{
+    int i, uses_i2 = 0, lane_const = 1;
+    /* ★ `two_cyc` is the FLAG the planner itself takes (`s_cycle_2cyc`, 0/1), not a cycle count — the
+     * first cut of this field declared it as a count and compared `ncyc < 2`, which is TRUE for a
+     * 0/1 flag and made every draw report `ref=0`. Caught by printing the field at STAGING time
+     * (`refstage i=1 cc=12 ref=0 n=24 ncyc=2 sz=772`) beside the raw selector row
+     * (`selr row=2,1,13,1,2,1,0,1,0,31,4,31,7,7,7,4`): the row contains SHADE and the plan was built
+     * with two cycles, so a 0 could only be the guard. */
+    if (!two_cyc) return 0;                       /* a one-cycle combiner has no cycle-1 INPUT_2 */
+    for (i = 0; i < 4; i++)
+        if (sel[8 + i] == G_CCMUX_SHADE || sel[12 + i] == G_ACMUX_SHADE) { uses_i2 = 1; break; }
+    if (!uses_i2) return 0;                       /* 'env' — the reference's stable normal-geometry path */
+    for (i = 1; i < n && lane_const; i++)
+        if (v[i * 10 + 6] != v[6] || v[i * 10 + 7] != v[7] ||
+            v[i * 10 + 8] != v[8] || v[i * 10 + 9] != v[9]) lane_const = 0;
+    return lane_const ? 1 : 2;                    /* 1 = envC (flat lane), 2 = envS (varying lane) */
 }
 
 /* ★ 3DS-6 (iter 129) — THE CHANNEL DECISION NEEDS TWO MORE FACTS, and without them it sent the whole
@@ -1594,6 +1646,7 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
         c3d_plan_stage(s, rgb, 0, have_tex1, cyc);
         c3d_plan_stage(s, al, 1, have_tex1, cyc);
         if (s->const_collide) p->unsupported++;
+        if (s->substituted)   p->subst++;
     }
     /* (the fog STAGE is appended after the render-mode block below: whether the factor may ride the
      * shade alpha depends on `blend`/`at_en`, i.e. on state this function resolves a few lines later —
@@ -2615,7 +2668,7 @@ typedef struct {
     int   lk_valid;       /* the reflect-map axes were live at record */
     float lk[2][3];
 } C3dLitSet;
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; } C3dNatMat;
+typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
 /* ★ 3DS-6 (iter 157) — THE INSTRUMENT'S OWN CLOCK, SO A LINE SET BELONGS TO ONE FRAME.
@@ -2804,6 +2857,10 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     e = &s_nat_mats[s_nat_mat_count];
     e->plan = p;
     e->mat  = *m;
+    /* ★ 3DS-6 (iter 178) — freeze which reference chain this draw's batch would select (see
+     * c3d_ref_chain). Per-DRAW, so it lives on the retained material and is printed by `natdraw`
+     * beside the native plan; the plan itself is per-material and has no chain choice to record. */
+    e->ref_chain = c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n);
     /* ★★★ 3DS-6 (iter 156) — freeze the light set with the draw (see C3dLitSet). Both arrays are the
      * ones the marker just published for THIS draw's modelview; replay must not re-read the globals. */
     {
@@ -2928,15 +2985,19 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * blend src/dst, depth test/write, cull, alpha-test ref, zero-coverage, fog mode) and whether its
      * texture resolved to a GPU image (`tex`). A plan that is unsupported, over-budget, or alpha-tested
      * to nothing is then a named cause instead of an inference. */
-    { extern int g_cfg_debug; static int s_plog, s_plog13;
+    { extern int g_cfg_debug; static int s_plog, s_plog13, s_plog12;
       /* ★★★ 3DS-6 (iter 156) — THE `cc=13` OWNERS' OWN PLAN. The first-three-draws sample never contains
        * one of them (iter 155 §5), and the four largest residuals in the owner table are exactly the four
        * draws whose combiner reads SHADE (`cc=13` = `TUROK_CC(G_CC_ROB_LIGHTED_TEXTURE, G_CC_FXMODE_NONE)`,
        * geometry.c:248, geometry.h:128 + :48). The same resolved-state dump is therefore emitted for those
        * draws as well, which turns iter 155 §5's question (does cycle 1's `(0,0,0,COMBINED)` fold a
-       * constant the reference does not?) into numbers in the log instead of algebra on paper. */
-      if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 13 && s_plog13 < 6))) {
-          char lb[232];
+       * constant the reference does not?) into numbers in the log instead of algebra on paper.
+       * ★ iter 178 — and for the first six `cc=12` draws, which is the OTHER band-owner class
+       * (finding 3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel). `sub` is the new
+       * operand-substitution count and `ref` the reference's chain choice for this draw's batch. */
+      if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 12 && s_plog12 < 6) ||
+                          (nm->mat.key.combine == 13 && s_plog13 < 6))) {
+          char lb[264];
           /* ★ 3DS-6 (iter 172) — `au`/`as` name the SAME two predicates the reference's `[gbreffog]` line
            * prints (`alphaUsed`, `alphaUsesShade`), evaluated by the native gate's own helpers, so a lane
            * disagreement between the arms is a pair of lines rather than an inference from two counts. */
@@ -2945,12 +3006,14 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
               int au = c3d_plan_alpha_consumed(&nm->plan);
               int as = c3d_sel_alpha_uses_shade(sel, ncyc) || c3d_sel_rgb_uses_shade_alpha(sel, ncyc);
           snprintf(lb, sizeof lb,
-                   "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
-                   "at=%d/%d zc=%d fog=%d tex=%d au=%d as=%d",
+                   "[tgfx3ds] natdraw mat=%d cc=%u nst=%d unsup=%d sub=%d oob=%d blend=%d %d/%d dep=%d/%d cull=%d "
+                   "at=%d/%d zc=%d fog=%d tex=%d au=%d as=%d ref=%d lit=%d",
                    matIdx, (unsigned) nm->mat.key.combine, nm->plan.nstages, nm->plan.unsupported,
+                   nm->plan.subst,
                    nm->plan.over_budget, nm->plan.blend, nm->plan.blend_src, nm->plan.blend_dst,
                    nm->plan.depth_test, nm->plan.depth_write, nm->plan.cull, nm->plan.at_en,
-                   nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0, au, as);
+                   nm->plan.at_ref, nm->plan.zero_cov, nm->plan.fog, gtex ? 1 : 0, au, as,
+                   nm->ref_chain, (nm->mat.key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
           plat3dsBootLog(lb);
           }
           /* ★ 3DS-6 — THE RESOLVED PER-STAGE STATE, not just the decision summary. iter 127 proved
@@ -2985,7 +3048,9 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                   plat3dsBootLog(lb);
               }
           }
-          if (s_plog < 3) s_plog++; else s_plog13++;
+          if (s_plog < 3)                              s_plog++;
+          else if (nm->mat.key.combine == 13)          s_plog13++;
+          else                                         s_plog12++;
       } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----
