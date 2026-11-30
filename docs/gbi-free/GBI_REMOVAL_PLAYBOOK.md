@@ -3455,3 +3455,24 @@ column.
 residual — say so with the measurement (iter 145 said it with the compare bit; iter 147 said it with the full
 transform). Re-deriving the same absence from a new measurement is not waste: it is what makes the next
 hypothesis's population known-empty instead of assumed-empty.
+
+## An instrument that reports "every N calls" while other lines reset per frame has no frame
+
+The 3DS-6 census ran once per 60 *draw calls* and cleared `s_cen`/`s_shd` only inside the print, while its
+neighbouring lines (`wrapc`/`natnear`/`natmipc`/`natfogc`) reset per *frame* — so one printed block mixed two
+accumulation windows, and the block's index (`f=`) was the print counter, not the render frame. Consequence,
+measured: with `capture_frame 300` the last block before the fix said `f=2160`, so **no census line ever
+described the frame the PPM was taken from**, and a `cov=0` at the rect was a different frame's absence.
+
+**Rule.** A census that will be compared against a captured image must be (a) accumulated over exactly the
+region the image is (one frame), (b) indexed by the same frame counter the capture is keyed to, and (c)
+printed at the *boundary* of that region, not from the middle of it. If a diagnostic needs a cheaper cadence,
+make the cadence an *edit* of the selector (`want = locked ? rf == capture_frame : 1`), never a second
+accumulation window inside the same block. Expose the render-frame counter to the instrument
+(`turokGfxRenderFrame()`) instead of having the instrument count its own calls — a call counter cannot be
+matched to an artifact.
+
+**Corollary on per-draw predictions.** A `pred` column derived from the *shade-colour* lane is only the
+material's arithmetic when the lane holds a colour. On a `lit=1` draw the same lane holds a signed normal, so
+the arithmetic is meaningless there — gate such a column on `lit==0` in the code, or the log will read as
+evidence (iter 148 did exactly that).

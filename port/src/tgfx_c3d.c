@@ -2465,19 +2465,44 @@ static int       s_nfog_pre;
 
 /* (defined with the 3DS-6 owner-lattice instrument, below the census) */
 static void c3d_owner_dump(void);
+static void c3d_census_report(void);
 static void c3d_census_patch_reset(void);
+static void c3d_census_frame_clear(void);
 static int  s_own_frames;
+
+/* The port's RENDER frame index (port/src/turok_gfx.c) — the index `turok.cfg capture_frame` and the
+ * PC `TUROK_CAPTURE_FRAME` are both keyed to, so a per-frame instrument can name the captured frame. */
+extern int turokGfxRenderFrame(void);
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
 void tgfx_c3d_native_frame_reset(void)
 {
-    /* ★ 3DS-6 (iter 146): the owner lattice is a PER-FRAME accumulation, so it is written and cleared
-     * here — before the material table it indexes into is dropped. Every 300th frame (the capture cadence)
-     * keeps the SD write out of the steady-state cost; the frame it lands on is reported on its own boot
-     * line, and 300 is the index the parity captures use, so the lattice describes the captured frame. */
-    if (s_own_frames % 300 == 0) c3d_owner_dump();
+    /* ★ 3DS-6 (iter 150) — THE CENSUS IS NOW A FRAME CENSUS, AND IT DESCRIBES THE CAPTURED FRAME.
+     *
+     * Two defects, both measured on the shipped instrument rather than guessed:
+     *  (a) `c3d_census_report` ran at the end of every native draw but printed once per 60 CALLS, and
+     *      `s_cen` was only cleared after a print — so what the `census`/`bandc`/`natshade` lines
+     *      described was "the last 60 draws", while `wrapc`/`natnear`/`natmipc`/`natfogc` are cleared
+     *      per FRAME (below). The line set mixed two different accumulation windows;
+     *  (b) the report's index `f` was its own call counter, not the render frame, so no census line could
+     *      be matched to the PPM the parity harness captured at `capture_frame` — every 3DS-6 attribution
+     *      had to assume the scene was stationary for the ~1 s between them.
+     * Both are fixed by one move: report at the FRAME BOUNDARY (here, where the frame's draws have all
+     * been staged and replayed) and select the frame explicitly. With `turok.cfg capture_frame N` set, the
+     * census prints for exactly frame N — the frame `turokGfxEndFrame` writes to `frame_capture.ppm` — so
+     * the population and the pixels describe the same image. Without a capture_frame the old ~1 s cadence
+     * is kept as a diagnostic, but now per frame. `debug 1` only; a play build logs nothing. */
+    { extern int g_cfg_capture_frame; extern int g_cfg_debug;
+      int rf = turokGfxRenderFrame();
+      int locked = g_cfg_capture_frame >= 0;
+      int want = locked ? (rf == g_cfg_capture_frame) : 1;
+      if (g_cfg_debug && want) c3d_census_report();
+      if (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) c3d_owner_dump();
+    }
     s_own_frames++;
     c3d_census_patch_reset();
+    /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
+    c3d_census_frame_clear();
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_near_skip = 0; s_near_strad = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
@@ -3391,19 +3416,26 @@ static void c3d_owner_dump(void)
 }
 
 static void c3d_census_patch_reset(void)
-{
-    int i;
+{   int i;
     memset(&s_pat, 0, sizeof s_pat);
     memset(s_own, 0, sizeof s_own);
     for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) s_ownz[i] = 1e9f;
 }
 
+/* iter 150: the per-frame half of the census (s_cen / s_shd) cleared at the SAME boundary as the
+ * per-frame counters inside tgfx_c3d_native_frame_reset, so one report describes one whole frame. */
+static void c3d_census_frame_clear(void)
+{
+    memset(&s_cen, 0, sizeof s_cen);
+    memset(&s_shd, 0, sizeof s_shd);
+}
+
 static void c3d_census_report(void)
 {
-    static int s_calls;
     char line[224];
-    int f = ++s_calls;          /* report cadence = 60 stager calls (~1 s at 30 fps, several draws/call) */
-    if (f % 60 != 0) return;
+    /* `f` is the RENDER frame index, not a call counter: the caller (tgfx_c3d_native_frame_reset) already
+     * chose the frame, and every line must name the frame the capture is keyed to. iter 150. */
+    int f = turokGfxRenderFrame();
     if (!s_cen.draws) return;
     snprintf(line, sizeof line,
              "[tgfx3ds] census f=%d draws=%d fullyOut=%d inPanel=%d verts=%d w<=0=%.1f%% "
@@ -3695,7 +3727,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                   s_vmlog++;
               }
           }
-          c3d_census_report();
+          /* iter 150: the census is reported at the FRAME BOUNDARY now (tgfx_c3d_native_frame_reset),
+           * so a line set describes one whole frame and can be matched to the captured PPM. */
       } }
     if (!mi) {
         static int s_nomat;

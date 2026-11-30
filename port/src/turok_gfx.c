@@ -163,6 +163,12 @@ void turokGfxEndFrame(void)
     s_frame_no++;
 }
 
+/* The RENDER frame index the harness's captures are keyed to (0-based, incremented only on a real
+ * present). Exposed so a per-frame instrument can say WHICH frame it is describing: the 3DS-6 census
+ * used to report on its own stager-call cadence, so no census line ever described the frame that was
+ * actually captured (findings/3ds6-census-cadence-and-the-shade-lane.md). Read-only. */
+int turokGfxRenderFrame(void) { return s_frame_no; }
+
 /* Open the next frame. */
 void turokGfxStartFrame(void)
 {
