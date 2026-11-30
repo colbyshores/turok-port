@@ -487,3 +487,38 @@ not staged), i.e. those two rows measured the map **absent**, not S11 parity. Th
 stand as recorded; the inference "S11 adds nothing" is retracted and superseded by 14:38Z.
 
 Detail: `docs/gbi-free/findings/3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md`.
+| 2026-11-30T14:46Z | `native s1,s2,s3,s4,s5,s7,s10,s13 + forcetint=255,0,0,255` | 300 | 0.6928 | 1.1510 % | 592b408b | 39de5f69 |
+
+## 3DS-7e (S13 screen tint) — pixel-exact on the tint's own footprint, under the HUD
+
+Row 14:46Z above is this seam (mask `s1,s2,s3,s4,s5,s7,s10,s13`, `warp 2000`, `capture_frame 300`,
+`forcetint=255,0,0,255`, both arms `BOOT_OK`). The tint alpha is deliberately **255**: at full
+opacity the arms' agreement stops depending on the parked 3DS-6 world-shading residual, so the
+row measures the tint's COVERAGE and COLOUR directly instead of averaging them into a shading
+diff.
+
+- **The tint's own footprint is exact.** Splitting the frame at the only pixels that are not
+  tint-red in either arm (the HUD, bbox `(11,55)-(39,125)` on the rotated 240x400 panel):
+  **outside it, 93 941 px, `mae = 0.0000`, `bad_pct = 0.0`** — the entire visible surface is the
+  identical `255,0,0`. The row's whole-frame `mae 0.6928 / bad_pct 1.151 %` is *entirely* the
+  2 059-px HUD box (`mae 32.3` there), i.e. the standing S10 HUD placement/AA residual carried to
+  3DS-7f, not S13.
+- **Coverage is the whole panel, not the 4:3 rect.** Every edge row/column pixel is tint-red in
+  BOTH arms (3840/3840) — the native quad spans NDC ±1, matching the interpreter's broadening of a
+  full-screen `gDPScisFillRectangle` to the full widescreen output (the `gfx_pc.cpp`
+  `gfx_dp_fill_rectangle` rule), so no letterbox/pillarbox band leaks the world through.
+- **Stream position proved, not assumed (the iter-127 trap).** The tint must replay at its DL
+  marker — after the world it fades, *under* the HUD — and the device log shows exactly that
+  ordering: the staged draw is `[tgfx3ds] native dyn QUEUED nv=6 mat=76 cc=25 2d` (a 6-vertex 2-D
+  `TGFX_CC_PRIMITIVE` = the fanned screen quad) emitted once per frame immediately BEFORE the HUD
+  glyph batches (`cc=35`), and the replay list that follows is
+  `[c3d] replay native idx=2 cmd=3 verts=6 flags=00000004` — `flags 0x4` = `NATF_2D`, the mono 2-D
+  transform — ordered between the world draws (`idx=1 verts=24 …`) and the HUD (`idx=3 verts=48`).
+  Had the tint been appended at end-of-frame the HUD box would differ by the tint blend, not by a
+  glyph-placement residual.
+- **Caveat on attribution (stated so the next reader is not misled):** pixel equality alone cannot
+  attribute S13, because the seam's fallback is the GBI fill and, measured here, the two arms are
+  identical on the tint's surface. The attribution in this row is the POPULATION log above (the
+  staged native 2-D PRIMITIVE cmd), exactly the discipline 3DS-7c/7d used.
+
+Detail: `docs/gbi-free/findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md`.

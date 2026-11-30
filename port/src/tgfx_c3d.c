@@ -2564,8 +2564,9 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — per-rung matrices baked CPU-side, world-space)
  *   S10 HUD/text   -> tgfx_draw_dyn_mvp, QUADS_NDC (3DS-7c — screen-space, 4 verts -> 6, MONO transform)
  *   S11 automap    -> tgfx_draw_dyn_mvp, LINES (3DS-7d — CPU NDC expansion to quads, then the 2-D submit)
- *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (transport landed with 3DS-7c;
- *                     the seam itself is 3DS-7e, which must also prove the tint's stream position)
+ *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e — the tint rides the
+ *                     S10 transport; the seam adds only its own material (PRIMITIVE + PASS_CLD_SURF_2D)
+ *                     and the requirement that it replay at its DL marker, under the HUD)
  * S12 (sun/z-read) is CPU-side (`Sun__NativeOpacity`): it needs no GPU transport, but it is left out
  * of this set until the sky arm it describes is native too, so the mask cannot create a half-arm.
  * Returning 0 for a path is the FAIL-SAFE: the caller keeps the Fast3D gSPDisplayList. */
@@ -2582,6 +2583,7 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S9:   /* fx/swoosh     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
         case TGFX_SEAM_S10:  /* HUD/text/menus — tgfx_draw_dyn_mvp (QUADS_NDC, 3DS-7c) */
         case TGFX_SEAM_S11:  /* automap lines  — tgfx_draw_dyn_mvp (LINES -> NDC quads, 3DS-7d) */
+        case TGFX_SEAM_S13:  /* screen tint    — tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e) */
             return 1;
         default:
             return 0;

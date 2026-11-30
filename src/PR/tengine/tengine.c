@@ -1724,6 +1724,15 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 		}
 		if (qt == 1) CEngineApp__RenderTint(pThis, qtc);
 	}
+	/* ★ 3DS-7e (S13) A/B lever — the cfg twin of the env hook above. `getenv` is NULL on 3DS (no env
+	 * vars), so the device arm could not produce a `tint` scene at all; `turok.cfg forcetint r,g,b,a`
+	 * feeds the SAME CEngineApp__RenderTint call, i.e. the same DL position (after DrawWater/ColorFlash/
+	 * Flash, before the HUD) the real damage-flash tint takes. Default is inert (alpha 0). */
+	{
+		extern int g_cfg_forcetint;
+		extern unsigned char g_cfg_forcetint_rgba[4];
+		if (g_cfg_forcetint) CEngineApp__RenderTint(pThis, g_cfg_forcetint_rgba);
+	}
 #endif
 
 //	dls = (DWORD) pThis->m_pDLP;

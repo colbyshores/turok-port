@@ -15,6 +15,7 @@
 #include "turok_padbinds.h"          /* shared 3DS+PC gamepad button-remap table + capture seam (empty on N64) */
 
 extern char *getenv(const char *);
+extern int   atoi(const char *);
 extern int   g_turok_walk_mode;      /* input.c — seeded from walk_default at load */
 
 /* Live settings (defaults match the SDL2 backend's prior hard-coded env defaults). */
@@ -37,6 +38,18 @@ int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index a
                                         Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
                                         same game state, so mae/bad_pct have the same meaning they do on PC.
                                         turok.cfg `capture_frame <n>`. */
+int   g_cfg_forcemap     = 0;        /* GBI-free A/B instrument: 1 = hold the automap open (MapToggle) so an S11
+                                        parity capture has the map on screen. The 3DS harness injects no HID, so
+                                        without this the device arm cannot produce the `map` A/B row at all --
+                                        it forces only the OVERLAY, never any rendering detail, so both arms see
+                                        the identical scene. turok.cfg `forcemap <0|1>` (default 0 = inert). */
+int   g_cfg_forcetint    = 0;        /* GBI-free A/B instrument (3DS-7e / S13): force a full-screen tint every frame
+                                        through CEngineApp__RenderTint, i.e. the SAME DL position a damage flash /
+                                        underwater / warp fade uses. The 3DS harness injects no HID and getenv() is
+                                        NULL on 3DS, so the PC golden's TUROK_QA_TINT hook cannot reach the device arm;
+                                        this is its cfg twin. Value is "r,g,b,a" (0..255; a==0 = inert).
+                                        turok.cfg `forcetint 255,0,0,128` (default 0 = nothing forced). */
+unsigned char g_cfg_forcetint_rgba[4] = { 0, 0, 0, 0 };
 int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked, beat-free), 0 = uncapped/vsync */
 int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every present), 30 = 30Hz logic + interp */
 int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU rendering (no vertex
@@ -563,6 +576,23 @@ void turokConfigLoad(void)
                 g_cfg_native[sizeof g_cfg_native - 1] = 0;
                 continue;
             }
+            /* 3DS-7e (S13) — the tint A/B lever also has a STRING value ("r,g,b,a"), so it is consumed
+             * here for the same reason as `native`: the numeric parse below would reject the line. */
+            if (!strcmp(nkey, "forcetint")) {
+                int i, v[4] = { 0, 0, 0, 0 };
+                const char *q = nval;
+                for (i = 0; i < 4 && *q; i++) {
+                    v[i] = atoi(q);
+                    while (*q && *q != ',') q++;
+                    if (*q == ',') q++;
+                }
+                g_cfg_forcetint_rgba[0] = (unsigned char) v[0];
+                g_cfg_forcetint_rgba[1] = (unsigned char) v[1];
+                g_cfg_forcetint_rgba[2] = (unsigned char) v[2];
+                g_cfg_forcetint_rgba[3] = (unsigned char) v[3];
+                g_cfg_forcetint = g_cfg_forcetint_rgba[3] ? 1 : 0;
+                continue;
+            }
         }
         if (sscanf(line, "%63s %lf", key, &val) != 2)
             continue;
@@ -576,6 +606,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
         else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
+        else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
@@ -662,6 +693,7 @@ void turokConfigSave(void)
     fprintf(f, "warp %d\n",                g_cfg_warp);
     fprintf(f, "debug %d\n",               g_cfg_debug);
     fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
+    fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
     fprintf(f, "bake %d\n",                g_cfg_bake);

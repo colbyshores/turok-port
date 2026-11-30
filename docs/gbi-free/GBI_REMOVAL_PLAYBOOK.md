@@ -4525,3 +4525,33 @@ silently dropped a legal **single-segment** (2-vertex) LINES batch — the one p
 minimum is a pair.
 
 Finding: `docs/gbi-free/findings/3ds7d-the-automap-transport-is-pixel-exact-on-device-and-the-map-footprint-is-the-instrument.md`.
+
+## 3DS-7e — pick the parameter value that removes the OTHER seams' residual from the measurement (iter 285)
+
+The screen tint (S13) needed no new transport: `tgfx_native_stage_tint`
+(`port/src/tgfx_common.c:820`) already stages a 4-vertex `TGFX_PRIM_QUADS_NDC` quad through the
+`tgfx_draw_dyn_mvp` consumer 3DS-7c built, with a material (`TGFX_CC_PRIMITIVE` +
+`TGFX_RM_PASS_CLD_SURF_2D`) whose C3D plan already existed. The landing was one `case` in
+`tgfx_native_seam_supported()` plus a scene lever, because the device arm had no way to produce a
+tint: `TUROK_QA_TINT` is `getenv`-based and `getenv` is NULL on 3DS. `turok.cfg forcetint r,g,b,a`
+(`port/src/config.c`, consumed at `src/PR/tengine/tengine.c:1727` beside the env hook) is that
+lever, alpha 0 = inert.
+
+Two methodology pieces, both reusable:
+
+1. **Choose the value that isolates the seam.** Forcing the tint at **alpha 255** makes it replace
+   the frame instead of blending over it, so the A/B stops measuring the parked 3DS-6 world-shading
+   residual and starts measuring the fill's coverage and colour. Measured: whole-frame `mae 0.6928`,
+   but **outside the HUD bbox 93 941 px are byte-identical (`mae 0.0000`)** and every edge
+   row/column pixel is tint-red in both arms (3840/3840) — full-panel coverage, matching the
+   interpreter's broadening of a full-screen `gDPScisFillRectangle` to the whole output. The entire
+   residual is the 2 059-px HUD box: S10's placement/AA, not S13.
+2. **When the fallback renders the same picture, pixel equality is not attribution.** S13's unmigrated
+   path is the GBI fill, and measured here the two arms are identical on the tint's surface — so the
+   row's attribution comes from the POPULATION/ORDERING log: `[tgfx3ds] native dyn QUEUED nv=6
+   mat=76 cc=25 2d` once per frame, emitted before the HUD glyph batches, and replayed as
+   `[c3d] replay native idx=2 cmd=3 verts=6 flags=00000004` (`NATF_2D`) between the world draws
+   (`idx=1`) and the HUD (`idx=3`). That ordering is the acceptance clause "staged at its DL marker,
+   under the HUD, not appended at end-of-frame (the iter-127 trap)" — proved, not assumed.
+
+Finding: `docs/gbi-free/findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md`.
