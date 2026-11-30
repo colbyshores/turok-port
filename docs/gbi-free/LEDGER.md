@@ -313,3 +313,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T16:17:56Z | 298 | deepseek-v4.1-flash | done | n/a | 3330b55 | 2 | P5 file 12 (`romstruc.c`) classification — done — build green |
 | 2026-11-30T16:24:56Z | 299 | deepseek-v4.1-flash | done | green | b90a529 | 4 | P5 cleanup / `tengine.c` S13 tint fallback gated (+ full 74-site classification, S4 clear transport named as owed) — done — build green [emu:BOOT_OK] [review:FAIL] |
 | 2026-11-30T16:33:26Z | 300 | deepseek-v4.1-flash | done | green | 13b6ec9 | 4 | P5 cleanup — `tengine.c` classification complete + 3 dead emits gated (S2-marker/reader discipline) — done — build green [emu:BOOT_OK] |
+| 2026-11-30T16:40:29Z | 301 | deepseek-v4.1-flash | done | green | 50d450a | 36 | P5 cleanup step 1 (frame-clear executor call site + ownership=build-flag + 5 clear fill rects gated) — done — build green [emu:BOOT_OK] |
