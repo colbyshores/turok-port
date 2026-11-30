@@ -4220,3 +4220,23 @@ blur necessarily changes into a different image. A control must be an input for 
 hold. (3) A "content" verdict is an *instrumented* claim, not a shrug: it says the next comparison has to be
 per-draw **binding** (which content each arm binds to draw N), which is precisely what two whole-cache censuses
 never compared.
+
+### iter 186 — an exhaustive native census against a *capped* reference window manufactures "reference-only" hashes
+
+The 3DS-6 binding diff compares two independent loaders by a bytes-only content hash (FNV-1a-64 over decoded
+RGBA32). Before reading any "different content" verdict out of it, two checks are load-bearing:
+
+1. **Prove the hash is actually shared, by finding an exact cross-arm match.** Zero matches can mean "the two
+   loaders decode the same source differently" (a hash never agrees) OR "they genuinely bind different content";
+   the two are indistinguishable without a positive control. Here six hashes match exactly (two world, four
+   weapon) — that positive control is what licenses reading the *unequal* ones as different content. A
+   bytes-only FNV is a fair identity **iff** at least one pair agrees; a key hash (folding source format, as the
+   native `th=` does) is never comparable across loaders that received different metadata.
+2. **Both censuses must be exhaustive, or the cap looks like an absent binding.** The reference `[gbdraw]`
+   window is capped at 24 draws (`gfx_citro3d.cpp:2011`); the native census was capped at 15 until this
+   iteration. Comparing an uncapped set to a capped one yields "reference-only" hashes that are really just
+   beyond the cap. Cap the two arms at the *same* boundary, or make both exhaustive, before diffing.
+
+And a coverage caveat that turns a population diff into a per-surface one: a native census that counts draws
+whose triangles are all off-panel (`fullyOut`) includes bindings the reference's per-triangle clip never emits,
+so partition by panel coverage before calling a population difference a substitution.

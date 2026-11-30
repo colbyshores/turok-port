@@ -3060,10 +3060,17 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
        * ★ iter 178 — and for the first six `cc=12` draws, which is the OTHER band-owner class
        * (finding 3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel). `sub` is the new
        * operand-substitution count and `ref` the reference's chain choice for this draw's batch. */
-      if (g_cfg_debug && s_natcen_want &&
-          (s_natcen_plog < 3 || (nm->mat.key.combine == 12 && s_natcen_plog12 < 6) ||
-                                 (nm->mat.key.combine == 13 && s_natcen_plog13 < 6))) {
+      /* ★ 3DS-6 (iter 186) — EXHAUSTIVE BINDING CENSUS on the captured frame. iter 185 §5 found the
+       * 3+6+6 draw cap left the native sample at 15 of 32 draws, so a reference-only hash could
+       * simply live on an unsampled native draw — the multiset diff was a population observation,
+       * not a per-draw verdict. The `natdraw` binding line now prints for EVERY draw of the captured
+       * frame (`matIdx` is 1-based; ≤64 covers a full scene), while the noisy per-stage TEV dump and
+       * its three counters stay on the small sample (gated by `det` below). */
+      if (g_cfg_debug && s_natcen_want && matIdx <= 64) {
           char lb[400];
+          int det = (s_natcen_plog < 3 ||
+                     (nm->mat.key.combine == 12 && s_natcen_plog12 < 6) ||
+                     (nm->mat.key.combine == 13 && s_natcen_plog13 < 6));
           /* ★ 3DS-6 (iter 172) — `au`/`as` name the SAME two predicates the reference's `[gbreffog]` line
            * prints (`alphaUsed`, `alphaUsesShade`), evaluated by the native gate's own helpers, so a lane
            * disagreement between the arms is a pair of lines rather than an inference from two counts. */
@@ -3096,6 +3103,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                    nm->ref_chain, (nm->mat.key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
           plat3dsBootLog(lb);
           }
+          if (det) {
           /* ★ 3DS-6 — THE RESOLVED PER-STAGE STATE, not just the decision summary. iter 127 proved
            * the TEV chain (and nothing else) is what erases the world, and the three candidate
            * mechanisms are ALL statements about what these stages contain — so the next unit prints
@@ -3131,6 +3139,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
           if (s_natcen_plog < 3)                              s_natcen_plog++;
           else if (nm->mat.key.combine == 13)                 s_natcen_plog13++;
           else                                                s_natcen_plog12++;
+          }
       } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----

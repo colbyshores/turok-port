@@ -3472,3 +3472,39 @@ Implemented the *reference-side* half of the instrument iter 183 built the nativ
   and the fine-band mechanism becomes a named draw. **Also resolves an open question:** whether `sCmdCount` and
   the native `matIdx` advance in lockstep (batch-vs-flush) or the comparison must be a per-frame multiset.
 - Finding: `docs/gbi-free/findings/3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md`.
+
+### Iter 186 — 3DS-6: the native binding census is now EXHAUSTIVE, and the world binds a different texture population than the reference on the same frame
+
+**No box ticked** (3DS-6 still needs a real-hardware verdict; see the P0.2 note). This closes iter 185 §5's
+named unit — lifting the 15-draw cap — and performs the two-arm read it enabled. The read **refutes** the
+"per-draw binding is fine, the residual is sampling" hope: on the same frame the native world **never binds
+three of the five textures the reference draws the on-screen world with**, while binding six the reference
+never binds. Both arms `BOOT_OK`; the play build is byte-identical (the exact standing md5s `d1faf4ce…` /
+`9a9100fa…`).
+
+- **The change (debug census only, `port/src/tgfx_c3d.c`, 3DS-only TU):** the `natdraw` binding line now
+  prints for **every** draw of the captured frame — gate `g_cfg_debug && s_natcen_want && matIdx <= 64`
+  ([`../port/src/tgfx_c3d.c:3069`](../port/src/tgfx_c3d.c)) — while the noisy per-stage TEV dump and its
+  three counters stay on the small sample via a local `det`
+  ([`:3071`](../port/src/tgfx_c3d.c)). The census enumerates all **32** native draws, printed **twice** per
+  frame (two Citro3D replay passes; identical). Aggregate: `staged=32 mats=32 draws=32 fullyOut=13
+  inPanel=19` ([`:4094`](../port/src/tgfx_c3d.c)).
+- **The measurement (frame 300, `warp 2000`, `debug 1`, `tools/ralph_emu_check.sh` both arms):** reference
+  world window (`[gbdraw] o=2..12`) distinct `thb` = 5, native world (`mat=1..27`) distinct `thb` = 8,
+  **shared = 2**, native-only = 6, reference-only = 3. The four native **weapon** draws (`mat=29..32`) are
+  all four shared with the reference's `o=15..18` — so the divergence is specifically the **world**.
+  **The hash is comparable cross-arm** (six exact matches, including two world hashes), so unequal `thb` is
+  genuinely different bound content; and the two populations are **disjoint** (the three reference-only
+  hashes appear 0× in arm B's log and vice-versa). This is iter 182's "different content" split, now named
+  per draw.
+- **Not yet a per-surface verdict (two honest limits):** ordinals are unstable (`mat=k` ≠ `o=k`, re-confirmed
+  from iter 185), and the native census counts `fullyOut=13` off-panel draws the reference's per-triangle clip
+  never emits. So the multiset diff is a population statement until the census is partitioned by panel
+  coverage.
+- **NEXT (named, one instrument + one boot):** add a per-draw on-panel flag (the plan already carries what the
+  aggregate at `:4094` reduces) to the `natdraw` line, then re-diff on-panel only. On-panel native ⊇ reference
+  on-screen ⇒ the six native-only hashes are off-panel and binding is exonerated (residual → iter-181
+  `uv_quant`); a reference on-screen texture the on-panel native set never binds ⇒ a named
+  missing/substituted binding, then join `ownmat dim=` + the source-texture address against `[gbitex]` to
+  split "wrong source selected" from "same source decoded differently."
+- Finding: [findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md](findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md).

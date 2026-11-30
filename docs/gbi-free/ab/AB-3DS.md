@@ -269,3 +269,19 @@ difference would be a shift — and the value/mix family is confined to the coar
 unit is named there: a per-draw `[natdraw]`/`[gbdraw]` line (draw ordinal + texture content hash + `cc`) on both
 arms, to compare which content each arm BINDS to draw N — the one comparison the two texture censuses (iter
 170 contents, iter 171 events) never made. No lever, no default change, and the standing row above is unchanged.
+
+### iter 186 — exhaustive native binding census, two-arm read (`warp 2000`, frame 300)
+
+| when | arm B | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T09:45Z | `native s1,s2,s3,s4,s5,s7` + exhaustive `natdraw` binding census | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
+
+Both arms `BOOT_OK`; md5s are the **standing** pair (`d1faf4ce…` / `9a9100fa…`), so the census broadening is
+pixel-neutral (debug-only). The native census now enumerates all 32 draws (2 replay passes = 64 rows). Distinct
+`thb` on frame 300: reference world window (`[gbdraw] o=2..12`) = 5, native world (`mat=1..27`) = 8, **shared
+= 2**, native-only = 6, reference-only = 3; the four native weapon draws are all shared with the reference's
+`o=15..18`. Six exact cross-arm hash matches (2 world, 4 weapon) prove the bytes-only identity is comparable,
+so the unequal ones are genuinely different bound content, and the two world populations are disjoint (greps
+0/0). Not a per-surface verdict yet: ordinals are unstable (iter 185) and `fullyOut=13` native draws are
+off-panel. **NEXT:** add a per-draw on-panel flag to `natdraw`, re-diff on-panel only. Detail:
+`docs/gbi-free/findings/3ds6-the-native-binding-census-is-exhaustive-and-the-world-binds-a-different-texture-population.md`.
