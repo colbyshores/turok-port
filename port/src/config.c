@@ -70,6 +70,7 @@ int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE 
                                         (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
 int   g_cfg_bake         = 0;        /* 3DS facade texture baking: 0 = OFF (default — Turok's organic art rarely needs the PICA tiled-UV bake, cf. sm64-port; no worker, no hitch), 1 = on (async worker) */
 int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
+int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
 int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the link-time linearAlloc/linearMemAlign/
                                         linearFree wrappers take the ONE heap lock (port/src/linheap_3ds.c). 0 = the control
                                         arm for the linstress A/B: wrappers present, lock skipped (PD's PD_GPUHEAP_WRAP=0).
@@ -612,6 +613,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
         else if (!strcmp(key, "bake_textures"))     g_cfg_bake_textures = (int)val ? 1 : 0;
+        else if (!strcmp(key, "bake_mesh"))         g_cfg_bake_mesh    = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
@@ -700,6 +702,7 @@ void turokConfigSave(void)
     fprintf(f, "tick %d\n",                g_cfg_tick);
     fprintf(f, "bake %d\n",                g_cfg_bake);
     fprintf(f, "bake_textures %d\n",       g_cfg_bake_textures);
+    fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);

@@ -6034,3 +6034,32 @@ shade bytes** (the runtime overwrites `cn[0..2]` on PRELIT sections, so an unmas
 exactly the sections the bake helps).
 
 Finding: [findings/phase5b-the-mesh-emit-is-2-mib-and-188-sections-cannot-be-baked.md](findings/phase5b-the-mesh-emit-is-2-mib-and-188-sections-cannot-be-baked.md).
+
+### iter 339 — Phase 5b mesh bake: the runtime reader + dump close the equality sentence (504/504), and the gate needed a falsifier
+
+The mesh half's runtime side landed: `port/src/tgfx_meshbake.c` (+ its header) mirrors the texture
+bake's open/active/read/close over `PREFIX.idx`/`PREFIX.bin`, with `TUROK_BAKE_MESH` /
+`$TUROK_BAKE_MESHPFX` arming it (default OFF — the flash decision is unchanged) and
+`geometry.c:2533-2551` attempting the lookup **before** the byte-plane transpose, so a hit skips the
+transpose, the `6·n` s16 swaps and the slot-map index build while the load-time light bake still
+runs. `TUROK_BAKE_MESH_DUMP` writes `<key>.mesh` (vertices then indices — the bake's own layout),
+`tools/bake_check.py --mesh` compares it with `cn[0..2]` masked (the three bytes the PRELIT light
+bake owns), and `tools/bake_gate.sh --mesh` is the one-command gate. **Measured: 504 sections across
+warps 0/2000/3000/6000/8000, 504 byte-identical, 0 mismatch, 0 not-in-bake; and a bake-ON vs bake-OFF
+capture at w0/120 is mae 0.0000.**
+
+Two things worth carrying forward. (1) The key's facet half had to move from the cart's big-endian
+bytes to the **host-order WORDs**: `CGeometry__Decompress` swaps the facet array in place in the size
+pass (`geometry.c:2200`) before the build pass can compute a key, so the raw bytes no longer exist
+there; the tool hashes `struct.pack("<%dH", *facets)` and the reader hashes the same slice. (2) ★ The
+green gate could NOT see the one real bug it existed to catch: the reader compared the row's index
+**byte** length against the caller's index **count** capacity, so every row was refused and the C
+path silently rebuilt every mesh — indistinguishable in the numbers, because the reference dump is
+itself the C path's output. Corrupting the bake (XOR `0x40` into every vertex's x low byte) and
+re-running exposed it (mae 0), after which the fix turned 147/147 dumps into mismatches (falsified)
+and the clean bake into 147/147 matches. Both halves of `bake_gate.sh` keep iter 336's three
+non-zero guards. Still open in the box: the pre-swizzled RGBA5551/RGB565 texture payload, the
+flash-size decision, on-device perf, and the 188 morph nodes that fall back by rule.
+
+Findings: [findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md](findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md),
+vault `50-tooling/an-equality-gate-over-a-cache-proves-the-cached-bytes-not-that-the-cache-is-read.md`.

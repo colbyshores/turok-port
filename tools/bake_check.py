@@ -24,6 +24,17 @@ USAGE
     # 3. compare   (or: tools/bake_gate.sh — bake + dump + compare in one command)
     python3 tools/bake_check.py /tmp/bakedump /tmp/texbake
 
+    MESH HALF (`--mesh`): the same three steps with `--emit-mesh`, `TUROK_BAKE_MESH_DUMP=<dir>`
+    (writes `<key>.mesh` = the vertex array followed by the index array) and `--mesh`: the
+    compare masks the three shade bytes of every vertex (offset 12..14) because the PRELIT
+    light bake overwrites them at load time while the bake payload is deliberately unlit
+    (findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md). Everything else — key
+    coverage, index bytes, the six s16 fields, `cn[3]` — must be byte-identical.
+
+    ★ THE DUMP RUN MUST LEAVE THE BAKE OFF. The instruments in textload.c / geometry.c dump
+    the bytes the runtime produced; with the lookup armed they would dump the bake's own
+    payload and the compare would be a tautology.
+
     Exit 0 = every dumped texture is in the bake and byte-identical. Exit 1 = a byte mismatch,
     or a dumped key the bake cannot account for.
 
@@ -54,12 +65,100 @@ def load_index(prefix):
     return idx
 
 
+def load_mesh_index(prefix):
+    idx = {}
+    with open(prefix + ".idx") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            key, nv, ni, off, vlen, ilen = line.split()
+            idx[int(key, 16)] = (int(nv), int(ni), int(off), int(vlen), int(ilen))
+    return idx
+
+
+def mesh_masked_equal(a, b, nv):
+    """Equal on everything except the three shade bytes of each 16-B vertex.
+
+    `Vtx_t.v.cn[0..2]` is what the load-time light bake writes; the bake is unlit on purpose,
+    so those three bytes differ on exactly the PRELIT sections the bake exists to help. `cn[3]`
+    (the alpha/`a` byte) and the six s16 fields are NOT masked.
+    """
+    n = 16 * nv
+    if a[n:] != b[n:]:
+        return False
+    for o in range(0, n, 16):
+        if a[o:o + 12] != b[o:o + 12]:
+            return False
+        if a[o + 15] != b[o + 15]:
+            return False
+    return True
+
+
+def check_mesh(dumpdir, prefix):
+    idx = load_mesh_index(prefix)
+    with open(prefix + ".bin", "rb") as f:
+        blob = f.read()
+
+    ok = bad = unknown = 0
+    problems = []
+    ndump = 0
+    nsections = 0
+    for name in sorted(os.listdir(dumpdir)):
+        if not name.endswith(".mesh"):
+            continue
+        ndump += 1
+        key = int(name.split(".")[0], 16)
+        with open(os.path.join(dumpdir, name), "rb") as f:
+            data = f.read()
+        rec = idx.get(key)
+        if rec is None:
+            unknown += 1
+            problems.append("NOT-IN-BAKE %s (%d B) — the runtime built a section the bake walk "
+                            "never emits" % (name, len(data)))
+            continue
+        nv, ni, off, vlen, ilen = rec
+        if len(data) != vlen + ilen:
+            bad += 1
+            problems.append("LEN %s: dump %d != bake %d (nv %d ni %d)"
+                            % (name, len(data), vlen + ilen, nv, ni))
+            continue
+        if mesh_masked_equal(data, blob[off:off + vlen + ilen], nv):
+            ok += 1
+            nsections += 1
+        else:
+            bad += 1
+            problems.append("BYTES %s (nv %d ni %d)" % (name, nv, ni))
+
+    print("dumped %d  matched %d  mismatch %d  not-in-bake %d  (shade bytes cn[0..2] masked)"
+          % (ok + bad + unknown, ok, bad, unknown))
+    for p in problems[:20]:
+        print("  ! " + p)
+    if len(problems) > 20:
+        print("  ... %d more" % (len(problems) - 20))
+    if ndump == 0:
+        print("FAIL: nothing was dumped from %s — the instrument did not fire (needs "
+              "TUROK_NATIVE with S1 and TUROK_BAKE_MESH_DUMP=<dir> in the run)" % dumpdir)
+        return 1
+    if bad:
+        print("FAIL: the bake does not reproduce the runtime's section meshes")
+        return 1
+    if unknown:
+        print("FAIL: %d section mesh(es) the runtime built are absent from the bake (a coverage "
+              "gap, not a rounding difference)" % unknown)
+        return 1
+    print("PASS: %d section meshes byte-identical outside the load-time shade" % nsections)
+    return 0
+
+
 def main(argv):
     allow_missing = False
+    mesh = False
     args = []
     for a in argv:
         if a == "--allow-missing":
             allow_missing = True
+        elif a == "--mesh":
+            mesh = True
         elif a in ("-h", "--help"):
             print(__doc__)
             return 2
@@ -69,7 +168,10 @@ def main(argv):
         print(__doc__)
         return 2
     dumpdir = args[0]
-    prefix = args[1] if len(args) > 1 else "/tmp/texbake"
+    prefix = args[1] if len(args) > 1 else ("/tmp/meshbake" if mesh else "/tmp/texbake")
+
+    if mesh:
+        return check_mesh(dumpdir, prefix)
 
     idx = load_index(prefix)
     with open(prefix + ".bin", "rb") as f:

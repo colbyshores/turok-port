@@ -467,6 +467,14 @@ def mesh_sections(blob):
                     if ps_size not in (2, 4) or vs_size not in (16, 32):
                         raise sc.RncError("unexpected section block sizes ps=%d vs=%d"
                                            % (ps_size, vs_size))
+                    # The runtime's facet view is a contiguous WORD array (geometry.c swaps it in
+                    # place and walks `facets[i]`), and its vertex view is a 16-B Vtx. A 4-byte
+                    # facet stride / 32-B vertex would make the runtime's stride-2 / 16-plane walk
+                    # read different bytes, so the bake key could match a section it does not
+                    # reproduce. Measured on the retail cart: all 3670 sections are (2, 16).
+                    if ps_size != 2 or vs_size != 16:
+                        raise sc.RncError("mesh walk needs the runtime's (ps=2, vs=16) section "
+                                           "layout (got ps=%d vs=%d)" % (ps_size, vs_size))
                     sections_seen += 1
                     if n_parts >= 3:
                         yield {"gi": gi, "node": ni, "part": pi, "section": si,
@@ -479,12 +487,18 @@ def mesh_sections(blob):
                     # raw input bytes: the whole transposed vertex block + the facet stream as
                     # stored (untouched, so the key never depends on the decode)
                     vert_raw = payload[vs_base + 8: vs_base + 8 + vs_size * vs_count]
-                    facet_raw = payload[ps_base + 8: ps_base + 8 + ps_size * ps_count]
                     facets = [sc.be16(payload, ps_base + 8 + k * ps_size)
                               for k in range(ps_count)]
+                    # ★ The facet half is hashed in HOST word order, not as the cart's big-endian
+                    # bytes: the runtime swaps the facet array IN PLACE in the size pass
+                    # (geometry.c:2169) before the build pass runs, so by the time it can compute
+                    # a key the raw big-endian bytes no longer exist. A native u16 in memory is
+                    # little-endian on both targets (x86 / ARM11), so `<H` is that representation
+                    # (tgfx_meshbake.c:tgfx_bake_meshes_key hashes the same two slices).
+                    facets_le = struct.pack("<%dH" % ps_count, *facets) if ps_count else b""
                     key = fnv1a64(struct.pack(">II", vs_count, ps_count))
                     key = fnv1a64(vert_raw, key)
-                    key = fnv1a64(facet_raw, key)
+                    key = fnv1a64(facets_le, key)
                     yield {"gi": gi, "node": ni, "part": pi, "section": si,
                            "method": method, "key": key, "n_vertices": vs_count,
                            "n_facets": ps_count, "facets": facets,
@@ -567,7 +581,8 @@ def emit_mesh(blob, out_prefix):
             records.append(dict(row))
             offset += len(verts) + len(indices)
     with open(idx_path, "w") as fi:
-        fi.write("# turok 3ds mesh bake — key is FNV-1a 64 over the RAW decoder inputs\n")
+        fi.write("# turok 3ds mesh bake — key = FNV-1a 64 over nVerts/nFacets(BE) + the RAW cart\n"
+                 "# vertex block + the decoded facets in HOST order (tgfx_meshbake.c hashes the same)\n")
         fi.write("# Vtx payload is UNLIT (16 B/vert, six s16 host-LE, cn[4] raw); indices are\n"
                  "# u16 triples following the vertices at off+vlen.\n")
         fi.write("# key\tnv\tni\toff\tvlen\tilen\n")
