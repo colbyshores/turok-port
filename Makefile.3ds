@@ -101,7 +101,7 @@ GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
 TSND_CFLAGS := $(CBASE) $(TSND_INC)
-F3D_CFLAGS  := $(CXXBASE) $(F3D_INC)
+F3D_CFLAGS  := $(CXXBASE) $(F3D_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
 
 # NOTE: NO --allow-multiple-definition. The only libultra/libctru symbol collision was osGetTime (now
 # gated out of os_shim.c on 3DS), and that flag silently let Turok's osGetTime override libctru's → the

@@ -5319,3 +5319,27 @@ reports 0 because it is broken and 0 because the thing is gone look identical. T
 block now carries the numbers (`port/include/turok_port.h:55-66`).
 
 Finding: [findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md](findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md)
+
+## iter 316 — P5: the rasteriser dispatch is a compile-time gate (`TUROK_GBI_RASTER`), and the fast3d build was never seeing the flag
+
+Iter 315 named the next step ("a state-only marker walker"). This turn takes the first concrete slice:
+define `TUROK_GBI_RASTER` from `TUROK_GBI_DL` in `port/fast3d/gfx_pc.cpp:3379-3394` and gate the
+**pure-geometry opcode bodies** (`G_VTX` `:3589`, `G_TRI1` `:3630`, `G_TRI2`+`G_LINE3D` `:3641`,
+`G_TRI4` `:3655`) so a `TUROK_GBI_DL=0` build's switch contains only the marker + state half. The
+state setters the marker reads back (`G_MTX`/`G_POPMTX`/`G_MOVEMEM`, geometry mode,
+`G_SETOTHERMODE_*`, `G_SETFOGCOLOR`, `G_NOOP`) are **not** gated — gating a state setter would change
+the shading the native path derives from live `rsp`/`rdp`, the exact regression the S2 marker contract
+guards against. Behaviour-neutral by construction (those opcodes are zero-frequency at `=0` per iter
+315), so the win is only that the bodies leave the object.
+
+**The trap this step caught:** the fast3d C++ TUs were compiled **without** `TUROK_GBI_DL` — only the
+port C TUs got it (`tools/build_port.sh:73`). So any `#if TUROK_GBI_DL` inside `gfx_pc.cpp` would have
+read the macro as 0 (undefined) and silently built the `=0` path for the *default* build. Fixed by
+threading `-DTUROK_GBI_DL=$GBI_DL` into `F3D_D` (`tools/build_port.sh:89`) and
+`-DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)` into `F3D_CFLAGS` (`Makefile.3ds:104`); `make -f
+Makefile.3ds -n objects` now shows `TUROK_GBI_DL=1` on the `gfx_pc.cpp` line. Both PC arms (`=1`, `=0`)
+build green and boot a warp-0 frame rc=0 (`TUROK_NATIVE=all`). **Still open:** gate the rasteriser
+*function definitions* so they leave the link (dispatch is gated, bodies are still linked), then the P5
+acceptance "Fast3D not linked into 3DS release build" half.
+
+Finding: [findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)

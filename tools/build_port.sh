@@ -86,7 +86,7 @@ for f in mtxutil ortho perspective lookat lookatref; do
   $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG $GU_I $WARN -c lib/ultralib/src/gu/$f.c -o "$OBJ/gu_$f.o"
 done
 # Fast3D layer (C++20) — F3DEX interpreter + OpenGL backend + OSMesa headless WM.
-F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG"
+F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG -DTUROK_GBI_DL=$GBI_DL"
 F3D_I="-Ilib/ultralib/include -Iport/fast3d -Iport/fast3d/shaders -Iport/include"
 for f in gfx_pc gfx_cc gfx_opengl $GFX_SRC; do
   g++ -m32 -std=gnu++20 $OPT -g $SAN $F3D_D $F3D_I -w -fno-pie -c port/fast3d/$f.cpp -o "$OBJ/f3d_$f.o"

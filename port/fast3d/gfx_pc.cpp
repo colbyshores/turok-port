@@ -3376,6 +3376,24 @@ unsigned long g_turok_dl_op[256];      /* per-opcode histogram of the frame's di
 static int s_dlcount_env = -1;
 #endif
 
+/* ── P5 RASTERISER BUILD GATE ──────────────────────────────────────────────────────────────────
+ * `TUROK_GBI_DL` (port/include/turok_port.h:34) is the P5 build flag. This file is compiled with it
+ * (tools/build_port.sh F3D_D / Makefile.3ds F3D_CFLAGS). When the display-list build is OFF, the game
+ * emits no geometry/raster opcodes at all (measured: G_VTX 0, G_TRI1 0, G_TRI2 0, G_LINE3D 0 under
+ * TUROK_GBI_DL=0 — see findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md),
+ * so the walker needs to keep only the STATE + MARKER half (G_NOOP markers, G_MTX/G_POPMTX/G_MOVEMEM,
+ * geometry mode, G_DL/G_ENDDL). TUROK_GBI_RASTER gates the pure-geometry/raster opcode BODIES out so
+ * that half is genuinely absent from the build; the state setters are NEVER gated (the marker path
+ * reads rsp/rdp state back). Default follows TUROK_GBI_DL, so the =1 A/B reference arm is unchanged. */
+#ifndef TUROK_GBI_DL
+#define TUROK_GBI_DL 1
+#endif
+#if TUROK_GBI_DL
+#define TUROK_GBI_RASTER 1
+#else
+#define TUROK_GBI_RASTER 0
+#endif
+
 static void gfx_run_dl(Gfx* cmd) {
     // puts("dl");
     int dummy = 0;
@@ -3569,6 +3587,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_sp_texture(C1(16, 16), C1(0, 16), C0(11, 3), C0(8, 3), C0(0, 8));
                 break;
             case G_VTX:
+#if TUROK_GBI_RASTER
 #if defined(F3DEX_GBI) || defined(F3DLP_GBI)
                 /* F3DEX-1.x: w0 = cmd:8 | (v0*2):8 | n:6 | length:10 ; w1 = ptr.
                  * count = bits 10-15, dest = (bits 16-23)/2. */
@@ -3582,6 +3601,7 @@ static void gfx_run_dl(Gfx* cmd) {
 #else
                 gfx_sp_vertex(C0(0, 16) / sizeof(Vtx), C0(16, 4), (const Vtx*)seg_addr(cmd->words.w1));
 #endif
+#endif /* TUROK_GBI_RASTER */
                 break;
             case G_DL:
                 if (C0(16, 1) == 0) {
@@ -3608,14 +3628,17 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_sp_extra_geometry_mode(~C0(0, 24), cmd->words.w1);
                 break;
             case (uint8_t)G_TRI1:
+#if TUROK_GBI_RASTER
 #if defined(F3DEX_GBI) || defined(F3DLP_GBI)
                 /* F3DEX-1.x: w1 = (v0*2):8 | (v1*2):8 | (v2*2):8 — indices are v*2. */
                 gfx_sp_tri1(C1(16, 8) >> 1, C1(8, 8) >> 1, C1(0, 8) >> 1, false);
 #else
                 gfx_sp_tri1(C1(16, 8) / 10, C1(8, 8) / 10, C1(0, 8) / 10, false);
 #endif
+#endif /* TUROK_GBI_RASTER */
                 break;
 #if defined(F3DEX_GBI) || defined(F3DLP_GBI)
+#if TUROK_GBI_RASTER
             case (uint8_t)G_TRI2:
                 /* F3DEX-1.x two-triangle: indices in w0 (tri0) and w1 (tri1),
                  * each v*2. (F3DEX-1.x has no G_QUAD.) */
@@ -3627,9 +3650,12 @@ static void gfx_run_dl(Gfx* cmd) {
                  * Turok's in-game MAP is drawn entirely with these (map.c). */
                 gfx_sp_line3d(C1(16, 8) >> 1, C1(8, 8) >> 1, (uint8_t)C1(0, 8));
                 break;
+#endif /* TUROK_GBI_RASTER */
 #endif
             case (uint8_t)G_TRI4:
+#if TUROK_GBI_RASTER
                 gfx_sp_tri4(cmd);
+#endif /* TUROK_GBI_RASTER */
                 break;
             case (uint8_t)G_SETOTHERMODE_L:
                 gfx_sp_set_other_mode(C0(8, 8), C0(0, 8), cmd->words.w1);

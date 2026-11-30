@@ -1660,6 +1660,15 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 316) — the rasteriser half of the walker is now a compile-time gate (`TUROK_GBI_RASTER`).**
+    `TUROK_GBI_DL=0` now compiles the `G_VTX`/`G_TRI1`/`G_TRI2`/`G_LINE3D`/`G_TRI4` bodies OUT of
+    `gfx_run_dl` (`port/fast3d/gfx_pc.cpp:3379-3394` gate block; bodies at `:3589`, `:3630`, `:3641`, `:3655`),
+    leaving only the M2/state + marker half. The state setters the marker reads back are never gated. Both
+    build systems now pass `TUROK_GBI_DL` to the fast3d C++ TUs (`tools/build_port.sh:89`, `Makefile.3ds:104`)
+    — it was previously undefined there, so any `#if TUROK_GBI_DL` would have read as 0. Verified PC `=1` and
+    `=0` green + warp-0 boot rc=0 (`TUROK_NATIVE=all`). **Still open: gate the rasteriser FUNCTION definitions
+    so they leave the link (currently only the dispatch is gated), then P5 acceptance's "Fast3D not linked" half.**
+  - → detail: [p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)
   - **PARTIAL (iter 314) — the A/B report's `--only` truncation is FIXED; the box's remaining half is
     still the build flag.** `tools/golden_ab.sh` merges instead of replacing: snapshot of the existing
     data rows (`:120-130`), a per-scene row file for every outcome including `REF-FAILED`/`NATIVE-FAILED`
