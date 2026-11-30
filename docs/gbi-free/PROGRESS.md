@@ -1440,6 +1440,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T195520Z.md`
 > sha256 of the pre-compaction file: `7fea17d38c6407c93564b78927fafc8ca442f8749e7a312e3180252af9c71902`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T200156Z.md`
+> sha256 of the pre-compaction file: `671669c5294cd2811b171acc5af2c721a9c56f2a437015873b24647864ec017c`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1709,7 +1715,7 @@
 
 - [x] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
   - **DONE (iter 323) — the build flag is now a real configuration, not a lever nobody pulls.**
-  - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md), [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md) … (+1 more in findings/)
+  - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md), [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
   - **PARTIAL (iter 324) — conjunct 1 MET, conjunct 2 measured NOT MET (the walker is the residue).**
     Golden set: `AB-REPORT.md` (2026-11-30T19:52Z, `mask=all`) = **16/16 PASS**, worst `mae 1.14`,
@@ -1718,20 +1724,6 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-    backend). The marker protocol lives IN the display list, so the walker that finds `G_NOOP`
-    markers and publishes the state the native arm reads back cannot be removed by another `#if`.
-    **Landed this turn (the instrument iter 323 named as owed):** a native-only build now announces
-    its build default — `port/src/tgfx_common.c:67` `tgfx_native_announce()` (public,
-    `port/include/turok_gfx.h:60`) + a `#if !TUROK_GBI_DL` epilogue in `tgfx_native_init` (`:165`,
-    `s_announced` `:42`/`:170`, fires only when no lever spoke ⇒ `=1` logs unchanged). Verified on the
-    booted artifact: `boot.log` line 3-4 = `[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults
-    to 0x7fffffff` + `draw_supported=1 path_supported=0x00003fff`, verdict `BOOT_OK`.
-  - **BLOCKED (release flip):** `make -f Makefile.3ds release` still builds `TUROK_GBI_DL=1`, i.e.
-    ships the Fast3D arm. Flipping it to native-only would ship the parked 3DS-6 world-shading
-    residual (`AB-3DS.md` `all` row `mae 6.9673 / bad_pct 29.48 %`) — needs the 3DS-6 verdict
-    (`HANDOFF-3DS6.md`) or an explicit user call, not a build-flag edit.
-    Next headless-doable step for conjunct 2: move marker staging + state publication off the DL into
-    direct HAL calls so `gfx_run`/`gfx_start_frame`/`gfx_end_frame` have no caller (a design unit).
   - → detail: [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
