@@ -1290,6 +1290,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T161757Z.md`
 > sha256 of the pre-compaction file: `c129eb3bf3e32cc7b80b12fc714a16efe3fd6011272907e109a2f7765e412fa3`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T162456Z.md`
+> sha256 of the pre-compaction file: `07dea4c0eb5ece431a6fc6df0c89dfbdacbf4d530cda2de0f98997e2317bb0ad`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1564,18 +1570,7 @@
     is the pure-emit class: the S13 arm returns before it and `tgfx_native_stage_tint` builds its own material
     (`tgfx_common.c`), so nothing reads the `current_*_mode` memo it sets. Pixel-neutral proven at the OBJECT
     level, not by a two-render diff: `-c` at `TUROK_GBI_DL=1` from `HEAD` vs the tree gives a byte-identical
-    `.text`, and `CEngineApp__RenderTint` shrinks 0x119 → 0x6a at `TUROK_GBI_DL=0`; both builds link green.
-    **The rest of `tengine.c` (66 hits) is NOT a sweep and is now classified:** `SetupDraw`'s fog/filter emits +
-    the `rspinit_dl`/`rdpinit_dl` pushes are interpreter state the native marker reads back
-    (`port/fast3d/gfx_pc.cpp:3468`); `gDPFullSync`/`gSPEndDisplayList`/`gSPSegment` are framing for the marker
-    list (the list still exists at `TUROK_GBI_DL=0`); and the frame CLEARS (`tengine.c:940`-`tengine.c:1013`,
-    `tengine.c:1047`-`tengine.c:1056`) are ONE owed S4 transport — `tgfx_frame_clear_apply`
-    (`port/src/tgfx_gl.c:636`, `port/src/tgfx_c3d.c:341`) exists in both backends and is called from NOWHERE, so
-    gating the fills first would leave every frame uninitialised. That transport is the next step here.
-    `romstruc.c` is classified-no-gate (its 9 emits are the marker's MP/lights); `loadsave.c`/`mantis.c` likewise.
-    A vacuous `golden_ab.sh --no-build --bin <sdl2>` `mae 0.00` on `tint` was REVERTED rather than filed (the tool
-    builds `GFX=egl` itself, `tools/golden_ab.sh:99`).
-  - → detail: [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md) … (+1 more in findings/)
+  - → detail: [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
