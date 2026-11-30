@@ -1218,6 +1218,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T145521Z.md`
 > sha256 of the pre-compaction file: `315ee6530682d3915b7708270a8fcb7a7797a3b555c902cb9783808c4908aada`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T150200Z.md`
+> sha256 of the pre-compaction file: `14617fad2bd2cf1d311d8fcce822b0d2e2cde0d13a7bb06a9bb2c752b1def79c`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1492,13 +1498,7 @@
     instrument alive. `src/PR/tengine/fx.c` is converted (S9): the prologue's EMITS are gated but its two
     `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
     (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
-    seam is visible**: on `TUROK_NATIVE=all`/EGL at warp 6000, `TUROK_GBI_DL=1` vs `=0` is `mae 0 (0)` at frames
-    175/200/240, with the positive control `TUROK_NATIVE_FXTINT=1` moving `mae 513.9` at the same frame (so the
-    frame really carries the ribbon). ★ The census matters: `verts=0` at frames 190-240 means the earlier
-    "fx6000 @ frame 200/240" captures were vacuous for this seam. Remaining emit inventory by file:
-    geometry.c 105, onscrn.c 85, tengine.c 74, scene.c 34, particle.c 28, map.c 28, romstruc.c 26, textload.c 19,
-    sun.c 10, pause.c 8, camera.c 6, options.c 5, mantis.c 1, loadsave.c 1. Next: `particle.c` (S8).
-    → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
+  - → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
