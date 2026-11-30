@@ -141,3 +141,62 @@ Verified on the two artifacts that exist:
 Caveat, stated rather than hidden: both ELFs are the iter-327-era artifacts on disk; the gate is
 written to be run against a *freshly built* `native-only` ELF (`make -f Makefile.3ds
 native-only`), and the numbers above are its smoke test, not a re-measurement of the tree.
+
+## Re-measurement (iter 329): the gate holds on a CURRENT tree, its control fails, and the artifact boots
+
+Iter 328 closed with a caveat — *"both ELFs are the iter-327-era artifacts on disk; the gate is
+written to be run against a freshly built native-only ELF … the numbers above are its smoke test,
+not a re-measurement of the tree."* That caveat is now discharged, and conjunct 2's residual gap is
+narrowed from "unmeasured" to one build-pipeline line.
+
+Freshness first, because a stale link is exactly how this box has been mis-scored before:
+
+| object | mtime |
+|---|---|
+| `port/fast3d/gfx_pc.cpp` (the newest source in `src/`+`port/`) | 13:06:35 |
+| `build_3ds_native/obj/port/fast3d/gfx_pc.cpp.o` | 13:06:45 |
+| `build_3ds_native/turok.elf` | 13:06:54 |
+
+The ELF postdates its newest source **and** its own object, so the census below describes the tree
+at HEAD, not an older build.
+
+**Conjunct 2, code half — `tools/check_no_fast3d.sh`, both directions:**
+
+| ELF | rasteriser symbols | residue | undeclared `gfx_*` | verdict |
+|---|---|---|---|---|
+| `build_3ds_native/turok.elf` (`TUROK_GBI_DL=0`) | **0** | **12 / 12** in the contract | none | **PASS** |
+| `build_3ds/turok.elf` (`=1`, control) | **11** | 12 / 12 | 1 | **FAIL** |
+
+The control's 11 are the mangled C++ statics one expects (`_ZL11gfx_sp_tri1hhhb`,
+`_ZL21gfx_dp_fill_rectanglellll`, `_ZZL13gfx_sp_vertexjjPK3VtxE2_c`, …), so the gate is falsifiable
+against the artifact that *has* the property — the failure mode iter 328 had to cure. Its single
+undeclared word is `gfx_detail_textures_enabled`, a Fast3D-only flag that is absent at `=0`; it is
+named here so a later reader does not "fix" the gate by adding a raster-side symbol to the allowed
+list.
+
+**Conjunct 2, does the artifact actually work — not a link-map trophy.**
+`tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx` →
+
+```
+boot.log last line: [tgfx3ds] vmd #3 d=33 f=52 mat=33 cc=13 nst=3 fog=1 blend=1 at=1 lit=1 …
+VERDICT: BOOT_OK
+```
+
+— i.e. the marker tee replayed a *native* draw record (`vmd`), the frame is not black (8.9 % of the
+1280×960 capture is above the near-black threshold, max channel 196), and the Fast3D-free build
+reaches the game loop. The `=0` configuration is therefore runtime-viable, not just linkable.
+
+**What is still open, and why it is NOT a code task.** The shipped pipeline (`Makefile.3ds:270`
+`release`, `:286` `archive-upload`) still builds the default `=1`. Flipping it is not a cosmetic
+flag: `port/src/tgfx_common.c:38` makes the `=0` build start with `g_turok_native = TGFX_SEAM_ALL`
+(while `:36` the `=1` build starts at `0`, i.e. the GBI renders), so a native-only release swaps the
+console's renderer and ships the native path's 3DS residual (`docs/gbi-free/ab/AB-3DS.md:525`, the
+`all` row `mae 6.9673 / bad_pct 29.48 %`; the frozen standing numbers and the gate live in
+`docs/gbi-free/HANDOFF-3DS6.md`). That is a device verdict or an explicit product call — the P5
+acceptance box is therefore left unticked with a `BLOCKED:` line naming it, rather than ticked on
+the strength of an artifact `release` does not build.
+
+**Transferable rule.** A "configure a build to prove X is gone" acceptance has two independent
+halves and they need different evidence: (i) the *census* must be run on an artifact proven newer
+than its sources (mtime chain, not faith) and on a control that must fail; (ii) the *artifact* must
+still do its job (boot + a non-empty frame), or the census is describing a binary nobody would run.

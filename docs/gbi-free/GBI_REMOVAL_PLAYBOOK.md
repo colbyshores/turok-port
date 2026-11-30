@@ -5664,3 +5664,26 @@ substring pattern over-matched the *tee's own* functions (`gfx_run_dl`, `gfx_sp_
 `gfx_flush`), which would make the gate unfalsifiable-by-construction. The rule: **after writing a
 gate, run it against the artifact that MUST fail and read the count.** A zero from a control that
 possesses the property is a bug in the pattern, not a pass.
+
+## iter 329 — P5 acceptance: prove the artifact isn't stale, make the control fail, then boot it
+
+Conjunct 2 ("Fast3D not linked into the 3DS release build") got its two halves separated. **Census:**
+`tools/check_no_fast3d.sh build_3ds_native/turok.elf` → **PASS** (0 rasteriser symbols, 12/12 residue
+inside the declared contract, 0 undeclared `gfx_*`), while the `TUROK_GBI_DL=1` control → **FAIL** with
+**11** rasteriser symbols — the direction that makes the gate falsifiable. The measurement only counts
+because the ELF was proven newer than its sources first: `build_3ds_native/turok.elf` (13:06:54) >
+`build_3ds_native/obj/port/fast3d/gfx_pc.cpp.o` (13:06:45) > the newest source in `src/`+`port/`
+(`port/fast3d/gfx_pc.cpp`, 13:06:35). **Artifact:** the `=0` `.3dsx` **boots**
+(`tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx` → `BOOT_OK`, boot.log last line
+`[tgfx3ds] vmd #3 …` = the tee replayed a native record, 8.9 % of the capture above near-black), so the
+configuration is runtime-viable, not a link-map trophy. **The gap that remains is not code:**
+`Makefile.3ds:270` `release` / `:286` `archive-upload` still build the default `=1`, and `=0` is not a
+cosmetic flag — `port/src/tgfx_common.c:38` starts `=0` at `g_turok_native = TGFX_SEAM_ALL` (`:36` `=1`
+starts at 0, GBI renders), so a native-only release swaps the console's renderer and ships the parked
+3DS-6 residual (`ab/AB-3DS.md:525`, `mae 6.9673 / bad_pct 29.48 %`; frozen in `HANDOFF-3DS6.md`). Box left open with a `BLOCKED:` line naming the device
+verdict / product call that would close it. Transferable rule: **a "prove X is gone by configuring a
+build" acceptance needs (i) a census on an artifact proven newer than its sources and (ii) a control
+that must fail, and (iii) the artifact must still do its job (boot + a non-empty frame)** — otherwise the
+census describes a binary nobody would run.
+
+Finding: [findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md)
