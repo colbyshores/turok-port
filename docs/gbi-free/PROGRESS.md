@@ -2314,3 +2314,45 @@ and re-weighted the residual by population, which named the next unit.
   same boot pair and read `natmipc … chains=` moving off 0 with `mae`/`bad_pct` on the world population.
 - Playbook: "A per-draw line with no frame column belongs to no frame", "read the unit index before reading a
   texture column", and "rank a residual table by population, then find the mechanism for the biggest population".
+
+### iter 158 (Phase 3DS-6) — the device A/B is now a tool that stamps the arm; the mip lead (iter 157's NEXT) is retired by its own population; the band is two populations, not one
+
+- **Box still open** (device parity `mae 6.0475`; acceptance not met). One unit landed, two device boots spent,
+  zero game-code changes: a new in-repo instrument (`tools/ralph_3ds_ab.sh`) and the finding it produced.
+- **★ The device pair is now a tool, not a hand-kept pair of files.** `tools/ralph_3ds_ab.sh` boots the same
+  `build_3ds/turok.3dsx` twice, changing only `turok.cfg`'s `native` key — **arm A = `native 0`** (GBI/Fast3D
+  reference), **arm B = the native mask** + any `--set k=v` ([`tools/ralph_3ds_ab.sh:77-84`](../tools/ralph_3ds_ab.sh)),
+  reusing `tools/ralph_emu_check.sh --capture-out` for launch hygiene + the stale-capture proof
+  ([`tools/ralph_emu_check.sh:115-119`](../tools/ralph_emu_check.sh), `:220-222`), scoring with `tools/ppm_ab.py`,
+  and appending a row — **both md5s + the arm description** — to `docs/gbi-free/ab/AB-3DS.md`
+  ([`tools/ralph_3ds_ab.sh:123-142`](../tools/ralph_3ds_ab.sh)). It refuses to report a metric when the two
+  captures are byte-identical (`VERDICT: ARM_INERT`, `:108-113`) and restores the guest cfg on every exit path
+  (`trap`, `:88-89`).
+- **Why it was needed (an ownership fact, not an error):** the verifying pair came back
+  `A=d1faf4ce… B=fea50491…` — and `fea50491…` is *also* `iter145_A.ppm`, `iter146_A.ppm`, `iter146_own.ppm`,
+  `iter155_frame.ppm`, `iter156_nat.ppm`, `iter157_nat.ppm`. Those six are all the **native** capture, because in
+  iters 145/146 "A/B" meant lever-off/lever-on *inside* the native path, not GBI-vs-native. Every name was locally
+  right and cross-iteration meaningless; the arm is now data on the row.
+- **iter 157's named NEXT is retired.** 3DS-4b already exists (`c3d_mip_build`, [`port/src/tgfx_c3d.c:675-710`](../port/src/tgfx_c3d.c)]],
+  `turok.cfg nativemip` at [`port/src/config.c:130`](../port/src/config.c), `:490`, `:570`) and it was measured at
+  this frame in iter 146. New here is its **effect size**: `nativemip 1` changes **18 606 px = 19.38 %** of the frame
+  (12 152 better / 5 706 worse / 748 equal) for `mae 6.0475 → 5.9146` and band sd `15.4 → 15.4` — i.e.
+  **0.69 luma per changed channel-sample**, below one 8-bit step. A fifth of the frame moving less than a
+  quantisation step cannot own a `17.1 → 15.4` contrast loss, and iter 147 had already measured those draws
+  magnifying at `tpp = 0.85, 0.21` ([`port/src/tgfx_c3d.c:552-556`](../port/src/tgfx_c3d.c)).
+- **What the residual is, restated with two populations.** `--cells` puts the frame's mass in the first two 24-px
+  columns (`+9.2/+4.7 … +12.9/+5.7`, every other cell `|·| ≤ 1`); `--region` gives that band `mae 10.63` vs `4.90`
+  for the rest; `--by-luma` inside it shows the **dark mass LIFTED** (`+5.65` on 634 px, `+10.13` on 12 059 px)
+  while its **452 bright px are CRUSHED** (`−24.87` on 344, `−44.19` on 108), 92 % of them inside
+  `x<48, y 280..320`. One `mix(t, c, f)` cannot fit both (two-point solve ⇒ `f ≈ 0.5`, which then misses both
+  ends) ⇒ two mechanisms in one band, to be instrumented separately.
+- → detail: [findings/3ds6-arm-names-were-not-arms-the-mip-chain-moves-19-percent-by-0-7-luma-and-the-band-is-a-highlight-deficit.md](findings/3ds6-arm-names-were-not-arms-the-mip-chain-moves-19-percent-by-0-7-luma-and-the-band-is-a-highlight-deficit.md);
+  correction appended to [findings/3ds6-the-double-draw-lead-was-the-untimed-instrument-and-the-frame-band-has-no-mip-chain.md](findings/3ds6-the-double-draw-lead-was-the-untimed-instrument-and-the-frame-band-has-no-mip-chain.md) §5.
+- Build: PC green (no C change), 3DS reused green (`build_3ds/turok.3dsx`); device arms **two boots, `BOOT_OK`
+  both**, `VERDICT: AB_OK`, cfg restored.
+- **NEXT (named, one unit, one boot pair):** the band's **highlight** population, not its dark mass — the `A ≥ 120`
+  cluster (143 px, 92 % inside `x<48, y 280..320`) renders at **B mean 90.4** while B still reaches 210.7
+  somewhere in that cluster. Extend the existing `patchc` triangle-census ([`port/src/tgfx_c3d.c:2757-2845`](../port/src/tgfx_c3d.c))
+  to a rect over that cluster (`0,280,48,320`) and print, for the winning draw, its `cc=`/`lit=`/`shade=` **and**
+  its plan's stage-1/2 constants + the sampled texel byte-sum — the same two-branch attribution iter 145 used, aimed
+  at the highlight end instead of the mean.

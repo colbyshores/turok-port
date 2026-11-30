@@ -118,3 +118,26 @@ so it is the next unit, ahead of the three viewmodel parts.
   viewmodel parts have the largest `mae` and ~22 cells between them; the world materials have ~8,000 probes
   and a 4× larger share of the frame's `mae`. `natmipc … chains=0` was already in the census before this
   iteration — it only became the answer once the table was weighted by probes instead of by row order.
+
+## Correction (iter 158, 2026-11-30) — §5's ranking is retired; the observation stands
+
+§5's *observation* is intact and reproduced: at `f=300`, 24 of 32 native draws carry the `mip` bit and
+zero chains exist, `natmipc … mip=24 of 32 native draws chains=0 uploads 34 tex slots` — the observation
+stays as printed. Its *inference* ("the frame metric is dominated by this class by population, so it is
+the next unit") is retracted, on two measurements that were not in hand when §5 was written:
+
+1. **This file's own §4 already had the answer in a different column.** iter 147 measured those draws'
+   texel density at `tpp = 0.85, 0.21` texel per capture pixel — they MAGNIFY, so every bilinear tap
+   comes from level 0 and no chain can change them (`port/src/tgfx_c3d.c:552-556`). A `mip` bit is what
+   the material *accepts*, not what the draw *minifies*.
+2. **The lever was measured, and its effect size is sub-quantisation.** `nativemip 1` at this frame:
+   `mae 6.0475 → 5.9146`, band sd `15.4 → 15.4`, 36 chains built. Its screen population is genuinely
+   large — 18 606 px (19.38 % of the frame) change, 12 152 better / 5 706 worse — but the total error
+   falls only 38 313 units over 18 606 × 3 samples = **0.69 luma per changed channel-sample**, below one
+   8-bit step. A fifth of the frame moving by less than a quantisation step cannot own a `17.1 → 15.4`
+   contrast loss.
+
+Written up with the full table, the new arm-stamped device A/B tool, and the band's two-population
+(dark-lift vs highlight-deficit) split in
+[3ds6-arm-names-were-not-arms-the-mip-chain-moves-19-percent-by-0-7-luma-and-the-band-is-a-highlight-deficit.md](3ds6-arm-names-were-not-arms-the-mip-chain-moves-19-percent-by-0-7-luma-and-the-band-is-a-highlight-deficit.md).
+The mip chain remains a default-off lever worth ~2 % of `mae` for 33 % more LINEAR; it is not the residual.

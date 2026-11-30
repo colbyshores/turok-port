@@ -3624,3 +3624,23 @@ native arm has *lost detail*. The census number that names the mechanism was alr
 arm samples level 0 with `GPU_LINEAR` on minified surfaces while the reference samples a generated chain. A
 detail-proportional, mean-preserving contrast loss with a "zero chains" counter next to it is a mechanism, not a
 hypothesis; the row order of a table sorted by `mae` is what had been hiding it.
+
+**★ SUPERSEDED (iter 158) — the paragraph above ranked by population and stopped one number short: POPULATION
+IS NOT EFFECT SIZE.** Its observation stands (`mip=24 of 32 … chains=0` at `f=300`) and its method — weight by
+probes, not by row order — is still right, but its conclusion (mips are the mechanism) is retracted by two
+measurements: (a) iter 147 had already measured those same draws at `tpp = 0.85, 0.21` texel per capture pixel,
+i.e. **magnifying**, where no chain can change anything (`port/src/tgfx_c3d.c:552-556`); a material's `NO_MIP`
+bit is what the draw *accepts*, not what it *minifies*. (b) The `nativemip 1` lever moves 19.38 % of the frame
+(18 606 px, 12 152 better / 5 706 worse) yet only 0.69 luma per changed channel-sample and `mae 6.0475 → 5.9146`
+with the band's `sd` unchanged — a big population with a sub-quantisation effect. **So: after ranking by
+population, divide the metric delta by the samples the candidate mechanism can move.** `Δmae / (changed samples)`
+is the number that ranks leads; a fifth of the frame moving by less than one 8-bit step is not a mechanism. Two
+more rules landed with it (findings/3ds6-arm-names-were-not-arms-the-mip-chain-moves-19-percent-by-0-7-luma-and-the-band-is-a-highlight-deficit.md):
+**a capture's FILENAME is not its arm** — six `/tmp` files from iters 145-157 are byte-identical to the native
+capture because "A/B" meant lever-off/lever-on inside the native path there, so the arm is now stamped into a
+repo row (`tools/ralph_3ds_ab.sh` → `docs/gbi-free/ab/AB-3DS.md`, both md5s + the mask, and an `ARM_INERT`
+refusal when the arms are identical); and **when the two ends of a luma split move in opposite directions you
+have more than one mechanism** — the 3DS-6 band lifts its dark mass (+5.6/+10.1 over 12 693 px) while crushing
+its 452 bright pixels (−24.9/−44.2, 92 % of them inside `x<48, y 280..320`), and no single `mix(t, c, f)`
+fits both (the two-point solve gives `f ≈ 0.5` and then misses the ends), so report the two populations and
+instrument them separately instead of fitting one constant a third time.
