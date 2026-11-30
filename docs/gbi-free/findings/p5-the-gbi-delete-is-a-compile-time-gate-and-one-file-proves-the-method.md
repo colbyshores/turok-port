@@ -144,3 +144,52 @@ uses `-w`). Removing the static DLs is a separate deletion; leave them until the
 them is converted.
 
 Promoted to a pattern: `30-architecture/patterns/a-compile-time-deletion-must-be-compiled-at-both-values.md` (the brace trap + the two-claim deletion verification).
+
+## §6 (iter 289) — `particle.c` (S8): the third conversion class — "an emit that is also an INPUT" — and the isolated-TU control that makes the deletion causally attributable
+
+`src/PR/tengine/particle.c` (`CParticleSystem__Draw` + `CParticle__Draw`) is the third class, after
+`fx.c` (emit + a DECISION half) and `textload.c` (pure emit). Here one *emit* is also an **input to the
+native path**: `gSPMatrix(CParticle__GetOrientationMatrix)` at the top of `CParticle__Draw`
+(`particle.c:2951`) writes the interpreter's live MP, and the S2 marker replays with that live MP
+(`port/fast3d/gfx_pc.cpp` `case G_NOOP`: "replay it here with the interpreter's LIVE MP matrix"). Gating
+it away would have left every particle at the *previous* object's matrix on **both** arms — a silent,
+seam-wide transform bug that no compile error and no "does it render" check would catch. It is kept
+ungated with a comment naming it the MVP authority; `gDPNoOpTag` (the marker itself) is likewise not an
+emit. Everything else in the file is GBI-only and gated: the `CParticleSystem__Draw` prologue (pipe
+sync / dithers / cycle type / `gSPClearGeometryMode`) and epilogue, and per particle
+`gSPTextureL`/`gDPSetEnvColor`/`gSPVertex`/`gDPSetPrimColor`/`gSP2Triangles` — each of which the native
+material recomputes from the same locals (`tex_scale_s/t` from `multU/multV`, `env` from `m_BlackColor`,
+`prim` from `m_WhiteColor`+`alphaValues[i]`), which is *why* they are safely deletable. The two MATRIX
+BUILDS inside the same prologue (`CQuatern__ToMatrix`/`CMtxF__RotateY` into `mf_particle_facescreen`)
+are computations, not emits, and stay outside the `#if`.
+
+**The isolated-TU control (the reusable half).** The whole-tree `TUROK_GBI_DL=1` vs `=0` pair can only
+prove "the accumulated deletion is neutral", not "THIS file's emits were live" — `textload.c` and `fx.c`
+are already gated in both binaries. So the non-vacuity arm was built by recompiling **one TU** and
+relinking: copy the `=1` object dir, recompile `particle.c` with `-DTUROK_GBI_DL=0`, relink `obj/*.o`.
+That isolates the causal file exactly, with no new code.
+
+Measured (`GFX=egl`, 640×480, `TUROK_FPS=0 TUROK_TICK_FPS=0`, scene `pflame` = `TUROK_WARP=6000`
+frame 64, the S8-owning scene per `s8-particle-oracle-was-vacuous.md`):
+
+| arm | comparison | mae | AE (px) | reading |
+|---|---|---|---|---|
+| `TUROK_NATIVE=all` | whole tree `=1` vs `=0` | **0.00** | **0** | the accumulated deletion is byte-identical where the native path draws |
+| `TUROK_NATIVE=0` | particle.c-only `=1` vs `=0` | **0.99** | **55** | the emitted quads/texture painted 55 px in the reference — the emits were LIVE |
+| `TUROK_NATIVE=all` | particle.c-only `=1` vs `=0` | **0.00** | **0** | the native particles are unaffected, as the gate intends |
+
+**The trap that nearly manufactured a false pass.** The first isolated build compiled with
+`-o /tmp/tr_iso/particle.o` while the link consumed `/tmp/tr_iso/obj/*.o`, so the relinked binary was
+*byte-identical to the reference* and both arms reported `mae 0` — an "equivalence" between a binary and
+itself. Rule: an isolated-TU arm must `cmp` its binary against the reference (must DIFFER) **before** its
+numbers are read, and the rebuilt object must be written to the directory the link glob actually reads.
+Same family as `30-architecture/patterns/a-byte-identical-pair-falsifies-nothing-unless-the-arms-render-differently.md`,
+one layer up: the instrument can quietly be the thing being measured. (Note also that the particle
+census — `TUROK_NATIVE_DYNLOG=1 TUROK_NATIVE_DYNFRAME=64` — showed `cc=29` billboards at `wmin≈477` at
+that frame, so the scene *did* stage particles; the ownership number still comes from the differential,
+not the census.)
+
+**Both gate values compile on both targets**, and the ARM `=0` object was compiled explicitly
+(`make -f Makefile.3ds TUROK_GBI_DL=0 …` prints the line, then compile it by hand to `/tmp`) because the
+3DS make keys objects by path, not by defines — a stale `.o` would otherwise hide a brace/structure error in
+the `=0` arm. 3DS emu gate after the conversion: `BOOT_OK`.

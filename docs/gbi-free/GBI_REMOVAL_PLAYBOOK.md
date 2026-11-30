@@ -4637,3 +4637,29 @@ Use `FxSwooshNative`'s tint lever only when a file's native path is invisible in
 plain emit deletion the differential arm is free.
 
 Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).
+
+## iter 289 — P5 file 3 (`particle.c`, S8): the emit that is also an INPUT, and the isolated-TU control
+
+`particle.c` is a third conversion class: **an emit that is also an input to the native path**. `gSPMatrix`
+at the top of `CParticle__Draw` writes the interpreter's live MP, and the S2 marker replays *with that live MP*
+(`gfx_pc.cpp` `case G_NOOP`) — so gating it away would leave every particle at the previous object's matrix on
+both arms, with no compile error and nothing visibly attached to this file. Keep it (and the `gDPNoOpTag`
+marker) ungated; gate the rest: the system prologue/epilogue (pipe sync, dithers, cycle type,
+`gSPClearGeometryMode`) and per particle `gSPTextureL`/`gDPSetEnvColor`/`gSPVertex`/`gDPSetPrimColor`/
+`gSP2Triangles` — each recomputed by the native material from the same locals, which is the test for
+"deletable". Computations that happen to live inside an emit block (the `mf_particle_facescreen` matrix builds)
+stay outside the `#if`.
+
+For causality, don't settle for the whole-tree pair (`textload.c`/`fx.c` are gated in both binaries anyway).
+Build an **isolated-TU arm**: copy the `=1` object dir, recompile the single TU with `-DTUROK_GBI_DL=0`, relink
+`obj/*.o`. On `pflame` (w6000 f64 — the S8-owning scene): whole tree `all`-arm `mae 0 / AE 0`; **particle.c-only**
+at `TUROK_NATIVE=0` `mae 0.99 / AE 55` (the emits were live); particle.c-only at `TUROK_NATIVE=all` `0 / 0`.
+
+The trap: the first isolated build wrote the object to `/tmp/tr_iso/particle.o` while the link consumed
+`/tmp/tr_iso/obj/*.o`, so the "test" binary was byte-identical to the reference and both arms read `mae 0` —
+an equivalence between a binary and itself. **`cmp` the isolated binary against the reference (must DIFFER)
+before reading any number**, and write the object where the link glob actually looks. Also compile the ARM
+`=0` object explicitly: the 3DS make keys objects by path, not by defines, so a stale `.o` hides a brace
+error in the `=0` arm (PC `=0` whole-tree build + a hand-compiled ARM `=0` object + emu `BOOT_OK` this turn).
+
+Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).

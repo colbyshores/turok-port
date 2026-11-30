@@ -1951,18 +1951,28 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 	{
 		ASSERT(pThis->m_pceParticleEffects);
 
+		/* ★ P5 (TUROK_GBI_DL) — the emits in this prologue are GBI-only: every particle stages its
+		 * own native material (CParticle__Draw sets the key from current_combine_mode/
+		 * current_render_mode and key.flags = MIRROR_S|MIRROR_T itself), so nothing native reads the
+		 * dither/cycle-type/geometry-mode state. The two MATRIX builds below are NOT emits —
+		 * CParticle__CalculateOrientationMatrix uses mf_particle_facescreen(_yaxis) — so they stay
+		 * outside the gate. */
+#if TUROK_GBI_DL
 		gDPPipeSync((*ppDLP)++);
 
 		gDPSetAlphaDither((*ppDLP)++, G_AD_NOISE);
   		gDPSetColorDither((*ppDLP)++, G_CD_ENABLE);
+#endif /* TUROK_GBI_DL */
 
 		CQuatern__ToMatrix(&GetApp()->m_qViewAlignNoZ, mf_particle_facescreen);
 		CMtxF__RotateY(mf_particle_facescreen_yaxis, GetApp()->m_RotY) ;
 
+#if TUROK_GBI_DL
 		gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
 
   		gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
 		//gDPSetDepthSource((*ppDLP)++, G_ZS_PRIM);
+#endif /* TUROK_GBI_DL */
 
 		pParticle = pThis->m_pDrawHead;
 		while (pParticle)
@@ -1992,6 +2002,9 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 			pParticle = pParticle->m_pDrawNext;
 		}
 
+#if TUROK_GBI_DL
+		/* P5: the dither restore is the GBI arm's own state bookkeeping (it pairs with the prologue
+		 * above); the native arm never changed it. */
 		gDPPipeSync((*ppDLP)++);
 
 		//gDPSetDepthSource((*ppDLP)++, G_ZS_PIXEL);
@@ -2003,6 +2016,7 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
   		gDPSetColorDither((*ppDLP)++, G_CD_MAGICSQ);
 		gDPSetAlphaDither((*ppDLP)++, G_AD_NOTPATTERN);
 #endif	// SCREEN_SHOT
+#endif /* TUROK_GBI_DL */
 
 		//if (cloud_sparkle)
 		//{
@@ -2795,11 +2809,15 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	{
 		CGeometry__SetRenderMode(ppDLP, G_RM_ZB_XLU_DECAL__G_RM_ZB_XLU_DECAL2);
 
+#if TUROK_GBI_DL
+		/* P5: emit-only — the native material carries the same multiplier as tex_scale_s/t
+		 * (computed below from this call's multU/multV), so the RSP tile scale is GBI-only. */
 		gSPTextureL((*ppDLP)++,
 						multU, multV,
 						0,
 						255,	// z compare range
 						0, G_ON);
+#endif /* TUROK_GBI_DL */
 	}
 	else if ((pThis->m_pEffect->m_dwFlags & PARTICLE_BEHAVIOR_INTERSECTION) && (pThis->m_pEffect->m_Alignment != PARTICLE_ALIGN_AUTO))
 	{
@@ -2882,11 +2900,14 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 
 	if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_CI4_IA)
 	{
+#if TUROK_GBI_DL
+		/* P5: emit-only — the native material fills env[] from the same m_BlackColor below. */
 		gDPSetEnvColor((*ppDLP)++,
 							 pThis->m_BlackColor[0],
 							 pThis->m_BlackColor[1],
 							 pThis->m_BlackColor[2],
 							 255);
+#endif /* TUROK_GBI_DL */
 	}
 
 	if (crossfade)
@@ -2923,6 +2944,10 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 		nUseFrames = 1;
 	}
 
+  	/* ★ NOT gated by TUROK_GBI_DL (P5): this is the MVP AUTHORITY for the native draw as well as
+	 * the GBI quad. The S2 marker replays with the interpreter's LIVE MP (gfx_pc.cpp G_NOOP
+	 * handler), which this LOAD writes, so deleting it would leave every particle at the previous
+	 * object's matrix on both arms. The vertex/colour/tile emits around it are the GBI-only half. */
   	gSPMatrix((*ppDLP)++,
 				 RSP_ADDRESS(&CParticle__GetOrientationMatrix(pThis)),
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -2940,11 +2965,15 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	}
 #endif
 
-	/* Kept unconditionally (a wasted 4-vertex load on the native path, never a correctness
-	 * issue) so a failed stage can still emit the GBI quad below. */
+#if TUROK_GBI_DL
+	/* Kept unconditionally in the GBI build (a wasted 4-vertex load on the native path, never a
+	 * correctness issue) so a failed stage can still emit the GBI quad below. P5: with the gate
+	 * off the quad compiles away too, so this load would be a pure no-op — drop it. The native
+	 * path builds its own TGfxVtxDyn from particle_vtxs, never from the RSP vertex buffer. */
 	gSPVertex((*ppDLP)++,
 				 RSP_ADDRESS(particle_vtxs),
 				 4, 0);
+#endif /* TUROK_GBI_DL */
 
 	for (i=0; i<nUseFrames; i++)
 	{
@@ -2958,20 +2987,25 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 
 			if (intersectWithGround)
 			{
+#if TUROK_GBI_DL
 				gSPTextureL((*ppDLP)++,
 								multU, multV,
 								0,
 								255,	// z compare range
 								0, G_ON);
+#endif /* TUROK_GBI_DL */
 			}
 		}
 
+#if TUROK_GBI_DL
+		/* P5: emit-only — the native material below copies the same white/faded alpha into prim[]. */
 		gDPSetPrimColor((*ppDLP)++,
 							 256, 256,				// LOD stuff
 							 pThis->m_WhiteColor[0],
 							 pThis->m_WhiteColor[1],
 							 pThis->m_WhiteColor[2],
 							 (alphaValues[i]*pThis->m_AlphaScaler) >> 8);
+#endif /* TUROK_GBI_DL */
 
 #ifdef PLATFORM_PORT
 		pidx = 0;
@@ -3036,9 +3070,13 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 		else
 #endif
 		{
+#if TUROK_GBI_DL
+			/* P5: the GBI quad is the whole fallback body — with the gate off a particle the native
+			 * path declined draws NOTHING (a named P5 hole, same rule as fx.c's swoosh). */
 			gSP2Triangles((*ppDLP)++,
 							  0, 1, 2, 0,
 							  2, 3, 0, 0);
+#endif /* TUROK_GBI_DL */
 		}
 	}
 
