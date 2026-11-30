@@ -1296,6 +1296,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T162456Z.md`
 > sha256 of the pre-compaction file: `07dea4c0eb5ece431a6fc6df0c89dfbdacbf4d530cda2de0f98997e2317bb0ad`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T163326Z.md`
+> sha256 of the pre-compaction file: `8f082240f2d3a5568ac1357e92cd13b002896cb88f3f0e629221331e4a1f9425`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1570,8 +1576,7 @@
     19 with no native transport. Cross-build neutrality on the native arm is **pixel-identical (mae 0)** on
     `w0`,`pause`,`map`,`tint` (`TUROK_NATIVE=all`, `TUROK_GBI_DL=1` vs `=0`); PC `tengine.o` text 39382→39048 B,
     ARM 78052→77604 B. **★ The P5-endgame blocker is now named: `tgfx_frame_clear_apply()` is defined in
-    both backends and called from NOWHERE, so the clear emits are the only clear on either arm.**
-  - → detail: [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md), [p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md)
+  - → detail: [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
