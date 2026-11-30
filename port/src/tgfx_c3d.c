@@ -543,6 +543,92 @@ static void c3d_untile_rgba8(const uint32_t *src, uint32_t *dst, uint32_t pw, ui
         }
 }
 
+/* ★ 3DS-6 (iter 148) — THE SAMPLED TEXEL, READ BACK OUT OF THE UPLOADED IMAGE, THE WAY THE PICA READS IT.
+ *
+ * iter 147 ended with the band's owners MAGNIFYING at `tpp = 0.85, 0.21` texel per capture pixel and the
+ * texcoord transform internally consistent (`sc/q = 1/(32*32)`, `bias = 0.5/32`), which retired the whole
+ * fetch-QUALITY family on that rect: at <=1 texel/px every bilinear tap comes from level 0, so no mip level
+ * and no filter choice can lose energy there. What that leaves is WHICH texel — a decode/upload question,
+ * not a sampling one — and the only instrument that separates them is the texture's own bytes.
+ *
+ * So this is deliberately NOT "the texel at floor(ts*pw)". The surface is REPEAT-wrapped
+ * (`[tgfx3ds] wrapc ... nonrepeat=0 of 60`) and the measured coordinate there is NEGATIVE on both axes
+ * (`stp=-0.0439,-0.8148`), so the read has to wrap and filter exactly as the sampler does or it reports a
+ * texel the GPU never touches: the first cut of this probe clamped to (0,0) and reported texel 0 of a
+ * texture whose sample actually sits at texel (30,5). An instrument that answers a different question is
+ * precisely the failure this counter family exists to avoid, so the probe is the sampler's own arithmetic:
+ * texel-space centre at `ts*pw - 0.5` (bilinear's half-texel convention), a 2x2 tap set, per-axis wrap by
+ * the plan's own mode (`plan.wrap_s/.wrap_t`, the `cmToPica` values), and a bilinear blend in source channel
+ * order. That is, to within the PICA's fixed-point weights, the sample the fragment receives.
+ *
+ * The tile index is `c3d_tile_rgba8`'s term for term (8x8 Morton blocks, 64 texels each, block order
+ * row-major over (pw/8, ph/8)) and the stored word is ABGR, so `c3d_rgba_to_abgr` (its own inverse) turns
+ * it back into the source orientation, whose low byte is R. `c3d_texel_sample` returns 0 for an ABSENCE
+ * (no texture, no GPU image, an unallocated slot) so a missing sample can never be read as black. */
+static unsigned c3d_texel_word(const C3dTex *t, int tx, int ty)
+{
+    int x2 = tx & 7, y2 = ty & 7;
+    int pos = ((ty >> 3) * (t->pw >> 3) + (tx >> 3)) * 64
+            + c3d_tile_order[(x2 & 3) + ((y2 & 3) << 2)] + ((x2 >> 2) << 4) + ((y2 >> 2) << 5);
+    return c3d_rgba_to_abgr(((const uint32_t *) t->tex.data)[pos]);
+}
+
+/* One axis of wrap, in TEXEL space, in the plan's GPU wrap mode. */
+static int c3d_wrap_texel(int i, int n, int mode)
+{
+    if (n <= 0) return 0;
+    if (mode == (int) GPU_REPEAT) {
+        int m = i % n; if (m < 0) m += n; return m;
+    }
+    if (mode == (int) GPU_MIRRORED_REPEAT) {
+        int m = i % (2 * n); if (m < 0) m += 2 * n;
+        return (m >= n) ? (2 * n - 1 - m) : m;
+    }
+    if (i < 0) return 0;
+    if (i > n - 1) return n - 1;
+    return i;
+}
+
+static int c3d_texel_sample(TGfxTex h, float ts, float tt, int ws, int wt,
+                            unsigned *rgb, int *otx, int *oty)
+{
+    C3dTex *t;
+    float fx, fy, ax, ay;
+    int i0, j0, dx, dy;
+    unsigned tap[2][2];
+    double acc[3] = { 0.0, 0.0, 0.0 };
+    if (h <= TGFX_NULL || (int) h > s_ntex) return 0;
+    t = &s_textures[(int) h - 1];
+    if (!t->used || !t->ok || !t->tex.data || t->pw <= 0 || t->ph <= 0) return 0;
+    fx = ts * (float) t->pw - 0.5f;
+    fy = tt * (float) t->ph - 0.5f;
+    i0 = (int) floorf(fx); j0 = (int) floorf(fy);
+    ax = fx - (float) i0;  ay = fy - (float) j0;
+    if (ax < 0.0f) ax = 0.0f; if (ax > 1.0f) ax = 1.0f;
+    if (ay < 0.0f) ay = 0.0f; if (ay > 1.0f) ay = 1.0f;
+    for (dy = 0; dy < 2; dy++)
+        for (dx = 0; dx < 2; dx++)
+            tap[dy][dx] = c3d_texel_word(t, c3d_wrap_texel(i0 + dx, t->pw, ws),
+                                            c3d_wrap_texel(j0 + dy, t->ph, wt));
+    for (dy = 0; dy < 2; dy++) {
+        double wy = (dy ? ay : 1.0f - ay);
+        for (dx = 0; dx < 2; dx++) {
+            double wgt = wy * (double) (dx ? ax : 1.0f - ax);
+            acc[0] += wgt * (double) (tap[dy][dx] & 0xFFu);
+            acc[1] += wgt * (double) ((tap[dy][dx] >> 8) & 0xFFu);
+            acc[2] += wgt * (double) ((tap[dy][dx] >> 16) & 0xFFu);
+        }
+    }
+    if (rgb) {
+        unsigned r = (unsigned) (acc[0] + 0.5), g = (unsigned) (acc[1] + 0.5), b = (unsigned) (acc[2] + 0.5);
+        if (r > 255) r = 255; if (g > 255) g = 255; if (b > 255) b = 255;
+        *rgb = (r << 16) | (g << 8) | b;
+    }
+    if (otx) *otx = c3d_wrap_texel(i0, t->pw, ws);
+    if (oty) *oty = c3d_wrap_texel(j0, t->ph, wt);
+    return 1;
+}
+
 /* ★ 3DS-6 (iter 135) — THE MIP CHAIN (`nativemip 1` only; default off = the shipped single-level upload).
  *
  * Why this exists at all: the reference samples the MIP CHAIN for an `MM16RGBA` section and LEVEL 0 for every
@@ -2705,15 +2791,24 @@ static struct {
  * `natshade` mean cannot confirm or refute that for one draw: it read `shade=0.551 amb=0.242 dir=0.348`,
  * i.e. the shading is live *somewhere* in the frame — which is why iter 141 §5.2 asked for this rect.
  *
- * The map is CHECKED against two facts measured from the artifacts, not guessed from the matrices:
- *   capture_x = (0.5 + 0.5*ny)*240      capture_y = (0.5 + 0.5*nx)*400
- * (a) the near-ground residual band sits at capture `x < 34` — ppm_ab `--region 0,0,39,400`, identified as
- * "the bottom 32 rows of the panel, the nearest ground" in iter 134 — so `capture_x=0 <-> ny=-1`;
- * (b) iter 141's cells are at capture `y > 288`, i.e. the screen's right edge (the viewmodel side), so
- * `capture_y=400 <-> nx=+1`. Both follow from buildTransform's rotation (gfx_citro3d.cpp:2495,
- * `out.x=+in.y, out.y=-in.x`) plus applyViewport's "portrait-X <- landscape-Y, no flip" (:2844).
- * The owner line prints the px bbox it actually measured, so a map that is flipped reads as a `vm=0`
- * population with the band owners' px on the wrong pole — absence stays distinguishable from zero. */
+ * ★★ THE `capture_x` SIGN WAS WRONG, AND IT WAS WRONG FROM THE DAY IT WAS WRITTEN (corrected iter 148).
+ * The map is
+ *   capture_x = (0.5 - 0.5*ny)*240      capture_y = (0.5 + 0.5*nx)*400
+ * — the `capture_y` half as originally derived, the `capture_x` half MIRRORED. Two independent measurements
+ * agree: (i) the source, `buildTransform`'s rotation is `out.x = +in.y, out.y = -in.x`
+ * (gfx_citro3d.cpp:2496-2501) and `applyViewport` maps `portrait-X <- landscape-Y` (:2843-2845), so a
+ * point's portrait-x runs AGAINST its landscape-y, i.e. against +ndc_y; (ii) the artefact, iter 148's
+ * per-draw prediction at the patch centre `(77,78,61)` matches this frame's pixels at capture `(218,300)`
+ * (`A 81,80,64` / `B 75,73,60`) and is impossible at `(22,300)`, where the reference reads `185,142,91`
+ * when a 64 %-fogged surface there cannot exceed 143. The old text "the band sits at x<34, identified as the
+ * nearest ground, so capture_x=0 <-> ny=-1" was an ASSUMPTION about which panel edge is near, and it is the
+ * assumption that put every owner attribution since iter 142 on the wrong edge: see findings/
+ * 3ds6-the-sampled-texel-and-the-flipped-pixel-map.md. The consequence to keep in mind when reading older
+ * notes: the rects called "the band"/"the patch" were attributed to geometry that actually covers the
+ * MIRRORED edge, so the residual's heavy edge (per-column mae 10-12 at capture x<60 vs 4.1-4.6 at x>190)
+ * has never had an owner named.
+ * The owner line still prints the px bbox it measured, so a map that is flipped reads as a `vm=0`
+ * population with the owners' px on the wrong pole — absence stays distinguishable from zero. */
 #define C3D_CAP_W 240.0f
 #define C3D_CAP_H 400.0f
 #define C3D_VMRECT_X0 0.0f      /* the cells iter 141 conditioned, in CAPTURE px, untouched here */
@@ -2771,6 +2866,22 @@ typedef struct {
      * marks a draw with no texture (an absence, not texel 0). */
     float ts, tt, tpp_u, tpp_v;
     int txi, tiy;
+    /* ★ 3DS-6 (iter 148) — THE TEXEL COLUMN, at the rect's centre pixel, for THIS draw.
+     * `txl` is the SAMPLE the fragment receives there (`c3d_texel_sample`: 4 taps, level 0, the plan's wrap)
+     * read back out of the UPLOADED image — the exact bytes the GPU sees, after the tiling permutation and
+     * the ABGR channel order — and `txlx,txly` the base texel it started from. `txl_ok` keeps an ABSENCE
+     * (no texture / no GPU image) distinguishable from a black sample.
+     * `cn0..cn2` are the interpolated shade lane (the EXPANDED per-vertex `cn` bytes 0..255, which for an
+     * UNLIT material ARE the vertex colour) at the same pixel and `fogc` is `plan.fog_rgba` as 0xRRGGBB —
+     * what the appended fog stage mixes toward (iter 139 named that quantity and nothing has printed it).
+     * `pred` is the CPU prediction of the pixel: sample x shade, then mixed toward `fogc` by `fa` — the
+     * cc=12 unlit pair's actual arithmetic. Comparing it with arm B's pixel at the same capture coordinate
+     * tests the whole native chain at one point (upload bytes, uv transform, filter, shade, fog) without
+     * leaning on the reference arm; it is only an exact model for that one material pair, which the log says. */
+    unsigned txl; int txl_ok; int txlx, txly;
+    float cn0, cn1, cn2;
+    unsigned fogc;
+    unsigned pred;
 } C3dPatchEnt;
 static struct {
     int cov;                    /* draws with at least one triangle covering the patch centre */
@@ -2842,7 +2953,7 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, fl
             if (ny < ylo) ylo = ny; if (ny > yhi) yhi = ny;
             if (ny <= -C3D_BAND_NY || ny >= C3D_BAND_NY) band = 1;
             /* iter 142: the same projected vertex in CAPTURE px (the space iter 141's cells live in) */
-            {   float cx = (0.5f + 0.5f * ny) * C3D_CAP_W;
+            {   float cx = (0.5f - 0.5f * ny) * C3D_CAP_W;   /* iter 148: the mirrored half of the map */
                 float cy = (0.5f + 0.5f * nx) * C3D_CAP_H;
                 if (cx < pxlo) pxlo = cx; if (cx > pxhi) pxhi = cx;
                 if (cy < pylo) pylo = cy; if (cy > pyhi) pyhi = cy;
@@ -2915,7 +3026,9 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
  * ★ iter 147: the uv column travels as six scalars rather than a struct so the "nearest triangle wins"
  * update below stays one copy per field like the fog column's. */
 static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, float fc, int fg,
-                           float ts, float tt, float tpp_u, float tpp_v, int txi, int tiy)
+                           float ts, float tt, float tpp_u, float tpp_v, int txi, int tiy,
+                           unsigned txl, int txl_ok, int txlx, int txly,
+                           float cn0, float cn1, float cn2, unsigned fogc, unsigned pred)
 {
     int i, slot = -1;
     s_pat.cov++;
@@ -2927,6 +3040,10 @@ static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, fl
                 s_pat.e[i].ts = ts; s_pat.e[i].tt = tt;
                 s_pat.e[i].tpp_u = tpp_u; s_pat.e[i].tpp_v = tpp_v;
                 s_pat.e[i].txi = txi; s_pat.e[i].tiy = tiy;
+                s_pat.e[i].txl = txl; s_pat.e[i].txl_ok = txl_ok;
+                s_pat.e[i].txlx = txlx; s_pat.e[i].txly = txly;
+                s_pat.e[i].cn0 = cn0; s_pat.e[i].cn1 = cn1; s_pat.e[i].cn2 = cn2;
+                s_pat.e[i].fogc = fogc; s_pat.e[i].pred = pred;
             }
             slot = i;
             goto sort;
@@ -2944,6 +3061,10 @@ static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, fl
     s_pat.e[slot].ts = ts; s_pat.e[slot].tt = tt;
     s_pat.e[slot].tpp_u = tpp_u; s_pat.e[slot].tpp_v = tpp_v;
     s_pat.e[slot].txi = txi; s_pat.e[slot].tiy = tiy;
+    s_pat.e[slot].txl = txl; s_pat.e[slot].txl_ok = txl_ok;
+    s_pat.e[slot].txlx = txlx; s_pat.e[slot].txly = txly;
+    s_pat.e[slot].cn0 = cn0; s_pat.e[slot].cn1 = cn1; s_pat.e[slot].cn2 = cn2;
+    s_pat.e[slot].fogc = fogc; s_pat.e[slot].pred = pred;
     s_pat.e[slot].lit = s_shd_dr_lit; s_pat.e[slot].shade = s_shd_dr_shade;
 sort:
     for (i = 1; i < s_pat.n; i++) {          /* insertion sort ascending by z: e[0] is the depth winner */
@@ -2980,10 +3101,11 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
     pl = &s_nat_mats[mi - 1].plan;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
-    /* the rect's centre, in the NDC the compose above produces (see C3D_VMRECT_X0's map: capture_x <- ny,
-     * capture_y <- nx, both 0.5+0.5*t). */
+    /* the rect's centre, in the NDC the compose above produces. `capture_y = (0.5+0.5*nx)*400` inverts to
+     * the plain form; `capture_x = (0.5-0.5*ny)*240` inverts to `ny = 1 - 2*px/240` — the MIRRORED half of
+     * the map, corrected in iter 148 (see C3D_VMRECT_X0's block comment for the two measurements). */
     cnx = 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H - 1.0f;
-    cny = 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W - 1.0f;
+    cny = 1.0f - 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W;
     for (t = 0; t + 2 < ni; t += 3) {
         float pr[3][3], pw[3];
         int ok = 1;
@@ -3020,6 +3142,9 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                  * consumes and the SAME lane record the shader's uniforms were built from (C3dUvDbg). */
                 const C3dUvDbg *ud = &s_nat_mats[mi - 1].uv;
                 float usum = 0.0f, vsum = 0.0f;
+                /* iter 148: the shade lane at this pixel, interpolated the way the PICA interpolates a
+                 * varying (perspective-correct on the barycentrics). */
+                float csum0 = 0.0f, csum1 = 0.0f, csum2 = 0.0f;
                 float smn = 1e30f, smx = -1e30f, tmn = 1e30f, tmx = -1e30f;
                 float pxw, pxh, tpp_u = -1.0f, tpp_v = -1.0f;
                 int txi = -1, tiy = -1;
@@ -3031,6 +3156,7 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                     float fr;
                     qsum += q;
                     wsum += q * zwg;
+                    csum0 += q * p[6]; csum1 += q * p[7]; csum2 += q * p[8];
                     if (have_uv) {
                         /* The shader's texcoord lane, term for term (tgfx_native.v.pica:145-158): the
                          * quantiser gate requires BOTH axes, exactly as the CPU side tests it. */
@@ -3078,6 +3204,8 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                 }
                 if (qsum > 0.0f) {
                     float ts_px = -1.0f, tt_px = -1.0f;
+                    unsigned txl = 0, pred = 0;
+                    int txl_ok = 0, txlx = -1, txly = -1;
                     if (pl->fog == 1) fa_px = nsum / qsum;
                     if (have_uv) {
                         ts_px = usum / qsum; tt_px = vsum / qsum;
@@ -3085,11 +3213,40 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                         tiy = (int) floorf(tt_px * (float) ud->ph);
                         if (txi < 0) txi = 0; if (txi > ud->pw - 1) txi = ud->pw - 1;
                         if (tiy < 0) tiy = 0; if (tiy > ud->ph - 1) tiy = ud->ph - 1;
+                        /* iter 148: the SAMPLE the fragment receives — 4 taps, the plan's wrap, level 0. */
+                        txl_ok = c3d_texel_sample(s_nat_mats[mi - 1].mat.tex, ts_px, tt_px,
+                                                  s_nat_mats[mi - 1].plan.wrap_s,
+                                                  s_nat_mats[mi - 1].plan.wrap_t,
+                                                  &txl, &txlx, &txly);
+                        if (txl_ok) {
+                            /* the CPU prediction of THIS pixel (see C3dPatchEnt.pred). */
+                            float fw = (fa_px >= 0.0f) ? (fa_px / 255.0f) : 0.0f;
+                            float sr = (float) ((txl >> 16) & 0xFFu) * (csum0 / qsum) / 255.0f;
+                            float sg = (float) ((txl >> 8) & 0xFFu) * (csum1 / qsum) / 255.0f;
+                            float sb = (float) (txl & 0xFFu) * (csum2 / qsum) / 255.0f;
+                            unsigned p8[3];
+                            int ci;
+                            if (sr > 255.0f) sr = 255.0f;
+                            if (sg > 255.0f) sg = 255.0f;
+                            if (sb > 255.0f) sb = 255.0f;
+                            sr = (1.0f - fw) * sr + fw * (float) pl->fog_rgba[0];
+                            sg = (1.0f - fw) * sg + fw * (float) pl->fog_rgba[1];
+                            sb = (1.0f - fw) * sb + fw * (float) pl->fog_rgba[2];
+                            p8[0] = (unsigned) (sr + 0.5f); p8[1] = (unsigned) (sg + 0.5f);
+                            p8[2] = (unsigned) (sb + 0.5f);
+                            for (ci = 0; ci < 3; ci++) if (p8[ci] > 255) p8[ci] = 255;
+                            pred = (p8[0] << 16) | (p8[1] << 8) | p8[2];
+                        }
                     }
                     c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                                    l[0] * pr[0][2] + l[1] * pr[1][2] + l[2] * pr[2][2],
                                    wsum / qsum, fa_px, rsum / qsum, s_fog_geom,
-                                   ts_px, tt_px, tpp_u, tpp_v, txi, tiy);
+                                   ts_px, tt_px, tpp_u, tpp_v, txi, tiy,
+                                   txl, txl_ok, txlx, txly,
+                                   csum0 / qsum, csum1 / qsum, csum2 / qsum,
+                                   ((unsigned) pl->fog_rgba[0] << 16) |
+                                   ((unsigned) pl->fog_rgba[1] << 8) | (unsigned) pl->fog_rgba[2],
+                                   pred);
                 }
             }
             hits++;
@@ -3141,7 +3298,7 @@ static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
             if (cw <= 0.0f) { ok = 0; break; }
             nx = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
             ny = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
-            c[k][0] = (0.5f + 0.5f * ny) * C3D_CAP_W;   /* the map C3D_PATCH_* rests on */
+            c[k][0] = (0.5f - 0.5f * ny) * C3D_CAP_W;   /* the map C3D_PATCH_* rests on (iter 148 sign) */
             c[k][1] = (0.5f + 0.5f * nx) * C3D_CAP_H;
             c[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
             if (c[k][0] < xlo) xlo = c[k][0]; if (c[k][0] > xhi) xhi = c[k][0];
@@ -3291,13 +3448,13 @@ static void c3d_census_report(void)
      * draw's OWN per-draw shade census, which is what separates iter 144 §5's two branches without a
      * second boot. */
     if (s_pat.n > 0) {
-        char pl[1152];
+        char pl[2048];
         int i;
         int off = snprintf(pl, sizeof pl,
                            "[tgfx3ds] patchc f=%d cov=%d rect=%.0f,%.0f,%.0f,%.0f",
                            f, s_pat.cov, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
                            (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
-        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 240; i++) {
+        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 480; i++) {
             /* ★ 3DS-6 (iter 147) — THE UV COLUMN. `uv=(scaleS,scaleT,biasS,biasT,qS,qT)us=..vs=..` is the
              * transform this material's uniform block carries (C3dUvDbg); `stp=` is the texcoord the
              * shader hands the sampler at the rect's centre and the level-0 TEXEL it lands on
@@ -3323,6 +3480,20 @@ static void c3d_census_report(void)
                                 (double) s_pat.e[i].tpp_u, (double) s_pat.e[i].tpp_v);
             else
                 off += snprintf(pl + off, sizeof pl - (size_t) off, "/stp=-");
+            /* ★ 3DS-6 (iter 148) — THE TEXEL COLUMN. `txl` is the SAMPLE read back out of the UPLOADED
+             * image at this pixel (`@tx,ty` = the base texel, REPEAT-wrapped; `txl=-` is an absence, never
+             * black), `cn` the interpolated shade lane there (for an unlit material, the vertex colour),
+             * `fogc` what the appended fog stage mixes toward, and `pred` the CPU's prediction of the
+             * pixel this draw writes. `pred` vs arm B's pixel at the same capture coordinate tests the
+             * whole native chain; `pred` vs arm A's tests the content. */
+            if (s_pat.e[i].txl_ok)
+                off += snprintf(pl + off, sizeof pl - (size_t) off, "/txl=%06x@%d,%d/pred=%06x",
+                                s_pat.e[i].txl, s_pat.e[i].txlx, s_pat.e[i].txly, s_pat.e[i].pred);
+            else
+                off += snprintf(pl + off, sizeof pl - (size_t) off, "/txl=-");
+            off += snprintf(pl + off, sizeof pl - (size_t) off, "/cn=%.0f,%.0f,%.0f/fogc=%06x",
+                            (double) s_pat.e[i].cn0, (double) s_pat.e[i].cn1,
+                            (double) s_pat.e[i].cn2, s_pat.e[i].fogc);
         }
         plat3dsBootLog(pl);
     } else {

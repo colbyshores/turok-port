@@ -1983,3 +1983,44 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   coordinate. Native texel ≈ A's pixel ⇒ the sampling is faithful and the residual is composite/overdraw;
   ≠ ⇒ the upload/decode is the difference (the column already prints the two texture handles that would
   explain it: `tex1=18623448` on mats 1-27, `0` on 28-32).
+
+### iter 148 (Phase 3DS-6) — the sampled texel, the prediction, and the pixel map that was MIRRORED
+
+- Instrument (re-applied after the file was reverted to `a0400c1`; all edits re-landed in one scripted pass,
+  each anchor asserted once): `c3d_texel_sample()` (`port/src/tgfx_c3d.c:546-638`) — the sampler's own
+  arithmetic, not an index: centre at `ts·pw−0.5`/`tt·ph−0.5`, a 2×2 tap set through `c3d_texel_word()`
+  (`c3d_tile_rgba8`'s Morton order term for term, then `c3d_rgba_to_abgr`, its own inverse), per-axis wrap by
+  the plan's own `wrap_s/.wrap_t` (`c3d_wrap_texel`), bilinear blend, `0` for an ABSENCE. New `C3dPatchEnt`
+  lanes `txl/txl_ok/txlx/txly/cn0..cn2/fogc/pred`; `cn` = the interpolated shade lane at the pixel, `fogc` =
+  `plan.fog_rgba` (never printed before), `pred` = CPU model of the pixel (sample × shade, mixed toward
+  `fogc` by `fa`). `debug 1` only; `nativedrawprobe 0` is byte-neutral (`/tmp/iter148_B.ppm` is `cmp`-identical
+  to `iter147_B`, `mae 6.0475` reproduced).
+- **Measured.** `txl=484b39@30,5/pred=4d4e3d/cn=255,255,254/fogc=505040`, `fa=fc=163.6` on both owners.
+  The first cut of the probe (clamp to index space) had reported `txl=313929@0,0` — it read texel 0 of a
+  texture whose REPEAT-wrapped sample sits at (30,5); that instrument is recorded as defective in the finding
+  rather than quietly replaced. `cn=255,255,254` ⇒ this unlit pair writes its texture verbatim, and with
+  `fa=163.6` no pixel of the draw may exceed `0.358·255+0.642·80 = 143` in R.
+- **The prediction falsifies the rect's attribution.** At the map's centre `(22,300)`: A `185,142,91`
+  (**above the 143 ceiling** ⇒ the reference pixel there is not this fogged surface), B `104,63,27`. At the
+  mirrored `(218,300)`: A `81,80,64`, B `75,73,60` — both within 6 of `pred`. Per-column `mae` over the frame
+  agrees: **10.0-12.1 at capture x<60, 4.1-4.6 at x>196** — the draws the census named as "the band's owners"
+  cover the QUIET edge; the heavy edge never had an owner named.
+- **Root cause: one sign in the NDC→capture map, wrong since iter 142.** `buildTransform`
+  (`port/fast3d/gfx_citro3d.cpp:2496-2501`, `out.x=+in.y, out.y=−in.x`) + `applyViewport` (`:2843-2851`,
+  `portrait-X ← landscape-Y`) put portrait-x *against* `+ndc_y`; the map used `(0.5+0.5·ny)`. Derivation (ii)
+  is the artefact check above. Iter 142's justification ("the near-ground band sits at x<34, so
+  `capture_x=0 ↔ ny=−1`") was an assumption about which panel edge is near. Corrected at all three
+  projection sites (patch centre, band/`vmd` census `:2947`, `ownermap` lattice `:3291`) to
+  `capture_x = (0.5−0.5·ny)·240`, with both derivations written beside `C3D_VMRECT_X0`.
+- **What stands / what re-reads.** Rect measurements in capture coordinates (iters 134/139/143-147: `mae`,
+  `sd`, fog + stage ablations) stand — they never involved the map. *Attributions* since iter 142 (the
+  coplanar unlit pair as the band's owners, `tpp ≤ 1`, "the lit pair is off the patch") describe draws on the
+  quiet edge: true of those draws, not of the heavy band. Recorded as a contradiction, not overwritten.
+- → detail: [findings/3ds6-the-sampled-texel-and-the-flipped-pixel-map.md](findings/3ds6-the-sampled-texel-and-the-flipped-pixel-map.md)
+- 3DS green before and after the sign fix (`build_3ds/turok.3dsx`, VERDICT BOOT_OK). No pixel changes: the
+  census is `debug 1`-only and `tgfx_c3d.c` is `#if defined(PLATFORM_3DS)`. PC leg untouched by this unit.
+- **NEXT (named, one boot):** with the corrected map the patch rect `0,280,44,320` now lands on the heavy
+  edge's OWN draws (`ny=+0.8167, nx=+0.5`), so the new `pred` columns are a direct test: they must match the
+  pixels at `(22,300)` (`A 185,142,91` / `B 104,63,27`). `pred ≈ A` ⇒ the native chain is faithful there and
+  the residual is composite/overdraw; `pred` matching neither ⇒ the heavy edge's difference is structural
+  (what is drawn), and the `mat/cc/lit` of whatever wins there names it.
