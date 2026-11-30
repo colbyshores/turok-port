@@ -529,7 +529,17 @@ typedef struct {
     TGfxMaterial mat;
     const TGfxVtxDyn *dyn;   /* per-frame pool copy; NULL = use `mesh` */
     int ndyn, prim;
+    uint8_t kind;       /* TGFX_STAGE_DRAW, or TGFX_STAGE_DEPTH_CLEAR (S4 mid-frame z reset) */
 } TGfxNativeDraw;
+
+/* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
+ * to happen at its own position in the stream, so it rides the same marker/replay transport as
+ * one more staged OP rather than a second mechanism (vault
+ * 30-architecture/patterns/the-command-stream-is-the-ordering-authority.md — the DL position IS the
+ * ordering, so anything that must happen "between the world and the weapon" must be a stream
+ * entry, not a call from the build phase). */
+#define TGFX_STAGE_DRAW        0
+#define TGFX_STAGE_DEPTH_CLEAR 1
 
 #define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
 static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
@@ -798,6 +808,7 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     s_native_draws[s_native_count].dyn  = NULL;
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
+    s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     return ++s_native_count;   /* 1-based so 0 can mean "no draw" */
 }
 
@@ -821,9 +832,26 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     s_native_draws[s_native_count].dyn  = &s_dynpool[s_dynn];
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
+    s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
+}
+
+/* S4 — the mid-frame depth reset, as a staged OP. `CEngineApp__ClearZBuffer` records the rect
+ * (`tgfx_clear_depth_rect`) and calls this at the point in the DL where the fill rect used to be;
+ * the replay at that marker runs `tgfx_clear_depth_apply()`, i.e. AFTER the world's native draws
+ * (already submitted) and BEFORE the weapon's (staged after this index) — exactly the position the
+ * interpreter gives the fill. Returns idx+1 for the caller's TGFX_NATIVE_TAG, 0 on failure. */
+uint32_t tgfx_native_stage_depth_clear(void)
+{
+    TGfxNativeDraw *d;
+    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    d = &s_native_draws[s_native_count];
+    memset(d, 0, sizeof *d);
+    d->mesh = TGFX_NULL;
+    d->kind = TGFX_STAGE_DEPTH_CLEAR;
+    return ++s_native_count;   /* 1-based, same contract as tgfx_native_stage */
 }
 
 /* ★★ S13 — the fullscreen tint. `CEngineApp__RenderTint` emits
@@ -911,6 +939,21 @@ void tgfx_native_replay(uint32_t idx, const float *mp)
             default:                 s_nearcount.behind++;   break;
         }
         s_nearcount.total++;
+    }
+    if (s_native_draws[idx - 1].kind == TGFX_STAGE_DEPTH_CLEAR) {
+        /* The interpreter already `gfx_flush()`ed the queued Fast3D triangles before calling us,
+         * and every earlier staged native draw has been submitted to the GPU, so the depth reset
+         * lands exactly where the display list put it.
+         * `TUROK_NATIVE_NODCLEAR=1` suppresses ONLY this executor — the control arm that proves the
+         * clear is load-bearing (it is the P5 analogue of TUROK_NATIVE_FRAMEOWN: without it, a
+         * cross-build pixel identity cannot be distinguished from "the op was never needed"). */
+        static int s_suppress = -1;
+        if (s_suppress < 0) {
+            s_suppress = getenv("TUROK_NATIVE_NODCLEAR") ? 1 : 0;
+            if (s_suppress) fprintf(stderr, "[tgfx] mid-frame depth clear SUPPRESSED (TUROK_NATIVE_NODCLEAR)\n");
+        }
+        if (!s_suppress) tgfx_clear_depth_apply();
+        return;
     }
     if (s_native_draws[idx - 1].dyn != NULL) {
         tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,

@@ -4951,3 +4951,34 @@ not a silent one, since the flag defaults to 1. Code really leaves: `tengine.o` 
 Both build systems now pass the flag to the PORT TUs (`tools/build_port.sh:73`, `Makefile.3ds:101`), which do
 not take the game force-include, with a `TUROK_GBI_DL 1` fallback at `port/src/tgfx_common.c:556`.
 Finding: [findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md)
+
+## iter 302 — P5 step 2: the mid-frame depth reset becomes a staged OP (and the parity scene set turns out to be too narrow)
+
+Step 1 left one emit in `tengine.c` deliberately un-gated: `CEngineApp__ClearZBuffer`'s fill, the z reset that puts
+the first-person weapon on top of the world. It cannot be a call from the build phase (that function runs while the
+display list is being built, before `gfx_run` opens the frame — vault
+`30-architecture/patterns/the-command-stream-is-the-ordering-authority.md`) and it should not be a second mechanism,
+so it became **one more op in the existing marker/replay list**: `TGfxNativeDraw.kind` is `TGFX_STAGE_DRAW` or
+`TGFX_STAGE_DEPTH_CLEAR` (`port/src/tgfx_common.c:532`), `tgfx_native_stage_depth_clear()` (`:846`) pushes it and
+`tgfx_native_replay` (`:943`) dispatches to `tgfx_clear_depth_apply()` (`port/src/tgfx_gl.c:628`). The executor copies
+the INTERPRETER's operation, not the game's request: the reference arm routes that fill to
+`clear_framebuffer(false, true)` (`port/fast3d/gfx_pc.cpp:3226-3229`), i.e. a full-target depth clear, so the native
+arm clears the whole depth buffer too — a "more faithful" scissored rect would have poisoned every A/B diff. Gating the
+fill and staging the op are one act, only when the native path owns the frame
+(`src/PR/tengine/tengine.c:1087`, fill at `:1114`).
+**Method this step adds:** the control arm applied to a *positional* op — `TUROK_NATIVE_NODCLEAR=1`
+(`port/src/tgfx_common.c:952`) suppresses only this executor. At spawn it moves **0 px** (the weapon is over open
+ground, so a depth reset cannot change a pixel *by physics*); on `TUROK_FAKEINPUT=1` walk scenes it moves
+**3,102–3,666 px, all inside the weapon region x 443..568 / y 381..479** — the documented weapon-wall-clip class.
+**★ And the identity is scene-limited:** `TUROK_GBI_DL=1` vs `=0` is `AE 0` on
+`w0`/`w0-nohud`/`particles`/`walk0`/`walk2000` but **`AE 3888` on `walk6000`**, one 216x18 rectangle at the top
+centre (game space 108x9) that the `=0` build does not draw. It is *not* this seam: disabling the staged clear
+(`TUROK_NATIVE_MASKED=s4`) leaves the band, and `TUROK_NATIVE_FRAMEOWN=0` renders it pure black while `=1` shows
+terrain — so an element that `=1` draws is missing from `=0` and its region shows the clear. `warp 6000` is the
+boss arena, so the suspect is an arena-HUD graphic dropped by the S10 texrect gate (iter 295/296), whose parity
+evidence was the `pause`/HUD scenes only. **Named next step**, with the exact reproduce command in the finding; and
+`walk6000` joins the A/B scene set so the class cannot recur silently (vault:
+`50-tooling/a-pixel-parity-scene-set-must-include-a-walk-and-an-arena-scene.md`). The 3DS leg still owes both clear
+executors (`C3D_Clear` per band + the depth-far quad) — `tgfx_clear_depth_apply` is a documented no-op at
+`port/src/tgfx_c3d.c:328`, flag defaults to 1 so no shipped build is affected.
+Finding: [findings/p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md](findings/p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md)

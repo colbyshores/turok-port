@@ -950,9 +950,9 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
  * act, so the two cannot drift apart. What stays OUTSIDE the gate is deliberate: the
  * `gDPSetColorImage` redirect and the `gDPSetCycleType` toggles are STREAM STATE the frame ends in
  * (colour image back on the framebuffer) and the interpreter reads them; and
- * `CEngineApp__ClearZBuffer`'s fill is the mid-frame z reset the first-person weapon depends on — it
- * has no native transport yet (`tgfx_clear_depth_rect` is recorded, never executed), so it keeps its
- * emit and is the named next step for this file. */
+ * `CEngineApp__ClearZBuffer`'s fill is a DIFFERENT seam — the mid-frame z reset the first-person
+ * weapon depends on. It is gated too, but by its own transport (a staged clear op replayed at its
+ * marker; see the comment over that function) rather than by the frame owner. */
 #if TUROK_GBI_DL
 #define turokFrameClearFill(p, x0, y0, x1, y1)	gDPFillRectangle((p)++, x0, y0, x1, y1)
 #else
@@ -1063,18 +1063,34 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 }
 
 /* ★ P5 classification: the same shape as ClearBuffers — the mid-frame z reset recorded into the
- * HAL (`tgfx_clear_depth_rect`, S4) has no executor wiring either, and this fill is what actually
- * maxes the z-buffer before the first-person weapon. The two `gDPSetColorImage` calls around it are
- * the colour-image redirect that Fast3D honours through `rdp.color_image_address`, so they are
- * stream state, not decoration. All 9 emits stay; they leave with the interpreter. */
+ * HAL (`tgfx_clear_depth_rect`, S4) now HAS an executor, so its fill is gated.
+ *
+ * ★ P5 STEP 2 (iter 302) — the reset rides the marker/replay transport as a staged OP:
+ * `tgfx_native_stage_depth_clear()` pushes it into the staging list at THIS point of the DL build and
+ * the caller emits the `TGFX_NATIVE_TAG` marker right there, so the interpreter replays it after the
+ * world's native draws (already submitted) and before the weapon's (staged below, by
+ * `CScene__DrawSelf` -> `CGameObjectInstance__Draw`). That is the position the fill rect occupied, and
+ * it is why the executor must NOT be a plain call from here: this whole function runs in the BUILD
+ * phase, before `gfx_run` has opened the frame (vault
+ * 30-architecture/patterns/the-command-stream-is-the-ordering-authority.md).
+ * The two `gDPSetColorImage` calls stay: they are the colour-image redirect Fast3D honours through
+ * `rdp.color_image_address`, i.e. stream state the frame ends in, not the clear itself. */
 void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 {
 #ifdef PLATFORM_PORT
 	/* GBI-free (S4): the mid-frame z reset the first-person weapon depends on (see the 3DS
-	 * weapon-wall-clip note in CLAUDE.md §10) — mirrored so a native weapon pass can re-execute
-	 * it in stream order once it owns the frame. STORE only: only the frame owner clears. */
+	 * weapon-wall-clip note in CLAUDE.md §10) — STORED here and REPLAYED at its marker, so a native
+	 * weapon pass re-executes it in stream order once it owns the frame. */
 	if (g_turok_native & TGFX_SEAM_S4)
 		tgfx_clear_depth_rect(sx, sy, ex, ey);
+
+	if (!TUROK_GBI_DL && (g_turok_native & TGFX_SEAM_S4))
+	{
+		uint32_t idx = tgfx_native_stage_depth_clear();
+
+		if (idx != 0)
+			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	}
 #endif
 	gDPPipeSync(pThis->m_pDLP++);
 
@@ -1092,8 +1108,12 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 	gDPSetFillColor(pThis->m_pDLP++,
 			GPACK_ZDZ(G_MAXFBZ, 0) << 16 | GPACK_ZDZ(G_MAXFBZ, 0));
 
+	/* P5: the reset's EXECUTION is the staged op + marker above when the native path owns the frame;
+	 * this fill is Fast3D's execution of the same reset. `gDPSetFillColor` stays because it is stream
+	 * state (the interpreter keeps rdp.fill_color), the rect is the work. */
+#if TUROK_GBI_DL
 	gDPFillRectangle(pThis->m_pDLP++, sx, sy, ex, ey);
-
+#endif
 //	gDPPipeSync(pThis->m_pDLP++);
 
 	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,

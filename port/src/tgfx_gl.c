@@ -606,11 +606,40 @@ void tgfx_clear(int color, int depth, const uint8_t rgba[4]) {
     if (depth) bits |= GL_DEPTH_BUFFER_BIT;
     glClear(bits);
 }
+/* S4: the mid-frame depth reset — `CEngineApp__ClearZBuffer` STOREs the rect here at build time.
+ * STORE only: this runs in the DL-BUILD phase, before the frame this clear belongs to has been
+ * opened by `gfx_run`, so executing a glClear here would clear the PREVIOUS frame's target (and
+ * then Fast3D would clear again). The executor is `tgfx_clear_depth_apply`, replayed at the staged
+ * clear's own marker — the same record-then-execute rule as the frame clear above. */
+static int s_dcr[4];
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) {
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(x0, y0, x1 - x0, y1 - y0);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    s_dcr[0] = x0; s_dcr[1] = y0; s_dcr[2] = x1; s_dcr[3] = y1;
+}
+
+/* S4 executor — the mid-frame z reset that puts the first-person weapon on top of the world.
+ * Deliberately a REAL clear, not a full-screen quad (vault pattern
+ * quad-emulated-clear-inherits-the-raster-pipeline): a quad would inherit the world pass's alpha
+ * test / combiner / cull and can rasterize nothing. This is the same operation the interpreter
+ * performs for the same fill (`gfx_opengl_clear_framebuffer(false, true)`, gfx_pc.cpp
+ * gfx_dp_fill_rectangle), INCLUDING its full-target scope: the game asks for a rect, but the
+ * reference arm clears the whole depth buffer, so matching that (rather than the rect) is what
+ * keeps the two arms pixel-identical. Scissor + depth mask are saved and restored because the
+ * GL context is shared with Fast3D and with the native draws around this op. */
+void tgfx_clear_depth_apply(void) {
+    GLboolean sc_on, depth_mask_on;
+    GLint sc_box[4];
+    if (!s_inited) tgfx_init();
+    if (!tgfx_frame_owned()) return;      /* Fast3D's fill rect is the clear */
+    sc_on = glIsEnabled(GL_SCISSOR_TEST);
+    glGetIntegerv(GL_SCISSOR_BOX, sc_box);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask_on);
     glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    glClearDepth(1.0);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glDepthMask(depth_mask_on ? GL_TRUE : GL_FALSE);
+    glScissor(sc_box[0], sc_box[1], sc_box[2], sc_box[3]);
+    if (sc_on) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
 }
 void tgfx_set_viewport(int x, int y, int w, int h) {
     /* GBI-free S4: STORE only. The camera feeds this at DL-build time, BEFORE gfx_run opens
@@ -1274,6 +1303,14 @@ static void apply_render_state(TGfxRender rm) {
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); s_alphaRef = 0.0f; s_tex_edge = 1; break;
         case TGFX_RM_TEX_EDGE_NODEPTH:
             glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; s_tex_edge = 1; break;
+        /* S11 (3DS-7d): the reference's texedge rule makes the surviving fragments OPAQUE
+         * (`c.a > 0.19 -> c.a = 1.0`), so the blend it leaves enabled multiplies by 1 and the net
+         * result IS an opaque draw. Saying it as "blend off" is the same pixels here, and it is the
+         * only form the PICA arm can reproduce (its cutout cannot also force alpha to 1) — see the
+         * preset note in turok_gfx.h. The cutout stays (s_tex_edge), so coverage still decides. */
+        case TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH:
+            glDisable(GL_BLEND);
             glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); s_alphaRef = 0.0f; s_tex_edge = 1; break;
 
         /* ---- 2D ---- */
