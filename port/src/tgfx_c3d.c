@@ -2324,8 +2324,28 @@ static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
     return out;
 }
 
+/* ★ 3DS-6 (iter 147) — THE UV-PLACEMENT RECORD, per material.
+ *
+ * iter 146 left the residual as "textured draws lose 20-60 % of their pooled high-pass energy, flat draws
+ * score 1.00". Identity on flat draws plus a proportional loss on textured ones is a SAMPLING statement, and
+ * the one sampling input neither arm had ever printed for a given draw is its texcoord transform: the scale
+ * (which already carries the padded-dimension correction `us`/`vs`), the half-texel bias, the integer-texel
+ * quantiser, and the texture's own uploaded vs real dimensions. A scale that is off by any factor smears
+ * texels — flat surfaces stay identical (nothing to smear) while textured ones lose exactly the detail energy
+ * the table measured. So the lanes are recorded here, at the one place they are resolved, and printed beside
+ * the owner table by c3d_census_report: one boot then says whether the native arm's texcoord transform is the
+ * reference's, and if not, by which of the five numbers. */
+typedef struct {
+    float sc_s, sc_t;      /* uvx[0].xy as uploaded == tex_scale * (w/pw, h/ph) */
+    float bi_s, bi_t;      /* uvx[0].zw == the half-texel centre offset, 0.5/pw, 0.5/ph */
+    float q_s, q_t;        /* uvx[1].xy == the integer-texel quantiser (0,0 = no quantiser) */
+    float us, vs;          /* the pad correction, printed apart from sc so a factor is readable */
+    int   w, h, pw, ph;    /* real x padded texel dimensions */
+    int   mip, point;      /* plan.mip (may sample a chain) / TEX_POINT (sampler should be NEAREST) */
+} C3dUvDbg;
+
 #define MAX_NAT_MATS 256
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; } C3dNatMat;
+typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
 /* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
@@ -2579,6 +2599,23 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
         uvx[1][0] = qs; uvx[1][1] = qt;
         uvx[1][2] = ss; uvx[1][3] = st;
     }
+    /* ★ 3DS-6 (iter 147) — record the resolved texcoord transform for this material (see C3dUvDbg).
+     * Recorded unconditionally: it is a dozen float stores per draw and the alternative is a value that
+     * only exists inside this function and can therefore only be inferred, never measured. */
+    {
+        C3dUvDbg *ud = &s_nat_mats[matIdx - 1].uv;
+        ud->sc_s = uvx[0][0]; ud->sc_t = uvx[0][1];
+        ud->bi_s = uvx[0][2]; ud->bi_t = uvx[0][3];
+        ud->q_s  = uvx[1][0]; ud->q_t  = uvx[1][1];
+        ud->us = us; ud->vs = vs;
+        ud->w = ud->h = ud->pw = ud->ph = 0;
+        if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+            ud->w = s_textures[ti].w;   ud->h = s_textures[ti].h;
+            ud->pw = s_textures[ti].pw; ud->ph = s_textures[ti].ph;
+        }
+        ud->mip = nm->plan.mip;
+        ud->point = (nm->mat.key.flags & TGFX_MF_TEX_POINT) ? 1 : 0;
+    }
     /* ---- TEXGEN: the interpreter's live lookat axes + the material's reflect-map affine ----
      * GL: `(dot(n,axis)/127 + 1) * 0.25 * texScale * 65536 + bias`, and the 65536 is load-bearing (the
      * reflect path has no `>>16` in the interpreter — tgfx_gl.c:349-368). The PICA shader takes Ks/Kt and
@@ -2725,6 +2762,15 @@ typedef struct {
      *         (plan fog mode 0/2), so the column is an ABSENCE, not a zero. */
     float zw, fa, fc;
     int fg;
+    /* ★ 3DS-6 (iter 147) — THE UV COLUMN, at the rect's centre pixel, for THIS draw.
+     * `ts`/`tt` are the texcoord the SHADER passes to the sampler (padded-normalised 0..1, the same formula
+     * tgfx_native.v.pica runs, interpolated the perspective-correct way the PICA interpolates a varying);
+     * `txi`/`tiy` are the level-0 texel that lands on — the texel this draw actually reads, which is the
+     * quantity a detail deficit lives in. `tpp_u`/`tpp_v` are the triangle's texel-per-capture-pixel
+     * footprint, i.e. how far this pixel moves through the texture: the minification factor. `-1` in `txi`
+     * marks a draw with no texture (an absence, not texel 0). */
+    float ts, tt, tpp_u, tpp_v;
+    int txi, tiy;
 } C3dPatchEnt;
 static struct {
     int cov;                    /* draws with at least one triangle covering the patch centre */
@@ -2865,8 +2911,11 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
 }
 
 /* Insert `(mat,z)` into s_pat.e keeping the four nearest, one entry per material (a material with many
- * covering triangles contributes its NEAREST one — the one that can win). */
-static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, float fc, int fg)
+ * covering triangles contributes its NEAREST one — the one that can win).
+ * ★ iter 147: the uv column travels as six scalars rather than a struct so the "nearest triangle wins"
+ * update below stays one copy per field like the fog column's. */
+static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, float fc, int fg,
+                           float ts, float tt, float tpp_u, float tpp_v, int txi, int tiy)
 {
     int i, slot = -1;
     s_pat.cov++;
@@ -2875,6 +2924,9 @@ static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, fl
             if (z < s_pat.e[i].z) {                   /* keep the NEAREST of this material's triangles */
                 s_pat.e[i].z = z; s_pat.e[i].zw = zw; s_pat.e[i].fa = fa; s_pat.e[i].fc = fc;
                 s_pat.e[i].fg = fg;
+                s_pat.e[i].ts = ts; s_pat.e[i].tt = tt;
+                s_pat.e[i].tpp_u = tpp_u; s_pat.e[i].tpp_v = tpp_v;
+                s_pat.e[i].txi = txi; s_pat.e[i].tiy = tiy;
             }
             slot = i;
             goto sort;
@@ -2889,6 +2941,9 @@ static void c3d_patch_note(int mat, unsigned cc, float z, float zw, float fa, fl
     }
     s_pat.e[slot].mat = mat; s_pat.e[slot].cc = cc; s_pat.e[slot].z = z;
     s_pat.e[slot].zw = zw; s_pat.e[slot].fa = fa; s_pat.e[slot].fc = fc; s_pat.e[slot].fg = fg;
+    s_pat.e[slot].ts = ts; s_pat.e[slot].tt = tt;
+    s_pat.e[slot].tpp_u = tpp_u; s_pat.e[slot].tpp_v = tpp_v;
+    s_pat.e[slot].txi = txi; s_pat.e[slot].tiy = tiy;
     s_pat.e[slot].lit = s_shd_dr_lit; s_pat.e[slot].shade = s_shd_dr_shade;
 sort:
     for (i = 1; i < s_pat.n; i++) {          /* insertion sort ascending by z: e[0] is the depth winner */
@@ -2961,6 +3016,14 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                  * and the factor-of-an-interpolated-z/w are only equal on a linear-in-1/w surface. */
                 float qsum = 0.0f, nsum = 0.0f, rsum = 0.0f, wsum = 0.0f;
                 float fa_px = -1.0f;
+                /* ★ 3DS-6 (iter 147) — the uv accumulators, filled from the SAME per-vertex tc the shader
+                 * consumes and the SAME lane record the shader's uniforms were built from (C3dUvDbg). */
+                const C3dUvDbg *ud = &s_nat_mats[mi - 1].uv;
+                float usum = 0.0f, vsum = 0.0f;
+                float smn = 1e30f, smx = -1e30f, tmn = 1e30f, tmx = -1e30f;
+                float pxw, pxh, tpp_u = -1.0f, tpp_v = -1.0f;
+                int txi = -1, tiy = -1;
+                int have_uv = (ud->pw > 0 && !(s_nat_mats[mi - 1].mat.key.flags & TGFX_MF_TEXGEN));
                 for (k = 0; k < 3; k++) {
                     const float *p = &v[(t + k) * 10];
                     float q = l[k] / pw[k];
@@ -2968,6 +3031,21 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                     float fr;
                     qsum += q;
                     wsum += q * zwg;
+                    if (have_uv) {
+                        /* The shader's texcoord lane, term for term (tgfx_native.v.pica:145-158): the
+                         * quantiser gate requires BOTH axes, exactly as the CPU side tests it. */
+                        float sk, tk;
+                        if (ud->q_s != 0.0f && ud->q_t != 0.0f) {
+                            sk = (ud->sc_s / ud->q_s) * floorf(ud->q_s * p[4]) + ud->bi_s;
+                            tk = (ud->sc_t / ud->q_t) * floorf(ud->q_t * p[5]) + ud->bi_t;
+                        } else {
+                            sk = ud->sc_s * p[4] + ud->bi_s;
+                            tk = ud->sc_t * p[5] + ud->bi_t;
+                        }
+                        usum += q * sk; vsum += q * tk;
+                        if (sk < smn) smn = sk; if (sk > smx) smx = sk;
+                        if (tk < tmn) tmn = tk; if (tk > tmx) tmx = tk;
+                    }
                     if (pl->fog == 1) {                       /* 1 = the per-vertex lane (fog_en) */
                         float fn = pl->fog_mul * zwg + pl->fog_off;
                         if (fn < 0.0f) fn = 0.0f; if (fn > 255.0f) fn = 255.0f;
@@ -2982,11 +3060,36 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                     }
                     rsum += q * fr;
                 }
+                /* The footprint: texels this triangle spans / capture pixels it spans, i.e. how far one
+                 * pixel moves through the texture. Computed from the same two quantities a minification
+                 * argument is made of, so "this draw is minified N:1" becomes a number in the log. */
+                if (have_uv) {
+                    pxw = fabsf(pr[0][1] - pr[2][1]);
+                    if (fabsf(pr[1][1] - pr[0][1]) > pxw) pxw = fabsf(pr[1][1] - pr[0][1]);
+                    if (fabsf(pr[1][1] - pr[2][1]) > pxw) pxw = fabsf(pr[1][1] - pr[2][1]);
+                    pxh = fabsf(pr[0][0] - pr[2][0]);
+                    if (fabsf(pr[1][0] - pr[0][0]) > pxh) pxh = fabsf(pr[1][0] - pr[0][0]);
+                    if (fabsf(pr[1][0] - pr[2][0]) > pxh) pxh = fabsf(pr[1][0] - pr[2][0]);
+                    pxw *= 0.5f * C3D_CAP_W; pxh *= 0.5f * C3D_CAP_H;
+                    if (pxw < 1e-3f) pxw = 1e-3f;
+                    if (pxh < 1e-3f) pxh = 1e-3f;
+                    tpp_u = (smx - smn) * (float) ud->pw / pxw;
+                    tpp_v = (tmx - tmn) * (float) ud->ph / pxh;
+                }
                 if (qsum > 0.0f) {
+                    float ts_px = -1.0f, tt_px = -1.0f;
                     if (pl->fog == 1) fa_px = nsum / qsum;
+                    if (have_uv) {
+                        ts_px = usum / qsum; tt_px = vsum / qsum;
+                        txi = (int) floorf(ts_px * (float) ud->pw);
+                        tiy = (int) floorf(tt_px * (float) ud->ph);
+                        if (txi < 0) txi = 0; if (txi > ud->pw - 1) txi = ud->pw - 1;
+                        if (tiy < 0) tiy = 0; if (tiy > ud->ph - 1) tiy = ud->ph - 1;
+                    }
                     c3d_patch_note(mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                                    l[0] * pr[0][2] + l[1] * pr[1][2] + l[2] * pr[2][2],
-                                   wsum / qsum, fa_px, rsum / qsum, s_fog_geom);
+                                   wsum / qsum, fa_px, rsum / qsum, s_fog_geom,
+                                   ts_px, tt_px, tpp_u, tpp_v, txi, tiy);
                 }
             }
             hits++;
@@ -3073,7 +3176,7 @@ static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
 static void c3d_owner_dump(void)
 {
     extern int g_cfg_debug;
-    char lb[192];
+    char lb[288];
     FILE *fp;
     int i, filled = 0;
     if (!g_cfg_debug) return;
@@ -3085,9 +3188,15 @@ static void c3d_owner_dump(void)
      * guess what "mat 11" was: the combine, the material flags and the stage count are what a residual
      * difference is explained by, and they are already resolved here. */
     for (i = 0; i < s_nat_mat_count; i++) {
-        snprintf(lb, sizeof lb, "[tgfx3ds] ownmat %d cc=%u fl=%08x nst=%d fog=%d tex=%d",
+        const C3dUvDbg *ud = &s_nat_mats[i].uv;
+        snprintf(lb, sizeof lb,
+                 "[tgfx3ds] ownmat %d cc=%u fl=%08x nst=%d fog=%d tex=%d "
+                 "uv=%.6f,%.6f,%.6f,%.6f q=%.4f,%.4f us=%.4f,%.4f dim=%dx%d/%dx%d mip=%d pt=%d",
                  i + 1, (unsigned) s_nat_mats[i].mat.key.combine, (unsigned) s_nat_mats[i].mat.key.flags,
-                 s_nat_mats[i].plan.nstages, s_nat_mats[i].plan.fog, (int) s_nat_mats[i].mat.tex1);
+                 s_nat_mats[i].plan.nstages, s_nat_mats[i].plan.fog, (int) s_nat_mats[i].mat.tex1,
+                 (double) ud->sc_s, (double) ud->sc_t, (double) ud->bi_s, (double) ud->bi_t,
+                 (double) ud->q_s, (double) ud->q_t, (double) ud->us, (double) ud->vs,
+                 ud->w, ud->h, ud->pw, ud->ph, ud->mip, ud->point);
         plat3dsBootLog(lb);
     }
     fp = fopen("sdmc:/3ds/turok/ownermap.pgm", "wb");
@@ -3182,31 +3291,38 @@ static void c3d_census_report(void)
      * draw's OWN per-draw shade census, which is what separates iter 144 §5's two branches without a
      * second boot. */
     if (s_pat.n > 0) {
-        char pl[768];
+        char pl[1152];
         int i;
         int off = snprintf(pl, sizeof pl,
                            "[tgfx3ds] patchc f=%d cov=%d rect=%.0f,%.0f,%.0f,%.0f",
                            f, s_pat.cov, (double) C3D_PATCH_X0, (double) C3D_PATCH_Y0,
                            (double) C3D_PATCH_X1, (double) C3D_PATCH_Y1);
-        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 128; i++) {
-            /* ★ 3DS-6 (iter 146): `zw`/`fa`/`fc` are the fog column at the rect's centre pixel (see
-             * C3dPatchEnt). `fa=-` means this draw applies no per-vertex fog at all — an absence, and the
-             * reason the field is signed rather than zero: a zero factor is a fully-unfogged SURFACE, a
-             * missing lane is a draw this column cannot speak for. `fg` names which reference branch
-             * produced `fc` (1 = the z/w formula, 0 = the fog colour's alpha). */
+        for (i = 0; i < s_pat.n && off > 0 && off < (int) sizeof pl - 240; i++) {
+            /* ★ 3DS-6 (iter 147) — THE UV COLUMN. `uv=(scaleS,scaleT,biasS,biasT,qS,qT)us=..vs=..` is the
+             * transform this material's uniform block carries (C3dUvDbg); `stp=` is the texcoord the
+             * shader hands the sampler at the rect's centre and the level-0 TEXEL it lands on
+             * (`ts,tt -> txi,tiy`); `tpp=` is the triangle's texel-per-capture-pixel footprint. `stp=-`
+             * means this draw samples no texture transform we can name (untextured, or TEXGEN's
+             * normal-driven map), so a `-` is an ABSENCE and never a zero coordinate. */
+            off += snprintf(pl + off, sizeof pl - (size_t) off,
+                            " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f",
+                            i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
+                            (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
+                            (double) s_pat.e[i].zw);
             if (s_pat.e[i].fa >= 0.0f)
-                off += snprintf(pl + off, sizeof pl - (size_t) off,
-                                " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f/fa=%.1f/fc=%.1f/fg=%d",
-                                i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
-                                (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
-                                (double) s_pat.e[i].zw, (double) s_pat.e[i].fa,
-                                (double) s_pat.e[i].fc, s_pat.e[i].fg);
+                off += snprintf(pl + off, sizeof pl - (size_t) off, "/fa=%.1f", (double) s_pat.e[i].fa);
             else
+                off += snprintf(pl + off, sizeof pl - (size_t) off, "/fa=-");
+            off += snprintf(pl + off, sizeof pl - (size_t) off, "/fc=%.1f/fg=%d",
+                            (double) s_pat.e[i].fc, s_pat.e[i].fg);
+            if (s_pat.e[i].txi >= 0)
                 off += snprintf(pl + off, sizeof pl - (size_t) off,
-                                " %d:mat=%d/cc=%u/lit=%d/sh=%.3f/z=%.5f/zw=%.6f/fa=-/fc=%.1f/fg=%d",
-                                i, s_pat.e[i].mat, s_pat.e[i].cc, s_pat.e[i].lit,
-                                (double) s_pat.e[i].shade, (double) s_pat.e[i].z,
-                                (double) s_pat.e[i].zw, (double) s_pat.e[i].fc, s_pat.e[i].fg);
+                                "/stp=%.4f,%.4f->%d,%d/tpp=%.2f,%.2f",
+                                (double) s_pat.e[i].ts, (double) s_pat.e[i].tt,
+                                s_pat.e[i].txi, s_pat.e[i].tiy,
+                                (double) s_pat.e[i].tpp_u, (double) s_pat.e[i].tpp_v);
+            else
+                off += snprintf(pl + off, sizeof pl - (size_t) off, "/stp=-");
         }
         plat3dsBootLog(pl);
     } else {

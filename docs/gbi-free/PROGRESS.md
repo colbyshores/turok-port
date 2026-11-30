@@ -1950,3 +1950,30 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   path computes from the same `mp` (the `fog=(min..max)` walk in `tgfx_gl.c:1620-1633`). ~25 units apart ⇒ the
   fog input is the mechanism and the fix is local (CPU factor into the per-draw `plan.fog_off` channel that
   already exists); agreeing to a unit ⇒ the unlit shade multiply (`tgfx_native.v.pica:193-195`), same treatment.
+
+### iter 147 (Phase 3DS-6) — the UV-placement column: the band's owners sample ≤1 texel/pixel
+
+- Instrument: the resolved texcoord transform per material (`C3dUvDbg`, `port/src/tgfx_c3d.c:2327-2345`,
+  filled at `:2602-2618`, printed on the `ownmat` line at `:3191-3204`) plus the per-patch-entry texcoord →
+  level-0 texel → texel-per-pixel footprint (`c3d_census_patch` `:3017-3072`, printed `stp=…/tpp=…` at
+  `:3301-3326`). `debug 1` only; the instrument changes no state (`mae` 6.0475, patch 21.66 = iter 146 to the
+  digit).
+- **Measured.** The patch's two owners (`mat 10`/`mat 11`, the coplanar unlit pair) carry
+  `uv=0.000061,0.000122 / bias=0.015625 / q=0.0625,0.1250 / us=vs=1.0000 / dim=32x32/32x32`, all five lanes
+  self-consistent (`sc/q = 1/1024 = 1/(32·32)`, `bias = 0.5/32`), and the shader's sampled coord there is
+  `stp=-0.0439,-0.8148` (wrapped: every native plan is REPEAT, `wrapc nonrepeat=0 of 60`) with a footprint of
+  **`tpp=0.85,0.21` texel per capture pixel**.
+- **What that closes.** At ≤1 texel/px the PICA is MAGNIFYING: all four bilinear taps come from level 0, so no
+  mip level can be selected and no filter choice can lose energy. That retires the sampling-quality/mip family
+  for the band *without a lever* — and it explains why iter 146's `nativemip 1` was inert (6.0475 → 5.9146,
+  per-material ratios unchanged). The residual on this rect is therefore a *which texel* or a *what is
+  composited over it* difference, not a texel-fetch-quality one. Also measured: `us=vs=1.0000` on every one of
+  this frame's materials and `dim` always equals its padded twin, so the pad-correction lane is not in play.
+- → detail: [findings/3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel.md](findings/3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel.md)
+- 3DS green (`build_3ds/turok.3dsx`, VERDICT BOOT_OK, capture `/tmp/iter147_B.ppm`). `tgfx_c3d.c` is
+  `#if defined(PLATFORM_3DS)`-only and no shared header changed, so the PC leg is untouched by this unit.
+- **NEXT (named, one boot):** read the sampled texel back — unswizzle `s_textures[ti].tex.data` (inverse of
+  `c3d_tile_rgba8`, `:706`) at `(txi,tiy)` and print its RGBA beside arm A's pixel at the same capture
+  coordinate. Native texel ≈ A's pixel ⇒ the sampling is faithful and the residual is composite/overdraw;
+  ≠ ⇒ the upload/decode is the difference (the column already prints the two texture handles that would
+  explain it: `tex1=18623448` on mats 1-27, `0` on 28-32).

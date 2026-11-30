@@ -3427,3 +3427,31 @@ over a whole band is evidence of coverage, not of agreement.
 so mips look like the answer — the existing `nativemip 1` lever (no rebuild) moves the frame from `mae 6.0475` to
 `5.9146` and leaves every per-material ratio where it was. **A lever that exists is not a lever that matters:
 flip it before writing a mechanism, and report the delta either way.**
+
+## 3DS-6 — a texel footprint of ≤1 per pixel retires the whole filter/mip family (iter 147)
+
+**Rule.** When a residual reads as "textured draws lose detail", the first number to obtain is the surface's
+**texel-per-pixel footprint**, not a mip or filter setting. `tpp = (uv range across the triangle × texture
+size) / (its span in capture pixels)` — one division per covering triangle, computed from data a census
+already has. A footprint ≤1 means MAGNIFICATION: all four bilinear taps come from level 0, so no mip level is
+selectable and no filter choice can change the sampled value. The entire sampling-quality family is then
+retired without an experiment, and any mip lever that was tried and found inert was inert by construction
+(3DS-6 iter 146's `nativemip 1`: 6.0475 → 5.9146 with every per-material ratio unchanged).
+
+**Rule.** Print the transform's five lanes together, in the units the shader uses, and check them against each
+other before checking them against anything else. 3DS-6 iter 147: `scale/q = 1/(32·width)` and
+`bias = 0.5/padded_size` are two identities that make a whole lane set self-verifying from the log alone, and
+`dim == padded` / `us == vs == 1` is what proves the pad-correction term is not in play for that scene. A
+transform is either internally consistent (⇒ look elsewhere) or it is not (⇒ one of five numbers is the bug).
+Without both columns printed you cannot tell which of those two worlds you are in.
+
+**Rule.** Record the sampled COORDINATE, not just the texel index, and read it modulo 1. Turok's tile tc are
+signed, so a correct wrapped sample reads as a negative `stp` (iter 147: `-0.0439,-0.8148` on a REPEAT plan).
+An offset that looks like an error is the normal case; the thing worth hunting is the same coordinate
+producing a different texel in the two arms, which is a wrap-mode divergence and is invisible in every other
+column.
+
+**Rule.** When two draws print identical lanes, identical z and identical material state, the tie is not the
+residual — say so with the measurement (iter 145 said it with the compare bit; iter 147 said it with the full
+transform). Re-deriving the same absence from a new measurement is not waste: it is what makes the next
+hypothesis's population known-empty instead of assumed-empty.
