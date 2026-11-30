@@ -1362,6 +1362,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T180736Z.md`
 > sha256 of the pre-compaction file: `d32671ba05bafa65a094d262ab5c32144053520c773b25f0543c18e19d34f6c4`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T181523Z.md`
+> sha256 of the pre-compaction file: `7c0df5f666b6d7d4c4080d02de183420406d4b8c4e4163bc3e247b34e9e029b2`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1635,22 +1641,7 @@
     texture-off → the material's `TGFX_NULL`, prim colour → the `turokRecord*` capture + `m_pFormat->m_Effect`, blend
     colour → nothing, alpha-compare → the pre-existing direct `s_dl_ac_thresh` publication), so they now expand to
     `((void)0)` under `TUROK_GBI_DL=0` through one-line wrappers (`src/PR/tengine/geometry.c:254-266`); the capture
-    wrappers keep their record and drop only the `gDPSet*` (`:110-127`). **`gSPSetGeometryMode`/`gSPClearGeometryMode`
-    STAY** — the marker handler reads their word on both arms (`G_FOG` → `tgfx_set_geom_fog` `port/fast3d/gfx_pc.cpp:3492`,
-    `G_TEXTURE_GEN` → `rsp.lookat_enabled` `:3470`), so removing them needs a direct publication into the marker path (a
-    `gfx_pc.cpp` change), not a gate. Measured `TUROK_NATIVE=all` `=1` vs `=0`: `w0`/`pause`/`map`/`tint` **mae 0.0000**,
-    `w6000` the known ±1 dither (0 px >10/255); controls `NATIVE=0` `=1` vs `=0` mae 52.93 and `=0` `all` vs `0` 53.03.
-    ARM `geometry.o` 16 656 → 14 046 B text; `ralph_emu_check.sh` → `BOOT_OK`. **Remaining: `pause.c`'s `CPause__DrawBar`
-    (GBI in both arms, blocked on its staged marker never being replayed — a diagnosis, not a gate), then geometry mode,
-    then P5 acceptance.**
   - → detail: [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md) … (+1 more in findings/)
-  - **PARTIAL (iter 310) — ★ P5 STEP 7: the DECOMPRESS DL BUILD is deleted (the box's second half).**
-    `CGeometry__Decompress` no longer constructs a `Gfx` command list under `TUROK_GBI_DL=0`
-    (`src/PR/tengine/geometry.c:2491` open, `:2601` `#else`, `:2646` around `gSPEndDisplayList` + its
-    `pDLP == pbDispList + dispListSize` assertion), and the one submit that would point the interpreter
-    at the now-unwritten region is gated too (`:1598`; a native-declined morph section draws NOTHING —
-    a named hole, `map.c`/`fx.c` semantics). **The reservation is KEPT: the blob layout is live on both
-  - → detail: [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
