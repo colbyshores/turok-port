@@ -1452,6 +1452,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T200506Z.md`
 > sha256 of the pre-compaction file: `ec0035b452ee5b8d3426c059222e0841af50cda0bf1361f2e4ad490bf67f44c7`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T200902Z.md`
+> sha256 of the pre-compaction file: `3d65bfdca8bdfba5730c0cf648f4b418820a06c697ec25a5dddbad02bbec3581`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1730,21 +1736,6 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - **PARTIAL (iter 326) — conjunct (a)'s "shrink `rsp`" obligation: the one droppable member is gone
-    (4352 B), and the lever is now exhausted.** `rsp.loaded_vertices[MAX_VERTICES + 8]`
-    (`port/fast3d/gfx_pc.cpp:186-196`) is guarded by `TUROK_GBI_RASTER`, because every reader of it is
-    a rasteriser body already gated by that macro. Native-only 3DS artifact: object BSS
-    `130 774 → 126 422`, ELF BSS `23 616 564 → 23 612 212` (= exactly 136 × 32 B), text +40 from the
-    shifted `rsp` offsets; `build_3ds_native/turok.elf` + `.3dsx` link, PC release builds and runs
-    (60 frames rc=0), and the `=1` A/B dev build keeps the member unchanged. ★ The previous turn's plan
-    item "drop `P_matrix`" is **wrong** — `gfx_sp_matrix` (never gated) publishes the 2-D
-    classification from it (`gfx_pc.cpp:1686`) that the 3DS stereo path reads; the texture-scaling word
-    is read by the flush census. The residual `rsp` BSS (matrix stack, lights, lookat, texture cache) is
-    all state half, so what is left of (a) is architectural (marker staging + state publication off the
-    DL), and (b) stays a product decision.
-  - BLOCKED (b): needs the 3DS-6 verdict (parked, HANDOFF-3DS6.md) or an explicit user call — flipping
-    `release` would ship the parked world-shading residual (`AB-3DS.md` `all` row `mae 6.9673` /
-    `bad_pct 29.48 %`).
   - → detail: [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
