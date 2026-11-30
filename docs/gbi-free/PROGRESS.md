@@ -2507,3 +2507,46 @@ first unit, and its named NEXT is the unit below.)*
 - Finding: `docs/gbi-free/findings/3ds6-the-world-is-the-mask-and-the-fog-gate-agrees.md`. Row appended to
   `docs/gbi-free/ab/AB-3DS.md`. Build: 3DS green (`make -f Makefile.3ds`); PC untouched by these two TUs
   (`tgfx_c3d.c`/`gfx_citro3d.cpp` are 3DS-only) and re-verified below.
+
+### Iter 162 (Phase 3DS-6) — the fog stage is load-bearing in all four regions, and the interior is native after all
+
+Finding: [`findings/3ds6-the-fog-stage-is-required-in-every-region-and-the-interior-is-native-after-all.md`](findings/3ds6-the-fog-stage-is-required-in-every-region-and-the-interior-is-native-after-all.md).
+
+**Box still open** (`mae 6.0475` — no renderer change). The unit is iter 161 §7's named NEXT: score the
+`nativefog 0` ablation on the **four named regions** (never run; iter 139 scored the whole frame and the weapon
+band), and let that decide the placement arm.
+
+- **Measured, offline on the existing pair, then re-booted once to kill the build confound.** B′ =
+  `/tmp/iter139_fog0.ppm` (iter 139 §3) is 21 iterations old, so the same arm was re-captured on the current
+  `build_3ds/turok.3dsx` (`ralph_emu_check.sh --no-build --capture-out /tmp/iter162_fog0.ppm`): whole frame
+  `mae 14.1942 → 14.1958`, per region identical to the hundredth (stripe 9.31, interior 13.31, top 15.99,
+  bottom 18.57). The ablation is a property of the arm, not of a build.
+- **Every region gets worse with the stage removed** (`tools/ppm_ab.py --partition`): stripe 8.06 → **9.31**,
+  interior 1.32 → **13.31**, top band 9.04 → **15.99**, bottom band 9.11 → **18.57**. ⇒ the fog stage is
+  load-bearing on all four, and iter 161 §7's contradiction ("presence hurts" vs "magnitude wants to grow") was
+  a **rect** effect — the presence claim came from the left column `0,0,39,400`, which the partition does not
+  isolate, against the same iteration's whole-frame number.
+- **Placement arm NOT spent, and the reason is recorded:** `nativefogpre` was conditional on the stripe's `mae`
+  falling. It rose, so the condition did not occur; the placement question stays open-but-not-indicated rather
+  than being "tested" by a boot that its own decision tree excluded.
+- **★ Retraction (the real content).** Iter 161 §2 concluded that the interior's `mae 1.32` is *"content the two
+  arms render with the same code, not a quality statement about the native path"*. The ablation refutes it:
+  removing the fog stage (native-only) moves the interior by `mae 12.98` with **45.3 % of its pixels not
+  bit-identical** between the two native arms ⇒ ≥45 % of the interior is native-drawn. The interior's
+  near-exactness is the **native path being near-exact over that population**, so the residual is a
+  **fog/depth-weighted** quantity: 1.32 where the fog dominates, ≈ the unfogged-colour error where it does not.
+  This composes with iter 138 §5 (band = one-signed DC lift, interior = zero-mean) by naming which population
+  each shape belongs to.
+- **Method rule kept honest:** an ablation of a term **both** arms share can never show the term is wrong — it
+  can only show it is load-bearing. The partition bought a **population** fact (§3b), not a mechanism claim.
+- **Durable tool: `tools/ppm_ab.py --partition`.** The four named regions as *fractions* of the frame (240×400
+  reproduces the prose rects exactly), printed with a `name` column and carried into `--json`; region `mae`s
+  reproduce the hand-typed run to the digit (8.06 / 1.32 / 9.04 / 9.11). Iters 134–161 hand-typed these rects
+  every time; iters 129/130/132 each quoted a metric whose definition never reached the tree. `--partition`
+  composes with `--region`.
+- Build: PC untouched this iteration (`tools/ppm_ab.py` is host-side only; no C/C++ file changed). 3DS arm
+  re-booted `BOOT_OK` on the unchanged `build_3ds/turok.3dsx`; guest cfg restored byte-for-byte after the run.
+- **NEXT (named, offline, zero boots):** bucket the residual by the fog's own per-pixel contribution
+  `|B − B′|` — both native arms already exist in `/tmp` — printed like `--by-luma`/`--by-grad`. Collapse to ≈0 in
+  the top fog-share bucket ⇒ the residual is the **unfogged combiner output** and the programme moves to
+  `cc=12/13` stage precision (the one thing never opened); no collapse ⇒ the "depth weighted" reading is wrong.

@@ -19,3 +19,12 @@ rebuild-determinism check. The new per-frame line `natfogref` (the Fast3D arm's 
 population) is `f=300 pervertex=0 perdraw=0 hw=2 fogged=2 of 8 fast3d cmds` in arm B: the world is
 the 32 native draws and the Fast3D arm is left with 8 cmds, so arm B has **no in-frame reference for
 the world draws at all** (see findings/3ds6-the-world-is-the-mask-and-the-fog-gate-agrees.md).
+
+iter 162 scored a **third arm on the B side** rather than a new A/B pair: B′ = `native s1,s2,s3,s4,s5,s7` +
+`nativefog 0` (the fog stage ablated), re-captured on the current build to retire the 21-iteration gap to
+iter 139's copy of that arm. A `d1faf4ce…`, B `9a9100fa…` (the standing default arm), B′ `4db069ea…`
+(`/tmp/iter162_fog0.ppm`); B′ against A is `mae 14.1958`, against iter 139's B′ `14.1942` (+0.0016). Per-region
+A↔B / A↔B′ with `tools/ppm_ab.py --partition`: stripe 8.06 / 9.31, interior 1.32 / 13.31, top band 9.04 /
+15.99, bottom band 9.11 / 18.57 — every region worse without the stage, so the stage is **load-bearing** and
+`nativefogpre` (the placement arm) was **not** indicated. Guest cfg restored; the run's only other effect is
+`docs/gbi-free/findings/3ds6-the-fog-stage-is-required-in-every-region-and-the-interior-is-native-after-all.md`.

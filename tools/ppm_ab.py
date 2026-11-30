@@ -45,6 +45,15 @@ findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-ac-deficit-is-flat.md
 
   tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter144_mip1.ppm --region 0,280,400,344 --by-grad
 
+`--partition` appends the FOUR NAMED REGIONS every 3DS-6 residual claim is stated in, as fractions of
+the frame so they land on a 240x400 capture exactly where the prose rects did (`stripe 0,40,96,280`,
+`interior 96,40,240,280`, `top band 0,0,240,40`, `bottom band 0,280,240,400`). They are fractions, not
+pixels, because iters 134-161 quoted those four rects in prose and hand-typed them into `--region` on
+every measurement; a partition that lives in one call cannot drift between iterations (the same reason
+`bad_pct` moved into this file in iter 133), and one command can now replace a four-flag line:
+
+  tools/ppm_ab.py /tmp/iter161_A.ppm /tmp/iter161_B.ppm --partition
+
 `--shift R` scores A against B sampled at `(x+dx, y+dy)` for every `dx,dy` in `[-R,R]` and prints the
 identity's `mae`, the best offset and the gain. The identity being the global MINIMUM is the cheap
 proof that the residual is a per-pixel VALUE difference and not an image-space displacement (viewport,
@@ -719,7 +728,9 @@ def main(argv):
     owner_loser = None
     patch_log = None
     scanline = None
+    partition = False
     regions = []
+    region_names = []
     files = []
     k = 0
     while k < len(args):
@@ -731,7 +742,9 @@ def main(argv):
         elif a == '--cells':
             k += 1; cells = int(args[k])
         elif a == '--region':
-            k += 1; regions.append(parse_region(args[k]))
+            k += 1; regions.append(parse_region(args[k])); region_names.append(None)
+        elif a == '--partition':
+            partition = True
         elif a == '--by-luma':
             by_luma = True
         elif a == '--by-grad':
@@ -773,6 +786,21 @@ def main(argv):
     if (wa, ha) != (wb, hb):
         raise SystemExit(f"size mismatch: {wa}x{ha} vs {wb}x{hb}")
     w, h, n = wa, ha, wa * ha
+
+    if partition:
+        # The four named regions, as fractions of the frame (see the docstring). At 240x400 these
+        # reproduce the prose rects exactly; on another size they keep their meaning.
+        #   stripe   = near ground, left of the horizon column
+        #   interior = the horizon/sky column (the region the reference and native arms share)
+        #   top band / bottom band = the two frame-edge bands the residual lives in
+        for nm, (fx0, fy0, fx1, fy1) in (
+                ('stripe',   (0.00, 0.10, 0.40, 0.70)),
+                ('interior', (0.40, 0.10, 1.00, 0.70)),
+                ('topband',  (0.00, 0.00, 1.00, 0.10)),
+                ('botband',  (0.00, 0.70, 1.00, 1.00))):
+            regions.append((int(round(fx0 * w)), int(round(fy0 * h)),
+                            int(round(fx1 * w)), int(round(fy1 * h))))
+            region_names.append(nm)
 
     total = 0
     bad = 0
@@ -828,8 +856,10 @@ def main(argv):
     if regions:
         # The per-region table iter 137 used, so its numbers are reproducible from the tree.
         if not as_json:
+            named = any(region_names)
             print(f"  regions ({len(regions)}), half-open [x0,x1) x [y0,y1), capture pixels:")
-            print(f"    {'rect':>16} {'n':>7}  {'A mean RGB':>17} {'B mean RGB':>17} "
+            print((f"    {'name':>9} " if named else "    ") +
+                  f"{'rect':>16} {'n':>7}  {'A mean RGB':>17} {'B mean RGB':>17} "
                   f"{'sd A/B':>13} {'eq%':>6} {'mae':>7} {'bad%':>7} {'maxd':>5}")
         for reg in regions:
             st = region_stats(w, h, pa, pb, reg, metric, thresh)
@@ -838,11 +868,14 @@ def main(argv):
                 continue
             am, bm = st['a_mean'], st['b_mean']
             if not as_json:
-                print(f"    {str(reg):>16} {st['n']:>7}  "
+                pfx = f"    {(region_names[len(reg_out)] or '-'):>9} " if any(region_names) else "    "
+                print(pfx +
+                  f"{str(reg):>16} {st['n']:>7}  "
                   f"{am[0]:6.1f}/{am[1]:5.1f}/{am[2]:5.1f} {bm[0]:6.1f}/{bm[1]:5.1f}/{bm[2]:5.1f} "
                   f"{st['a_sd']:6.1f}/{st['b_sd']:5.1f} {st['eq_pct']:6.1f} {st['mae']:7.2f} "
                   f"{st['bad_pct']:7.2f} {st['max_delta']:5d}")
-            reg_out.append({'rect': list(reg), 'n': st['n'],
+            reg_out.append({'name': region_names[len(reg_out)] if any(region_names) else None,
+                            'rect': list(reg), 'n': st['n'],
                             'a_mean': [round(v, 2) for v in am],
                             'b_mean': [round(v, 2) for v in bm],
                             'a_sd': round(st['a_sd'], 2), 'b_sd': round(st['b_sd'], 2),

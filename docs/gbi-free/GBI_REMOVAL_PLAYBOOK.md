@@ -3747,3 +3747,25 @@ the number will be read as if the whole frame were compared.
 state) rested on the native and Fast3D arms sharing a `C3D_Tex`. Two separate arrays
 (`port/src/tgfx_c3d.c:101` vs `port/fast3d/gfx_citro3d.cpp:2782`) settle it in one grep. A boot spent there
 would have produced a null result that looked like evidence.
+
+### 3DS-6 iter 162 — ablating a term both arms share buys a population, never a mechanism
+
+The four-region fog ablation (`nativefog 0`) made **every** region worse — stripe 8.06→9.31, interior 1.32→13.31,
+top band 9.04→15.99, bottom 9.11→18.57 — so the stage is load-bearing, and the "presence hurts" reading that
+iter 161 was about to spend a placement boot on was one **rect** (the left column `0,0,39,400`) against the same
+iteration's whole-frame number. Placement (`nativefogpre`) was therefore **not** indicated and not spent: a
+decision tree whose condition fails should record the non-measurement, not run the arm anyway.
+
+**The reusable part is what an ablation like this can and cannot say.** Removing a term the two arms *share*
+guarantees the ablated arm gets worse if the term is needed at all; that is not evidence the term is implemented
+correctly. What the ablation *does* buy is a **population**: the fog stage exists only on native draws, so the
+45.3 % of interior pixels that are not bit-identical between the fog-on and fog-off native arms are native-drawn.
+That refuted iter 161's "the interior is content both arms render with the same code" and replaced it with
+"the native path is near-exact over that population" — turning the residual into a fog/depth-weighted quantity
+(1.32 where the fog dominates, ≈ the unfogged-colour error where it does not) measured from artifacts already on
+disk.
+
+Two supporting habits landed here: **(1)** verify a stale arm before quoting it — a 21-iteration-old capture
+reproduced to `mae 14.19 → 14.20` on one `--no-build` boot, which is what makes the offline measurement
+quotable; **(2) put a repeated region definition in the tool** — `tools/ppm_ab.py --partition` now carries the
+four named regions as fractions of the frame, so the next iteration cannot hand-type a rect differently.
