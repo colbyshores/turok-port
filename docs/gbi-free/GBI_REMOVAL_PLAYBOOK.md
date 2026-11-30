@@ -3897,3 +3897,33 @@ interpretable against a population whose answer you already know.
 Corollary kept from iter 162 and extended: an ablation shared by both arms can prove a term load-bearing, never
 wrong. A conditioning table shared by two populations can prove a shape *belongs* to a mechanism, never that the
 mechanism is at fault — unless a near-exact control is printed in the same table.
+
+**(3) A translation preserves the distribution — a `sd` change names a MULTIPLICATIVE lane, never a sampling
+position.** The device residual's remaining population was "per-pixel scatter with the mean preserved and
+`sdB/sdA` above 1", and iter 166 read that as *two samplers at slightly different texel positions* — on the logic
+that a filter (which mixes) can only reduce spread, so the excess must be position. Half of that is right (mixing
+reduces spread) and the conclusion is wrong: a **translation** also leaves the distribution alone. Measured
+directly by shifting one arm's whole uv grid by half a texel: 74.4 % of pixels move, `mae 2.6858` against itself,
+and `sd` agrees to **three significant digits in every region** while means agree to 0.2. So `sdB > sdA` cannot
+be a fetch-position difference; it is a lane that *scales* the sampled value (a gain, a different LOD, a
+different combiner constant). Retire a family by measurement, not by elimination-of-the-alternatives.
+
+**(4) Measure the retired family's effect size before spending a boot on one point of it.** The same run gave the
+number that made a *single* arm decisive: half a texel of grid displacement is worth `mae 2.69` of self-difference.
+The lever's effect on the distance to the reference was **+0.024** — 0.4 % of the axis it moved along, and in the
+wrong direction. With the axis's own size known, one boot bounds the whole family (≲0.03 texel of residual
+uv-position) instead of requiring a sweep; without it, a 0.4 % move is indistinguishable from noise and the
+temptation is to sweep, then to re-sweep finer. Print the self-difference of an ablation arm beside its distance
+to the reference: the ratio is the residual's projection onto the ablated axis, and that is the quantity a
+mechanism claim is about.
+
+**(5) A backup taken after the mutation restores the mutation.** The 3DS A/B harness promised "restore the guest
+cfg on every exit path, never leave the SD in an experiment arm" and broke it for `--set`: the arm plan wrote its
+keys into the cfg *before* `cp cfg cfg.orig`, so `restore` put the experiment arm back. The run measured correctly
+(each arm sets its own keys before booting) but the **file left on the device** was an experiment arm — the next
+boot, including whatever post-turn gate the loop runs, would have been a non-default arm with nothing on any log
+line to say so, i.e. the "measured on a build that did not take the lever" trap one level up from the code. Fix
+the *ordering* (backup + `trap restore` before the first mutation), assert it with a harness-only test that never
+boots anything (arm the cfg, restore, grep that the key is gone), and after any experiment run re-read the
+restored file rather than trusting the trap. Any earlier claim that an arm "restored the cfg byte-for-byte" is
+unverified for exactly the keys that arm set.

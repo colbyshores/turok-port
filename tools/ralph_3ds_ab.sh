@@ -73,6 +73,17 @@ die() { echo "3dsab: $1" >&2; echo "VERDICT: $2"; exit "${3:-2}"; }
 [ -n "$WORK" ] || WORK="/tmp/ab3ds_$(date +%H%M%S)"
 mkdir -p "$WORK" || die "cannot create $WORK" "LAUNCH_FAIL" 2
 
+# ---- restore the guest cfg on EVERY exit path (never leave the SD in an experiment arm) --------
+# ★ THE BACKUP MUST BE TAKEN BEFORE THE ARM PLAN MUTATES ANYTHING (iter 167). `--set` writes its keys
+# into the guest cfg *below*, so backing up after that loop "restored" the experiment arm: with
+# `--set nativeuvbias=5` the restored file still carried `nativeuvbias 5`, i.e. the next boot (including
+# the loop's own post-turn emu gate) ran a non-default arm with no line saying so. This is the same
+# failure the tool's own header warns about for captures, one level up: a backup taken after the
+# mutation restores the mutation. Ordering is load-bearing here, not style.
+cp -f "$CFG" "$WORK/turok.cfg.orig" || die "cannot back up $CFG" "LAUNCH_FAIL" 2
+restore() { cp -f "$WORK/turok.cfg.orig" "$CFG" 2>/dev/null || true; }
+trap restore EXIT INT TERM
+
 # ---- the arm plan, decided BEFORE any boot so the report and the runs cannot disagree ----------
 B_MASK="${MASK:-$(cfg_get native)}"
 [ -n "$B_MASK" ] || B_MASK="0"
@@ -82,11 +93,6 @@ for s in "${B_SETS[@]+"${B_SETS[@]}"}"; do
   cfg_set "${s%%=*}" "${s#*=}"
   B_DESC="$B_DESC + $s"
 done
-
-# ---- restore the guest cfg on EVERY exit path (never leave the SD in an experiment arm) --------
-cp -f "$CFG" "$WORK/turok.cfg.orig" || die "cannot back up $CFG" "LAUNCH_FAIL" 2
-restore() { cp -f "$WORK/turok.cfg.orig" "$CFG" 2>/dev/null || true; }
-trap restore EXIT INT TERM
 
 arm() { # label ppm-file build-flag
   local label="$1" out="$2" buildflag="$3" log="$WORK/emu_$1.log" v

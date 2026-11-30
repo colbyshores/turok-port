@@ -179,6 +179,19 @@ int   g_cfg_nativefogwinv = 0;       /* turok.cfg `nativefogwinv <0|1>` — 3DS-
                                         the frame +14 luma too bright: whole-frame mae 6.0475 -> 8.4878,
                                         every one of the four named regions worse. Kept as a lever, OFF.
                                         findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md */
+int   g_cfg_nativeuvbias = 0;        /* turok.cfg `nativeuvbias <tenths>` — 3DS-6 (iter 167) THE HALF-TEXEL
+                                        CENTRE CONVENTION, measured instead of assumed. The native vertex shader
+                                        samples at `tc*scale + bias` with `bias = 0.5/pw` (tgfx_c3d.c, the
+                                        padded-normalised half-texel centre, transcribed from tgfx_gl.c:1362-1395
+                                        where it is provably correct because the PC native arm PASSES all 11
+                                        scenes at mae<=1.14). But the two backends apply it at different points
+                                        in the pipeline — a per-draw f32 uniform feeding an `s16` attribute vs a
+                                        GL uniform feeding a float fetch — so a systematic half-texel difference
+                                        between them is possible and invisible to every instrument used so far
+                                        (findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md §7).
+                                        Value is TENTHS of a texel added to the bias lane on BOTH axes (clamped
+                                        -100..100); 0 = shipped, byte-identical (the addend is skipped entirely,
+                                        not added as 0.0f, so no arm that does not ask for it can move a bit). */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -507,6 +520,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
         else if (!strcmp(key, "nativefogwinv"))    g_cfg_nativefogwinv = (int)val ? 1 : 0;  /* 0 ship / 1 reference behind-camera rule */
+        else if (!strcmp(key, "nativeuvbias"))     { int s = (int)val; g_cfg_nativeuvbias = (s < -100) ? -100 : ((s > 100) ? 100 : s); }
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
@@ -588,6 +602,7 @@ void turokConfigSave(void)
     fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
     fprintf(f, "nativefogscale %d\n",      g_cfg_nativefogscale);
     fprintf(f, "nativefogwinv %d\n",       g_cfg_nativefogwinv);
+    fprintf(f, "nativeuvbias %d\n",        g_cfg_nativeuvbias);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);

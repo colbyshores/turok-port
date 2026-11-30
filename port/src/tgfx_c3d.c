@@ -2849,6 +2849,24 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     if (gtex && ti >= 0 && ti < s_ntex) {
         if (s_textures[ti].pw > 0) bs = 0.5f / (float) s_textures[ti].pw;
         if (s_textures[ti].ph > 0) bt = 0.5f / (float) s_textures[ti].ph;
+        /* ★ 3DS-6 (iter 167) — THE HALF-TEXEL CENTRE CONVENTION, as a measured lever rather than an
+         * assumption. The two backends apply the SAME convention at DIFFERENT points in the pipeline
+         * (here: an f32 uniform added to an `s16` 10.5-fixed attribute; on GL: a uniform feeding a float
+         * fetch), so a systematic half-texel difference is possible and is invisible to every instrument
+         * spent so far (findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md §7 — the
+         * remaining residual is a mean-preserving per-pixel scatter that SCALES WITH MAGNIFICATION, which
+         * is the signature of two samplers reading the same texture at slightly different texel
+         * POSITIONS). Value is TENTHS of a texel, added to both bias lanes; the unit is
+         * `tenths/10 * (1/pw)` because in this padded-normalised space one texel IS `1/pw`.
+         * ★ GATED on != 0 so the shipped arm is byte-identical: no arm that does not ask for this can
+         * move a bit (a literal `+= 0.0f` would still be exact in f32, but the guard makes that true by
+         * construction instead of by argument). */
+        {   extern int g_cfg_nativeuvbias;
+            if (g_cfg_nativeuvbias != 0) {
+                float dt = (float) g_cfg_nativeuvbias * 0.1f;   /* texels, tenths */
+                bs += dt / (float) s_textures[ti].pw;
+                bt += dt / (float) s_textures[ti].ph;
+            } }
     }
     uvx[0][2] = bs;
     uvx[0][3] = bt;
@@ -3713,6 +3731,7 @@ static void c3d_census_report(void)
     extern int g_cfg_nativefogwinv;     /* iter 165: the behind-camera reciprocal arm, printed for the same
                                         * reason — an arm whose line does not name it can be "measured" on
                                         * the wrong build. */
+    extern int g_cfg_nativeuvbias;      /* iter 167: the half-texel centre-convention arm, same duty. */
     char line[224];
     /* `f` is the RENDER frame index, not a call counter: the caller (tgfx_c3d_native_frame_reset) already
      * chose the frame, and every line must name the frame the capture is keyed to. iter 150. */
@@ -3760,6 +3779,11 @@ static void c3d_census_report(void)
              "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d winv=%d of %d native draws",
              f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale,
              g_cfg_nativefogwinv, s_cen.draws);
+    plat3dsBootLog(line);
+    /* iter 167: the uv-bias arm, named on its own line so "the frame did not move" can never be
+     * confused with "the arm was never armed" (the lesson of iter 165 §5). */
+    snprintf(line, sizeof line, "[tgfx3ds] natuvc f=%d uvbias_tenths=%d of %d native draws",
+             f, g_cfg_nativeuvbias, s_cen.draws);
     plat3dsBootLog(line);
     /* ★ 3DS-6 (iter 161) — THE OTHER ARM'S DECISION, beside it. `natfogc` is what the NATIVE planner chose;
      * this line is what the Fast3D 3DS backend chose for every draw it recorded in the same frame

@@ -47,3 +47,24 @@ whole difference is the 1.3 % of vertices the rule touches (3 of 32 straddling d
 `docs/gbi-free/findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md`.
 Guest cfg restored byte-for-byte after the run; the shipped default arm's source path is unchanged instruction
 for instruction, so the standing `mae 6.0475` row is still the one a play build reproduces.
+
+iter 167 booted the **half-texel centre convention** lever (`nativeuvbias`, tenths of a texel, folded into the
+per-material `uvx` bias) as a third arm on the B side, at +0.5 texel. The tool's own row (relocated here from the
+file tail so it sits with its narrative):
+
+| when | arm B | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T05:26Z | `native s1,s2,s3,s4,s5,s7` + `nativeuvbias=5` | 300 | 6.0715 | 27.7708 % | d1faf4ce | 93bfe6d4 |
+
+**Verdict: the axis is real but the residual is not on it.** Against the standing arm (A `d1faf4ce…`, B
+`9a9100fa…`, `mae 6.0475`) the arm is *worse* on the verdict and flat-to-worse in all four named regions
+(stripe 8.06 → 8.16, interior 1.32 → 1.32, top band 9.04 → 9.10, bottom band 9.11 → 9.10) — so the shipped
+convention is at its optimum and no sub-texel shift of the sampling grid is indicated. The B↔B′ pair is what makes
+that decisive: moving one arm half a texel is worth `mae 2.6858` against itself with **74.4 % of pixels moved**,
+yet means agree to 0.0–0.2 per channel and `sd` agrees to three significant digits in every region
+(`10.1/10.1`, `4.9/4.9`, `11.7/11.7`, `15.2/15.2`). A translation is distribution-preserving, which both bounds
+the residual's uv-position component at ≲0.03 texel and refutes iter 166 §5's "position raises `sd`" mechanism
+(the band's `sdB/sdA > 1` must be a *multiplicative* lane). Detail:
+`docs/gbi-free/findings/3ds6-the-half-texel-convention-is-at-its-optimum-and-a-position-shift-cannot-raise-variance.md`.
+The lever ships **default 0 and gated on `!= 0`** (byte-identical when unarmed); guest cfg restored byte-for-byte
+after the run.

@@ -2780,3 +2780,58 @@ on `tools/ppm_ab.py` (`--cond-max N C.ppm`, the mirror of `--by-cond`) and then 
   texture space ≈ 1/512 texel at 32×32), which would need an `f32` uv attribute to test.
 - Playbook: "A quality difference cannot ADD variance — check the sign of the `sd` ratio before naming a filter"
   and "put a near-exact control population beside any conditioning table before reading its shape".
+
+### Iter 167 (Phase 3DS-6) — the half-texel convention is at its optimum, and a sampling shift cannot raise variance
+
+Finding: [`findings/3ds6-the-half-texel-convention-is-at-its-optimum-and-a-position-shift-cannot-raise-variance.md`](findings/3ds6-the-half-texel-convention-is-at-its-optimum-and-a-position-shift-cannot-raise-variance.md)
+(vault: `10-projects/turok/findings/gbi-free-3ds6-the-half-texel-convention-is-at-its-optimum-and-a-position-shift-cannot-raise-variance.md`).
+
+**Box still open** (`mae 6.0475`; the lever arm is `6.0715`). The unit is iter 166 §7's named NEXT: a
+`turok.cfg nativeuvbias` lever on the native vertex shader's `uvx` bias lane, two frame-locked arms, scored
+against the Fast3D reference.
+
+- **The lever, and it is live.** `nativeuvbias <tenths>` (default 0, clamp ±100): `bs += (tenths/10)/pw` on both
+  axes ([`tgfx_c3d.c:2864-2870`](../../port/src/tgfx_c3d.c), cfg at [`config.c:182`](../../port/src/config.c)
+  `:523` `:605`), gated on `!= 0` so the shipped arm is byte-identical by construction. Its own boot line
+  `natuvc f=300 uvbias_tenths=5 of 32 native draws` proves the arm was taken (the iter-165 §5 lesson).
+- **+0.5 texel does not help:** `mae 6.0475 → 6.0715` (+0.40 %), `bad_pct 27.3875 → 27.7708 %`, and every named
+  region flat or worse (stripe 8.06→8.16, interior 1.32→1.32, top 9.04→9.10, bottom 9.11→9.10). The reference arm reproduced
+  `d1faf4ce` — the same md5 as every A row in `ab/AB-3DS.md`; B′ is `93bfe6d4`.
+- **★ What half a texel is worth — the number that makes the negative decisive.** The two *native* arms against
+  each other: `mae 2.6858`, 74.4 % of pixels changed, band regions 3.76/4.05/3.87 vs the minified interior's
+  0.61 — magnification-scaling exactly as a grid shift should behave. But **means agree to 0.0–0.2 per channel
+  and `sd` agrees to three significant digits in every region** (`10.1/10.1`, `4.9/4.9`, `11.7/11.7`,
+  `15.2/15.2`). A translation is distribution-*preserving*. And moving one arm along an axis worth 2.69 of
+  self-distance changed its distance to the reference by 0.024 ⇒ the residual is ~orthogonal to the uv-position
+  axis: no sub-texel shift can remove more than a few hundredths of it.
+- **★ Mechanism retired, by measurement.** iter 166 §5 argued `sdB > sdA` at equal means "cannot be produced by
+  a fetch-quality difference … it is the signature of two samplers reading the same texture at slightly
+  different texel positions". A translation also leaves `sd` untouched (measured, 0.1 %), so position cannot be
+  what *raises* `sd` — the band's excess variance (`sdB/sdA` 1.14–1.27 vs a 0.97–1.02 near-exact interior
+  control) names a **multiplicative** lane on the texel value, not a fetch-position lane. The filter family stays
+  retired (its retirement used the *quality* argument, which was sound); this narrows the search instead.
+- **New shape for the next question:** the multiplicative lane is either the texel value (the shared decode is
+  proven to match Fast3D's on PC at `mae ≤ 1.14`, so on 3DS it would have to be the *upload* path —
+  `c3d_tile_rgba8` + PICA swizzle vs `gfx_citro3d.cpp`'s own) or the per-draw TEV stage constant — the one
+  CPU-computed multiplicative term, and the one place iter 112 already predicted a structural residual
+  (`const_collide = 14` of 72, resolved first-wins).
+- Build: 3DS green (`make -f Makefile.3ds`, 1 179 184 B 3dsx; only the pre-existing `-fno-short-enums` linker
+  warnings). PC untouched — `Makefile.port` never compiles `tgfx_c3d.c` and the new key is inert there.
+- **★ Harness defect found and fixed by this run.** `tools/ralph_3ds_ab.sh`'s `--set` wrote its keys into the
+  guest cfg **before** the backup, so "restore the guest cfg on EVERY exit path" restored the *experiment* arm —
+  verified: after the run the file still carried `nativeuvbias 5`. That is a standing-`mae` boot silently running
+  a non-default arm with no log line, the iter-165 §5 rule in cfg form. Fixed by moving the backup + `trap restore`
+  above the `--set` loop ([`tools/ralph_3ds_ab.sh:76-84`](../../tools/ralph_3ds_ab.sh)) and asserting the order on
+  a throwaway cfg-only harness; the real guest cfg was restored by hand and re-grepped (0 hits). Earlier `--set`
+  arms' "restored byte-for-byte" claims are unverified for the `--set` keys specifically (their measured boots
+  were correct — each arm sets its own keys first).
+- **NEXT (named, one unit, one boot):** print the band-owner materials' native `c3d_stage_const()` word
+  ([`tgfx_c3d.c:1833`](../../port/src/tgfx_c3d.c), already computed at the `natdraw` site `:2832`) beside the
+  constant the *reference's* own rule would fold from the same 16 selectors (`recConst`,
+  [`gfx_citro3d.cpp:706`](../../port/fast3d/gfx_citro3d.cpp)). Different word for a `cc=12`/`cc=13` owner ⇒ the
+  multiplicative lane has a name; identical ⇒ the lane is the texel value and the next unit is a native
+  texture-byte census keyed by content hash (the 3DS twin of the PC `[texcensus]`, which has never been run
+  between the two *3DS* arms).
+- Playbook: "A translation preserves the distribution — a `sd` change names a MULTIPLICATIVE lane, never a
+  sampling position" and "measure the effect size of the family you are retiring (here 0.5 texel = `mae 2.69`)
+  before spending a boot on one point of it."
