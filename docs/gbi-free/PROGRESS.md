@@ -1560,6 +1560,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T220246Z.md`
 > sha256 of the pre-compaction file: `ce5064e6af71df716a9ea84a2bac6605ee5e7a8fc485933e6e2465c9fb56cc22`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T220853Z.md`
+> sha256 of the pre-compaction file: `e50e3007ff3dbc8ae3ec174233f16d9bf1af811fc747c333789623067599f150`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1848,18 +1854,7 @@
     can `#include` **the code the backend runs** — a test compiling a copy proves nothing. New
     `tools/bake_tile_gate.sh` (0.2 s) also asserts the inverse is a bijection and includes the
     corrupted-byte falsifier. Refactor verified neutral: 3DS rebuild (forced `tgfx_c3d.c.o`) +
-    `tools/ralph_emu_check.sh` → `BOOT_OK`; `tools/build_port.sh` green. Still open in the box: the
-    **flash-size decision** (39/17 MiB, a product question) and a device boot with a swizzled bake
-    installed (`bake_swz` is wired and default-OFF); mesh perf on device is hardware.
-  - → detail: [phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md](findings/phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md)
-  - **ITER 336 — the TEXTURE half's equality sentence is CLOSED and gated: 328/328 runtime decodes
-    byte-identical, 0 mismatch, 0 not-in-bake.** `tools/bake_gate.sh` (new) = bake → dump 5 warps →
-    compare, exit non-zero, **~30 s wall**. The third defect of the three-turn chase was the gate:
-    `tools/bake_check.py` exited **0** on a `not-in-bake` key (it printed `WARN`), i.e. it passed a
-    state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
-    only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
-    used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-  - → detail: [phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md)
+  - → detail: [phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md](findings/phase5b-the-tile-order-gate-compares-the-tool-to-the-shipped-c.md), [phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md](findings/phase5b-the-swz-consumer-rides-a-key-the-create-site-does-not-have.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
