@@ -4583,3 +4583,32 @@ pay for the device row — the control comparison (world-only / +sky / all) is w
 enabled seams are inert rather than hidden in the residual.
 
 Detail: [findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md).
+
+## iter 287 — P5 is a COMPILE-TIME gate, the unit is the FILE, and the A/B needs a positive control at that frame
+
+Phase 5 is "delete the GBI from the game path", and the runtime mask cannot do it — the mask is what keeps
+the reference arm alive. So the delete is `TUROK_GBI_DL` (`port/include/turok_port.h`, defined
+**unconditionally**: an undefined macro reads as `0` in `#if`, which would silently delete the *N64's only
+renderer*), default `1` so every existing instrument still works, passed through both build systems.
+
+`fx.c` (S9) is the pilot and it taught the shape of every remaining file: **an emit block has a decision
+half and an emit half, and the native path usually depends on the decision half.** `CFxSystem__Draw`'s
+prologue emits the FX render/combine mode *and* sets `current_render_mode`/`current_combine_mode`, which
+`FxSwooshNative` copies straight into the native material (`fx.c:917-918`) — gating the whole prologue would
+have changed the material to whatever the last world section left behind, with no compile error and no
+visual alarm in a dark frame. Converted: keep the assignments, drop the emits, keep
+`CTextureLoader__InvalidateTextureCache()`.
+
+And the measurement lesson, which is the reason this iteration is worth more than its one file: the
+"equivalence" run has to be at a frame where the seam owns pixels, and the cheapest way to know that is
+**the seam's own census plus a positive control**. `TUROK_NATIVE_FXLOG` printed `verts=0` for warp 6000
+frames 190-240 — so the previous turns' `fx6000 @ 200/240` captures were byte-identical for the *wrong*
+reason (no live ribbon). `verts>0` starts at frame 170; at frame 175 `TUROK_NATIVE_FXTINT=1` moves
+`mae 513.9` (the control), and only then does `TUROK_GBI_DL=1` vs `=0` reading `mae 0 (0)` mean anything.
+
+Two rules for the rest of P5: (1) convert file by file in increasing risk (`particle.c`, `map.c`, `sun.c`,
+the 2-D leaves, then `onscrn.c`, `geometry.c`, `tengine.c`/`scene.c`), never a seam at a time; (2) a
+declined native path under `TUROK_GBI_DL=0` must draw **nothing** and say so in a comment at the gate site —
+a P5 hole has to be a visible TODO, never a hidden dependency on Fast3D.
+
+Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).

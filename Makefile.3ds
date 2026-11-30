@@ -62,7 +62,7 @@ ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 PORT_DEFINES := -DPLATFORM_PORT=1 -DPLATFORM_3DS=1 -D__3DS__ -D_3DS -DPD_BAKE_THREAD=1
 
 # Mirror tools/build_port.sh GAME_D exactly (minus host-only bits).
-GAME_DEFINES := -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT
+GAME_DEFINES := -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
 DEFINES      := $(PORT_DEFINES) $(GAME_DEFINES)
 
 # Game-tree includes (mirror GAME_I) + libctru/citro3d.

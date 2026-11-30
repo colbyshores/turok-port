@@ -44,7 +44,11 @@ case "$MODE" in
   ubsan) OPT="-O1 -fno-omit-frame-pointer"; SAN="-fsanitize=alignment" ;;  # ARM11 alignment pre-flight (recover-mode; lists all sites)
 esac
 
-GAME_D="-DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT"
+# TUROK_GBI_DL — the P5 compile-time gate (see port/include/turok_port.h). Default 1 = the game
+# still builds display lists and Fast3D stays the fallback (every A/B instrument keeps working).
+# `TUROK_GBI_DL=0 tools/build_port.sh` builds the converted files with their GBI emits compiled out.
+GBI_DL="${TUROK_GBI_DL:-1}"
+GAME_D="-DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=$GBI_DL"
 GAME_I="-Isrc/PR/tengine -Ilib/ultralib/include -Ilib/ultralib/include/PR -Iport/include"
 PORT_I="-Ilib/ultralib/include -Ilib/ultralib/include/PRinternal -Iport/include"
 GU_I="$PORT_I -Ilib/ultralib/include/PR"

@@ -1057,6 +1057,11 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 		FxSwooshTally(FALSE, 0) ;
 #endif
 
+#if TUROK_GBI_DL
+		/* P5: this is the ONLY Gfx the fx system emits, so with TUROK_GBI_DL=0 the whole ribbon
+		 * body below compiles away. Anything FxSwooshNative DECLINED (a ribbon wider than
+		 * FX_SWOOSH_MAX_RUNG, or a stage overflow it flushed early) then draws NOTHING — a named
+		 * P5 hole rather than a silent Fast3D fallback, which is exactly the point of the gate. */
 		// Add 1st edge matrix to display list
 	  	gSPMatrix((*ppDLP)++,
 					 RSP_ADDRESS(&pEdge1->m_mMatrix),
@@ -1115,6 +1120,7 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 			pEdge1 = pEdge2 ;
 			pEdge2 = (CSwooshEdge *)pEdge2->m_Node.m_pPrev ;
 		}
+#endif /* TUROK_GBI_DL */
 	}
 }
 
@@ -1510,15 +1516,27 @@ void CFxSystem__DrawSwooshes(CFxSystem *pThis, Gfx **ppDLP)
 void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 {
 	// Set up draw stuff ready for transparent and colored polygons
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++) ;
 	CGeometry__SetRenderMode(ppDLP, G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2);
 	gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE) ;
 
 	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
 	gSPTexture((*ppDLP)++, 0, 0, 0, 0, G_OFF);
+#else
+	/* ★ P5 (TUROK_GBI_DL=0) — the GBI prologue is gone, but NOT the two decisions in it:
+	 * FxSwooshNative COPIES the engine's current_combine_mode/current_render_mode into the
+	 * native material (it never re-decides the mode), so the decision half has to survive the
+	 * emit half. Assigning the same globals CGeometry__SetCombineMode/SetRenderMode would have
+	 * set keeps the S9 material identical to the GBI arm's state with no display list involved. */
+	current_render_mode  = G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2 ;
+	current_combine_mode = G_CC_SHADE__G_CC_SHADE ;
+#endif
 	CTextureLoader__InvalidateTextureCache();
+#if TUROK_GBI_DL
   	gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG);
 	gSPSetGeometryMode((*ppDLP)++, G_SHADE | G_SHADING_SMOOTH);
+#endif
 
 	// Update and draw those nice swooshes
 	CFxSystem__DrawSwooshes(pThis, ppDLP) ;

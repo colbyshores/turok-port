@@ -1486,6 +1486,19 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 287) — the gate exists and one file is converted; 13 files remain, then the Decompress DL build.**
+    `TUROK_GBI_DL` (`port/include/turok_port.h`, UNCONDITIONAL so the N64 build can never see it as 0) is the
+    compile-time gate, wired through `tools/build_port.sh:50` and `Makefile.3ds:65`; default `1` keeps every A/B
+    instrument alive. `src/PR/tengine/fx.c` is converted (S9): the prologue's EMITS are gated but its two
+    `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
+    (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
+    seam is visible**: on `TUROK_NATIVE=all`/EGL at warp 6000, `TUROK_GBI_DL=1` vs `=0` is `mae 0 (0)` at frames
+    175/200/240, with the positive control `TUROK_NATIVE_FXTINT=1` moving `mae 513.9` at the same frame (so the
+    frame really carries the ribbon). ★ The census matters: `verts=0` at frames 190-240 means the earlier
+    "fx6000 @ frame 200/240" captures were vacuous for this seam. Remaining emit inventory by file:
+    geometry.c 105, onscrn.c 85, tengine.c 74, scene.c 34, particle.c 28, map.c 28, romstruc.c 26, textload.c 19,
+    sun.c 10, pause.c 8, camera.c 6, options.c 5, mantis.c 1, loadsave.c 1. Next: `particle.c` (S8).
+    → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

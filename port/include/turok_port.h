@@ -31,6 +31,30 @@
  * UNGATED, so they must be defined on every target. See turok_align.h. */
 #include "turok_align.h"
 
+/* ── TUROK_GBI_DL — THE P5 BUILD FLAG (UNCONDITIONAL: PC + 3DS + N64) ───────────────────────
+ * Phase 5 of GBI_FREE_SPEC.md is "delete the GBI from the game path": stop BUILDING display
+ * lists (`gSP*`/`gDP*` emits) and keep Fast3D only as a debug build. That is a COMPILE-TIME
+ * gate, not a runtime mask, and this is it:
+ *
+ *   TUROK_GBI_DL=1 (default) — the game keeps emitting display lists; Fast3D stays the fallback
+ *                              for any seam not yet native, and `TUROK_NATIVE=0` remains the A/B
+ *                              reference arm. Default so every existing instrument still works.
+ *   TUROK_GBI_DL=0           — the GBI emits in the converted files compile out (the native
+ *                              staging calls are NOT gated, so the native path still draws).
+ *
+ * It is defined here, UNCONDITIONALLY, for two reasons: (a) the game source may test it in a
+ * file that the N64 build also compiles, and an undefined macro reads as 0 in `#if` — which
+ * would silently delete the N64's only renderer; (b) all three targets see the same default.
+ *
+ * ★ The MECHANISM's limit, measured, not assumed: the native markers (gDPNoOpTag) ride the same
+ * DL and the marker's matrix is the interpreter's LIVE MP, so a file can only be converted once
+ * every seam it stages THROUGH the interpreter in that file has a transport. Convert file by
+ * file (see docs/gbi-free/PROGRESS.md P5), and verify with a pixel-equivalence capture of the
+ * TUROK_NATIVE=all arm (TUROK_GBI_DL=1 vs 0) before moving on. */
+#ifndef TUROK_GBI_DL
+#define TUROK_GBI_DL 1
+#endif
+
 /* 3DS hang/crash trace: TUROK_TRACE("...") writes one line to sdmc:/3ds/turok/boot.log (when
  * `debug 1` in turok.cfg). The game source uses it UNGATED (e.g. the teleporter/warp chain), so
  * it must be DEFINED on every target — the real call on 3DS, a no-op on PC and N64. */
