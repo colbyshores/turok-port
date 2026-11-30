@@ -5516,3 +5516,31 @@ is trivially gateable, because the emit is the reference arm's copy and the latc
 arm's input.
 
 Finding: [findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md)
+
+## iter 323 — P5: the native-only build renders itself (the mask is a build default)
+
+The `TUROK_GBI_DL=0` tree compiled the emits and the rasteriser away and then chose its renderer
+at runtime by initialising `g_turok_native` to `0` — i.e. to the one path the flag deletes. A
+native-only artifact booted into a loop that drew nothing, and **silence was the symptom**: the
+mask was announced only when `tgfx_native_set` was called, so "the arm never ran" and "the arm ran
+and drew nothing" were indistinguishable. Fixing it is two lines of build plumb plus a target, and
+the measurement that matters is a *pixel identity*, not a screenshot: `TUROK_GBI_DL=0` (mask from
+the `#else` default) vs `TUROK_GBI_DL=1 TUROK_NATIVE=all` at 320×240/EGL/frame 120 is **mae 0.0000,
+max_delta 0** — the native-only build is the same renderer, not a lookalike.
+
+Two traps worth carrying:
+
+1. **The device cfg already contains `native 0`** (the play build's default). The reason the device
+   still rendered is that `tgfx_native_init` treats the string `"0"` as *no override* and keeps the
+   build default. That guard looks like defensive noise; it is the difference between a native-only
+   build that renders and one that is black on every console that has a cfg file. Do not "tidy" it.
+2. **A `-D` that changes the object ABI needs a separate object dir or a forced clean.** The 3DS
+   Makefile keys objects by source path only, so `native-only` force-cleans; the PC leg keys on
+   `TUROK_OUT`, so a `TUROK_GBI_DL` flip in the loop's single `/tmp/turok_ralph` would link stale
+   objects. The loop's own build after this turn must use a fresh `TUROK_OUT` if it changes the gate.
+
+Also recorded: a plain `DISPLAY`-set headless capture is black for *both* arms — the golden env is
+`env -u DISPLAY`, 320×240, `TUROK_FPS=0 TUROK_TICK_FPS=0`. A black capture here is a harness
+artifact until proven otherwise.
+
+Finding: [findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)

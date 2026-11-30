@@ -26,7 +26,17 @@
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
  * The self-tests below therefore use explicit comparisons, never a libm call. */
 
-uint32_t g_turok_native = 0u;      /* 0 = Fast3D handles everything (Phase 0 default) */
+/* ★ P5 build-flag coupling (iter 323). `TUROK_GBI_DL` (port/include/turok_port.h:34) is the
+ * compile-time P5 gate: at `=0` the game's GBI emits AND Fast3D's rasteriser compile out, so the
+ * native transport is the ONLY renderer that build can execute. The mask must therefore START at
+ * ALL there — otherwise a shipped native-only build draws nothing — while `=1` (the dev/A-B build,
+ * and the reference arm's requirement) keeps 0 "Fast3D handles everything". Gated on the build flag
+ * so the `=1` arm is byte-identical: this is a build-time default, not a runtime policy. */
+#if TUROK_GBI_DL
+uint32_t g_turok_native = 0u;                  /* 0 = Fast3D handles everything (Phase 0 default) */
+#else
+uint32_t g_turok_native = TGFX_SEAM_ALL;       /* native-only build: every seam must be native    */
+#endif
 
 static int s_init_done = 0;
 

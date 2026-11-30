@@ -1701,7 +1701,23 @@
   - **DONE (iter 286) — a capability TRUTH edit plus the whole-frame device row.** `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c`) now answers 1 for all fourteen seams: the three it still withheld needed no …
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
-- [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+- [x] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **DONE (iter 323) — the build flag is now a real configuration, not a lever nobody pulls.**
+    Two changes, both build-time-gated so the `=1` A/B arm is untouched: the runtime mask's INITIAL
+    value is the build flag (`port/src/tgfx_common.c:36-39` — `=1` keeps `0u`, `=0` starts at
+    `TGFX_SEAM_ALL`, because with the rasteriser compiled out the native transport is the only
+    renderer), and `Makefile.3ds:247-258` adds `make -f Makefile.3ds native-only` (force-clean +
+    `TUROK_GBI_DL=0`; the clean is load-bearing because objects are keyed by source path only).
+    **Measured:** `GFX=egl TUROK_GBI_DL=0` builds and captures the w0 frame (17 050 colours) and is
+    **byte-identical to the `=1` build at `TUROK_NATIVE=all` (mae 0.0000, bad>10 0.0000 %, max 0)**;
+    `tools/golden_ab.sh --mask all --only w0` still reports `mae=0.91 PASS` (reference arm
+    unperturbed); the native-only 3DS artifact (`BUILD=build_3ds_native`) links and boots
+    **BOOT_OK** with a rendered 426×255 game band (6 845 distinct non-black colours). **★ The trap
+    this closed:** the staged device `turok.cfg` already contains `native 0`, and
+    `tgfx_native_init`'s `strcmp(e,"0") != 0` guard (`port/src/tgfx_common.c:141-147`) is what keeps
+    the build default; making that parse unconditional would black a native-only build on exactly
+    the consoles that have a cfg.
+  - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
   - **PARTIAL (iter 322) — the file-by-file emit work is COMPLETE. `onscrn.c` and `scene.c` now emit
     zero raster-state words at `TUROK_GBI_DL=0` (only `G_NOOP` markers + `G_RDPPIPESYNC` no-ops).**
     ★ A CORRECTION to iter 321: its census table enumerated only `fd/f5/f3/f2/e6/e4/fa` and missed

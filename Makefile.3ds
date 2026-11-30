@@ -242,7 +242,21 @@ IA          ?= $(HOME)/miniconda3/bin/ia
 IA_ITEM     ?= turok3ds-port
 RELEASE_3DSX := $(OUTPUT).3dsx
 
-.PHONY: release release-3dsx archive-upload archive
+.PHONY: release release-native release-3dsx archive-upload archive
+
+# ── native-only 3DS build (P5 "Fast3D only behind a build flag") ─────────────────────
+# `make -f Makefile.3ds native-only` builds the ELF/3DSX with TUROK_GBI_DL=0: the game's GBI emits
+# and Fast3D's rasteriser are compiled out, and port/src/tgfx_common.c starts the native mask at
+# ALL (with no interpreter there is nothing else to render). This is the artifact P5 acceptance
+# measures; `all`/`release` keep the =1 debug build so every A/B instrument still works.
+# ★ The force-clean is REQUIRED, not hygiene: objects are keyed by source path only, so an
+# existing =1 object would otherwise be linked into a =0 tree (and vice versa) — see CLAUDE.md
+# "After any -D flag change, clean-build (objects are keyed by defines)".
+native-only:
+	@echo "[native] force-clean (TUROK_GBI_DL is part of the object ABI)..."
+	@$(MAKE) -f Makefile.3ds clean
+	@echo "[native] building Fast3D-rasteriser-free 3dsx (TUROK_GBI_DL=0)..."
+	@$(MAKE) -f Makefile.3ds TUROK_GBI_DL=0 all
 
 # Self-contained HBL binary: the ELF + SMDH icon + the ROM bundled as RomFS (so the
 # .3dsx needs no SD-card ROM either), overwriting the plain dev .3dsx from `all`.

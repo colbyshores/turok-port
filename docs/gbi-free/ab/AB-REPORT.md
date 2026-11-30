@@ -24,6 +24,6 @@
 | fxglare | 0.32 | 0.0000% | 23.44 | 46.0605% | PASS |
 | pflame | 0.05 | 0.0010% | 41.88 | 11.4505% | PASS |
 
-> NOT re-captured this run (rows retained from the previous report, so their mask/gate may differ): w0-nohud, w6000, w8000, pause, map, sun, tint, fx6000, particles, fxtotrans, fxtocolor, fxglare, pflame
+> NOT re-captured this run (rows retained from the previous report, so their mask/gate may differ): title, w0-nohud, w2000, w6000, w8000, pause, map, sun, tint, fx6000, particles, fxtotrans, fxtocolor, fxglare, pflame
 
-generated: 2026-11-30T19:06:12Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
+generated: 2026-11-30T19:52:28Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
