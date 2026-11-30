@@ -1212,6 +1212,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T144817Z.md`
 > sha256 of the pre-compaction file: `fe4bd1f95037df9696a438a6a73fb3a28d560363ab6e150306b4700300f61be8`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T145521Z.md`
+> sha256 of the pre-compaction file: `315ee6530682d3915b7708270a8fcb7a7797a3b555c902cb9783808c4908aada`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1476,7 +1482,7 @@
   - **DONE (iter 285).** No new transport was needed — the tint is a 4-vertex `TGFX_PRIM_QUADS_NDC` stage (`port/src/tgfx_common.c:820`, material `TGFX_CC_PRIMITIVE` + `TGFX_RM_PASS_CLD_SURF_2D`, both already in the C3D …
   - → detail: [3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md](findings/3ds7e-the-tint-is-exact-on-its-own-footprint-and-under-the-hud.md)
 - [x] **3DS-7f — open the capability gate: extend `tgfx_native_seam_supported()` (`:2381`) for every seam whose transport now exists, and re-point `tgfx_native_draw_supported()` (`:2364`).** Acceptance: `TUROK_NATIVE=all` boots (`BOOT_OK`) and there is one A/B row per scene showing the whole frame from the native path. This box does **not** require 3DS-6's `mae ≤ 2`; it requires every transport to exist and each to carry a measured A/B row.
-  - **DONE (iter 286) — a capability TRUTH edit plus the whole-frame device row.** `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c`) now answers 1 for all fourteen seams: the three it still withheld needed no transport of their own — **S4** records projection/viewport/scissor/clear and its draw-time half (the clip rect a native draw re-applies) is what `tgfx_draw_mesh_mvp` already consumes; **S12** is the CPU region-graph ray (`Sun__NativeOpacity`, no GPU transport) and its blocker ("the sky arm it describes must be native first") was satisfied by 3DS-7a; **S14** is S4+S10+S6 and no code consults the bit. `tgfx_native_draw_supported()` already points at `TGFX_SEAM_S2` (=1 since 3DS-3d), so no re-point was needed. **Measured:** `tools/ralph_3ds_ab.sh --mask all` → both arms `BOOT_OK`, row 14:53Z in [ab/AB-3DS.md](ab/AB-3DS.md) (`warp 2000`, frame 300, `native 0` vs `native all`): **`mae 6.9673`, `bad_pct 29.48 %`** — against the same-day world-only control (`s1..s7`, same arm-A md5 `a1541468`, `mae 6.0923`) and the sky-only row (`s1..s7,s6`, `mae 6.9948`), so the delta is the standing 3DS-6 world-shading residual carried by the sky/HUD, not a new seam misbehaving. **Still open under this box (carried to the P5/per-scene sweep):** the acceptance asks for one whole-frame row **per scene** (title, w0, w0-nohud, w6000, w8000, pause, map, sun, tint); this turn produced the `w2000` row only — each of the others is one `--mask all --set warp=…/--set forcemap=1/--set forcetint=…` run and none is blocked.
+  - **DONE (iter 286) — a capability TRUTH edit plus the whole-frame device row.** `tgfx_native_seam_supported()` (`port/src/tgfx_c3d.c`) now answers 1 for all fourteen seams: the three it still withheld needed no …
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
