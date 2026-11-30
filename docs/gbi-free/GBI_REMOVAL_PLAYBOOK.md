@@ -3991,3 +3991,29 @@ the reference at the same locked frame. A hypothesis-closing instrument that onl
 away the population it had to build to answer anything. When a census prints `n` as well as `sum`, the count is
 free and it can re-open a question the whole iteration family had assumed away — here, whether the two arms
 even draw the same scene.
+
+### iter 171 — two instruments, two populations, and a hypothesis manufactured out of the difference
+
+iter 170 closed the texel VALUE and the channel LANE, then read a 36-vs-28 distinct-content gap between the
+arms as "the arms do not agree on which world textures are live", i.e. a scene-content question. One line in
+code both arms run refutes it: `[gbitex]` at `CTextureLoader__LoadTexture`'s `if (loadBitmap || loadPalette)`
+branch (`src/PR/tengine/textload.c:431-441`) logs a hash of the *portable* identity (format, dims, bitmap/
+palette index, first 4 bytes of each block — never the cart POINTER, which differs between arms) plus a
+cumulative FNV, on the engine's own DECISION rather than on either arm's consumption of it. Measured on one
+frame-locked pair (`warp 2000`, frame 300): B's 751 lines are byte-equal to A's at every position, token AND
+hash, and the `MEM frame=` heartbeats agree exactly (both arms at `i=46/1120/2200/3280/4360` for frames
+0/60/120/180/240). Same sections, same order, ~18 texture changes per frame. The residual is shading, and
+iter 170 §4's scene-mismatch reading is withdrawn.
+
+Three transferable rules, all cheap:
+
+1. **Two counters over two different events cannot be compared.** `[nattx]` counts engine texture-change
+   events; `[gbitx]` counts Fast3D uploads, which are a *subset* (an interpreter texture-cache hit uploads
+   nothing, and a natively drawn section never reaches the interpreter at all). Their difference measures the
+   instruments, not the renderer. Put a census at the **deciding** code when you want to compare arms.
+2. **Keep the cumulative hash, not only the verdict.** `h` agreeing at 751 checkpoints is what says "nothing
+   was skipped early and re-joined later"; a count would have passed on a reordered stream.
+3. **"The capture is frame N" does not mean "the run ended at frame N".** The guest keeps rendering until the
+   harness kills it, so any *total* in this log family is wall-clock noise — A logged 881 lines against B's
+   4733 while capturing the same frame. Lock the comparison at frame boundaries (`MEM frame=` heartbeats),
+   never at the end of the log. This is the same trap as iter 170's frames-60-and-61 attempt, one level down.

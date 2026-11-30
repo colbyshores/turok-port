@@ -114,3 +114,24 @@ at the same locked frame, so the arms do not agree on *which* textures are live 
 next unit instruments at the texture-change EVENT. Detail:
 `docs/gbi-free/findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md`.
 Guest cfg restored byte-for-byte after the pair (backup taken before any arm was set).
+
+## iter 171 — the engine-side texture-event census pair (no render change; retracts iter 170 §4)
+
+Named by `findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md` §4. `[gbitex]` sits at
+`src/PR/tengine/textload.c:431-441`, inside the `if (loadBitmap || loadPalette)` branch — i.e. on the
+engine's own texture-change DECISION, which both arms execute, so it can compare the two arms' *content*
+where `[nattx]`/`[gbitx]` compare two different populations (create-at-the-event vs upload-at-the-draw).
+The standing capture md5s reproduce on both arms, which is the proof the line is inert.
+
+| when | arm B | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T07:12Z | `native s1,s2,s3,s4,s5,s7` | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
+
+**Verdict: same scene in both arms, so the residual is shading and iter 170 §4 is retracted.** The pair is
+not the result — the *logs* are: B's 751 `[gbitex]` lines are byte-equal to A's at every position (token AND
+cumulative hash), and the frame-locked `MEM frame=` heartbeats agree exactly (A and B both at `i=`
+46 / 1120 / 2200 / 3280 / 4360 for frames 0/60/120/180/240) — ~18 texture changes per frame, same sections,
+same order. A's extra 56 lines are post-capture run tail (the process keeps running until the harness kills
+it: A logged 881 lines total vs B's 4733), which is post-capture noise, not an arm difference. Detail and the
+retraction: `docs/gbi-free/findings/3ds6-the-engine-texture-event-stream-is-identical-so-the-arms-draw-the-same-content.md`.
+Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).

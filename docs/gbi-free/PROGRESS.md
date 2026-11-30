@@ -2897,3 +2897,37 @@ functions of the 16 selectors + prim/env, so no device boot and no render change
   neither, the residual is the texel value → native texture-byte census keyed by content hash.
 - Playbook: "Compare the constant word must first ask whether either arm reads a constant — read the operand
   source per pipe, and separate register from value."
+
+### Iter 171 (Phase 3DS-6) — the engine texture-change stream is identical on both arms, so iter 170 §4 is retracted
+
+Finding: [`findings/3ds6-the-engine-texture-event-stream-is-identical-so-the-arms-draw-the-same-content.md`](findings/3ds6-the-engine-texture-event-stream-is-identical-so-the-arms-draw-the-same-content.md)
+(vault: `10-projects/turok/findings/3ds6-the-engine-texture-event-stream-is-identical-so-the-arms-draw-the-same-content.md`).
+
+**Box still open** (`mae 6.0475` unchanged — no render change). The unit is iter 170 §4's named NEXT: census the
+texture-change **event** at the engine cache, which is code both arms run.
+
+- **Instrument:** `[gbitex] i= tok= h= bmp= pal=` at [`src/PR/tengine/textload.c:431-441`](../../src/PR/tengine/textload.c),
+  inside the `if (loadBitmap || loadPalette)` branch ([`:393`](../../src/PR/tengine/textload.c)) — the engine's own
+  decision, before the native decode. `tok` hashes format / `m_WidthShift` / `m_HeightShift` / bitmap+palette
+  **index** / the two `load*` bits / the first 4 bytes of each block (never the cart **pointer**: addresses differ
+  between arms); `h` is a cumulative FNV so one bad token shifts every later line. Bounded volume (every event for
+  `i<64`, then every 8th) because 3DS boot.log is open/close-per-line.
+- **Measurement** (one frame-locked pair, `warp 2000`, frame 300, guest cfg copied + restored byte-for-byte,
+  `md5 2f7c616b…`): A `native 0` → `d1faf4ce…`, B `native s1,s2,s3,s4,s5,s7` → `9a9100fa…` (both standing values ⇒
+  the census is inert), `mae 6.0475` / `bad_pct 27.3875 %`. **B's 751 `[gbitex]` lines equal A's at every position,
+  token AND cumulative hash**, and the `MEM frame=` heartbeats agree exactly — both arms at `i=46/1120/2200/3280/
+  4360` for frames 0/60/120/180/240 (~18 texture changes per frame).
+- **Result:** the arms draw the same sections with the same textures in the same order. iter 170 §4's
+  "the arms do not agree on which world textures are live" is **withdrawn** — its 36-vs-28 distinct-content gap is
+  the two arm-specific censuses counting different populations (`[nattx]` = every engine event; `[gbitx]` = Fast3D
+  uploads, a strict subset) plus the unbounded post-capture run tail (A logged 881 lines total vs B's 4733 while
+  capturing the same frame). The 3DS-6 residual is a shading residual on identical content, so the sampler family
+  stays exonerated and the retired lanes stay retired.
+- Build: PC `tools/build_port.sh` green, `make -f Makefile.3ds` green (both before any device run); two device boots,
+  `VERDICT: BOOT_OK` each. Row appended to [`ab/AB-3DS.md`](ab/AB-3DS.md).
+- **NEXT (named):** with content parity now measured, the residual's mass is the iter-158 split (dark mass lifted
+  +5.6/+10.1, 452 highlight px crushed −24.9/−44.2) on ~18 material states per frame — the next unit should price
+  the **fog stage's contribution to the dark-lift half** against that per-frame population (the fog amount family
+  measured 1.54× on the bottom band, iter 164) rather than continue on the highlight half, which has no owner.
+- Playbook: "Two counters over two different events cannot be compared; put the census at the deciding code, keep
+  the cumulative hash, and compare at frame boundaries — not at the end of the log."
