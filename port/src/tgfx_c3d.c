@@ -2529,11 +2529,12 @@ extern void gfx_citro3d_fog_population_reset(void);
  * differs between the eyes only by the shear/depth remap, while the plan (and this byte) are shared by both
  * eyes' replays — averaging with the mono transform is the same approximation a single per-draw constant
  * imposes anyway. Sampling every k-th vertex keeps the cost O(32) for a long strip rather than O(n). */
-static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
+static int c3d_nat_fog_alpha(const float *v, int n, const float *mp, int *spread_out)
 {
     C3D_Mtx mvp, mono;
-    float sum = 0.0f;
+    float sum = 0.0f, fmin = 1e30f, fmax = -1e30f;
     int i, cnt = 0, step, out;
+    if (spread_out) *spread_out = -1;
     if (!v || n <= 0 || !mp) return -1;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
@@ -2547,10 +2548,20 @@ static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
         /* ★ 3DS-6: c3d_native_mvp now yields PICA-range z/w ([-1,0]); c3d_fog_factor is the REFERENCE
          * expression, which indexes fog with the GL/N64-range z/w ([-1,+1], near=-1 far=+1). Convert
          * back so this per-draw reduction scores the same factor the per-vertex Fast3D arm bakes. */
-        sum += c3d_fog_factor(2.0f * (cz / cw) + 1.0f) * 255.0f;
+        {
+            float ff = c3d_fog_factor(2.0f * (cz / cw) + 1.0f) * 255.0f;
+            sum += ff;
+            /* ★ 3DS-6 (iter 174): the per-draw factor is ONE byte for the whole draw, so the amount of
+             * gradient it discards is exactly max(f)-min(f) over the same sampled vertices the average
+             * is taken over. Returned to the caller for the frame census; the reduction itself is
+             * unchanged, so an armed spread census cannot move a pixel. */
+            if (ff < fmin) fmin = ff;
+            if (ff > fmax) fmax = ff;
+        }
         cnt++;
     }
     if (!cnt) return -1;
+    if (spread_out && fmax >= fmin) *spread_out = (int) (fmax - fmin + 0.5f);
     out = (int) (sum / (float) cnt + 0.5f);
     if (out < 0) out = 0;
     if (out > 255) out = 255;
@@ -2656,6 +2667,18 @@ static int       s_nfog_pv, s_nfog_pd, s_nfog_off;   /* NOT s_fog_*: those are t
  * reference's position, see c3d_plan_fog_first). Levered by `turok.cfg nativefogpre`; printed beside
  * `pervertex`/`perdraw` so "the arm moved no pixel" can be told from "the arm was never taken". */
 static int       s_nfog_pre;
+/* ★ 3DS-6 (iter 174) — THE PER-DRAW FOG FACTOR'S SPREAD, the unit iter 173 named as its falsifiable next.
+ * iter 173 measured that mirroring the reference's fog-lane rule (`nativefogref 1`) engages on the four
+ * cc=13 translucent draws and moves the frame by +0.0136 luma. That null has two possible readings and the
+ * spread separates them: (a) those draws span almost no fog distance, so the flat factor equals the
+ * gradient it replaced and the lane is value-neutral on this frame — the draws land in the sub-1/255
+ * bucket; (b) the draws DO carry a wide factor and the flat lane really discards it, so the residual in
+ * those pixels is the texel value, not the fog. Buckets are in 1/255 units of the factor, from the same
+ * reduction `c3d_nat_fog_alpha` already performs (added `spread_out`), so an armed census is inert. */
+static int       s_nfog_pd_sp_le1, s_nfog_pd_sp_le4, s_nfog_pd_sp_le16, s_nfog_pd_sp_le32,
+                 s_nfog_pd_sp_gt32, s_nfog_pd_sp_max;
+/* per-frame cap for the per-draw mode-2 lines (`natfogd`), so the census stays one frame's worth */
+static int       s_nfog_pd_log;
 
 /* (defined with the 3DS-6 owner-lattice instrument, below the census) */
 static void c3d_owner_dump(void);
@@ -2715,6 +2738,8 @@ void tgfx_c3d_native_frame_reset(void)
     s_cen_frame_draw = 0; s_cen_report_calls = 0;
     s_cen_blog = 0; s_cen_vmlog = 0; s_cen_nomat = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
+    s_nfog_pd_sp_le1 = s_nfog_pd_sp_le4 = s_nfog_pd_sp_le16 = s_nfog_pd_sp_le32 = 0;
+    s_nfog_pd_sp_gt32 = 0; s_nfog_pd_sp_max = 0; s_nfog_pd_log = 0;
     /* iter 161: the Fast3D arm's own fog tally is zeroed here too, so `natfogc` and `natfogref` always
      * describe one frame (both are read by the report at the top of this function). */
     gfx_citro3d_fog_population_reset();
@@ -2743,8 +2768,38 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
         c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
                        s_dp_test, s_dp_write, s_dp_cmp, fm, g_cfg_nativefogpre ? 1 : 0, &p);
     }
-    /* 3DS-3d: the per-draw factor, only for the plan that needs it (mode 2). */
-    if (p.fog == 2) p.fog_alpha = c3d_nat_fog_alpha(v, n, mp);
+    /* 3DS-3d: the per-draw factor, only for the plan that needs it (mode 2). iter 174: the same call now
+     * also hands back the factor's spread over the sampled vertices, tallied for the frame census. */
+    if (p.fog == 2) {
+        int sp = -1;
+        p.fog_alpha = c3d_nat_fog_alpha(v, n, mp, &sp);
+        if (sp >= 0) {
+            if (sp <= 1)       s_nfog_pd_sp_le1++;
+            else if (sp <= 4)  s_nfog_pd_sp_le4++;
+            else if (sp <= 16) s_nfog_pd_sp_le16++;
+            else if (sp <= 32) s_nfog_pd_sp_le32++;
+            else               s_nfog_pd_sp_gt32++;
+            if (sp > s_nfog_pd_sp_max) s_nfog_pd_sp_max = sp;
+        }
+        /* The histogram says a draw carries a factor ramp; only the MEAN says how much fog that ramp is
+         * a ramp OF. A draw whose factor averages 0 has no fog to lose, so both numbers are printed
+         * together or the bucket cannot be read (iter 174). Debug-only lines: "debug 1", capped per frame. */
+        { extern int g_cfg_debug, g_cfg_capture_frame;
+          int rf = turokGfxRenderFrame();
+          /* Same frame selection the census uses: the captured frame when one is locked, else the
+           * diagnostic cadence. Without this the line would print for every one of the 300 frames the
+           * harness runs and the per-line SD log write would dominate the boot (and bury the frame). */
+          int want = (g_cfg_capture_frame < 0) ? (s_own_frames % 300 == 0)
+                                                : (rf == g_cfg_capture_frame);
+          if (g_cfg_debug && want && s_nfog_pd_log < 8 && p.fog_alpha >= 0) {
+              char ln[160];
+              s_nfog_pd_log++;
+              snprintf(ln, sizeof ln, "[tgfx3ds] natfogd ord=%d alpha=%d spread=%d nv=%d",
+                       s_nat_mat_count + 1, p.fog_alpha, sp, n);
+              plat3dsBootLog(ln);
+          }
+        }
+    }
     e = &s_nat_mats[s_nat_mat_count];
     e->plan = p;
     e->mat  = *m;
@@ -3899,6 +3954,15 @@ static void c3d_census_report(void)
              "[tgfx3ds] natfogc f=%d pervertex=%d perdraw=%d off=%d pre=%d fscale=%d winv=%d of %d native draws",
              f, s_nfog_pv, s_nfog_pd, s_nfog_off, s_nfog_pre, g_cfg_nativefogscale,
              g_cfg_nativefogwinv, s_cen.draws);
+    plat3dsBootLog(line);
+    /* ★ 3DS-6 (iter 174) — the per-draw factor's spread histogram (see s_nfog_pd_sp_*). `le1` draws have a
+     * factor span under 1/255, i.e. the single byte they are written to loses nothing measurable; a draw in
+     * `gt32` really does carry a gradient the flat lane discards. The line is printed unconditionally (when
+     * the census prints) so `perdraw=0` reads as an empty population rather than a missing instrument. */
+    snprintf(line, sizeof line,
+             "[tgfx3ds] natfogspread f=%d perdraw=%d le1=%d le4=%d le16=%d le32=%d gt32=%d max=%d (1/255 units)",
+             f, s_nfog_pd, s_nfog_pd_sp_le1, s_nfog_pd_sp_le4, s_nfog_pd_sp_le16,
+             s_nfog_pd_sp_le32, s_nfog_pd_sp_gt32, s_nfog_pd_sp_max);
     plat3dsBootLog(line);
     /* iter 167: the uv-bias arm, named on its own line so "the frame did not move" can never be
      * confused with "the arm was never armed" (the lesson of iter 165 §5). */

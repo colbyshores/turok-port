@@ -158,3 +158,26 @@ faithful side of both.** Detail:
 `docs/gbi-free/findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md`.
 Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).
 | 2026-11-30T06:55Z | `native s1,s2,s3,s4,s5,s7 + nativefogref=1 + nativeaprimshade=1` | 300 | 6.0611 | 27.4354 % | d1faf4ce | 68014ba2 |
+| 2026-11-30T07:01Z | `native s1,s2,s3,s4,s5,s7 + nativefogref=1` | 300 | 6.0611 | 27.4354 % | d1faf4ce | 68014ba2 |
+| 2026-11-30T07:03Z | `native s1,s2,s3,s4,s5,s7 + nativefogref=1` | 300 | 6.0611 | 27.4354 % | d1faf4ce | 68014ba2 |
+
+iter 174 booted the standing lever arm (`nativefogref=1`) **twice** to read a new frame-locked census, so the
+file tail holds two run rows for the same arm; both reproduce `A d1faf4ce…` / `B 68014ba2…` / `mae 6.0611` to the
+digit, which is the proof the two new debug lines (`natfogspread`, `natfogd`) are render-inert. The row below is
+the comparison that made the lane's *effect size* a number — **B′ ↔ B, i.e. the lever against the standing native
+arm**, not against the GBI reference, so `A` in this table is the standing native capture:
+
+| when | arm B | frame | mae | bad_pct | md5 A (= standing native) | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T09:10Z | `native s1,s2,s3,s4,s5,s7` + `nativefogref=1` | 300 | 0.0238 | 0.0031 % | 9a9100fa | 68014ba2 |
+
+**Verdict: the per-draw fog lane is real but its on-screen population is 0.88 % of the frame.** The pair moves
+844 px (`diff_pct 0.8792 %`) by 2.7 luma per changed channel-sample, and `--cells 10` puts the entire difference
+in two 24-px cells of the **top row** (`x ∈ [96,144)` −1.1 luma, `[144,192)` −0.4) — every other cell in the frame
+is unchanged to the printed precision. That is the number that retires the fog lane against a `bad_pct 27.39 %`
+residual. The census that produced it: `natfogspread f=300 perdraw=4 le1=1 le4=0 le16=0 le32=0 gt32=3 max=255`
+with `natfogd ord=3 alpha=127 spread=72 nv=48`, `ord=4 alpha=117 spread=123 nv=96`,
+`ord=28 alpha=128 spread=255 nv=6`, `ord=32 alpha=0 spread=0 nv=6` — i.e. the one sub-1/255 draw is the *fog-free*
+one (`alpha=0`), so the bucket is vacuous rather than value-neutral. Detail:
+`docs/gbi-free/findings/3ds6-the-per-draw-fog-ramp-is-real-and-the-lane-touches-0-88-percent-of-the-frame.md`.
+Guest cfg restored byte-for-byte (`md5 2f7c616b…` before and after each arm).

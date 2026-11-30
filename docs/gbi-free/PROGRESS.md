@@ -3034,3 +3034,42 @@ standing 6.0475).
   implementation's approximation must be validated twice — that it engaged (census, not code path) and that the
   emulated difference was numerically large enough to observe; print a MAGNITUDE beside the DECISION or a
   rule-difference whose values coincide reads exactly like an inert lever."
+
+### Iter 174 — the fog-factor spread census: the ramp is real, the one sub-1/255 draw is fog-free, and the lane owns 0.88 % of the frame
+
+Named by iter 173's "NEXT (named)" and implemented as written; **3DS-6 stays open** (the shipped arm is
+unchanged at `mae 6.0475`, so this unit ships no render change and no new default).
+
+- **Instrument** ([`port/src/tgfx_c3d.c:2532`](../../port/src/tgfx_c3d.c)): `c3d_nat_fog_alpha` now returns
+  `max(f) − min(f)` over the same vertices its running mean already samples (`:2552-2559`, emitted `:2564`) —
+  the reduction's own value is untouched, so an armed census cannot move a pixel. Two readers: `natfogspread`
+  (frame histogram in 1/255 units, `:3963`) and `natfogd` (per draw: `ord`, `alpha`, `spread`, `nv`;
+  `:2786-2801`), the latter capped 8/frame **and selected by the same `capture_frame` predicate the census
+  uses** (`:2792-2795`) — the cap alone would have written 1 200 lines through the per-line `fopen` SD path.
+- **Measurement** (`tools/ralph_3ds_ab.sh --no-build --set nativefogref=1`, run twice): A `d1faf4ce…` /
+  B `68014ba2…`, `mae 6.0611`, `bad_pct 27.4354 %` — both md5s reproduce iter 173's pair to the digit, which
+  is the inertness proof for the two new lines.
+  `natfogspread f=300 perdraw=4 le1=1 le4=0 le16=0 le32=0 gt32=3 max=255` and
+  `natfogd ord=3 alpha=127 spread=72 nv=48` / `ord=4 alpha=117 spread=123 nv=96` /
+  `ord=28 alpha=128 spread=255 nv=6` / `ord=32 alpha=0 spread=0 nv=6`.
+- **Reading:** iter 173's hypothesis is falsified in the informative direction — 3 of the 4 per-draw plans carry
+  a real ramp (28 %/48 %/100 % of the factor range) at a mid-range weight (`alpha` 127/117/128), and the single
+  sub-1/255 bucket is occupied by the **fog-free** draw (`alpha=0`), i.e. vacuous rather than value-neutral.
+- **And yet the lane is not the residual, measured as an effect size** (`tools/ppm_ab.py` on the two existing
+  captures, standing `9a9100fa` vs lever `68014ba2`): `mae 0.0238`, `bad_pct 0.0031 %`, `diff_pct 0.8792 %`
+  (**844 px**), 2.7 luma per changed sample, `max_delta 11` — and `--cells 10` puts the entire difference in two
+  top-row cells (`x ∈ [96,144)` −1.1, `[144,192)` −0.4), every other cell +0.0. The three ramp-carrying draws
+  are mostly *off-panel* (`bandd` prints `nx=1.84..4.98` / `-0.24..10.18`), so a wide parameter ramp is not a
+  wide image ramp.
+- **NEXT (named): the stripe overlap census.** `bandc`/`bandd` (`:4029-4030`, `:4225`) select on `|ny|` only, so
+  the left **stripe** (`stripe 0,40,96,280`, `mae 8.06` — the largest residual region after the two bands) has
+  never had its owner draws enumerated. Add `stripec`/`striped` on NDC **x** (`|nx| < 0.2`, full y) with the same
+  metadata columns. Falsifiable both ways: an **empty** owner list means the stripe is not 3-D shading at all
+  (2-D path / frame clear / viewport remap) and the whole shading-family refutation applies to a region that is
+  not the owner; the **same `cc=12/13` family** means stripe + top + bottom are one draw family and one
+  mechanism, to be levered once.
+- Finding: `docs/gbi-free/findings/3ds6-the-per-draw-fog-ramp-is-real-and-the-lane-touches-0-88-percent-of-the-frame.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "a wide parameter ramp is not a wide
+  image ramp — print the population's screen extent beside its parameter extent; and a sub-threshold bucket is
+  not evidence of neutrality when its only occupant is degenerate (a factor that is uniformly zero cannot lose
+  gradient)."

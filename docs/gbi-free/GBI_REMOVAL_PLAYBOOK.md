@@ -4069,3 +4069,39 @@ The reusable part is the two-sided validation, because one side alone is indisti
    keep re-testing a difference that cannot exist numerically.
 3. **A refuted lever is still a result and belongs in the record with its counter**, because "the fog lane cannot
    own this residual" is what retires a branch of the hunt — the same value an empty region in a census has.
+
+### 3DS-6 iter 174 — the magnitude was printed; it refuted iter 173's *reason* while confirming its *conclusion*
+
+iter 173's item 2 asked for a magnitude beside the decision, and named the one to print: the per-draw fog
+factor's **spread** (`max f − min f` over the draw's vertices). It was implemented (it falls out of the running
+mean that lane already computes, so the census is free and inert) and read. Detail:
+`docs/gbi-free/findings/3ds6-the-per-draw-fog-ramp-is-real-and-the-lane-touches-0-88-percent-of-the-frame.md`.
+
+What it said, in one boot:
+
+```
+natfogspread f=300 perdraw=4 le1=1 le4=0 le16=0 le32=0 gt32=3 max=255
+natfogd ord=3 alpha=127 spread= 72 nv=48     <- mid weight, 28 % of range
+        ord=4 alpha=117 spread=123 nv=96     <- mid weight, 48 % of range
+        ord=28 alpha=128 spread=255 nv=6     <- mid weight, FULL range
+        ord=32 alpha=  0 spread=  0 nv=6     <- the only sub-1/255 draw is fog-free
+```
+
+1. **Both of iter 173's readings of "the frame did not move" were wrong, and it needed the one number that was
+   absent.** iter 173 §2 guessed "a small translucent instance spans almost no fog distance, so the per-draw
+   average equals the per-vertex factor it replaced". Measured: the ramp is 72/123/255 of the full factor range at
+   ~50 % fog weight — the values emphatically do *not* agree. The conclusion (the lane is not the residual) still
+   holds, for a completely different reason (§2 below). **A null has more than one possible mechanism, so the
+   counter that distinguishes them is part of the refutation, not an optional extra.**
+2. **A wide parameter ramp is not a wide image ramp.** The lane's whole on-screen effect is `diff_pct 0.8792 %`
+   (843 px in two top-row cells, 2.7 luma per changed sample). The same boot's `bandd` lines explain why:
+   those draws sit far outside the panel (`nx=1.84..4.98`, `-0.24..10.18`). **Print the population's SCREEN
+   extent beside its parameter extent, or a ramp in a parameter reads as a ramp in the image and you rank a
+   lever by its deltas instead of by its pixels.**
+3. **A sub-threshold bucket is not evidence of neutrality when its only occupant is degenerate.** `le1=1` looked
+   like "one draw where the lane is safe"; it was the `alpha=0` draw, where no factor exists to lose. Classify a
+   bucket by whether the mechanism is *engaged* inside it, not by the bucket's width.
+   (Vault: `30-architecture/patterns/a-census-on-the-arm-where-the-feature-is-disabled-measures-the-disable-not-the-population.md`.)
+4. **Rank by `Δmae ÷ changed-samples`, computed from captures you already have.** No boot was needed to turn
+   `6.0611 vs 6.0475` into "843 px at 2.7 luma": re-scoring the two existing PPMs against *each other* is the
+   effect size of the lever, where scoring each against the reference only gives its distance to the answer.
