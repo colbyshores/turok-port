@@ -1588,6 +1588,18 @@
     and `tgfx_frame_owned()` now defaults to `TUROK_GBI_DL ? 0 : 1` (`port/src/tgfx_common.c:576`) — compiling the
     rects out and owning the clear are ONE act (the old env-only switch defaulted to 0, i.e. unreachable).
   - → detail: [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md) … (+1 more in findings/)
+  - **PARTIAL (iter 303) — ★ the `walk6000` cross-build regression is CLOSED: the boss bar is back,
+    `TUROK_GBI_DL=1` vs `=0` is now `AE 0` on that scene.** Root cause was NOT the S10 texrect gate
+    the iter-302 note suspected: `CGeometry__SetCombineMode`'s emit had been gated on `TUROK_GBI_DL`
+    because *the native marker* never reads the interpreter's combine word — but
+    `COnScreen__DrawBarGraphic` (`src/PR/tengine/onscrn.c:2544`, texrect at `:2611`) is still a raw GBI draw and
+    DOES read it, so the bar drew with a stale combiner and its alpha came out 0 (AE 3888, bbox
+    216x18 at (214,62) = the bar's own rect: `BOSS_XPOS+11=107→214`, `BOSS_YPOS+15=31→62`,
+    `BAR_HEIGHT 9`, `ACTUALBAR_WIDTH 108` at health 100%). The emit is un-gated
+    (`src/PR/tengine/geometry.c:197`, now the last delete of that file, coupled to staging the bar or to Fast3D's
+    unlink); `=0` is byte-identical to `=1` on `w0`/`w2000`/`walk6000` and unchanged for the default
+    build (gate 1 expands the same macro; 3DS `BOOT_OK`).
+  - → detail: [p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md](findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

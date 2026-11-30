@@ -4982,3 +4982,30 @@ evidence was the `pause`/HUD scenes only. **Named next step**, with the exact re
 executors (`C3D_Clear` per band + the depth-far quad) — `tgfx_clear_depth_apply` is a documented no-op at
 `port/src/tgfx_c3d.c:328`, flag defaults to 1 so no shipped build is affected.
 Finding: [findings/p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md](findings/p5-the-mid-frame-depth-reset-is-a-staged-op-and-one-scene-is-not-neutral.md)
+
+## iter 303 — P5: the emit a *surviving* GBI draw consumes is state authority (`walk6000` closed: AE 3888 → 0)
+
+Iter 302's named next step is closed, and its **inference** was wrong while its observation stands. The observation:
+`TUROK_GBI_DL=1` vs `=0` differs by a perfect 216x18 rectangle at (214,62) on `TUROK_WARP=6000 TUROK_FAKEINPUT=1`
+frame 180, and disabling the staged depth clear or the frame owner does not remove it — so an element the `=1` build
+draws is missing from `=0`. The guessed cause (the S10 texrect *gate* in `onscrn.c`) is refuted: those two emitter
+bodies are only reachable from the native branch's `else`, so they are never called in either build. The real cause is
+one level down: **`CGeometry__SetCombineMode`'s emit** (`src/PR/tengine/geometry.c:216`) had been gated by
+`TUROK_GBI_DL`, on the true-but-insufficient argument that *the native marker never reads the interpreter's combine
+word*. `COnScreen__DrawBarGraphic` (`src/PR/tengine/onscrn.c:2544`, texrect at `:2611`) is deliberately still a raw
+`gSPTextureRectangle` — its native fold renders the `PRIM→ENV` ramp flat (see the note over it, `onscrn.c:2588`) — so
+it DOES read that word. With the emit gone, the bar's `G_CC_MULTIBIT_ALPHA` pair never reached `rdp.combine_mode`, its
+alpha came out 0, and the boss bar vanished. The rectangle is the bar's own: `BOSS_XPOS = 160-128/2 = 96`,
+fill at `BOSS_XPOS+11 = 107 → x2 = 214`; `BOSS_YPOS+15 = 31 → y2 = 62`; `BAR_HEIGHT 9 → 18 px`;
+`ACTUALBAR_WIDTH 108 → 216 px` at health 100 %. Sample (320,70): `=1` `(168,128,84)` = the `PRIM (139,78,59)` →
+`ENV (193,172,106)` ramp, `=0` `(0,0,0)`.
+**Fix + result:** the emit is un-gated (`geometry.c:197`, now the file's LAST delete, coupled to staging the bar or to
+Fast3D's unlink). Rebuilt `TUROK_GBI_DL=0 GFX=egl` → `AE 0`/`MAE 0` vs the gate-1 binary on `walk6000`, and still
+`AE 0` on `w0` and `w2000`. The default build cannot move (gate 1 expands the same `gDPSetCombineLERP`), and
+`tools/ralph_emu_check.sh` is `BOOT_OK`.
+**Rule for the rest of P5:** classify emits by **who reads the interpreter state**, not by which seam the emitting
+file belongs to. Deleting an emit whose only *migrated* consumer ignores it is safe; deleting one that a *surviving*
+GBI draw consumes re-serialises the interpreter's state and silently drops that draw. The leftover GBI draw carries
+its whole state set with it (the bar also needs the render mode — already ungated — and
+`COnScreen__Init16BitDraw`'s `G_TF_POINT`/`G_TP_NONE`), so those are off-limits too until the bar is staged.
+Finding: [findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md](findings/p5-the-combine-emit-is-state-authority-for-the-last-gbi-draw.md)

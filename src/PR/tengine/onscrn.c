@@ -2601,7 +2601,12 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
  *	`GradientOverlay`'s runtime nibbles vs the header's. Next probes: `TUROK_NATIVE_ALPHALOG` /
  *	`TUROK_TEX_CENSUS` on a frame where the boss bar is fully faded in, or a texture-dump lever.
  * Leaving it on the GBI path is the honest state: a faint-but-wrong bar is worse than the measured
- * 0.05 mae the GBI arm already delivers. */
+ * 0.05 mae the GBI arm already delivers.
+ *
+ * ★ CONSEQUENCE (iter 303): because this texrect is still a raw GBI draw, it CONSUMES the
+ * interpreter's combine word — so `CGeometry__SetCombineMode`'s emit is NOT gateable by
+ * `TUROK_GBI_DL` until this bar is staged or Fast3D is unlinked (see the note over that function in
+ * geometry.c; gating it made the boss bar disappear from a `TUROK_GBI_DL=0` build, AE 3888). */
 #endif
    gSPTextureRectangle((*ppDLP)++,
 							  X<<2, Y<<2,

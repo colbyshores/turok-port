@@ -159,19 +159,31 @@ void CGeometry__ResetDrawModes(void)
 
 
 /////////////////////////////////////////////////////////////////////////////
-/* ── P5: the combine-mode EMIT is gateable, the DECISION is not ────────────────────────────────
+/* ── P5: the combine-mode DECISION is not gateable — and, it turns out, neither is the EMIT ──────
  * `CGeometry__SetCombineMode` is a decision (`current_combine_mode = mode`, which
- * `turokMaterialFromSection` reads to build the native material) followed by an emit. The emit
- * can leave before the interpreter because the native marker handler never reads the
- * interpreter's combine word: it reads the lights/lookat axes, the fog colour+mul+offset,
+ * `turokMaterialFromSection` reads to build the native material) followed by an emit. The
+ * native marker handler never reads the interpreter's combine word: it reads the lights/lookat axes, the fog colour+mul+offset,
  * `geometry_mode & G_FOG`, two `other_mode_l` bits (blend alpha source / fog) plus the cycle type
  * from `other_mode_h`, and the depth state from `geometry_mode`+ZMODE
  * (port/fast3d/gfx_pc.cpp:3428-3518 → `tgfx_native_set_lights`/`tgfx_set_geom_fog`/
  * `tgfx_set_draw_fog`/`tgfx_set_cycle_2cyc`/`tgfx_set_depth_state`). `gDPSetCombineMode` writes
  * none of them, so a stalled native arm is unaffected — which is exactly why this file's
  * render-mode and geometry-mode emits stay (they DO write `other_mode_l`/`geometry_mode`).
- * Gated by TUROK_GBI_DL (port/include/turok_port.h) so the default build keeps every emit and
- * every A/B instrument keeps its GBI reference arm. */
+ *
+ * ★★ BUT A GBI DRAW THAT IS STILL IN THE DL DOES READ IT — so the emit is NOT gateable yet, and
+ * `TUROK_GBI_DL=0` must keep emitting it. Measured (iter 303): `COnScreen__DrawBarGraphic`
+ * (the health/boss/air bar) is deliberately still a raw `gSPTextureRectangle` — its native fold
+ * renders the ramp flat, see the note over that function — so it consumes the INTERPRETER's
+ * combine word. Gating this emit left that word at whatever the frame-open left it, the bar's
+ * `G_CC_MULTIBIT_ALPHA` pair never arrived, and the boss bar vanished from the `=0` build:
+ * `TUROK_WARP=6000 TUROK_FAKEINPUT=1` frame 180, `TUROK_NATIVE=all` `GFX=egl` 640x480, `=1` vs
+ * `=0` → **AE 3888** in a perfect 216x18 rect at (214,62) = exactly the bar's texrect (its tan
+ * PRIM 139,78,59 → ENV 193,172,106 ramp sampled as (168,128,84) vs the `=0` black). Same trap
+ * shapes as `p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md`: an emit that only
+ * feeds a *migrated* consumer is deletable, an emit that a *surviving* GBI draw consumes is
+ * state authority no matter how few readers it has left.
+ * ⇒ the last delete of this file, to be done WITH the bar's native staging (or with Fast3D's
+ * unlink), not before. The default build is unchanged either way. */
 /* ★ The gate macro must NOT parenthesise `a`/`b` and must NOT forward through
  * `gDPSetCombineMode`: a combine half like `G_CC_PASS2` is itself a COMMA LIST of eight mux
  * tokens (`lib/ultralib/include/PR/gbi.h:535`) that `defs.h:137` and friends use the same way,
@@ -182,11 +194,7 @@ void CGeometry__ResetDrawModes(void)
  * macro layer (measured both ways: forwarding through `gDPSetCombineMode` from inside the wrapper
  * gives "passed 17 arguments, but takes just 3"; forwarding through `gDPSetCombineLERP` compiles
  * to the same word as before). */
-#if TUROK_GBI_DL
 #define turokEmitCombineMode(p, a, b)	gDPSetCombineLERP((p)++, a, b)
-#else
-#define turokEmitCombineMode(p, a, b)	((void) 0)
-#endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 {
