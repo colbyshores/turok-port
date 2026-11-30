@@ -1131,6 +1131,13 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 
   	pFData = CEngineApp__GetFrameData(GetApp());
 
+	/* ★ NOT gated by TUROK_GBI_DL (P5), and this is the one file where the reflex to gate a
+	 * "pure emit" is WRONG: the projection / viewport / scissor are FRAME-LEVEL state that
+	 * every still-unconverted Fast3D draw in the frame consumes (tengine.c's 74 sites are the
+	 * last file in the series). Measured, not assumed — gating these three at
+	 * `TUROK_NATIVE=all` moved the whole frame (mae 44.5, bad_pct 88.6%, i.e. a wholesale
+	 * viewport/projection shift), so they leave WITH the interpreter, not before it. Only the
+	 * fourth emit below (gSPPerspNormalize) is truly unconsumed. */
 	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&pFData->m_mProjection),
 	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 #ifdef PLATFORM_PORT
@@ -1141,8 +1148,16 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	if (g_turok_native & TGFX_SEAM_S4)
 		tgfx_set_projection_n64mtx(&pFData->m_mProjection);
 #endif
+#if TUROK_GBI_DL
+	/* P5: `gSPPerspNormalize` expands to a bare `G_MOVEWORD(G_MW_PERSPNORM)` whose only consumer
+	 * was the N64 RSP's own near-clipping. Fast3D has no case for it at all (its G_MOVEWORD
+	 * handles only NUMLIGHT / FOG / SEGMENT, gfx_pc.cpp:2663/2669/2673), and the native arm
+	 * never had one — the definition of a pure emit: dropping it changes neither arm. */
 	gSPPerspNormalize((*ppDLP)++, pThis->m_PerspNorm);
+#endif
 
+	/* NOT gated: `CameraVp[even_odd]`.vp.vscale is the viewport SOURCE for the native mirror
+	 * below (`turok_gfx_viewport_rect`), so the assignment stays on both arms. */
 	CameraVp[even_odd].vp.vscale[0] = ScaleX ;
 	CameraVp[even_odd].vp.vscale[1] = ScaleY ;
   	gSPViewport((*ppDLP)++, &CameraVp[even_odd]) ;
@@ -1167,6 +1182,12 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	}
 #endif
 
+  	/* ★ NOT gated by TUROK_GBI_DL (P5): this emit is state AUTHORITY, not a redundant copy.
+	 * The native-draw marker in gfx_pc.cpp reads the interpreter's LIVE lookat
+	 * (`rsp.current_lookat_coeffs`, forced through `calculate_normal_dir` at the marker) and
+	 * hands it to the native vertex stage for MATERIAL_REFLECT_MAP TEXGEN. Gate it and every
+	 * TEXGEN-mapped section after the camera setup keeps a stale (or absent) axis on the native
+	 * arm. Same class as `mantis.c`'s single gSPSetLights1. */
   	// should be off for specular highlights
 	gSPLookAt((*ppDLP)++, RSP_ADDRESS(&pFData->m_LookAt));
 }

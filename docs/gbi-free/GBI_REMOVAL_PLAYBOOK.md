@@ -4815,3 +4815,27 @@ publish it for the native path?" — a latch that is a `static` in the emitter's
 blast radius by construction, and the first emit from a different TU is where it fails silently.**
 Promoted to the vault as `30-architecture/patterns/a-deletable-emit-needs-a-published-state-half-not-just-a-reader.md`.
 Finding: [findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md)
+
+## iter 297 — P5 file 11 (`camera.c`, S4 frame setup): the frame-level emit has a reader in the INTERPRETER's own draws
+
+`CCamera__DisplayListSetup` (`src/PR/tengine/camera.c:1068`) emits five things and mirrors *three* of them into
+the native HAL from the same game-computed source (projection → `tgfx_set_projection_n64mtx`, viewport/scissor →
+`tgfx_set_viewport`/`tgfx_set_scissor`, all `#ifdef PLATFORM_PORT` in the same function). By the rule the last
+ten files taught, that reads as "pure emit, delete it". It is not: **gating those three at `TUROK_NATIVE=all`
+moved the whole frame** (mae 44.54, bad_pct 88.6%, a wholesale viewport/projection shift), because `P5` deletes
+file by file and `tengine.c`'s 74 sites are still drawing through Fast3D in this same frame — the interpreter's
+*own* draws read the frame-level state, and a native mirror does nothing for them. Isolating one variable (gate
+only `gSPPerspNormalize`) restores neutrality: `TUROK_NATIVE=all` gate1-vs-gate0 **mae 0.0000 / bad_pct 0.000%**,
+deterministic over repeats. So `camera.c` contributes exactly one deletable emit today;
+`gSPMatrix(PROJECTION)`/`gSPViewport`/`gDPSetScissor` leave with the interpreter (after `tengine.c`), and
+`gSPLookAt` is the marker's live-lookat source (the `mantis.c` `gSPSetLights1` class). `gSPPerspNormalize` is
+dead for a source reason, not a lucky one: it is `G_MOVEWORD(G_MW_PERSPNORM)` and `gfx_sp_moveword`
+(`port/fast3d/gfx_pc.cpp:2661-2678`) handles NUMLIGHT/FOG/SEGMENT only. **Two method corrections this file
+adds: (1) the read set has a second half — the interpreter's remaining draws — so frame-level emits are the LAST
+removal regardless of how faithfully the native path mirrors them; (2) decide gateability by ISOLATION (gate one
+emit, re-measure), not by whole-tree differencing — and never read the cross-build GBI-arm mae as a per-file
+signal, since `TUROK_GBI_DL=0` is a whole-tree gate (here the GBI pair's mae 32.57 is the accumulated delete of
+ten other files, non-black coverage 95.8% vs 37.9%).** Code really leaves: PC `camera.o` text 8255→8241 B, ARM
+(`arm-none-eabi-gcc -O2`) 10264→10224 B. Extended the vault pattern
+`30-architecture/patterns/gate-a-gbi-emit-by-what-the-native-marker-reads.md` with a dated section.
+Finding: [findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md)
