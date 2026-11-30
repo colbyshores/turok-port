@@ -107,12 +107,23 @@ static void turokRecordEnvColor(float r, float g, float b, float a)
 static void turokEmitPrimColor(Gfx **ppDLP, int m, int l, float r, float g, float b, float a)
 {
 	turokRecordPrimColor(r, g, b, a);
+#if TUROK_GBI_DL
 	gDPSetPrimColor((*ppDLP)++, m, l, r, g, b, a);
+#else
+	/* P5: the RECORD above is the native material's input (turokMaterialFromSection reads
+	 * s_turokSecPrim); the DL word has no native consumer, so the emit goes. */
+	(void) ppDLP; (void) m; (void) l;
+#endif
 }
 static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
 {
 	turokRecordEnvColor(r, g, b, a);
+#if TUROK_GBI_DL
 	gDPSetEnvColor((*ppDLP)++, r, g, b, a);
+#else
+	/* P5: same rule — the record is the native ENV (the fx_mode "to colour"), the word is not. */
+	(void) ppDLP;
+#endif
 }
 #else
 /* N64 / first-party build: no capture, straight to the GBI (byte-identical emit). */
@@ -215,6 +226,43 @@ void CGeometry__ResetDrawModes(void)
  * gDPSetCombineLERP as separators — a fixed 3-parameter no-op would receive 17 arguments
  * ("passed 17 arguments, but takes just 3"). */
 #define turokEmitCombineMode(...)	((void)0)
+#endif
+
+/* ── P5: the rest of DrawSection's RDP-state emit population ──────────────────────────────────
+ * Each of these writes a piece of interpreter state that the NATIVE arm does not read back, and
+ * that the native material derives independently — so under `TUROK_GBI_DL=0` the STATE stays and
+ * only the word goes. Consumer map (measured, not assumed):
+ *
+ *   gDPSetTextureLOD   → the material flag `TGFX_MF_NO_MIP`, derived from the texture FORMAT
+ *                        (`geometry.c:903-906`: only MM16RGBA samples the mip chain), which is
+ *                        what tgfx_gl.c:1538 / tgfx_c3d.c:1886 consume. Not `rdp.tex_lod`.
+ *   gSPTexture(OFF)    → the material's own `TGFX_NULL` texture handle (the builder's
+ *                        `hasTexture` argument), not `rdp.texture`.
+ *   gDPSetPrimColor    → `s_turokSecPrim` (recorded by turokEmitPrimColor / TUROK_SEC_RESET) and
+ *                        `pOut->prim_lod` (from `m_pFormat->m_Effect`, `geometry.c:826`).
+ *   gDPSetBlendColor   → nothing: no HAL material flag or C3D plan field encodes a blend colour.
+ *   gDPSetAlphaCompare → `s_dl_ac_thresh`, written DIRECTLY at the two emission sites below (the
+ *                        existing publication), which is what sets `TGFX_MF_ALPHA_MASK`.
+ *   gDPPipeSync        → an interpreter flush; the native marker handler flushes anyway
+ *                        (`port/fast3d/gfx_pc.cpp` gfx_flush at the G_NOOP marker).
+ *
+ * ★ NOT gated, and why (the state-authority boundary this file stops at):
+ * `gSPSetGeometryMode`/`gSPClearGeometryMode` write `rsp.geometry_mode`, which the native marker
+ * handler READS on both arms — `G_FOG` publishes `tgfx_set_geom_fog` and `G_TEXTURE_GEN` drives
+ * `rsp.lookat_enabled` → the lookat-axis publish. Deleting them needs a
+ * direct geometry-mode publication into the marker path (a `gfx_pc.cpp` change), not a gate. */
+#if TUROK_GBI_DL
+#define turokEmitTexLod(p, v)				gDPSetTextureLOD((p)++, (v))
+#define turokEmitTextureOff(p)				gSPTexture((p)++, 0, 0, 0, 0, G_OFF)
+#define turokEmitPipeSync(p)				gDPPipeSync((p)++)
+#define turokEmitBlendColor(p, r, g, b, a)	gDPSetBlendColor((p)++, (r), (g), (b), (a))
+#define turokEmitAlphaCompare(p, f)			gDPSetAlphaCompare((p)++, (f))
+#else
+#define turokEmitTexLod(p, v)				((void)0)
+#define turokEmitTextureOff(p)				((void)0)
+#define turokEmitPipeSync(p)				((void)0)
+#define turokEmitBlendColor(p, r, g, b, a)	((void)0)
+#define turokEmitAlphaCompare(p, f)			((void)0)
 #endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
@@ -1185,11 +1233,11 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 											 G_TX_NOLOD);
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
 		{
-			gDPSetTextureLOD((*ppDLP)++, G_TL_LOD);
+			turokEmitTexLod(*ppDLP, G_TL_LOD);
 		}
 
 
-		gDPSetPrimColor((*ppDLP)++,
+		turokEmitPrimColor(ppDLP,
 							 textureInfo.m_pFormat->m_Effect, 0,	// mip-map parameters
 						 	 pGameSect->m_Color[0],
 						 	 pGameSect->m_Color[1],
@@ -1344,7 +1392,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	}
 	else
 	{
-		gDPPipeSync((*ppDLP)++);
+		turokEmitPipeSync(*ppDLP);
 
 		turokEmitPrimColor(ppDLP,
 						 	0, 0,						// LOD stuff
@@ -1353,7 +1401,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 						 	pGameSect->m_Color[2],
 						 	pGameSect->m_Color[3]);
 
-		gSPTexture((*ppDLP)++, 0, 0, 0, 0, G_OFF);
+		turokEmitTextureOff(*ppDLP);
 
 		if (pGameSect->m_dwMatFlags & MATERIAL_SELF_ILLUMINATED)
 		{
@@ -1461,8 +1509,8 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 		{
 			if (CGeometry__SetRenderMode(ppDLP, G_RM_FOG_SHADE_A__G_RM_AA_ZB_TEX_EDGE2))
 			{
-				gDPSetBlendColor((*ppDLP)++, 255, 255, 255, 1);
-				gDPSetAlphaCompare((*ppDLP)++, G_AC_THRESHOLD);
+				turokEmitBlendColor(*ppDLP, 255, 255, 255, 1);
+				turokEmitAlphaCompare(*ppDLP, G_AC_THRESHOLD);
 #ifdef PLATFORM_PORT
 				s_dl_ac_thresh = 1;   /* published to the native material (see its definition) */
 #endif
@@ -1612,7 +1660,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	if (pGameSect->m_dwMatFlags & MATERIAL_MASK)
 	{
-		gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
+		turokEmitAlphaCompare(*ppDLP, G_AC_NONE);
 #ifdef PLATFORM_PORT
 		s_dl_ac_thresh = 0;   /* the section's own DL resets the word; so does the native state */
 #endif
@@ -1620,7 +1668,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	if (pGameSect->m_TextureLoader.m_rpTextureSet)
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
-			gDPSetTextureLOD((*ppDLP)++, G_TL_TILE);
+			turokEmitTexLod(*ppDLP, G_TL_TILE);
 
 	// for sparkle testing
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);

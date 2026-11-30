@@ -1630,6 +1630,20 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 311) — ★ P5 STEP 8: `DrawSection`'s RDP-STATE emits are gated, and the file's terminal boundary is named.**
+    Five of six state words had **no native reader** once traced (`tex_lod` → `TGFX_MF_NO_MIP` from the texture FORMAT,
+    texture-off → the material's `TGFX_NULL`, prim colour → the `turokRecord*` capture + `m_pFormat->m_Effect`, blend
+    colour → nothing, alpha-compare → the pre-existing direct `s_dl_ac_thresh` publication), so they now expand to
+    `((void)0)` under `TUROK_GBI_DL=0` through one-line wrappers (`src/PR/tengine/geometry.c:254-266`); the capture
+    wrappers keep their record and drop only the `gDPSet*` (`:110-127`). **`gSPSetGeometryMode`/`gSPClearGeometryMode`
+    STAY** — the marker handler reads their word on both arms (`G_FOG` → `tgfx_set_geom_fog` `port/fast3d/gfx_pc.cpp:3492`,
+    `G_TEXTURE_GEN` → `rsp.lookat_enabled` `:3470`), so removing them needs a direct publication into the marker path (a
+    `gfx_pc.cpp` change), not a gate. Measured `TUROK_NATIVE=all` `=1` vs `=0`: `w0`/`pause`/`map`/`tint` **mae 0.0000**,
+    `w6000` the known ±1 dither (0 px >10/255); controls `NATIVE=0` `=1` vs `=0` mae 52.93 and `=0` `all` vs `0` 53.03.
+    ARM `geometry.o` 16 656 → 14 046 B text; `ralph_emu_check.sh` → `BOOT_OK`. **Remaining: `pause.c`'s `CPause__DrawBar`
+    (GBI in both arms, blocked on its staged marker never being replayed — a diagnosis, not a gate), then geometry mode,
+    then P5 acceptance.**
+  - → detail: [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md) … (+1 more in findings/)
   - **PARTIAL (iter 310) — ★ P5 STEP 7: the DECOMPRESS DL BUILD is deleted (the box's second half).**
     `CGeometry__Decompress` no longer constructs a `Gfx` command list under `TUROK_GBI_DL=0`
     (`src/PR/tengine/geometry.c:2491` open, `:2601` `#else`, `:2646` around `gSPEndDisplayList` + its

@@ -5202,3 +5202,32 @@ build is `BOOT_OK` (reached the game loop). Remaining P5 work is the "interprete
 (the `DrawSection` state words the native material / C3D plan read back), which needs a direct state
 publication before a gate — then P5 acceptance.
 Finding: [findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md)
+
+## iter 311 — P5: the "state authority" label is PER WORD, not per function (and one emit pair really is the boundary)
+
+The iter-310 hand-off called `DrawSection`'s four RDP-state words (`gDPSetPrimColor`,
+`gSPSetGeometryMode`, `gDPSetAlphaCompare`, `gSPTexture`) "interpreter state authority the native
+material reads back". Tracing each word to a consumer splits the set in two: **five of six have no
+native reader at all** — `tex_lod` is mirrored by `TGFX_MF_NO_MIP` (derived from the texture FORMAT),
+texture-off by the material's `TGFX_NULL`, prim colour by the `turokRecord*` capture plus
+`m_pFormat->m_Effect`, and blend colour by nothing — while `gDPSetAlphaCompare` already has a DIRECT
+publication (`s_dl_ac_thresh`). Those are gated today through one-line wrappers
+(`src/PR/tengine/geometry.c:254-266`), with the capture wrappers
+(`turokEmitPrimColor`/`turokEmitEnvColor`, `:110-127`) keeping their record and dropping only the
+`gDPSet*`. **The geometry-mode pair stays**: its word lands in `rsp.geometry_mode`, and the native
+marker handler reads `G_FOG` (`tgfx_set_geom_fog`, `port/fast3d/gfx_pc.cpp:3492`) and
+`G_TEXTURE_GEN` (`rsp.lookat_enabled`, `:3470`) on BOTH arms, so deleting it needs a direct
+publication into the marker path — a `gfx_pc.cpp` change, not a seam gate.
+
+Measured: `TUROK_NATIVE=all`, `GFX=egl` 640x480, `=1` vs `=0` → `w0`/`pause`/`map`/`tint` **mae 0.0000**
+(`max_delta 0`), `w6000` = the known ±1 dither (`0.0706`, 0 px > 10/255). Controls keep the pair honest:
+`TUROK_NATIVE=0` `w0` `=1` vs `=0` is **mae 52.93** (the gated emits were live) and the `=0` build's
+`all` vs `0` arms differ by **53.03** (it really is the native arm drawing). ARM `geometry.o` compiles at
+both values (16 656 → 14 046 B text); `tools/ralph_emu_check.sh` → `BOOT_OK`.
+
+**Lesson (the transferable half): when a hand-off says "the native side reads this word back", resolve
+the word to a `file:line` before deciding.** Two of four were read back; the rest were labelled by
+association with the file. The publish-or-gate decision is per WORD. Also: `pause.c`'s
+`CPause__DrawBar` is the one remaining `DrawSection`-era GBI emit in both arms, and it is blocked on a
+diagnosis (its staged marker is never replayed), not on the gate.
+Finding: [findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md)
