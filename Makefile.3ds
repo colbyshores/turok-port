@@ -98,7 +98,7 @@ CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-excepti
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
-PORT_CFLAGS := $(CBASE) $(PORT_INC)
+PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
 TSND_CFLAGS := $(CBASE) $(TSND_INC)
 F3D_CFLAGS  := $(CXXBASE) $(F3D_INC)

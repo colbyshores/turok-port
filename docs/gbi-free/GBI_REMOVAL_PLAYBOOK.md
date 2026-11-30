@@ -4924,3 +4924,30 @@ ARM (`arm-none-eabi-gcc -O2`, `Makefile.3ds` flags) 78052 → 77604 B; both gate
 frame-clear executor, add the two missing 2D presets, then delete `BuildDispList`'s emits with the two
 `gSPEndDisplayList` terminators.**
 Finding: [findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md)
+
+## iter 301 — P5 step 1: the frame-clear executor gets its call site, ownership becomes the build flag, and the five clear fill rects go
+
+The last finding named the endgame blocker: `tgfx_frame_clear_apply()` existed in both backends and was called
+from **nowhere**, so the clear had to stay in the display list. This turn closes that, for the GL leg: the
+executor is now invoked at `port/fast3d/gfx_pc.cpp:4099`, inside the existing `#ifdef PLATFORM_PORT` frame-open
+block — *after* Fast3D's own colour+depth clear and *before* the frame's first draw (both halves load-bearing:
+earlier and the black clear erases the fog wash; later and the wash paints over the world). And the ownership
+switch is now the build flag itself: `tgfx_frame_owned()` defaults to `TUROK_GBI_DL ? 0 : 1`
+(`port/src/tgfx_common.c:576`), so compiling the rects out and taking ownership of the clear are **one act** —
+an env-var switch that defaults to 0 is a feature nobody can reach.
+`CEngineApp__ClearBuffers`' five fill rects are gated behind `turokFrameClearFill`
+(`src/PR/tengine/tengine.c:957`; sites `src/PR/tengine/tengine.c:983`, `:1026`, `:1029`, `:1037`, `:1047`), while the
+`gDPSetColorImage` redirects + `gDPSetCycleType` toggles stay (stream state the frame ends in) and
+`CEngineApp__ClearZBuffer`'s fill stays because it is a *different seam*: a mid-frame z reset that the port
+routes to `clear_framebuffer(false,true)` (`port/fast3d/gfx_pc.cpp:3213`) for the first-person weapon, with no
+native executor yet (`tgfx_clear_depth_rect` is recorded, never called) — gating it would silently delete the
+weapon's z reset. **Method this step adds: prove a deletion with a CONTROL ARM, not just an identity.**
+`TUROK_NATIVE=all` with `TUROK_GBI_DL=1` vs `=0` is pixel-identical on `w0`/`pause`/`map`/`tint` (mae 0.00,
+AE 0, signatures equal) — but that is also what you would see if the executor did nothing and the rects were
+never needed. The control is the same `=0` binary with `TUROK_NATIVE_FRAMEOWN=0`: **7.1% of the frame (21,666
+px) moves, mae 6.75**, frame mean 48.34 vs 54.61 — the missing fog wash. Also: the 3DS executor
+(`port/src/tgfx_c3d.c:341`) is still a stub, so `TUROK_GBI_DL=0` loses the clear on C3D — stated as a known gap,
+not a silent one, since the flag defaults to 1. Code really leaves: `tengine.o` `.text` 39,382 → 38,842 B.
+Both build systems now pass the flag to the PORT TUs (`tools/build_port.sh:73`, `Makefile.3ds:101`), which do
+not take the game force-include, with a `TUROK_GBI_DL 1` fallback at `port/src/tgfx_common.c:556`.
+Finding: [findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md)

@@ -70,7 +70,7 @@ echo "[build] game TUs: $ng"
 for f in port/src/*.c; do
   b=$(basename "$f" .c)
   [ "$b" = audio_lib_stub ] && continue   # M4: the real libaudio (turoksnd/abi) below provides the al* symbols
-  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG $GFX_DEF $PORT_I -Iport/fast3d -Iport/fast3d/shaders $WARN -c "$f" -o "$OBJ/port_$b.o"
+  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG -DTUROK_GBI_DL=$GBI_DL $GFX_DEF $PORT_I -Iport/fast3d -Iport/fast3d/shaders $WARN -c "$f" -o "$OBJ/port_$b.o"
 done
 # turok's OWN libaudio (turoksnd/abi) — the real synth + CSP music player (M4 audio). Compiled against
 # the GAME's libaudio.h (PR before buildss) so the game + lib share one ABI; buildss only supplies em.h

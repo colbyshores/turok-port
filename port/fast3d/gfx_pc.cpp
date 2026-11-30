@@ -1366,6 +1366,10 @@ extern "C" void tgfx_set_cycle_2cyc(int on);
 extern "C" void tgfx_set_depth_state(int test, int update, int compare, int src_prim, int zmode);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
+/* GBI-free S4 / P5: the frame-clear executor (port/src/tgfx_gl.c, port/src/tgfx_c3d.c). Called from
+ * the frame-open block below, after this backend's own colour+depth clear and before the first draw.
+ * Inert while Fast3D owns the clear (tgfx_frame_owned() == 0), i.e. every TUROK_GBI_DL=1 build. */
+extern "C" void tgfx_frame_clear_apply(int target_w, int target_h);
 #endif
 
 #ifdef PLATFORM_3DS
@@ -4078,6 +4082,22 @@ extern "C" void gfx_run(Gfx* commands) {
         gfx_rapi->start_draw_to_framebuffer(game_renders_to_framebuffer ? game_framebuffer : 0,
                                             (float)gfx_current_dimensions.height / SCREEN_HEIGHT);
         gfx_rapi->clear_framebuffer(true, true);
+#ifdef PLATFORM_PORT
+        /* ★ GBI-free S4 / P5 — WHERE THE FRAME CLEAR IS EXECUTED ONCE THE DL BUILD LEAVES.
+         * Turok's frame clear is not this backend's black clear: it is the FOG-COLOURED wash (plus
+         * the letterbox bands, and a z-fill to G_MAXFBZ) that CEngineApp__ClearBuffers issues as
+         * fill rects. Those rects are compiled out at TUROK_GBI_DL=0, so the recorded intent
+         * (tgfx_set_frame_clear, same function) has to be applied by the frame OWNER — and *here*,
+         * i.e. AFTER the black colour+depth clear above (the fog wash must land on a cleared buffer)
+         * and BEFORE the first draw of the frame (stream order: the wash is behind every draw).
+         * tgfx_frame_clear_apply re-issues REAL clear ops over the bands (glClear/C3D_Clear), never a
+         * full-screen quad — a quad would inherit whatever alpha test / TEV / cull the previous frame
+         * left bound (vault 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md)
+         * — and is a no-op unless tgfx_frame_owned(), which is exactly `TUROK_GBI_DL == 0` unless an
+         * explicit TUROK_NATIVE_FRAMEOWN override is given (port/src/tgfx_common.c:555). So the two A/B
+         * arms differ only in the build flag: +GBI_DL=1 -> Fast3D's fill rects, +GBI_DL=0 -> this call. */
+        tgfx_frame_clear_apply(gfx_current_dimensions.width, gfx_current_dimensions.height);
+#endif
         s_bk_frame_clear_pending = false;
     } else {
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)

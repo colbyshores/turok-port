@@ -938,15 +938,27 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
 	*pB = pThis->m_FogColor[2] & 0xf8;
 }
 
-/* ★ P5 classification of this function's 16 emits (they stay at TUROK_GBI_DL=0): they ARE the
- * frame clear, not a mirror of one. `CEngineApp__ClearBuffers` records the clear INTENT into the
- * native HAL a few lines down (`tgfx_set_frame_clear`, gated on S4), but the recorder is only half
- * of the S4 seam — the executor `tgfx_frame_clear_apply()` is implemented in BOTH backends
- * (`port/src/tgfx_gl.c:636`, `port/src/tgfx_c3d.c:341`) and is called from NOWHERE in the tree
- * (`grep -rn tgfx_frame_clear_apply` = the two definitions + the header). So today the RDP fills
- * below are the only clear either arm performs; compiling them out would leave the native arm
- * drawing onto an uncleared buffer. They leave with the interpreter, in Phase 5, together with the
- * executor's call site. */
+/* ★ P5 classification of this function's emits: they ARE the frame clear, not a mirror of one.
+ * `CEngineApp__ClearBuffers` records the clear INTENT into the native HAL a few lines down
+ * (`tgfx_set_frame_clear`, gated on S4) and the RDP fill rects below are the Fast3D execution of it.
+ *
+ * ★ P5 STEP 1 (iter 301) — the executor now HAS a call site, so those fills are GATED:
+ * `tgfx_frame_clear_apply()` is called from the Fast3D frame-open block
+ * (port/fast3d/gfx_pc.cpp, right after that backend's own colour+depth clear and before the frame's
+ * first draw), and `tgfx_frame_owned()` defaults to `TUROK_GBI_DL == 0`
+ * (port/src/tgfx_common.c:555) — compiling these rects out and taking ownership of the clear are ONE
+ * act, so the two cannot drift apart. What stays OUTSIDE the gate is deliberate: the
+ * `gDPSetColorImage` redirect and the `gDPSetCycleType` toggles are STREAM STATE the frame ends in
+ * (colour image back on the framebuffer) and the interpreter reads them; and
+ * `CEngineApp__ClearZBuffer`'s fill is the mid-frame z reset the first-person weapon depends on — it
+ * has no native transport yet (`tgfx_clear_depth_rect` is recorded, never executed), so it keeps its
+ * emit and is the named next step for this file. */
+#if TUROK_GBI_DL
+#define turokFrameClearFill(p, x0, y0, x1, y1)	gDPFillRectangle((p)++, x0, y0, x1, y1)
+#else
+#define turokFrameClearFill(p, x0, y0, x1, y1)	((void) 0)
+#endif
+
 void CEngineApp__ClearBuffers(CEngineApp *pThis)
 {
 	BYTE		r, g, b;
@@ -968,7 +980,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	gDPSetFillColor(pThis->m_pDLP++,
 			GPACK_ZDZ(G_MAXFBZ, 0) << 16 | GPACK_ZDZ(G_MAXFBZ, 0));
 
-	gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+	turokFrameClearFill(pThis->m_pDLP, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
 
 //	gDPPipeSync(pThis->m_pDLP++);
 //#endif
@@ -1011,10 +1023,10 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 		// Fill borders with black
 		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(0,0,0,0) << 16 | GPACK_RGBA5551(0,0,0,0)) ;
 
-		gDPFillRectangle(pThis->m_pDLP++, 0, 0,
+		turokFrameClearFill(pThis->m_pDLP, 0, 0,
 													 SCREEN_WD - 1, pCamera->m_LetterBoxTop - 1) ;
 
-		gDPFillRectangle(pThis->m_pDLP++, 0, pCamera->m_LetterBoxBottom,
+		turokFrameClearFill(pThis->m_pDLP, 0, pCamera->m_LetterBoxBottom,
 													 SCREEN_WD - 1, SCREEN_HT - 1) ;
 
 		// Fill rest of screen with fog color
@@ -1022,7 +1034,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(r,g,b,1) << 16 |
 				GPACK_RGBA5551(r,g,b,1));
 
-		gDPFillRectangle(pThis->m_pDLP++, 0, pCamera->m_LetterBoxTop,
+		turokFrameClearFill(pThis->m_pDLP, 0, pCamera->m_LetterBoxTop,
 													 SCREEN_WD-1, pCamera->m_LetterBoxBottom-1) ;
 
 	}
@@ -1032,7 +1044,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(r,g,b,1) << 16 |
 				GPACK_RGBA5551(r,g,b,1));
 
-		gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+		turokFrameClearFill(pThis->m_pDLP, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
 	}
 
 	if ((CTurokMovement.InSun) && (!CCamera__InCinemaMode(&GetApp()->m_Camera)))

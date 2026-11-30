@@ -184,6 +184,14 @@ typedef enum {
     /* on-screen */
     TGFX_RM_PASS_XLU_SURF_2D,
     TGFX_RM_PASS_CLD_SURF_2D,
+    /* S11 (3DS-7d): the automap's line quads. The reference's TEX_EDGE rule is
+     * `alpha > 0.19 -> alpha = 1.0, else discard` (tgfx_gl.c:501), i.e. the surviving fragments are
+     * OPAQUE — the vertex alpha is coverage, never a blend factor. This preset says exactly that
+     * (cutout at 0.19, blend OFF, depth off), which is what lets the PICA arm reproduce it: its
+     * texedge cutout is the HW-confirmed 0xC0 foliage rule (tgfx_c3d.c:1768) and it cannot also
+     * force alpha to 1, so reusing TEX_EDGE_NODEPTH there would erase every dim map region. */
+    TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH,
+
     TGFX_RM_COUNT
 } TGfxRender;
 
@@ -293,9 +301,12 @@ void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1);   /* CEngineApp__Cle
  * known yet. The clear intent is therefore RECORDED at build time and applied by whoever owns
  * the frame, in stream order.
  *
- * `tgfx_frame_owned()` is the ownership switch: 0 while Fast3D owns the frame (today, and any
- * build that has not migrated the clear), so every call below is inert and the Fast3D fill
- * rects remain the only clear. Phase 5 flips it once the native path owns clear+present.
+ * `tgfx_frame_owned()` is the ownership switch. Its default is the compile-time DL gate: 0 while
+ * Fast3D owns the frame (a `TUROK_GBI_DL=1` build, i.e. the fill rects are still in the display list),
+ * 1 when they are compiled out (`TUROK_GBI_DL=0`) and the native path MUST clear instead. Keeping the
+ * two facts on one switch is deliberate — a build cannot compile the clear away and still believe
+ * Fast3D performs it. `TUROK_NATIVE_FRAMEOWN` overrides for instrumentation only (with the rects still
+ * emitted BOTH clears run, and the rects win, being later in the stream).
  *
  * The band decomposition lives in ONE place (`tgfx_frame_clear_bands`, tgfx_common.c) and is
  * validated without a GPU by `TUROK_NATIVE_FRAMETEST=1`. Coordinates are the game's own
@@ -498,6 +509,14 @@ int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for TH
  * paint: PICA's compare is GEQUAL here and the native vertex stage remaps clip z into PICA's [-w,0] range,
  * so a depth buffer cleared to FAR rejects every native fragment before the TEV runs. */
 #define TGFX3DS_NATF_PROBE_NODEPTH 0x20u
+/* ★ GBI-free 3DS-7c — a SCREEN-SPACE 2-D draw (S10 HUD/text/menus, S13 tint). The vertices are already
+ * in clip/NDC space (the game's own `tgfx_hud_ndc`, or -1..1 for a tint), so the replay must NOT apply the
+ * frame's EYE transform: a 2-D draw has no parallax, and shearing it for the second eye is exactly the
+ * "menu highlighter pulled apart in stereo" bug the Fast3D arm avoids with `cmd->is2d` (gfx_pc.cpp marker
+ * → gfx_citro3d.cpp:3344 `sMonoTf`). The flag also tells the material apply to use the texrect's own
+ * conventions — no half-texel centre bias (gfx_pc.cpp gfx_dp_texture_rectangle builds a rect's verts with
+ * no `+0.5`; tgfx_gl.c:2785 zeroes its uvBias for the same reason). */
+#define TGFX3DS_NATF_2D 0x40u
 /* 3DS-6 mode 6's TEV-only override, called by the replay after the world plan has been applied. */
 void     tgfx_c3d_flat_tev(uint32_t abgr);
 /* 3DS-6 mode 7's single-variable override: drop the plan's cull face, keep everything else. */

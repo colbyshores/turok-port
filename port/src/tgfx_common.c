@@ -548,6 +548,15 @@ static TGfxVtxDyn   *s_dynpool; static int s_dynn, s_dyncap;
 /* ================= S4: frame clear intent + executor contract =================
  * Storage + policy only; the GPU half is per-backend (`tgfx_frame_clear_apply`). Everything is
  * inert while `tgfx_frame_owned()` is 0, i.e. while Fast3D still executes the clear fill rects. */
+/* TUROK_GBI_DL is the P5 build flag (port/include/turok_port.h), force-included into the GAME TUs.
+ * This file is a PORT TU and does not take that force-include, so the build systems pass the same
+ * value explicitly (tools/build_port.sh, Makefile.3ds PORT_CFLAGS). The default below is the safe
+ * one — "Fast3D still emits the fill rects, so it owns the clear" — so a build path that forgets the
+ * flag keeps the interpreter's clear instead of silently dropping it. */
+#ifndef TUROK_GBI_DL
+#define TUROK_GBI_DL 1
+#endif
+
 static TGfxFrameClear s_fc;
 static int            s_fc_valid = 0;
 static int            s_fo_env = -1;
@@ -556,10 +565,19 @@ int tgfx_frame_owned(void)
 {
     if (s_fo_env < 0) {
         const char *e = getenv("TUROK_NATIVE_FRAMEOWN");
-        s_fo_env = e ? (atoi(e) ? 1 : 0) : 0;   /* default: Fast3D owns the frame */
+        /* ★ DEFAULT = the compile-time DL gate, so ownership and the emit are ONE fact: a build that
+         * compiled the fill rects out (TUROK_GBI_DL=0) cannot believe Fast3D still clears the frame,
+         * and a build that kept them (default) keeps Fast3D as the sole clear. Stating it this way is
+         * what makes the executor reachable at all — before this it was dead code in both backends
+         * (docs/gbi-free/findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md).
+         * TUROK_NATIVE_FRAMEOWN still overrides, for an instrument that needs the native clear while the
+         * rects are still in the DL (then BOTH run, and the rects win because they come later in the
+         * stream — use it only to debug the executor itself). */
+        s_fo_env = e ? (atoi(e) ? 1 : 0) : (TUROK_GBI_DL ? 0 : 1);
         if (s_fo_env)
-            fprintf(stderr, "[tgfx] WARNING frame-clear ownership claimed by the native path; "
-                            "the interpreter still emits the same fill rects\n");
+            fprintf(stderr, "[tgfx] frame clear owned by the native path (TUROK_GBI_DL=%d%s); "
+                            "the interpreter still emits the same fill rects\n",
+                    TUROK_GBI_DL, e ? ", TUROK_NATIVE_FRAMEOWN override" : "");
     }
     return s_fo_env;
 }

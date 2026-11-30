@@ -1570,13 +1570,30 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 301) — ★ P5 STEP 1 DONE: the frame-clear executor has its call site, so `CEngineApp__ClearBuffers`'
+    five fill rects are gated.** `tgfx_frame_clear_apply()` is called from the Fast3D frame-open block
+    (`port/fast3d/gfx_pc.cpp:4099`, after the backend's own colour+depth clear and before the frame's first draw),
+    and `tgfx_frame_owned()` now defaults to `TUROK_GBI_DL ? 0 : 1` (`port/src/tgfx_common.c:576`) — compiling the
+    rects out and owning the clear are ONE act (the old env-only switch defaulted to 0, i.e. unreachable).
+    Gated: `src/PR/tengine/tengine.c:983` (z), `src/PR/tengine/tengine.c:1026`/`:1029`/`:1037` (letterbox), `src/PR/tengine/tengine.c:1047` (fog full-screen); kept: the
+    `gDPSetColorImage`/`gDPSetCycleType` stream state and **`CEngineApp__ClearZBuffer`'s fill (`src/PR/tengine/tengine.c:1095`) —
+    a different seam** (the mid-frame z reset the weapon needs, routed to `clear_framebuffer(false,true)` at
+    `port/fast3d/gfx_pc.cpp:3213`) whose native executor `tgfx_clear_depth_rect` is still recorded-not-executed. **Proof:**
+    `TUROK_NATIVE=all`, `TUROK_GBI_DL=1` vs `=0` → `w0`/`pause`/`map`/`tint` **mae 0.00, AE 0, signatures equal**;
+    **control arm** (`=0` + `TUROK_NATIVE_FRAMEOWN=0`) moves **7.1% of the frame (21,666 px, mae 6.75)** — the
+    missing fog wash — so the identity is not vacuous. `tengine.o` `.text` 39,382→38,842 B; both builds compile+link.
+    **Still open: (a) `tgfx_clear_depth_rect` executor (then ClearZBuffer's fill can go — the last emit this file
+    loses silently); (b) the C3D band clear (`port/src/tgfx_c3d.c:341` is still a stub ⇒ `TUROK_GBI_DL=0` has NO
+    frame clear on 3DS; flag defaults to 1 so no shipped build is affected); (c) the two 2D `TGfxRender` presets
+    (pen-and-ink VISCVG, 1px letterbox rows); (d) then `BuildDispList`'s emits + the two `gSPEndDisplayList`
+    terminators + the S2 marker carrier.**
   - **PARTIAL (iter 300) — THIRTEEN files converted and `tengine.c` is now COMPLETE as classified (3 more emits
     gated: `gSPSegment(0,0)`, `gDP[Set]Color/AlphaDither`); the last file's ~64 live emits are bucketed into
     3 deletable / 25 frame-clear (blocked on a missing executor call) / 21 interpreter state authority /
     19 with no native transport. Cross-build neutrality on the native arm is **pixel-identical (mae 0)** on
     `w0`,`pause`,`map`,`tint` (`TUROK_NATIVE=all`, `TUROK_GBI_DL=1` vs `=0`); PC `tengine.o` text 39382→39048 B,
     ARM 78052→77604 B. **★ The P5-endgame blocker is now named: `tgfx_frame_clear_apply()` is defined in
-  - → detail: [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md) … (+1 more in findings/)
+  - → detail: [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md), [p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
