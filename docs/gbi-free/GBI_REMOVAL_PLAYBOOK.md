@@ -3967,3 +3967,27 @@ all three outcomes in a single frame-locked pair, whereas a prediction whose mag
 noise floor costs two boots and returns an argument. A refuted lever that moves the frame a lot and one that moves
 it not at all are *different answers* — the first says the reference is elsewhere, the second says the axis is
 empty — and neither needs a second measurement to be believed.
+
+## "Same bytes?" needs four channels, the same frame, and a look at what the counter *also* saw
+
+3DS-6's iter-170 unit asked the last question the register work left: are the two arms even handing the GPU the
+same texels? The answer came back clean — every shared content is byte-identical per channel, and the two
+packers turn out to be the same code (`c3d_tile_order` ≡ `sTileOrder`, `c3d_rgba_to_abgr` ≡ `rgba_to_abgr`) —
+so both the texel value and the "channel lane" hypotheses die on one boot pair. Three things made that decisive
+rather than suggestive, and they generalize:
+
+**Print a channel VECTOR, not a scalar.** A single rolling checksum would have "passed" here while a channel
+permutation — exactly the failure mode the finding named — stayed invisible. Four sums cost four register adds
+per texel and turn "the bytes match" into "the bytes match *and so does which of rgba sits in which PICA lane*".
+
+**Read both arms at the same frame.** The first attempt let a readiness timeout stop the arms at frames 60 and
+61; their texture populations differed and any diff would have been a diff of *timing*, not of code. The 3DS
+instrument family already locks the capture frame for exactly this reason — the census must ride the same lock,
+or it measures something else.
+
+**Read the count, not only the verdict.** The unit's question was answered ("identical"), but the same lines
+carried a bigger number nobody had asked about: the native arm creates **24 more distinct world textures** than
+the reference at the same locked frame. A hypothesis-closing instrument that only reports its verdict throws
+away the population it had to build to answer anything. When a census prints `n` as well as `sum`, the count is
+free and it can re-open a question the whole iteration family had assumed away — here, whether the two arms
+even draw the same scene.

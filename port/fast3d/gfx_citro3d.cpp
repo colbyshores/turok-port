@@ -1564,6 +1564,27 @@ static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, ui
     if (g_cfg_renderstub) return;
     int id = sCurTexId;
     if (id <= 0 || id >= TEX_POOL_SIZE) return;
+    /* 3DS-6 census (iter 170): per-channel byte sums of the decoded RGBA32 the REFERENCE (Fast3D)
+     * arm uploads, printed so the native arm's [nattx] line for the same texture can be diffed
+     * offline ("same bytes uploaded, PICA reads them differently" vs "different bytes"). Gated on
+     * `debug 1`. Every upload prints: the reference cache is source-ADDRESS keyed, so a cart-cache
+     * relocation can re-upload the same content — the offline diff collapses identical tuples. */
+    { extern int g_cfg_debug;
+      static int s_gbn = 0;
+      if (g_cfg_debug && rgba32 && width && height && s_gbn < 3000) {
+        const unsigned char *bp = (const unsigned char *) rgba32;
+        unsigned long long r = 0, g = 0, b = 0, a = 0;
+        uint32_t n = width * height;
+        for (uint32_t k = 0; k < n; k++) {
+            r += bp[4*k+0]; g += bp[4*k+1]; b += bp[4*k+2]; a += bp[4*k+3];
+        }
+        char line[176];
+        snprintf(line, sizeof line, "[gbitx] w=%u h=%u n=%u r=%llu g=%llu b=%llu a=%llu",
+                 width, height, n, r, g, b, a);
+        plat3dsBootLog(line);
+        s_gbn++;
+      }
+    }
 #ifdef BK_TRACE
     /* TEMP (flat-foreground hunt): content variance of uploads — is the
      * DECODED texture detailed or uniform on this target? */

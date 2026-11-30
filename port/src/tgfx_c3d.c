@@ -920,6 +920,27 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
+    /* 3DS-6 census (iter 170): per-channel byte sums of the DECODED RGBA32 the native arm uploads,
+     * keyed by content hash, so the reference arm's [gbitx] line for the same texture can be diffed
+     * offline. Gated on `debug 1` (the on-device instrument channel) and reached only for NEW
+     * textures (the dedup hit above returns early), so a level's distinct texture set appears once. */
+    {   extern int g_cfg_debug;
+        static int s_txn = 0;
+        if (g_cfg_debug && texels && w > 0 && h > 0 && s_txn < 1500) {
+            const unsigned char *bp = (const unsigned char *) texels;
+            unsigned long long r = 0, g = 0, b = 0, a = 0;
+            int k, n = w * h;
+            char line[176];
+            for (k = 0; k < n; k++) {
+                r += bp[4*k+0]; g += bp[4*k+1]; b += bp[4*k+2]; a += bp[4*k+3];
+            }
+            s_txn++;
+            snprintf(line, sizeof line,
+                     "[nattx] w=%d h=%d hsh=%016llx n=%d r=%llu g=%llu b=%llu a=%llu",
+                     w, h, (unsigned long long) content_hash, n, r, g, b, a);
+            plat3dsBootLog(line);
+        }
+    }
     {
         int id = -1;
         for (int i = 0; i < s_ntex; i++) if (!s_textures[i].used) { id = i; break; }

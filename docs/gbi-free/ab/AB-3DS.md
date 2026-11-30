@@ -91,3 +91,26 @@ within 0.01) — the cc=13 alpha PRIM population is too small to appear in `mae`
 `docs/gbi-free/findings/3ds6-both-register-source-lanes-are-refuted-so-the-residual-is-the-texel-value.md`.
 Both levers ship **default 0 and skip their substitution entirely when 0** (byte-identical when unarmed); guest
 cfg restored byte-for-byte after each run.
+
+## iter 170 — the texture census pair (no mae row: diagnostic-only, no render change)
+
+Named by `findings/3ds6-both-register-source-lanes-are-refuted-so-the-residual-is-the-texel-value.md` §5. The
+unit adds a per-channel RGBA byte census to each arm — native `[nattx]` at `port/src/tgfx_c3d.c:923`, reference
+`[gbitx]` at `port/fast3d/gfx_citro3d.cpp:1567` — and reads the two boot logs rather than the captures. Both
+arms are still run frame-locked so their texture populations are taken at the same frame; the md5s are recorded
+because they are the proof the census lines are inert.
+
+| when | arm | frame | md5 | `[gbitx]` | `[nattx]` | distinct world contents |
+|---|---|---|---|---|---|---|
+| 2026-11-30T06:52Z | A `native 0` | 300 | d1faf4ce184ad37ca05fdeff03834481 | 39 (28 distinct) | 2 (init only) | 11 |
+| 2026-11-30T06:54Z | B `native s1,s2,s3,s4,s5,s7` | 300 | 9a9100fa63e0bcd313c47465b5ca1a13 | 21 (17 distinct) | 36 | 33 |
+
+**Verdict: same bytes, same lane, different population.** Every content the two arms share is byte-identical
+per channel (`A-only = 0` in every dimension class except the non-POT 32×42 sprite class; 25 of arm A's 28
+distinct contents appear in arm B — 17 through its reference uploader, 9 through native creates, one in both —
+all to the digit), and the two packers are the same code (`c3d_tile_order` ≡
+`sTileOrder`, `c3d_rgba_to_abgr` ≡ `rgba_to_abgr`). But the native arm creates 24 more distinct world contents
+at the same locked frame, so the arms do not agree on *which* textures are live — a scene-content question the
+next unit instruments at the texture-change EVENT. Detail:
+`docs/gbi-free/findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md`.
+Guest cfg restored byte-for-byte after the pair (backup taken before any arm was set).

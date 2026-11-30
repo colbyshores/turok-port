@@ -752,6 +752,27 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+3 more in findings/)
+  - **iter 170 — the texel VALUE and the PICA LANE are both identical on the two arms (both refuted; the sampler
+    input is now fully exonerated).** Per-channel RGBA census added to each arm and diffed on one frame-locked
+    pair (`warp 2000`, `capture_frame 300`): native `[nattx]` in `tgfx_tex_create`
+    (`port/src/tgfx_c3d.c:923`), reference `[gbitx]` in `gfx_citro3d_upload_texture`
+    (`port/fast3d/gfx_citro3d.cpp:1567`), both gated on `debug 1` and inert (arm md5s reproduce the standing
+    `d1faf4ce…` / `9a9100fa…`). **Every content the arms share is byte-identical** — `A-only = 0` in every
+    dimension class except the non-POT 32×42 sprite class, 9 shared world tuples + 17 shared still-GBI tuples
+    matching to the digit — and the packers are the *same code*: `c3d_tile_order`
+    (`port/src/tgfx_c3d.c:504`) ≡ `sTileOrder` (`port/fast3d/gfx_citro3d.cpp:979`) and `c3d_rgba_to_abgr`
+    (`:506`) ≡ `rgba_to_abgr` (`:981`). So neither the decode nor a channel permutation can be the band.
+    **Opened (the larger number in the run):** the arms do not agree on *which* world textures are live —
+    arm A uploads 11 distinct POT world-dimension contents, the native arm creates 24 more (7 extra 32×32, 11
+    extra 32×64, 5 extra 64×64, 1 64×16) at the same locked frame, while every shared content matches (25 of
+    arm A's 28 distinct contents appear in arm B; the 3 exceptions are the non-POT 32×42 sprite class). Since a texture
+    is created only because the engine's own cache gate fired (`src/PR/tengine/textload.c:393`) in both arms,
+    the streams can only differ if the arms reach different sections. **Named next unit:** log the
+    texture-change EVENT (bitmap/palette/format key at the engine cache, common to both arms) — identical
+    streams + differing create counts ⇒ a create-timing artefact of mesh retention; differing streams ⇒ the
+    arms genuinely draw different sections (a scene-content parity question this iteration family had assumed
+    away).
+    → detail: [3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md](findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
