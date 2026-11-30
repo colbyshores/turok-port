@@ -2270,3 +2270,41 @@ Finding: [`findings/3ds6-the-light-set-is-refuted-and-the-cc13-plan-is-correct.m
   report calls ⇒ instrumentation duplicate, lead dead in one measurement.
 - Playbook: "A freeze that ablates to zero is still worth landing — but report the population" and "in an
   aliasing port, absence of a texture *handle* is not absence of a texture."
+
+### Iter 157 — 3DS-6: the double-draw lead was the instrument having no clock, and the frame band's population is a chainless minification
+
+Finding: [`findings/3ds6-the-double-draw-lead-was-the-untimed-instrument-and-the-frame-band-has-no-mip-chain.md`](findings/3ds6-the-double-draw-lead-was-the-untimed-instrument-and-the-frame-band-has-no-mip-chain.md)
+(vault: `10-projects/turok/findings/3ds6-the-double-draw-lead-was-the-untimed-instrument-and-the-frame-band-has-no-mip-chain.md`).
+
+**No box ticked** (3DS-6 still needs the device parity verdict). Iter 156's named probe ran; it retired the lead
+and re-weighted the residual by population, which named the next unit.
+
+- **Iter 156 §4/§5 RETIRED as instrumentation.** The `vmd`/`bandd`/`NO PLAN` line caps were function-local
+  `static int`s nothing reset, so their eight lines were the first eight qualifying draws of the *whole process*,
+  with no frame column. They now share the frame boundary with every other census counter and carry `d=`
+  (draw ordinal in frame) and `f=`; the report carries `call=`/`staged=`/`mats=`. Measured, one boot
+  (`native s1,s2,s3,s4,s5,s7`, `warp 2000`, `capture_frame 300`, `BOOT_OK`):
+  `census f=300 call=1 staged=32 mats=32 draws=32` and every frame prints exactly **four** `vmd` rows at four
+  distinct ordinals (`d=29..32`). **One draw per lit material per frame** — there is no doubled list and no
+  plan sharing.
+- **`t1` is the SECOND sampler unit, not "a texture".** `mat.tex1` is `TGFX_NULL` when unused
+  ([`port/include/turok_gfx.h:256-260`](../port/include/turok_gfx.h)), and these `cc=13` materials are
+  single-texture — so `t1=0` is their correct state and says nothing about `TEXEL0`. Both halves of the iter-156
+  lead are closed.
+- **The attribution table is quotable:** a fresh capture from a rebuilt binary reproduces `mae 6.0475`,
+  `bad_pct 27.39 %` and the entire per-material per-channel table to the digit (mat 29 `−1.2/−0.7/−1.0` over 375
+  probes, mat 30 `−22.4/−18.9/−17.7`, mat 31 `+15.5/+12.6/+7.7`, world `|d| ≤ 2.1`).
+- **Overdraw measured per material (`--owner-loser`):** mat 29's *single-cover* cells carry the larger residual
+  (10 cells, mae 26.76) than its stacked ones (5 cells, 23.24) ⇒ the viewmodel band is intrinsic to one surface,
+  not a stacking artifact. The one pure-overdraw row is **mat 10: 98/98 cells covered by mat 11** at the same
+  `nx`/`ny` and the same 144 verts — a coplanar pair, now its own lead (stacking/depth, not shading).
+- **Re-weighted by population, the biggest class has a named mechanism.** mat 6/8/10 own ~8,000 sub-probes at
+  `mae 6.3/6.7/10.5` with **`sdB/sdA` 0.62/0.85/0.65** — contrast *lost*, means `|d| ≤ 2.1`. The census says why:
+  `natmipc f=300 mip=24 of 32 native draws chains=0` — 24 draws carry the mip bit and **zero chains exist**
+  (3DS-4's deferred item). Level-0 + `GPU_LINEAR` on minified surfaces vs the reference's generated chain is
+  exactly a detail-proportional, mean-preserving contrast loss, and it matches iter 156's `--by-grad` floor.
+- **NEXT (named, one unit):** 3DS-4b — generate and upload a mip chain (box filter + per-level PICA swizzle) and
+  select `GPU_LINEAR_MIPMAP_LINEAR` for materials that do not set `TGFX_MF_NO_MIP`, then A/B the same frame on the
+  same boot pair and read `natmipc … chains=` moving off 0 with `mae`/`bad_pct` on the world population.
+- Playbook: "A per-draw line with no frame column belongs to no frame", "read the unit index before reading a
+  texture column", and "rank a residual table by population, then find the mechanism for the biggest population".

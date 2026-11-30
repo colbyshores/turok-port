@@ -2477,6 +2477,20 @@ typedef struct {
 typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
+/* ★ 3DS-6 (iter 157) — THE INSTRUMENT'S OWN CLOCK, SO A LINE SET BELONGS TO ONE FRAME.
+ * Measured defect (iter 156 §4/§5): the `vmd`/`bandd`/`NO PLAN` lines were capped by function-local
+ * `static int` counters that nothing ever reset, so their eight lines were the FIRST eight qualifying draws
+ * of the whole process — arbitrarily far from the `capture_frame` the census and the PPM are keyed to —
+ * and the resulting "four materials appear twice" reading could not be told from one draw per frame
+ * repeated across frames. A per-frame ordinal (this draw is the N-th staged draw of frame F) plus a
+ * per-frame cap reset makes the reading a fact: the same ordinal twice in one frame is two draws.
+ * `s_cen_report_calls` is the other half of the check — 2 means the duplication was the report running
+ * twice over one list, 1 means the list itself holds both. */
+static int       s_cen_frame_draw;      /* 1-based ordinal of the staged draw within this frame */
+static int       s_cen_report_calls;    /* c3d_census_report invocations for the frame being reported */
+static int       s_cen_blog;            /* per-frame line caps: bandd / vmd / NO PLAN */
+static int       s_cen_vmlog;
+static int       s_cen_nomat;
 /* ★ 3DS-6 (iter 130) — how many staged plans this frame asked for a non-REPEAT wrap. Printed by the
  * per-frame census; it is the number that says whether the wrap rule can move any pixel at all. */
 static int       s_wrap_nr;
@@ -2548,6 +2562,11 @@ void tgfx_c3d_native_frame_reset(void)
     c3d_census_frame_clear();
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_near_skip = 0; s_near_strad = 0;
+    /* iter 157: the instrument's own clock/caps share the frame boundary with everything above, so the
+     * lines it prints name THIS frame's draws (see the block comment at s_cen_frame_draw). The report
+     * call counter is cleared after the report (above) has already read it. */
+    s_cen_frame_draw = 0; s_cen_report_calls = 0;
+    s_cen_blog = 0; s_cen_vmlog = 0; s_cen_nomat = 0;
     s_nfog_pv = s_nfog_pd = s_nfog_off = 0; s_nfog_pre = 0;
 }
 
@@ -3576,10 +3595,14 @@ static void c3d_census_report(void)
      * chose the frame, and every line must name the frame the capture is keyed to. iter 150. */
     int f = turokGfxRenderFrame();
     if (!s_cen.draws) return;
+    /* iter 157: `call`/`staged`/`mats` belong on THIS line — they are the three numbers that say whether a
+     * duplicated per-draw line set is one draw list reported twice (call=2) or two draws (staged=2·mats). */
+    s_cen_report_calls++;
     snprintf(line, sizeof line,
-             "[tgfx3ds] census f=%d draws=%d fullyOut=%d inPanel=%d verts=%d w<=0=%.1f%% "
+             "[tgfx3ds] census f=%d call=%d staged=%d mats=%d draws=%d fullyOut=%d inPanel=%d verts=%d w<=0=%.1f%% "
              "|x/w|>1=%.1f%% |y/w|>1=%.1f%% zNear=%.1f%% zFar=%.1f%% (raw zFar=%.1f%%)",
-             f, s_cen.draws, s_cen.fully_out, s_cen.partial, s_cen.verts,
+             f, s_cen_report_calls, s_cen_frame_draw, s_nat_mat_count,
+             s_cen.draws, s_cen.fully_out, s_cen.partial, s_cen.verts,
              s_cen.verts ? 100.0 * s_cen.wneg / s_cen.verts : 0.0,
              s_cen.verts ? 100.0 * s_cen.xout / s_cen.verts : 0.0,
              s_cen.verts ? 100.0 * s_cen.yout / s_cen.verts : 0.0,
@@ -3750,8 +3773,10 @@ static void c3d_census_report(void)
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
 {
     int idx = (int)m - 1, mi, ni, k;
+    int didx;
     const C3dMesh *me;
     if (!mp || !s_nat_ready) return;
+    didx = ++s_cen_frame_draw;   /* iter 157: this draw's ordinal within the frame (0 resets it) */
     if (idx < 0 || idx >= s_nmesh || !s_meshes[idx].used) {
         /* TEMP 3DS-6 diagnostic: a staged draw whose handle is no longer live is exactly the
          * "marker replaced the display list, then nothing drew" failure. Log a few, with the
@@ -3848,8 +3873,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
            * material per boot. */
           c3d_census_owner(s_exp, ni, mp, mi);
           if (flags & 1) {
-              static int s_blog;
-              if (s_blog < 8) {
+              if (s_cen_blog < 8) {
                   char bl[224];
                   /* ★ 3DS-6 (iter 140) — the fog stage's CONSTANT and the gate's two live bits, on the
                    * owner line itself. iter 139 §5 asked "what does the fog mix toward?" and "is the gate
@@ -3858,10 +3882,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                    * constant); `fg`/`fd` are the interpreter's G_FOG / use-fog bits recorded at this very
                    * draw, which is what `c3d_mat_wants_fog` ORs. */
                   snprintf(bl, sizeof bl,
-                           "[tgfx3ds] bandd #%d mat=%d cc=%u nst=%d fog=%d fsi=%d fc=%02x%02x%02x "
+                           "[tgfx3ds] bandd #%d d=%d f=%d mat=%d cc=%u nst=%d fog=%d fsi=%d fc=%02x%02x%02x "
                            "fg=%d fd=%d blend=%d %d/%d at=%d/%d "
                            "dep=%d/%d ny=%.2f..%.2f nx=%.2f..%.2f verts=%d",
-                           s_blog, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           s_cen_blog, didx, turokGfxRenderFrame(),
+                           mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                            s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
                            s_nat_mats[mi - 1].plan.fog_stage,
                            s_nat_mats[mi - 1].plan.fog_rgba[0], s_nat_mats[mi - 1].plan.fog_rgba[1],
@@ -3873,7 +3898,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                            s_nat_mats[mi - 1].plan.depth_write,
                            (double) bb[2], (double) bb[3], (double) bb[0], (double) bb[1], ni);
                   plat3dsBootLog(bl);
-                  s_blog++;
+                  s_cen_blog++;
               }
           }
           /* ★ 3DS-6 (iter 142) — NAME THE VIEWMODEL CELLS' OWNERS, with THEIR shade.
@@ -3883,14 +3908,14 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
            * combiner and its plan, plus the px bbox it actually projected into — which is also the check on
            * the NDC->capture map (see C3D_VMRECT_X0's block comment). */
           if ((flags & 2) && mi > 0 && mi <= s_nat_mat_count) {
-              static int s_vmlog;
-              if (s_vmlog < 8) {
+              if (s_cen_vmlog < 8) {
                   char vl[248];
                   snprintf(vl, sizeof vl,
-                           "[tgfx3ds] vmd #%d mat=%d cc=%u nst=%d fog=%d blend=%d at=%d "
+                           "[tgfx3ds] vmd #%d d=%d f=%d mat=%d cc=%u nst=%d fog=%d blend=%d at=%d "
                            "lit=%d shade=%.3f amb=%.3f dir=%.3f px=%.0f..%.0f,%.0f..%.0f "
                            "ndc=%.2f..%.2f,%.2f..%.2f verts=%d flags=%08x t1=%d",
-                           s_vmlog, mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
+                           s_cen_vmlog, didx, turokGfxRenderFrame(),
+                           mi, (unsigned) s_nat_mats[mi - 1].mat.key.combine,
                            s_nat_mats[mi - 1].plan.nstages, s_nat_mats[mi - 1].plan.fog,
                            s_nat_mats[mi - 1].plan.blend, s_nat_mats[mi - 1].plan.at_en,
                            s_shd_dr_lit, (double) s_shd_dr_shade, (double) s_shd_dr_amb,
@@ -3900,22 +3925,21 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                            (unsigned) s_nat_mats[mi - 1].mat.key.flags,
                            (int) s_nat_mats[mi - 1].mat.tex1);
                   plat3dsBootLog(vl);
-                  s_vmlog++;
+                  s_cen_vmlog++;
               }
           }
           /* iter 150: the census is reported at the FRAME BOUNDARY now (tgfx_c3d_native_frame_reset),
            * so a line set describes one whole frame and can be matched to the captured PPM. */
       } }
     if (!mi) {
-        static int s_nomat;
         extern int g_cfg_debug;
-        if (g_cfg_debug && s_nomat < 8) {
+        if (g_cfg_debug && s_cen_nomat < 8) {
             char line[160];
             snprintf(line, sizeof line,
-                     "[tgfx3ds] native draw NO PLAN combine=%u matcount=%d",
-                     (unsigned) mat->key.combine, s_nat_mat_count);
+                     "[tgfx3ds] native draw NO PLAN d=%d f=%d combine=%u matcount=%d",
+                     didx, turokGfxRenderFrame(), (unsigned) mat->key.combine, s_nat_mat_count);
             plat3dsBootLog(line);
-            s_nomat++;
+            s_cen_nomat++;
         }
         return;
     }

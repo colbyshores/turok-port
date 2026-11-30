@@ -3603,3 +3603,24 @@ looks exactly like a mean-preserving, decorrelated residual in the band that dra
 same four materials **twice**, once with `t1=15242328` and once with `t1=0`, is where to look next: log the draw
 index (not only the material index) plus `(call#, rf, sNatDrawCount, s_nat_mat_count)` so "two draws" and "two
 report passes" are distinguishable in one boot.
+
+**Rule: a per-draw diagnostic line with no frame column belongs to no frame, and a cap that outlives the frame
+prints a list that outlives the scene.** The 3DS-6 `vmd` block looked like a doubled draw list for two iterations
+because its cap was a function-local `static int` that nothing reset: the eight lines were the *first* eight
+qualifying draws of the whole process, and with no `f=`/`d=` columns there was no way to tell that from "one
+frame drew everything twice". Making the caps share the frame boundary with every other census counter and
+printing the draw *ordinal* plus the render frame cost two format specifiers and settled it in one boot
+(`census f=300 call=1 staged=32 mats=32` + four `vmd` rows at `d=29..32`). Corollary: read the *unit index*
+before reading a texture column — `mat.tex1` is the SECOND sampler (`TGFX_NULL` when unused,
+`port/include/turok_gfx.h:256-260`), so `t1=0` on a single-texture material is its correct state and says nothing
+about whether `TEXEL0` samples; an "absence" column must name which binding it is absent from.
+
+**Rule: rank a residual table by POPULATION, then find the mechanism for the biggest population.** The three
+viewmodel parts carry the frame's largest `mae` (25.6 / 21.0 / 15.5) and about 22 lattice cells between them; the
+world materials own ~8,000 sub-probes at `mae 6.3–10.5`. Weighted by probes, the metric is the world class — and
+its signature is not a colour error at all: means are `|d| ≤ 2.1` while `sdB/sdA` is 0.62/0.85/0.65, i.e. the
+native arm has *lost detail*. The census number that names the mechanism was already being printed:
+`natmipc f=300 mip=24 of 32 native draws chains=0` — 24 draws ask for a mip chain and none exists, so the native
+arm samples level 0 with `GPU_LINEAR` on minified surfaces while the reference samples a generated chain. A
+detail-proportional, mean-preserving contrast loss with a "zero chains" counter next to it is a mechanism, not a
+hypothesis; the row order of a table sorted by `mae` is what had been hiding it.
