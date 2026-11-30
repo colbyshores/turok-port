@@ -792,8 +792,8 @@
   - [x] **3DS-5a — stereo replay-safety of the queued native draw. DONE (iter 117).** The native compose is now
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+3 more in findings/)
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+4 more in findings/)
+  - → detail: [3ds6-the-combiner-rule-sets-deliver-the-same-value-and-the-tool-modelled-the-wrong-chain.md](findings/3ds6-the-combiner-rule-sets-deliver-the-same-value-and-the-tool-modelled-the-wrong-chain.md) — iter 177 retires the combiner RULE space for `cc=12`/`cc=13` and leaves *state programming* as the residual's only home in the two files iter 176 bounded.
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -3185,3 +3185,69 @@ while every PC acceptance number used `--mask all`.** If the un-migrated seams (
   ([`gfx_cc.cpp:3`](../../port/fast3d/gfx_cc.cpp) consumed at [`gfx_citro3d.cpp:929`](../../port/fast3d/gfx_citro3d.cpp)),
   with the iter-143 `TEXEL1`→`TEXTURE0` collapse stated rather than assumed. This iteration upgrades the prior
   from "one plausible explanation among several" to "a divergence here is a defect in one of two files".
+
+### Iter 177 — the combiner rule sets do not disagree on any value the band owners read (the tool modelled the wrong chain)
+
+Executed iter 176's named NEXT — extend `tools/cc_const_compare.py` from the folded constant word to
+the full per-stage selector decode. **3DS-6 stays open**; no device boot, no render change, no new
+default. The unit's result is a *retirement*, and it also corrects the instrument that produced it.
+
+- **The instrument's own premise was the defect.** The first version modelled the reference on its
+  `env` TEV chain. `buildTev` builds three (`env`/`envC`/`envS`,
+  [`gfx_citro3d.cpp:827`](../../port/fast3d/gfx_citro3d.cpp) `:833/:836/:839`) and the per-draw selector
+  picks one ([`:2164`](../../port/fast3d/gfx_citro3d.cpp) `o2 = (usesI2 && o1 != 0xff) ? o1 + n : -1`,
+  [`:2170`](../../port/fast3d/gfx_citro3d.cpp) `chainSel = 0`). `cyc1UsesI2`
+  ([`:879`](../../port/fast3d/gfx_citro3d.cpp)) is a **property of the combiner**: `cc=12` names `SHADE`
+  at `INPUT_2` in **cycle 1** (rgb `c2`, alpha `d`), so the dominant world combiner is **never** built on
+  `env` — it is `envS` when the shade varies across the batch and `envC` when it does not. `cc=13` never
+  names `INPUT_2` at all, so it *is* `env`. The three `*** DIFFER` rows the old tool printed were
+  artifacts of that; the corrected tool retires all three.
+- **What it compares now (per OPERAND, not per constant word):** every one of the ≤3 source operands of
+  every stage of both cycles and both pipes, as a **(token, delivery)** pair — *which* of the 16 N64
+  selectors' value arrives, and *how* (texel0 / texel1 / `primary` = the one PICA-interpolated vertex
+  colour / `prev` / `const` = the single per-stage constant register). Verdicts: `SAME`,
+  `EQUIV(flat)` (same token; a per-draw RDP register so flat and interpolated carry the same number),
+  `EQUIV(flat batch)` (`envC` is only reached when `batchVaries(INPUT_2)` is false, so a vertex-0 fold
+  equals the per-vertex slot), `COLLAPSED`, `NEUTRAL(t,t,f)`, `DIFF`.
+- **The one token-level difference, and why it cannot reach these pixels.** `cc=12` cycle 0's lerp
+  factor (`LOD_FRACTION`, both pipes): the native planner does not classify it — `c3d_cls_rgb`'s
+  `default:` returns `C3D_S_UNSUP` ([`tgfx_c3d.c:1189`](../../port/src/tgfx_c3d.c)) and the plan's
+  `default:` arm draws **the shade** ([`:1365-1368`](../../port/src/tgfx_c3d.c)); the reference delivers
+  `LOD_FRACTION`'s own value, 255 unless `G_TL_LOD` ([`gfx_pc.cpp:2318`](../../port/fast3d/gfx_pc.cpp)),
+  folded from vertex 0. Two recorded facts neutralise it on the band owners: (a) `TGFX_MF_TEX1` is clear
+  there — `ownmat 10 cc=12 fl=00000005 … tex1=18623448`
+  ([`docs/gbi-free/findings/3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel.md:45`](findings/3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel.md)),
+  and bit 13 is `TGFX_MF_TEX1` ([`turok_gfx.h:251`](../../port/include/turok_gfx.h)) — so the native plan
+  collapses `C3D_S_TEX1 -> GPU_TEXTURE0` ([`tgfx_c3d.c:1347`](../../port/src/tgfx_c3d.c)) and
+  `INTERPOLATE(t, t, f) == t` for *any* `f` = **NEUTRAL(t,t,f)**; (b) `cc=13`'s `PRIMITIVE`-in-alpha is the
+  same token on both arms, differing only in delivery, and `prim_color` is a per-draw register ⇒
+  numerically equal — the null iter 173 measured with `nativeaprimshade 1`, now *derived*.
+- **Verdict:** for `cc=12` and `cc=13` the two rule sets deliver the same value to every operand that can
+  reach a pixel on the recorded population. With iter 176's two-file bound this says the 6.0475 residual is
+  **not** a combiner-rule difference in either `tgfx_c3d.c`'s planner or `gfx_citro3d.cpp`'s TEV builder;
+  what remains in those two files is **state programming and submission** (which chain is selected per
+  draw, the prim/env register values, stage count, replay ordering) — not rule content.
+- **The instrument is not inert (the contrast run):** `--have-tex1 1` gives the same combiner a real second
+  tile and the `DIFF(sub)` on cycle 0's factor reappears while `COLLAPSED` → `SAME`. So "the rules differ"
+  and "the rules differ *and it shows*" are now distinguishable, and §3's pass is a property of the material
+  class rather than of a vacuous comparison.
+- **Second instrument defect this exposed (recorded, not fixed):** `c3d_plan.unsupported` increments
+  **only** on a constant-register collision ([`tgfx_c3d.c:1596`](../../port/src/tgfx_c3d.c)
+  `if (s->const_collide) p->unsupported++`), **not** on the `C3D_S_UNSUP -> shade` substitution. Every
+  recorded `natdraw … unsup=0` therefore means "no constant collided", not "no operand was substituted" —
+  and `LOD_FRACTION` *is* substituted on the dominant world combiner. Left unchanged so recorded artifacts
+  stay comparable; named as a defect rather than quietly redefined.
+- Artifact: [`ab/iter177-cc-operand-decode.md`](ab/iter177-cc-operand-decode.md) — both runs verbatim.
+- Finding: `docs/gbi-free/findings/3ds6-the-combiner-rule-sets-deliver-the-same-value-and-the-tool-modelled-the-wrong-chain.md`
+  (published to the vault at `10-projects/turok/findings/`). Playbook: "before comparing two implementations'
+  rules, establish which of the implementation's variant paths the subject population actually takes — a rule
+  comparison against a path the code never selects reports a defect in the rules; and state the VALUE side
+  (a per-draw register, a collapsed sampler) beside the rule side, or a difference that cannot reach a pixel
+  reads exactly like a residual candidate."
+- **NEXT (named, and it is now a *state* question, not a rule question):** the band owners' TEV chain choice
+  is the one thing the native arm does not have. Add a census field to `natdraw` that prints which of the
+  reference's three chains the *same* combiner would select (`envS`/`envC` by `batchVaries` over the INPUT_2
+  lane, i.e. over the shade) beside the native plan, then read it against the per-material residual table. A
+  `cc=12` draw whose shade varies but whose native plan folds a constant (or vice versa) is a *state* defect
+  the operand decode above cannot see — and the per-material residual table (iter 151: `mat 29 = 25.59`) is
+  already the population to rank against.
