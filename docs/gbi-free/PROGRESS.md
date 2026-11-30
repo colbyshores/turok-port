@@ -1224,6 +1224,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T150200Z.md`
 > sha256 of the pre-compaction file: `14617fad2bd2cf1d311d8fcce822b0d2e2cde0d13a7bb06a9bb2c752b1def79c`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T150832Z.md`
+> sha256 of the pre-compaction file: `ccc7c2e1b9840f37a1f2360a900db1e2040982f21c4a9d1b49c969dc04181aaa`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1498,18 +1504,6 @@
     instrument alive. `src/PR/tengine/fx.c` is converted (S9): the prologue's EMITS are gated but its two
     `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
     (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
-  - **PARTIAL (iter 288) — 2 of 14 files converted: `fx.c` (S9) + `textload.c` (S2); 12 remain, then the Decompress DL build.**
-    `src/PR/tengine/textload.c` `CTextureLoader__LoadTexture` is the *emit-only* class: the decision
-    (`loadBitmap || loadPalette`, :388-391) is the engine's own and already shared (Fast3D cache statics + the native
-    decode at :449-453), and everything from `tileU` down (the per-format `gDPLoadTextureBlock*`/`gDPSetTextureLUT`
-    switch, the MM16RGBA mip-map `gSPDisplayList`, the `else gDPPipeSync`, the trailing `gSPTexture` tile scale) feeds
-    only the Fast3D arm — the native material takes its tile scale from the same `MultU/MultV` (geometry.c:842-853).
-    ★ **New trap: a `#if` can absorb a closing brace** — the first cut swallowed the `}` of `if (loadBitmap…)`'s block
-    (its `{` is outside the gate), so `TUROK_GBI_DL=1` compiled and `=0` failed at EOF. **Compile BOTH gate values.**
-    Measured (two binaries, `GFX=egl`, f0/t0, 640x480): `TUROK_NATIVE=all` w0@120 and w6000@120 both **mae 0.00 / AE 0**
-    (byte-identical); positive control on the arm the deletion touches — `TUROK_NATIVE=0` w0@120 gate1 vs gate0
-    **mae 48.11** (textured 362 KB PNG vs untextured 108 KB) — so the mae-0 pair is a real hand-off, not two empty
-    frames. Still open in the file: the now-unreferenced static `gsSP*` mip-map `Gfx` DLs (P5-acceptance data cleanup).
   - → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
