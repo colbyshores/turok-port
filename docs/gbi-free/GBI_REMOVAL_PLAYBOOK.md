@@ -4719,3 +4719,22 @@ bar, also used by `cheats.c:816` / `options.c:917`) has **no native transport** 
 `s10-solid-2d-fills-staged-and-the-text-parity-was-vacuous.md`. Gating it blind would delete visible pixels from
 the native arm. It needs its S10 leaf transport (or an explicitly documented hole) first. Finding:
 `p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md` §8.
+
+### iter 292 — `pause.c` (P5 risk order #6): the first file whose delete needs a transport first
+
+`pause.c`'s only GBI draw (`CPause__DrawBar`, the pause/options/cheats selection bar: 8 `G_CC_SHADE`
+vertices → 3×6 `gSP2Triangles`) has **no native transport**, so gating it under `TUROK_GBI_DL` would
+delete visible pixels on the native arm. The prologue (`CPause__InitPolygon`: pipe sync / XLU_SURF /
+cycle type / geometry mode) **is** gated — both values compile (PC `=1` 141,100 B vs `=0` 139,868 B) —
+while `CGeometry__SetCombineMode` (a decision) and **both `gSPMatrix` loads** (MVP authority) stay
+ungated. A `TGFX_PRIM_TRIS` stage of the identical 18 triangles was written: it records correctly
+(28 bars / 150 frames, `nv=54`), **but the interpreter never replays it** (no `nv=54` in the
+`TUROK_NATIVE_DYNLOG` census, no `TUROK_NATIVE_INDEXLOG` desync), so the stage was backed out rather
+than ship a bar that draws nothing. Two traps banked: (1) `tgfx_native_stage_dyn` **records only** —
+the `gDPNoOpTag` the stager emits *is* the draw, and a stage without its tag is a silent no-op (the
+first cut forgot it and the bar vanished); (2) a direct `gDPSetRenderMode` bypasses
+`CGeometry__SetRenderMode`, so the engine's `current_render_mode` is **stale** here — a native material
+must name `XLU_SURF` literally (the one place the "copy the mode globals" rule is wrong). Also
+confirmed the `pause` golden scene does **not** contain the bar (its A/B row is byte-identical to the
+standing one, `diff_pct` included) — same vacuity class as the automap scene.
+Finding: [findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md)

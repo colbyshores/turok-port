@@ -1621,27 +1621,65 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	static Mtx	mPause ;
 	CMtxF	 		mfPause ;
 
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++) ;
 	gDPSetRenderMode((*ppDLP)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
 	gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE) ;
+#endif
+	/* ★ DECISIONS, kept in both arms: CPause__DrawBar's native material copies this combine id, and
+	 * the direct gDPSetRenderMode above sets the XLU_SURF render mode the material names literally
+	 * (it never goes through CGeometry__SetRenderMode, so `current_render_mode` is NOT the bar's
+	 * mode — a native bar material must name XLU_SURF literally). */
 	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
+#if TUROK_GBI_DL
   	gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG);
 	gSPSetGeometryMode((*ppDLP)++, G_SHADE | G_SHADING_SMOOTH);
-
-	// set up the orthographic projection matrix
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mtx_pause),
-	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+#endif
 
 	// create a model matrix, with proper 2d coordinates (0,0 topleft)
 	CMtxF__Scale(mfPause, 1, -1, 1);
 	CMtxF__PostMultTranslate(mfPause, 0, SCREEN_HT, 0);
 
 	CMtxF__ToMtx(mfPause, mPause);
+	/* ★ NOT GATED (both arms, `TUROK_GBI_DL=0` too): the two matrix loads are the bar's MVP
+	 * AUTHORITY, not an emit — any future native bar replays under the interpreter's LIVE MP, so
+	 * gating these would put every bar under whatever projection the world left behind. Same
+	 * hazard as map.c's PROJECTION load and particle.c's orientation matrix
+	 * (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md §7/§6). */
+	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mtx_pause),
+	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mPause),
 	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 	polyvertex = 0 ;
 }
+
+/* ★★ P5 (iter 292) — THE BAR HAS NO WORKING TRANSPORT YET, AND THIS COMMENT IS THE MEASUREMENT.
+ * `CPause__DrawBar` emits 3 columns x 6 `gSP2Triangles` of `G_CC_SHADE` under the pause ortho and
+ * stays on the GBI path in BOTH arms, so gating its emit under `TUROK_GBI_DL` would delete visible
+ * pixels on the native arm — the one mistake the P5 series exists to prevent
+ * (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md §8).
+ *
+ * What was tried and what it revealed. A `TGFX_PRIM_TRIS` stage of the same 18 triangles (the
+ * particle transport: pixel-space verts, per-vertex `cn` colour, replay under the interpreter's
+ * live MP, which at this point IS the pause MVP) is geometrically right and needs no new HAL
+ * primitive — and it was built and instrumented this turn. It stages (28 calls over 150 frames,
+ * `nv=54`, marker `gDPNoOpTag(TGFX_NATIVE_TAG_MASK|idx)` emitted in place of the gSPVertex block)
+ * but `tgfx_draw_dyn_mvp` never sees it: `TUROK_NATIVE_DYNLOG=1` at the pause frame lists every
+ * other dynamic draw (the HUD quads, the particles) and NO `nv=54` line, and
+ * `TUROK_NATIVE_INDEXLOG=1` reports no index desync — i.e. the marker is not reaching the
+ * interpreter's G_NOOP replay at all for this DL. Until that is explained the stage stays OUT:
+ * a staged draw whose marker is never replayed draws nothing, which is strictly worse than a
+ * measured 0.88 mae from the GBI arm.
+ *
+ * NEXT PROBE (do this before converting `pause.c`): does the pause overlay's display list reach
+ * `gfx_run` at all on the native arm? `TUROK_FAKEINPUT=9` + `TUROK_NATIVE_DYNLOG=1` at frames
+ * 20..200 shows the pause BOXES (`[hud] box px=(70,30 180x1) ...`) but the pause scene's A/B row
+ * (`pause|90|150`) is byte-identical to the pre-change row — including `diff_pct`, which a real
+ * staged-then-deleted bar could not be. That points at the `pause` GOLDEN SCENE not containing the
+ * bar (the same vacuity class as the `map` scene, findings/the-golden-map-scene-does-not-contain-
+ * the-map.md), so the census must come first; then bisect marker-vs-walk with
+ * `TUROK_NATIVE_RANGE`/`TUROK_NATIVE_INDEXLOG`. */
 
 
 
@@ -1852,6 +1890,7 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 	vtxs[polyvertex].v.cn[3] = 0 ;
 	polyvertex++ ; 
 
+	/* NOT gated: no native transport yet — see the comment above CPause__DrawBar. */
 	gSPVertex((*ppDLP)++,
      			 RSP_ADDRESS(vtxs),
      			 polyvertex, 0);
