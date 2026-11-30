@@ -6014,3 +6014,23 @@ Phase 5b half that wants code is the **pre-swizzled RGBA5551/RGB565** payload �
 non-destructive (pure function of the RGBA8), which is exactly the test this finding applies.
 
 Finding: [findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md](findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md).
+
+### iter 338 — Phase 5b mesh emit: 3482/3670 sections, 1.95 MiB deduped, and the 188 gap is a rule not a bug
+
+The mesh half's emit landed (`tools/bake_3ds.py --emit-mesh`). Measured on the retail ROM:
+**3670 sections walked, 3482 baked, 188 morph-skipped, 0 empty; 3345 unique keys; 97 616 vertices;
+266 856 indices (88 952 tris); 2.00 MiB payload, 1.95 MiB deduped.** The 188 are exactly the
+`nParts >= 3` nodes the runtime itself refuses to bake (`geometry.c:2686-2702`, `CGeometry__Morph`
+rewrites their Vtx array in place every frame), and they are reported per `(object, node, part,
+section)` so the count cannot drift into "a parser gap". The index builder mirrors the 32-entry
+vertex-cache slot map and **refuses** a section whose index count is not `3 * n_facets` rather than
+silently baking the fewer triangles the runtime's drop-path would produce — all 3482 pass, a second
+independent confirmation of the "0 uninitialised slots" census. Structural check over the emitted
+files: unique intervals tile `mesh.bin` exactly, every index `< nv`, no key maps to two payloads,
+key sequence identical across two walks. The iter-337 sizing estimate (≈2.17 MiB) was conservative —
+morph exclusion + dedupe brings it to 1.95 MiB, decision unchanged. Remaining: a `tgfx_meshbake`
+runtime reader + vertex dump so "byte-for-byte" is a comparison, and the checker must **mask the
+shade bytes** (the runtime overwrites `cn[0..2]` on PRELIT sections, so an unmasked compare fails on
+exactly the sections the bake helps).
+
+Finding: [findings/phase5b-the-mesh-emit-is-2-mib-and-188-sections-cannot-be-baked.md](findings/phase5b-the-mesh-emit-is-2-mib-and-188-sections-cannot-be-baked.md).
