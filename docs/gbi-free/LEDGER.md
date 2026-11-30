@@ -318,3 +318,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T16:56:33Z | 303 | deepseek-v4.1-flash | done | green | 8298e3c | 4 | P5 — un-gate the combine emit (it is state authority for the last surviving GBI draw); `TUROK_GBI_DL=1` vs `=0` now AE 0 on `walk6000` — done — build green [emu:BOOT_OK] |
 | 2026-11-30T17:03:38Z | 304 | deepseek-v4.1-flash | done | green | d36603f | 3 | P5 cleanup — bar staged (last 2-D GBI draw) + its emit gated; gate currency measured — done — build green [emu:BOOT_OK] |
 | 2026-11-30T17:10:47Z | 305 | deepseek-v4.1-flash | done | green | a455090 | 5 | P5 — the last two 2-D-layer emitters (combine switch + `COnScreen__Init16BitDraw` prologue) gated — done — build green [emu:BOOT_OK] |
+| 2026-11-30T17:17:36Z | 306 | deepseek-v4.1-flash | done | green | 43cd065 | 4 | P5 cleanup / S4 3DS z-reset executor — done — build green [emu:BOOT_OK] |
