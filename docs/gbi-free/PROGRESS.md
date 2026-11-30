@@ -2105,3 +2105,29 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   7221→6912, so cross-frame pixel comparison is invalid), and (c) answer the sharpened question: does the
   native `input1` shade lane for material 29 carry what Fast3D reads for the same vertices? Print per-material
   `sh` min/max/count from `natshade` (it reads the vertex lane) rather than the frame mean.
+
+### iter 151 — the frame residual is per-material, the table is deterministic, and the mip lattice does not own it
+
+- Finding: [findings/3ds6-the-frame-residual-is-a-per-material-ac-deficit-and-the-mip-lattice-does-not-own-it.md](findings/3ds6-the-frame-residual-is-a-per-material-ac-deficit-and-the-mip-lattice-does-not-own-it.md)
+  (vault: `10-projects/turok/findings/gbi-free-3ds6-the-frame-residual-is-a-per-material-ac-deficit-and-the-mip-lattice-does-not-own-it.md`).
+  **Measurement-only turn** (no source change): first use of the iter-150 frame-locked census + owner dump.
+- **Two boots, `warp 2000`, `capture_frame 300`, `BOOT_OK` both**, the only difference `nativemip 0` → `nativemip 1`
+  (reference arm = the existing `/tmp/iter130_A.ppm` at the same warp/frame). `tools/ppm_ab.py --owner`.
+- **The table reproduces exactly across boots** — `mat 29 = 25.59`, `mat 30 = 20.99`, `mat 31 = 15.48`,
+  `mat 4 = 11.80` in both runs; only the `cc=12 fl=0x5 mip=1` rows moved under the lever. That is what makes the
+  ranking quotable: the A/B + owner lattice is now a measuring instrument, not a scene-drift lottery.
+- **The mip chain fires, helps ~2 %, and is not the owner:** `mae 6.0475 → 5.9146`, `bad_pct 27.39 → 26.52`, and
+  the `cc=13 mip=0` band owners (mat 29/30/31) do not move at all. iters 144/147/148's retirement was correct but
+  *rect*-scoped (that rect's owners are `mip=0`, so a `cc=12` mip question could never appear there).
+- **23 % of the frame is done:** region `x 100..240, y 110..270` is 83.3 % bit-identical at `mae 0.23`; the near
+  band (`x < 100`) matches means to 0.1 luma (101.1 vs 101.2 R) while losing 15 % of luma sd (33.6 → 28.5), 2.3 %
+  exact — **mean preserved, AC lost**, and whole-frame `--by-grad` is flat-ish (0.83–0.93) across buckets, i.e. a
+  uniform value compression, not a resample of detail.
+- **`pred` is retired for `lit=1` rows** (it is texel × a signed int8 normal there); **`ownmat`'s `tex=` column is
+  `mat.tex1` and prints one repeated value for 27 materials** — rename to `tex0/tex1` before reading it.
+- **NEXT (named, one boot, one lever):** `nativeshade <0|1>` — force the lit vertex colour to (255,255,255,α)
+  after lighting so a `TEXEL0*SHADE` combiner becomes `TEXEL0`, one boot per arm at `capture_frame 300`. Shade
+  toward 1.0 ⇒ the lighting/shade computation owns the band; unchanged ⇒ it is downstream, and `nativestagepass`
+  (existing lever, `port/src/config.c:460`) is next.
+- Playbook: "Run an A/B instrument twice before you attribute anything with its ranking" + "scope your
+  retirements, then re-check them at the next scale".

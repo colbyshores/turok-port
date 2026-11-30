@@ -3476,3 +3476,22 @@ matched to an artifact.
 material's arithmetic when the lane holds a colour. On a `lit=1` draw the same lane holds a signed normal, so
 the arithmetic is meaningless there — gate such a column on `lit==0` in the code, or the log will read as
 evidence (iter 148 did exactly that).
+
+## Run an A/B instrument twice before you attribute anything with its ranking
+
+The 3DS-6 per-draw residual table (`tools/ppm_ab.py --owner`) attributes a pixel residual to the *draw* that
+owns each lattice probe. Its numbers are only usable for attribution if the two arms are the same scene — and
+the usual way to "know" that is to assume it. The cheaper, honest way: run the same pair twice, with one lever
+moved in between, and check that the rows the lever *cannot* reach come back identical. In iter 151 two boots at
+`warp 2000`, `capture_frame 300` returned `mat 29 = 25.59`, `mat 30 = 20.99`, `mat 31 = 15.48`, `mat 4 = 11.80`
+in both runs, while every `cc=12 mip=1` row moved under `nativemip 1` and every `cc=13 mip=0` row did not.
+
+**Rule.** Before quoting a per-draw ranking, run the pair a second time with a lever aimed at one known class and
+read two things: the untouched rows must be identical (the instrument is deterministic) and the targeted rows
+must move (the lever fires). Both facts come from the same boot you were going to spend anyway.
+
+**Corollary — scope your retirements, then re-check them at the next scale.** Three earlier iterations retired
+"the mip chain is not the owner" on a rect whose covering draws are `cc=13, mip=0`; the frame-level table shows
+the chain *does* move the `cc=12` class (frame `mae 6.05 → 5.91`). Both statements are true. A retirement is a
+statement about the population it was measured on, so when the population changes (a rect → a frame, one
+material class → all of them) the old retirement says nothing until it is re-run.
