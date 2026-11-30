@@ -1504,6 +1504,19 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 290) — FOUR files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11); 11 files remain, then the Decompress DL build.**
+    `map.c` is the fourth conversion class: the prologue is PURE emit (no state the native material reads —
+    `MapNativeFlush` names `G_CC_SHADE` + `G_RM_AA_XLU_LINE`'s net effect itself), the `MAP_VTX`/`MAP_LINE`
+    GBI branches compile away under `TUROK_GBI_DL=0`, but **both `gSPMatrix(MODELVIEW)` loads stay** and so does
+    the `gSPMatrix(mtx_map, PROJECTION)` one — they are the map's MVP authority (the batches replay at their
+    NOOP markers under the interpreter's live MP). Measured with the isolated-TU control: gate1-vs-gate0 on the
+    native arm (map open) **AE=0 / mae 0.00**, on the Fast3D arm **AE=2058 px / mae 0.706** (the emits painted
+    the whole map) and gate0+`TUROK_NATIVE=0` draws **no map at all** (the named hole). **★ The instrument
+    exposed a defect in the golden set: the `map` scene (`fakeinput 10`, frame 200) contains NO automap** — a
+    dynamic-draw census shows zero `TGFX_PRIM_LINES` stages at that frame, so every `map` A/B row so far was
+    measuring the world (`mae 0.72` is the world residual). A REAL map frame (`turok.cfg forcemap 1`) measures
+    `mae 0.722 / bad_pct 0.0000` native-vs-GBI. Re-pointing the golden row is open work — see
+    [findings/the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md).
   - **PARTIAL (iter 287) — the gate exists and one file is converted; 13 files remain, then the Decompress DL build.**
     `TUROK_GBI_DL` (`port/include/turok_port.h`, UNCONDITIONAL so the N64 build can never see it as 0) is the
     compile-time gate, wired through `tools/build_port.sh:50` and `Makefile.3ds:65`; default `1` keeps every A/B
@@ -1511,6 +1524,7 @@
     `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
     (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
   - → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
+  - → detail: [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

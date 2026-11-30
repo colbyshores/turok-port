@@ -68,11 +68,21 @@ static int			s_mapNativeOn;
 /* The four emit sites below each become ONE macro call, so the GBI emit and its native
  * accumulation can never drift apart: the native arm appends the same endpoints, the GBI arm
  * is the untouched gSPVertex/gSPLine3D. On an N64 build both macros are the plain emits. */
+#if TUROK_GBI_DL
 #define	MAP_VTX(ppDLP, pbase, n, v0) \
 	do { if (!s_mapNativeOn) { gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0)); } } while (0)
 #define	MAP_LINE(ppDLP, pbase, a, b) \
 	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } \
 	     else { gSPLine3D((*ppDLP)++, (a), (b), 0); } } while (0)
+#else
+/* ★ P5 (TUROK_GBI_DL=0): the gspL3DEX emits are gone, so the native accumulation is the ONLY
+ * consumer. `s_mapNativeOn` is deliberately NOT forced on: with the native seam off there is no
+ * map renderer at all in this build — a named hole, exactly like fx.c's declined ribbons, rather
+ * than a silent Fast3D fallback that P5 acceptance would have to keep alive. */
+#define	MAP_VTX(ppDLP, pbase, n, v0) ((void)0)
+#define	MAP_LINE(ppDLP, pbase, a, b) \
+	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } } while (0)
+#endif
 #define	MAP_LINE_IDX(ppDLP, pbase, a, b) MAP_LINE(ppDLP, pbase, a, b)
 #else
 #define	MAP_VTX(ppDLP, pbase, n, v0)     gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0))
@@ -300,6 +310,14 @@ void CEngineApp__DrawMap(CEngineApp *pThis)
 
 	CEngineApp__SetupSegments(pThis);
 
+#if TUROK_GBI_DL
+	/* ★ P5 (TUROK_GBI_DL=0): this prologue is pure EMIT with no decision half to preserve — the
+	 * native map's material is fixed in MapNativeFlush (it names G_CC_SHADE and G_RM_AA_XLU_LINE's
+	 * net effect itself, precisely because this DL is written by hand and says nothing to the
+	 * geometry.c mode cache), and the render target is the backend's own frame. The PROJECTION
+	 * load below is NOT part of the prologue: it is the map's MVP authority, which the native
+	 * batches replay under at their NOOP markers, so it must stay (the particle.c lesson — an
+	 * emit that is also an INPUT cannot be deleted). */
 	gSPDisplayList(pThis->m_pDLP++, RSP_ADDRESS(rspinit_dl));
 	gSPDisplayList(pThis->m_pDLP++, RDP_ADDRESS(rdpinit_dl));
 
@@ -316,6 +334,7 @@ void CEngineApp__DrawMap(CEngineApp *pThis)
 	gSPSetGeometryMode(pThis->m_pDLP++, G_SHADE | G_SHADING_SMOOTH) ;
 	gSPTexture(pThis->m_pDLP++, 0, 0, 0, 0, G_OFF);
 	gSPClipRatio(pThis->m_pDLP++, FRUSTRATIO_6);
+#endif
 
 	gSPMatrix(pThis->m_pDLP++, RSP_ADDRESS(&mtx_map),
 	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
@@ -503,10 +522,12 @@ static void MapNativeFlush(Gfx **ppDLP)
 		 * snaps on rather than ramping). Using XLU_SURF_NODEPTH here blended every line by its
 		 * cn[3] instead, so the map came out ~40-95% of the reference's brightness with a half-
 		 * covered edge — measured as the whole of the S11 A/B residual
-		 * (findings/s11-map-residual-is-missing-segments.md). TGFX_RM_TEX_EDGE_NODEPTH is the
-		 * same state minus the depth test/write the map has no use for (it clears G_ZBUFFER),
-		 * and tgfx_gl.c:358 applies the identical 0.19/discard rule. */
-		mat.key.render  = (uint16_t) TGFX_RM_TEX_EDGE_NODEPTH;
+		 * (findings/s11-map-residual-is-missing-segments.md). The preset that says that net effect in
+		 * one name is TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH: the reference's 0.19 cutout, then the fragment
+		 * written OPAQUE (blend off), depth off as the map's cleared G_ZBUFFER wants. Both backends
+		 * realize it in the same change (tgfx_gl.c,tgfx_c3d.c) — TEX_EDGE_NODEPTH would have been the
+		 * C3D arm's 0xC0 HW-foliage cutout, which DISCARDS a dim region instead of drawing it. */
+		mat.key.render  = (uint16_t) TGFX_RM_TEX_EDGE_OPAQUE_NODEPTH;
 		mat.key.flags   = 0;
 		mat.tex         = TGFX_NULL;
 		mat.prim[0] = mat.prim[1] = mat.prim[2] = mat.prim[3] = 255;

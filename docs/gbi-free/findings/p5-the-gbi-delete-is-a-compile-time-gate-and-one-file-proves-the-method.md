@@ -193,3 +193,75 @@ not the census.)
 (`make -f Makefile.3ds TUROK_GBI_DL=0 …` prints the line, then compile it by hand to `/tmp`) because the
 3DS make keys objects by path, not by defines — a stale `.o` would otherwise hide a brace/structure error in
 the `=0` arm. 3DS emu gate after the conversion: `BOOT_OK`.
+
+## §7 (iter 290) — `map.c` (S11): the file whose MVP authority is a PROJECTION load, and the census that found a vacuous golden scene
+
+`src/PR/tengine/map.c` is the fourth conversion class after `fx.c` (emit + decision), `textload.c` (pure emit)
+and `particle.c` (an emit that is also an input). Its distinguishing feature: the map's two dynamic batches are
+replayed at their NOOP markers under the interpreter's **live MP**, which for the automap is set by **three**
+matrix loads in this file —
+
+- `map.c:320` `gSPMatrix(&mtx_map, G_MTX_PROJECTION | LOAD | NOPUSH)` in `CEngineApp__DrawMap`;
+- `map.c:642` `gSPMatrix(&mMap[even_odd], G_MTX_MODELVIEW | LOAD | NOPUSH)` in `DoDrawMap`;
+- `map.c:1010` `gSPMatrix(&mIdent[even_odd], …)` — the compass scope, which is why `MapNativeFlush` is called
+  twice (once per scope, `map.c:1007`/`1054`).
+
+All three stay **ungated**. A `MODELVIEW` load is the same "emit that is also an INPUT" as particle.c's
+orientation matrix; the `PROJECTION` load is the same hazard one level *up* — gate it and every map batch
+replays under whatever projection the world left behind. Nothing in the native material compensates: the
+material is fully self-describing (`MapNativeFlush` hard-codes `G_CC_SHADE__G_CC_SHADE` + the TEX_EDGE net
+effect precisely *because* the map writes its DL by hand and the geometry.c mode cache says nothing about it).
+
+What IS deleted: the `CEngineApp__DrawMap` prologue — `rspinit_dl`/`rdpinit_dl` display lists,
+`gDPSetColorImage`, pipe sync, cycle type, `gDPSetRenderMode`/`gDPSetCombineMode`, the geometry-mode
+clear/set, `gSPTexture(G_OFF)`, `gSPClipRatio` (`map.c:303-318`, now inside `#if TUROK_GBI_DL`) — and, at the
+macro level, the two `gspL3DEX` emits:
+
+```c
+#if TUROK_GBI_DL
+#define MAP_VTX(...)  do { if (!s_mapNativeOn) { gSPVertex(...); } } while (0)
+#define MAP_LINE(...) do { if (s_mapNativeOn) { MapNativeVert(..); } else { gSPLine3D(...); } } while (0)
+#else
+#define MAP_VTX(...)  ((void)0)          /* the native accumulation is the only consumer */
+#define MAP_LINE(...) do { if (s_mapNativeOn) { MapNativeVert(..); } } while (0)
+#endif
+```
+
+`s_mapNativeOn` is deliberately **not** forced on in the `=0` build: with the native seam off there is then
+no map renderer at all, which is a named hole with a visible consequence (see the measurement below), not a
+silent Fast3D fallback that P5 acceptance would have to keep alive.
+
+**Measurement (isolated-TU control, `GFX=egl`, 640×480, `TUROK_FPS=0 TUROK_TICK_FPS=0`, warp 0 frame 200,
+`turok.cfg forcemap 1` so the automap is actually open):**
+
+| arm | comparison | AE (px) | mae | bad_pct |
+|---|---|---|---|---|
+| `TUROK_NATIVE=0` | map.c gate1 vs gate0 — **positive control** | **2058** | **0.706** | 0.670 % |
+| `TUROK_NATIVE=0` | gate0, map OFF vs map ON — *is anything left?* | **0** | 0.00 | 0 |
+| `TUROK_NATIVE=all` | gate1 vs gate0 — **the gate** | **0** | **0.00** | 0 |
+| `TUROK_NATIVE=all` | gate1, map OFF vs map ON (the seam owns pixels) | 2058 | 0.706 | 0.670 % |
+| `TUROK_NATIVE=all` vs `=0` | S11 parity on a real map frame | 153740 | **0.722** | **0.0000** |
+
+Read together: the GBI emits owned exactly 2058 px (0.67 % of the frame — the automap is a thin line overlay,
+so a whole-frame `diff_pct` would have been a terrible detector of "was it live?"), deleting them removes
+**all** of those pixels from the Fast3D arm, and the native arm is byte-identical. The last row is the parity
+gate on a frame that really contains the map: `mae 0.722`, visible-coverage **0.0000 %** — PASS, and
+indistinguishable from the map-OFF residual (0.722), i.e. the native map costs no residual of its own.
+
+**Both gate values compile on both targets** (PC: whole-tree `TUROK_GBI_DL=0` links, `/tmp/tr_dl0/turok`; ARM:
+`map.c` compiled by hand at `=0` and `=1`, 13456 vs 14404-byte objects, i.e. the gate really removes code).
+
+**The trap this file exposed — a golden scene that does not contain the seam it names.** The `map` scene in
+`tools/golden_capture.sh` is `map|200|240|TUROK_WARP=0 TUROK_FAKEINPUT=10` (walk 180 frames, then hold L). A
+`TUROK_NATIVE_DYNFRAME=200` dynamic-draw census on that run stages **31** draws at frame 200 and **none of them
+is a `TGFX_PRIM_LINES` batch** (every one is a particle/HUD `nv=4/6/18`); the same census with `forcemap 1`
+shows the two map scopes (`nv=34` and `nv=12`, `tex=0`, `wmin=32` — the map's ortho `w=32`, not `w=1`) on every
+frame. So the recorded `map` A/B row (`mae 0.82`) and the whole P4/S11 "map parity" claim were measuring the
+**world**, not the automap — the same vacuity class as the S9 `verts=0` frames in §3, caught the same way (a
+census, not a screenshot). The scene row needs re-pointing at a frame where the map is up; see
+`the-golden-map-scene-does-not-contain-the-map.md`.
+
+**Open in this file / next turns:** the 2-D leaves in `map.c` are already dead code (the `gDPSetScissor` and the
+`gDPFillRectangle` backdrop block are commented out in the leak, `map.c:323-337`), so nothing else here emits.
+Remaining files in the risk order from §1: `sun.c` (S12) → `pause.c` 2-D leaves → `onscrn.c` (S10) →
+`geometry.c` (S2) → `tengine.c`/`scene.c` (S4/S5).

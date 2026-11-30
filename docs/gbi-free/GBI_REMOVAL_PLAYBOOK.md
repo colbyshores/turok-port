@@ -4663,3 +4663,29 @@ before reading any number**, and write the object where the link glob actually l
 error in the `=0` arm (PC `=0` whole-tree build + a hand-compiled ARM `=0` object + emu `BOOT_OK` this turn).
 
 Detail: [findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md).
+
+## iter 290 — P5 file 4 (`map.c`, S11): the MVP authority is a PROJECTION load, and the census that caught a vacuous golden scene
+
+The automap's dynamic batches replay at their NOOP markers under the interpreter's **live MP**, which this file
+sets with three matrix loads — `gSPMatrix(&mtx_map, G_MTX_PROJECTION)` in `CEngineApp__DrawMap` and two
+`G_MTX_MODELVIEW` loads (`mMap`, `mIdent`) inside `DoDrawMap`, one per staging scope. **All three stay
+ungated**: the modelview ones are the particle.c "emit that is also an INPUT"; the projection one is the same
+hazard one level up (gate it and every map batch replays under the world's leftover projection). No native
+material compensates — `MapNativeFlush` hard-codes its combine/render mode precisely because the map writes its
+DL by hand. Everything else goes: the `DrawMap` prologue (`map.c:303-318`) and, at macro level, the
+`gSPVertex`/`gSPLine3D` branches of `MAP_VTX`/`MAP_LINE`.
+
+Measured with the isolated-TU control (`GFX=egl`, warp 0 frame 200, `turok.cfg forcemap 1`): `TUROK_NATIVE=0`
+gate1-vs-gate0 **AE=2058 px / mae 0.706** (the emits painted the whole overlay), gate0 with the native seam off
+draws **nothing** (the named hole is visible, not silent), `TUROK_NATIVE=all` gate1-vs-gate0 **AE=0 / mae 0.00**.
+S11 parity on a frame that really contains the map: `mae 0.722`, visible coverage **0.0000 %** — PASS.
+
+★ **The instrument found a defect in the harness, not just in the file.** The `map` scene
+(`map|200|240|TUROK_FAKEINPUT=10`) contains **no automap**: the frame stages 31 dynamic draws and none is a
+`TGFX_PRIM_LINES` batch, so every `map` A/B row recorded so far (including the PC `mae 0.82` quoted in the
+3DS-7d box) was measuring the world. Force the overlay (`forcemap 1`) and the two scopes appear on every frame
+(`nv=34`, `nv=12`, ortho `w=32`). The lesson generalises: a thin overlay owns <1 % of the frame, so whole-frame
+`mae` cannot tell present from absent — census the scene at its capture frame, or force the feature and require
+the frame to move. Re-pointing the golden row is open work
+(`findings/the-golden-map-scene-does-not-contain-the-map.md`); next files in risk order: `sun.c` (S12) →
+`pause.c` 2-D leaves → `onscrn.c` (S10) → `geometry.c` (S2) → `tengine.c`/`scene.c` (S4/S5).
