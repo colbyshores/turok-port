@@ -50,7 +50,16 @@
  * DL and the marker's matrix is the interpreter's LIVE MP, so a file can only be converted once
  * every seam it stages THROUGH the interpreter in that file has a transport. Convert file by
  * file (see docs/gbi-free/PROGRESS.md P5), and verify with a pixel-equivalence capture of the
- * TUROK_NATIVE=all arm (TUROK_GBI_DL=1 vs 0) before moving on. */
+ * TUROK_NATIVE=all arm (TUROK_GBI_DL=1 vs 0) before moving on.
+ *
+ * ★ WHAT IS LEFT AT `=0` (iter 315 census, `TUROK_NATIVE_DLCOUNT`, w0/pause/map): the frame DL is
+ * 2146 commands with **zero** geometry/raster ops (G_VTX 0, G_TRI1 0, G_TRI2 0, G_CULLDL 0, G_LINE3D
+ * 0, G_TEXRECT 0, G_FILLRECT 0) against 15692 commands and 737/5038/250 when the DL is live (=1,
+ * TUROK_NATIVE=0). The remainder is ONLY 344 G_NOOP markers + the state words those markers read
+ * back (geometry mode ~723, MP matrices 287+21 POPMTX, lookat 6) + ~110 rdp words with no consumer.
+ * So "Fast3D behind a build flag" = replace `gfx_run_dl` with a state-only marker walker; the
+ * rasteriser half is already unreachable. See
+ * findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md. */
 #ifndef TUROK_GBI_DL
 #define TUROK_GBI_DL 1
 #endif

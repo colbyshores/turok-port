@@ -5293,3 +5293,29 @@ tree it describes), and a merged report is a **mixed-binary** artifact unless ev
 P5 cleanup's remaining half is unchanged and is the *build flag*: Fast3D is still compiled
 unconditionally (`tools/build_port.sh:88-93`, `Makefile.3ds:136`), not more per-file conversion.
 Finding: [findings/golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md).
+
+## iter 315 — P5: the `=0` frame carries ZERO geometry commands, so "delete the interpreter" is "delete the walker's rasteriser half"
+
+The build-flag half of P5 was an unmeasured statement ("Fast3D is still compiled"). Before writing a
+link-level switch, measure what the interpreter still DOES at `TUROK_GBI_DL=0`. The existing census
+instrument answers it with no new code: `TUROK_NATIVE=all TUROK_NATIVE_DLCOUNT=1` on the `=0` binary
+(`port/fast3d/gfx_pc.cpp:4212` arms it, `:4223` prints the per-opcode histogram built at `:3413`).
+
+`w0`, `GFX=egl` 640x480, `TICK=0`, 2146 commands/frame — and **`G_VTX` 0, `G_TRI1` 0, `G_TRI2` 0,
+`G_CULLDL` 0, `G_LINE3D` 0, `G_TEXRECT` 0, `G_FILLRECT` 0**. What remains is 344 `G_NOOP` native
+markers plus the state words those markers read back (geometry mode 361+362, `G_MTX` 287,
+`G_POPMTX` 21, `G_MOVEMEM` 6 — the lookat axes) and ~110 rdp words with no consumer at all
+(`fc`/`fa`/`fb`/`f5`/`f3`/`f2`/`fd`/`ff`/`fe`/`ed`/`f7`). The live-DL control (`=1`,
+`TUROK_NATIVE=0`) is 15692 commands with `04:737 b1:5038 bf:250 be:145 e4:9 f6:3`, which is what
+makes the zeros a measurement rather than an absence. Pause (2421 cmds, `c0:503`) and map (2380,
+`c0:429`) split the same way — the class split is a property of the build, not of the scene.
+
+**Consequences.** (1) The 15 692 → 2 146 drop says the Fast3D *rasteriser* is already unreachable
+under `=0`; excluding the interpreter from the link therefore starts with a **state-only marker
+walker** (matrices + geometry mode + lookat + `G_DL`/`G_ENDDL`/`G_NOOP`), not with an audit of
+`gfx_pc.cpp`'s draw path. (2) The ~110 dead rdp words are the cheapest deletion left **but they do
+not block the link** — do not tick this box on them. (3) Keep the control arm: an instrument that
+reports 0 because it is broken and 0 because the thing is gone look identical. The gate's own doc
+block now carries the numbers (`port/include/turok_port.h:55-66`).
+
+Finding: [findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md](findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md)

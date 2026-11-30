@@ -1661,6 +1661,18 @@
     footer + log line naming the retained scenes (`:244-255`). Both arms measured: `--mask all --only
     pause` on the current `GFX=egl` tree kept all 16 rows (`pause` refreshed to `mae 0.72 / bad_pct
   - → detail: [golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md), [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md) … (+1 more in findings/)
+  - **SCOPED (iter 315) — the build flag's remainder is now MEASURED, not assumed: a `TUROK_GBI_DL=0`
+    frame carries 2146 commands and ZERO geometry/raster ops.** Census with the existing
+    `TUROK_NATIVE_DLCOUNT` instrument (`port/fast3d/gfx_pc.cpp:4212`/`:4223`, histogram at `:3413`),
+    `TUROK_NATIVE=all`, `GFX=egl` 640x480, `TICK=0`: `=0` → `G_VTX` 0, `G_TRI1` 0, `G_TRI2` 0,
+    `G_CULLDL` 0, `G_LINE3D` 0, `G_TEXRECT` 0, `G_FILLRECT` 0, and 344 `G_NOOP` native markers +
+    geometry-mode 361+362, `G_MTX` 287, `G_POPMTX` 21, `G_MOVEMEM` 6, ~110 rdp words with no
+    consumer; the live-DL control (`=1`, `TUROK_NATIVE=0`) is 15692 cmds with `04:737 b1:5038
+    bf:250 be:145`. Pause (2421 cmds, `c0:503`) and map (2380, `c0:429`) agree. **So the remaining
+    half is not "the interpreter" but one state-only marker walker that replaces `gfx_run_dl` for
+    the `=0` build** (the rasteriser half is already unreachable) — see
+    [p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md](findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md);
+    the gate's own doc block now carries the numbers (`port/include/turok_port.h:55-66`).
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
