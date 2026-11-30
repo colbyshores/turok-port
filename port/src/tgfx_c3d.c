@@ -2546,10 +2546,12 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  * SAME transport: the shadow decal (a static quad mesh staged through the identical path, S7) and the
  * seams that add no GPU transport of their own (S1 mesh build, S3 node transforms, S5 orchestration).
  * Everything that needs a different transport is NOT supported yet, and each is named with the shape
- * that is missing (3DS-7a added the DYNAMIC transport, `tgfx_draw_dyn_mvp`, TRIANGLES, and with it S6):
- *   S6  sky        -> tgfx_draw_dyn_mvp, TRIS (3DS-7a; seam enabled below)
- *   S8  particles  -> tgfx_draw_dyn_mvp, TRIS exists (3DS-7a); enabled with 3DS-7b's acceptance
- *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, same (3DS-7b)
+ * that is missing (3DS-7a added the DYNAMIC transport, `tgfx_draw_dyn_mvp`, TRIANGLES, and with it S6;
+ * 3DS-7b enables its two other TRIS consumers, S8 and S9 — both stage `TGFX_PRIM_TRIS` lists
+ * (`particle.c:3030`, `fx.c:847`), so they needed no transport of their own):
+ *   S6  sky        -> tgfx_draw_dyn_mvp, TRIS (3DS-7a)
+ *   S8  particles  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — one staged quad per particle, 6 verts)
+ *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — per-rung matrices baked CPU-side, world-space)
  *   S10 HUD/text   -> tgfx_2d_quad / tgfx_2d_fill (C3D stubs at :2416/:2420)
  *   S11 automap    -> tgfx_draw_lines (C3D stub at :2407)
  *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (same stub)
@@ -2565,6 +2567,8 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S5:   /* orchestration  — no GPU transport                */
         case TGFX_SEAM_S6:   /* sky           — tgfx_draw_dyn_mvp (TRIS, 3DS-7a)  */
         case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
+        case TGFX_SEAM_S8:   /* particles     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
+        case TGFX_SEAM_S9:   /* fx/swoosh     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
             return 1;
         default:
             return 0;

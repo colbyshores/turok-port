@@ -419,3 +419,22 @@ concentrated in rows 40-320). This box's acceptance is "the transport exists and
 row" (3DS-6's `mae ≤ 2` is parked and not a prerequisite), so the residual is recorded, not chased here.
 Detail: `docs/gbi-free/findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md`.
 Guest cfg restored by the tool after both arms.
+| 2026-11-30T14:01Z | `native s1,s2,s3,s4,s5,s7,s8 + warp=6000 + capture_frame=64` | 64 | 16.7766 | 46.1354 % | 68a8343e | 1db11100 |
+| 2026-11-30T14:02Z | `native s1,s2,s3,s4,s5,s7 + warp=6000 + capture_frame=64` | 64 | 13.5434 | 40.2271 % | 68a8343e | cd0f233f |
+| 2026-11-30T14:04Z | `native s1,s2,s3,s4,s5,s7,s9 + warp=6000 + capture_frame=190` | 190 | 15.3083 | 45.8281 % | 40da9ede | aa6dc0ac |
+
+## 3DS-7b — S8/S9 need no transport: the TRIS dynamic path already is theirs
+
+Both seams stage `TGFX_PRIM_TRIS` (`particle.c:3030`, `fx.c:847`), so enabling them is two capability
+cases in `tgfx_native_seam_supported()`; the transport, plan freeze, queue, replay, viewport/scissor,
+MIRROR wrap and `tex_q` are the world/sky path's. Rows above: **pflame** (w6000 f64, the PC leg's
+S8 seam-ownership scene — the `particles` scene is vacuous, see `s8-particle-oracle-was-vacuous.md`)
+with S8 and its control, and **fx6000** (w6000 f190, the S9 ownership scene). Attribution is the
+control pair, not A-vs-B: control-B `cd0f233f` → S8-B `1db11100` is `mae 3.4190 / bad 7.26 %`
+(max_delta 189) confined to two 20x20-cell blobs, i.e. S8's billboards entered the frame; an inert
+lever would have reproduced the control md5 exactly. The S8 residual is much larger than PC's
+`mae 1.13 / 0.05` because a particle is a translucent, alpha-blended draw, i.e. the parked 3DS-6
+material residual's surface — recorded, not chased (3DS-6's `mae ≤ 2` is not a prerequisite here).
+**Still open:** the frame-190 control (mask without `s9`) so S9's own contribution is attributed the
+same way, plus a `[tgfx3ds] native dyn QUEUED` population line from a `debug 1` boot.
+Detail: `docs/gbi-free/findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md`.

@@ -4474,3 +4474,20 @@ expansion. Measured: control arm reproduces the standing B md5 exactly, the S6 a
 and paints a sky (top-band luma 61.4 vs 60.2, 0 % black), whole-frame `mae 6.09 → 6.99` — a recorded
 residual, not a blocked step, because this phase's gate is "transport exists + carries a measured row".
 Finding: `docs/gbi-free/findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md`.
+
+## 3DS-7b — a seam that stages the primitive an existing transport takes is a capability BIT (iter 283)
+
+S8 (particles) and S9 (fx swoosh) needed **no transport**: both stage `TGFX_PRIM_TRIS`
+(`particle.c:3030` = one 6-vert quad per particle under a per-particle LOAD matrix; `fx.c:847` = the
+ribbon after its per-rung matrices are baked to world space), which is exactly what 3DS-7a's
+`tgfx_draw_dyn_mvp` already accepts — so the code change is two `return 1` cases in
+`tgfx_native_seam_supported()`. **Check the seam's own staging call's `prim` argument before writing any
+transport code**; the urge to build "a particle path" is the mistake here. The measurement lesson is the
+bigger one: on a backend where the A/B tool can only toggle the WHOLE native mask, one `A vs B` row
+measures the whole native path, so a seam is attributed with a **control-B run of the same scene with
+that seam's bit removed** — S8's control-B `cd0f233f` vs its seam-B `1db11100` (`mae 3.4190`, `bad 7.26 %`)
+in two spatially-clustered blobs proves the draw entered the frame (an inert lever reproduces the control
+md5); a frame-wide shading shift would instead have implicated the material plan. A seam's on-device
+residual here inherits the parked 3DS-6 material residual (a particle is a translucent alpha-blended
+depth-tested draw), so it is recorded, not chased: the phase gate is "transport exists + a measured row".
+Finding: `docs/gbi-free/findings/3ds7b-particles-and-fx-ride-the-tris-dynamic-transport.md`.
