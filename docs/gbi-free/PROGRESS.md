@@ -1338,6 +1338,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T171736Z.md`
 > sha256 of the pre-compaction file: `52e0dfb6b0f4a7c12b052db565b05c4d2247eef8c8e5aaec0aa34cc91467bb3b`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T172137Z.md`
+> sha256 of the pre-compaction file: `13eaa05fcfe3bd0c36244fecb9e38d02840e3f128af61d93071113bf2305c595`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1614,34 +1620,7 @@
     `turokMaterialFromSection` copies into every staged material (`:916`).
     `COnScreen__Init16BitDraw` (`src/PR/tengine/onscrn.c:3896`) loses its `gDPPipeSync` /
     `G_CYC_2CYCLE` / `gDPSetEnvColor` / `gSPTexture` / `G_TT_NONE` / `G_TP_NONE` / `G_TF_POINT`
-  - **iter 307 — the DL=0 build is a SUPPORTED build, and the last C3D band transport is now fully specified
-    (not implemented this turn).** Measured, not assumed:
-    `TUROK_GBI_DL=0 TUROK_OUT=/tmp/turok_ralph_dl0 tools/build_port.sh` → **rc=0, 77 game TUs + 105 libaudio
-    TUs, linked**. So every emit gated so far (13 files + `tengine.c`) leaves a *linkable* tree with the GBI
-    DL path compiled out — the P5 endgame has no missing-symbol class left to discover on PC; what remains is
-    behavioural. `tools/build_port.sh:50` reads `TUROK_GBI_DL` (default 1), so the DL=0 gate is a build-flag
-    away and needs no source edit to exercise.
-  - **The C3D band-clear transport is resolved to a concrete call, not a design question.** The previous
-    finding left two shapes (8-row-aligned memory fill vs a QUADS_NDC quad) and called the quad risky because
-    "a quad inherits the previous draw's alpha test / TEV / cull". **That risk does not apply to this
-    transport**: the vault warning
-    (`30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md`) is about Fast3D's
-    quad-emulated clear, which inherits the *interpreter's* raster state. A native draw through
-    `c3d_dyn_submit` (`port/src/tgfx_c3d.c:5564`) applies its own material, its own program and its own
-    depth/blend/alpha per cmd at replay (`applyCmdState`, `port/fast3d/gfx_citro3d.cpp:2737`), so it inherits
-    nothing. `tgfx_2d_fill`/`c3d_2d_quad` (`port/src/tgfx_c3d.c:5692`) already produces exactly a solid
-    screen-space quad with `TGFX_CC_PRIMITIVE` and no texture — i.e. **the band fill is `c3d_2d_quad` with the
-    band rect converted to the 320x240 ortho**, already implemented and already used by S10/S13.
-  - **Two preconditions the next turn must handle** (read out of the code, so nobody re-derives them):
-    (1) `tgfx_draw_dyn_mvp` early-returns on `!mp` (`port/src/tgfx_c3d.c:5623`) — the frame-clear caller must
-    pass an explicit identity `mp`, as `c3d_2d_quad` already does;
-    (2) `c3d_dyn_submit` derives the clip rect from the STORED `s_vp`/`s_sc` (`port/src/tgfx_c3d.c:5596-5600`),
-    which at frame-open still hold the *previous* frame's rect — a letterbox scissor there would clip the
-    bands, so the executor must either set the full-target rect for the duration of the band pass or verify
-    the bands lie inside it.
-  - `tgfx_frame_clear_apply` on C3D also needs `s_nat_ready` true at frame-open (`:5623`); it is set in
-    `tgfx_init`, which the executor already calls.
-  - → detail: [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md) … (+1 more in findings/)
+  - → detail: [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
