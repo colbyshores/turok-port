@@ -11,7 +11,7 @@ turn; **all durable state lives in files, not in your memory.**
    3 (HAL interface), 4 (migration plan) are load-bearing.
 2. `docs/gbi-free/PROGRESS.md` — the checklist. Find the **first unchecked** item; that is
    your candidate task. Respect the spec's execution order (biggest perf win first,
-   effects last).
+   effects last). **Exception: `3DS-6` is PARKED — see §"PARKED WORK" below; skip it.**
 3. `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` — accumulated findings from prior turns. Do not
    rediscover something already written there; build on it.
 4. `CLAUDE.md` §11 (build & debug recipe) and §11.1 (the repo's ralph convention).
@@ -59,11 +59,38 @@ is to make `tools/build_port.sh` pass again — add no features.
    that table is reviewed"). S1–S4 were implemented before it existed; your job is to build that
    table now and flag any place our already-written code diverges from PD's approach. Do not start
    a new seam while it is unticked.
-2. Otherwise take the first unchecked item that is **not** marked `BLOCKED:` (P0.2 needs real 3DS
-   hardware — skip it, don't burn a turn rediscovering that).
-3. Only then implement a seam — and before writing any code for it, read PD's implementation of
+2. **`3DS-6` is PARKED (iter 211).** Do **not** spend a turn grinding the 3DS device-parity
+   residual. Its authority is `docs/gbi-free/HANDOFF-3DS6.md` (the gate, the reproduce commands,
+   the standing numbers, the retired families each with its finding, the named next probe, the
+   traps). If a turn touches 3DS-6 at all, read that file first and **update it in the same turn**.
+3. **Otherwise take the first unchecked item in Phase 3DS-7** — the six missing native C3D
+   transports, in file order: S6 sky, S8/S9 particles+FX, S10 HUD/text, S11 automap, S13 tint,
+   then the capability gate (3DS-7f). These are the prerequisite for the native path to *be* the
+   3DS renderer; each is one turn and each ends with a `tools/ralph_3ds_ab.sh` row in
+   `docs/gbi-free/ab/AB-3DS.md`.
+4. Then, in file order: `P5 cleanup` → `P5 acceptance` → `Phase 5b` (`tools/bake_3ds.py`) →
+   `Phase 6` (perf pass).
+5. Never burn a turn on hardware-only work (P0.2, the 3DS-6 verdict, `HW_ORACLE.md` H1–H4): leave a
+   one-line `BLOCKED: <what you'd need>` under the box and take the next headless-doable item.
+6. Only then implement a seam — and before writing any code for it, read PD's implementation of
    the same seam (`../perfect_dark/port/src/pdgfx_c3d.cpp`, the `pdgfx*.h` headers) and cite what
    you borrow with `../perfect_dark/<file>:<line>`.
+
+## PARKED WORK — the handoff contract
+
+`3DS-6` (3DS device parity) is **parked, not abandoned**. `docs/gbi-free/HANDOFF-3DS6.md` is its
+authority. Three rules:
+
+1. **Do not re-derive a retired family.** The handoff's §5 table lists every refuted mechanism with
+   the finding that refuted it, and §6 names the one live next probe. Re-running a retired family is
+   a wasted turn.
+2. **If you touch 3DS-6, update the handoff in the same turn** (the standing numbers, any newly
+   retired family, the next probe). It is written for a stronger model than you; it must stay true.
+3. **Never park by deletion.** The instruments, A/B rows and levers stay in place so the residual
+   can be re-entered without re-measuring the baseline.
+
+The loop's current focus is **Phase 3DS-7** — the six missing C3D transports. That is breadth work
+with independent acceptance; land it before returning to parity quality.
 
 ## Pace & time-boxing (you have a hard per-turn timeout)
 You run under a wall-clock limit and a turn that times out wastes the whole iteration.
