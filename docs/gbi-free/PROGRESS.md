@@ -1326,6 +1326,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T170338Z.md`
 > sha256 of the pre-compaction file: `d6a0c0a2ef2094cc8e9e0eb01b24f019bad6877ac7707fd043565a1f517ab6ff`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T171048Z.md`
+> sha256 of the pre-compaction file: `6c49bb11084543245aedf16fd137510a67c9eb53db8eb7b713b4e7730c38d0e9`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1602,22 +1608,7 @@
     `turokMaterialFromSection` copies into every staged material (`:916`).
     `COnScreen__Init16BitDraw` (`src/PR/tengine/onscrn.c:3896`) loses its `gDPPipeSync` /
     `G_CYC_2CYCLE` / `gDPSetEnvColor` / `gSPTexture` / `G_TT_NONE` / `G_TP_NONE` / `G_TF_POINT`
-    emits but keeps both `CGeometry__Set*Mode` calls and both native latches
-    (`on16_env(...)`, `s_on16_tex_point`, `:3899`). Gate neutrality, `TUROK_NATIVE=all`, `GFX=egl`
-    640x480, `TUROK_GBI_DL=1` vs `=0`: **AE 0** on `w0` (f120), `pause` (f90), `map` (f200),
-    `tint` (f60); `w6000` (f120) `AE 65029 / mae 0.071 / max_delta 1/255 / 0 px >10/255` =
-    the *pre-existing* ±1-LSB dither residual recorded in iter 304, unchanged. 3DS target:
-    `tools/ralph_emu_check.sh --shot` → **BOOT_OK**. The `=1` arms are byte-unchanged (same macro
-    expansion, every gated line compiled in), so the default build and every A/B instrument are
-    untouched. ★ Gotcha recorded for the next port: a no-op wrapper around a macro that forwards a
-    **comma-separated token list** must be **variadic** (`#define turokEmitCombineMode(...)`), or the
-    combine half splits into 17 arguments.
-  - **PARTIAL (iter 301) — ★ P5 STEP 1 DONE: the frame-clear executor has its call site, so `CEngineApp__ClearBuffers`'
-    five fill rects are gated.** `tgfx_frame_clear_apply()` is called from the Fast3D frame-open block
-    (`port/fast3d/gfx_pc.cpp:4099`, after the backend's own colour+depth clear and before the frame's first draw),
-    and `tgfx_frame_owned()` now defaults to `TUROK_GBI_DL ? 0 : 1` (`port/src/tgfx_common.c:576`) — compiling the
-    rects out and owning the clear are ONE act (the old env-only switch defaulted to 0, i.e. unreachable).
-  - → detail: [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md), [p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md](findings/p5-camera-c-frame-level-state-has-an-interpreter-side-reader.md) … (+2 more in findings/)
+  - → detail: [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md), [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md), [p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md](findings/p5-romstruc-c-all-nine-real-emits-are-the-markers-mp-and-lights.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
