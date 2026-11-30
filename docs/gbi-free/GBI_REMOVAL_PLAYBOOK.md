@@ -4793,3 +4793,25 @@ count live callers behind a native branch, not macro sites. Both gate values lin
 `#if 1` wrapper — gate 0 builds a no-op body that `(void)`s its params). The neutrality pair + positive
 control (`GFX=egl`) remains the open A/B for this file. Finding:
 [findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md](findings/p5-onscrn-c-the-texrect-emitters-are-the-gateable-quarter.md)
+
+### iter 296 — `options.c` (P5 #10): the first gate that is not a pure delete — an emit whose STATE HALF lives in another TU
+
+Five sites, three classes: two `gDPNoOpTag` bottom-screen markers (the native 3DS protocol itself — they
+leave with the interpreter, not before it), and the `gDPPipeSync` + two `gDPSetEnvColor` of `DrawLevelKeys`
+(`src/PR/tengine/options.c`). The interesting part is what gating those two would have done alone: **the
+native S10 arm reads a file-local latch, not the display list.** The ENV colour is folded into the
+precombined texels and into the texture cache key by `s_on16_env`/`on16_hash`
+(`src/PR/tengine/onscrn.c:221`, `:3290`), and every `gDPSetEnvColor` *inside* `onscrn.c` publishes its
+state through `on16_env()` on the next line (`:1537`, `:1560`, `:1609`, `:1618`, `:3193`, `:3221`, `:3837`).
+`DrawLevelKeys` is the one `gDPSetEnvColor` in the game that lives in **another translation unit**, so it
+could not reach the static and had no pair: under `TUROK_NATIVE=all` the level-key screen drew every icon
+untinted — the locked (blue) ones as white, at `200a` promoted to `255a`. Fix: an exported state setter
+(`COnScreen__Set16BitEnv`, `src/PR/tengine/onscrn.c:238`, `src/PR/tengine/onscrn.h:346`) called **ungated** at the emit
+site, with the emit itself inside `#if TUROK_GBI_DL`; the Fast3D arm is byte-identical (the added call only
+writes a static the native arm reads). Both gates link, PC `options.o` text 9789→9630 B, and
+`TUROK_GBI_DL=0` boots and renders (`rc=0`) on both the GBI and the all-native arm. **The rule this adds:
+the "is this emit deletable?" test is not "does the native path read this state?" but "does something
+publish it for the native path?" — a latch that is a `static` in the emitter's own file has a file-local
+blast radius by construction, and the first emit from a different TU is where it fails silently.**
+Promoted to the vault as `30-architecture/patterns/a-deletable-emit-needs-a-published-state-half-not-just-a-reader.md`.
+Finding: [findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md](findings/p5-options-c-the-gate-carries-a-missing-state-half-and-the-file-local-latch-is-the-seam.md)

@@ -2103,6 +2103,18 @@ void DrawLevelKeys(CKeys *pThis, Gfx **ppDLP, t_LevelKey *Array, int y)
 		else
 			x = KEYS_X + 68 + (i*20) ;
 
+		/* ★ P5 (options.c, S10): the tint is DL STATE, not a draw argument. This is the one
+		 * `gDPSetEnvColor` in the game that lives outside onscrn.c, so it had no paired
+		 * `on16_env()` and the native arm drew every level-key icon untinted (white) — the
+		 * locked ones included. Publish the state UNGATED (that is what the native draw reads
+		 * back at its marker) and gate only the emit. */
+#ifdef PLATFORM_PORT
+		if (*Array->Variable & (1<<Array->Bit))
+			COnScreen__Set16BitEnv(255, 255, 255, (int) (255*pThis->m_Alpha)) ;
+		else
+			COnScreen__Set16BitEnv(55, 55, 255, (int) (200*pThis->m_Alpha)) ;
+#endif
+#if TUROK_GBI_DL
 		gDPPipeSync((*ppDLP)++);
 		if (*Array->Variable & (1<<Array->Bit))
 		{
@@ -2112,6 +2124,7 @@ void DrawLevelKeys(CKeys *pThis, Gfx **ppDLP, t_LevelKey *Array, int y)
 		{
 			gDPSetEnvColor((*ppDLP)++, 55, 55, 255, 200*pThis->m_Alpha) ;
 		}
+#endif /* TUROK_GBI_DL */
 
 		COnScreen__Draw16BitGraphic(ppDLP,
 											Array->Graphic,

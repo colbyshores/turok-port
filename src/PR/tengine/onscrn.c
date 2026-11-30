@@ -228,6 +228,18 @@ static void on16_env(int r, int g, int b, int a)
 	s_on16_env[3] = a & 0xff;
 }
 
+/* ★ P5 — the ENV latch is FILE-LOCAL but the emit that sets it is not. Every `gDPSetEnvColor`
+ * inside this file publishes its state through `on16_env()` on the line below it, so the native
+ * S10 arm (which folds `s_on16_env` into the precombined texels, `on16_tex`) sees the same tint the
+ * GBI does. A `gDPSetEnvColor` living in ANOTHER file cannot reach the static, so its tint silently
+ * vanished from the native arm — `options.c`'s level-key icons (locked = blue, unlocked = white)
+ * were the one such site. This is the exported state half for those; the emit stays in the caller
+ * under `TUROK_GBI_DL`. */
+void COnScreen__Set16BitEnv(int r, int g, int b, int a)
+{
+	on16_env(r, g, b, a);
+}
+
 /* TUROK_NATIVE_HUDPOINT=0 forces the BILINEAR arm (the one that measured worse) so the A/B above
  * stays re-testable without editing code again. */
 static int on16_force_point(void)
