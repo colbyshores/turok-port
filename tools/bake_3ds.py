@@ -50,6 +50,8 @@ ROM_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
                         "baserom.us.v12.z64")
 
 CART_ROOT_isTextureSets = 3
+CART_ROOT_isLevels = 6
+CART_LEVEL_isTextureSet = 5
 CART_TEXTURESET_format, CART_TEXTURESET_isBitmaps, CART_TEXTURESET_isPalettes = 0, 1, 2
 
 FMT_CI8_RGBA, FMT_CI4_RGBA, FMT_32_RGBA, FMT_CI4_IA, FMT_MM16RGBA = 0, 1, 2, 3, 4
@@ -147,23 +149,57 @@ def bitmap_nbytes(fmt, w, h):
     return (n * num + den - 1) // den
 
 
-def walk_texture_sets(blob):
-    """Yield one dict per (texture set, bitmap, palette) triple — the unit the runtime decodes.
+def _decomp(raw):
+    """Return (payload, method) for one cart block — RNC-decompressed, or raw when uncompressed."""
+    payload, method = sc.rnc_block_at(raw, 0)
+    return (payload if payload is not None else raw), method
 
-    Sets are RNC method-2 blocks at cart root index 3 (all 1033 of them in the retail ROM);
-    within a set, blocks are format / isBitmaps / isPalettes (cartdir.h:83-87).
+
+def texture_set_payloads(blob):
+    """Yield (site, index, payload, method) for EVERY block that holds a texture set.
+
+    There are two populations and the second is NOT a subset of the first:
+
+      * ``"global"``    — cart root index 3 (``CART_ROOT_isTextureSets``): all 1033 sets of the
+        retail ROM, which is all this tool used to walk;
+      * ``"level:<n>"`` — the single texture set each LEVEL block embeds at child index 5
+        (``CART_LEVEL_isTextureSet``). 37 of the 51 levels carry one, and five of their
+        decoded records are keys the global population does not contain — the runtime decodes
+        them, so a bake that skips them reports them as misses.
+        See docs/gbi-free/findings/phase5b-the-levels-embed-their-own-texture-sets.md.
     """
     root_cnt, root_offs = sc.iset_header(blob)
     if root_cnt != 11:
         raise sc.RncError("root blockCount %d != 11" % root_cnt)
+
     base = root_offs[CART_ROOT_isTextureSets]
     n_sets, offs = sc.iset_header(blob[base:root_offs[CART_ROOT_isTextureSets + 1]])
-
     for si in range(n_sets):
-        raw = blob[base + offs[si]: base + offs[si + 1]]
-        payload, method = sc.rnc_block_at(raw, 0)
-        s = payload if payload is not None else raw
+        payload, method = _decomp(blob[base + offs[si]: base + offs[si + 1]])
+        yield "global", si, payload, method
 
+    lvl_base = root_offs[CART_ROOT_isLevels]
+    n_lvl, lvl_offs = sc.iset_header(blob[lvl_base:root_offs[CART_ROOT_isLevels + 1]])
+    for li in range(n_lvl):
+        level, _ = _decomp(blob[lvl_base + lvl_offs[li]: lvl_base + lvl_offs[li + 1]])
+        try:
+            cnt, o = sc.iset_header(level)
+        except Exception:
+            continue
+        if cnt <= CART_LEVEL_isTextureSet:
+            continue
+        payload, method = _decomp(level[o[CART_LEVEL_isTextureSet]: o[CART_LEVEL_isTextureSet + 1]])
+        yield "level:%d" % li, li, payload, method
+
+
+def walk_texture_sets(blob):
+    """Yield one dict per (texture set, bitmap, palette) triple — the unit the runtime decodes.
+
+    Sets are RNC blocks at cart root index 3 plus the set each level embeds at child index 5
+    (``texture_set_payloads``); within a set, blocks are format / isBitmaps / isPalettes
+    (cartdir.h:83-87).
+    """
+    for site, si, s, method in texture_set_payloads(blob):
         cnt, o = sc.iset_header(s)
         if cnt < 3:
             continue
@@ -184,7 +220,8 @@ def walk_texture_sets(blob):
             bitmap = braw[bo[bi]: bo[bi + 1]]
             # the C decoder reads exactly n*bpp bytes; a short block is a decode bug upstream
             if len(bitmap) < want:
-                yield {"set": si, "error": "short bitmap %d < %d" % (len(bitmap), want),
+                yield {"site": site, "set": si,
+                       "error": "short bitmap %d < %d" % (len(bitmap), want),
                        "fmt": fmt}
                 continue
             bitmap = bitmap[:want]
@@ -192,10 +229,11 @@ def walk_texture_sets(blob):
             for pi in pal_range:
                 palette = praw[po[pi]: po[pi + 1]] if n_pal else b""
                 if n_pal and len(palette) < 32:
-                    yield {"set": si, "error": "short palette %d" % len(palette), "fmt": fmt}
+                    yield {"site": site, "error": "short palette %d" % len(palette), "fmt": fmt}
                     continue
                 yield {
-                    "set": si, "method": method, "fmt": fmt, "fmt_name": FMT_NAME[fmt],
+                    "site": site, "set": si, "method": method,
+                    "fmt": fmt, "fmt_name": FMT_NAME[fmt],
                     "w": w, "h": h, "wshift": wshift, "hshift": hshift,
                     "nBitmap": bi, "nPalette": (pi if n_pal else 0),
                     "bitmap": bitmap, "palette": palette,
@@ -207,6 +245,7 @@ def walk_texture_sets(blob):
 def verify(blob):
     seen = {}       # key -> (fmt, w, h, payload_sha) to catch a key collision
     per_fmt = {}
+    per_site = {}
     errors = []
     pairs = 0
     raw_bytes = 0
@@ -218,6 +257,8 @@ def verify(blob):
             errors.append("set %d: %s" % (rec["set"], rec["error"]))
             continue
         pairs += 1
+        st_site = per_site.setdefault(rec["site"], {"pairs": 0, "unique": 0})
+        st_site["pairs"] += 1
         rgba = decode_rgba(rec["fmt"], rec["w"], rec["h"], rec["bitmap"], rec["palette"])
         exp = rec["w"] * rec["h"] * 4
         if len(rgba) != exp:
@@ -231,6 +272,7 @@ def verify(blob):
         prev = seen.get(rec["key"])
         if prev is None:
             seen[rec["key"]] = rgba
+            st_site["unique"] += 1
             unique_decoded += len(rgba)
         elif prev != rgba:
             errors.append("KEY COLLISION at set %d bitmap %d" % (rec["set"], rec["nBitmap"]))
@@ -249,6 +291,7 @@ def verify(blob):
         "decoded_bytes": decoded_bytes,
         "unique_decoded_bytes": unique_decoded,
         "per_fmt": per_fmt,
+        "per_site": per_site,
     }
 
 
@@ -313,6 +356,9 @@ def main(argv):
     for name in sorted(rep["per_fmt"]):
         st = rep["per_fmt"][name]
         print("  %-9s %5d pairs %8d B" % (name, st["pairs"], st["decoded"]))
+    for name in sorted(rep["per_site"]):
+        st = rep["per_site"][name]
+        print("  site %-12s %5d pairs %5d new keys" % (name, st["pairs"], st["unique"]))
     print("errors            : %d" % len(rep["errors"]))
     for e in rep["errors"][:10]:
         print("  ! %s" % e)

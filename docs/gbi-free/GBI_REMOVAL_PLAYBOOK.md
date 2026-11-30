@@ -5915,3 +5915,32 @@ occupant (dropped load / reused allocation); a miss leaves runtime synthesis, wh
 one residue block through `tools/bake_3ds.py:decode_rgba` and diff it against the runtime `<key>.bin`.
 
 Finding: [findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md)
+
+## iter 335 — Phase 5b: the "absent from the cart" negative was a search of COMPRESSED bytes; the bitmaps are in the LEVEL blocks
+
+Iter 334's mechanism (dropped block load leaving a prior occupant's bytes) died by re-running its
+own decisive measurement under the right transform. `section_census.load_cart_blob` returns the ROM
+cart slice **as stored** — RNC-compressed — and all 1033 texture-set blocks are method 2, so
+"searched every byte offset of the cart slice, and the whole 8 MB ROM" was a search of ciphertext
+for plaintext: it can only return 0, and the exhaustive offset count made the vacuity look like
+rigour. Over **every decompressed block reachable from the cart root** (20380 nodes, 39,049,354 B)
+all three residue bitmaps appear immediately at `root/6/<level>/5/1` — i.e. inside the **texture set
+each LEVEL block embeds at child index 5**, a population `tools/bake_3ds.py` never walked (it walked
+asset root 3 only; its docstring said so). Landed: `texture_set_payloads` enumerates both
+populations, every record carries `site` (`"global"` / `"level:<n>"`), and `--verify` prints per-site
+pair/new-key counts — 4745 pairs/4723 keys → **4782/4728** (37 embedded sets, 5 new keys, exactly the
+3 residues among them), `--emit` 34.69 MiB, 0 errors.
+
+Transferable rules: (1) **a search claim must name the transform it searched under**, not just the
+offsets — "every offset of the slice" is vacuous when the reader sees a different representation of
+those bytes; (2) **enumerate the consumer's population, not your tool's** — a miss counter with no
+coverage model is not evidence about the runtime, and the first miss should ask *"which enumeration
+produced a key my tool cannot name?"*; (3) **retract the inference, keep the observation** — the
+entropy/adjacency/palette statistics that excluded "stale memory" were valid and survive, the
+mechanism they were used to support does not.
+
+Finding: [findings/phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md)
+(+ the addendum in [findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md)).
+Next probe (named): re-dump (`TUROK_BAKE_DUMP=/tmp/bd3`) and re-run `tools/bake_check.py` against the
+extended bake — expect 295/295 matched, 0 not-in-bake; a surviving residue re-opens "which
+enumeration", not "what did the runtime do wrong".

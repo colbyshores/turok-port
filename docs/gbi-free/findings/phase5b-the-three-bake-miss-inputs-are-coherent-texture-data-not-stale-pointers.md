@@ -5,7 +5,7 @@ status: active
 created: 2026-12-07
 updated: 2026-12-07
 source: ralph
-confidence: medium
+confidence: medium  # body mechanism superseded by the 2026-12-07 addendum
 project: turok
 tags: [finding, gbi-free, phase5b, bake, texture, runtime-probe]
 ---
@@ -133,3 +133,42 @@ rules, each of which cost a measurement here:
   that guard would be aimed at the wrong object. Measure which of the two mechanisms it is first —
   the same order the port got right for the collision buffer (re-acquire the *resource*, don't
   NULL the handle).
+
+
+## Addendum (2026-12-07, iter 335) — the absence search was run on COMPRESSED bytes, and redone properly it names a coverage gap, not a dropped load
+
+Two corrections, one of which replaces this note's mechanism with a measured one.
+
+**(a) Measurement #1 above searched the wrong bytes.** `tools/section_census.py:508`
+`load_cart_blob` returns the ROM cart slice *as stored* — RNC-compressed. `census`/`bake_3ds`
+decompress block-by-block with `rnc_block_at` (`tools/section_census.py:313`), and all **1033**
+texture-set blocks are method 2 (`methods: {2: 1033}`). So "the full bitmap appears nowhere in the
+cart slice, every byte offset" was a search of ciphertext for plaintext: it could only ever return
+0. The measurement that follows from it — "absent from the asset, so the buffer held runtime-
+produced bytes" — is therefore **retracted as an inference**; the observation that the dump files
+are not explained by the bake is untouched.
+
+**(b) Redone over decompressed data, the bitmaps are IN the cart — in the LEVEL blocks.**
+Walking every decompressed block reachable from the cart root (20380 nodes, 39,049,354 B) and
+searching at every offset finds all three residue bitmaps:
+
+```
+9180483d2aa7728d 64x64  -> root/6/4/5 (offset 48), root/6/5/5 (48), root/6/4/5/1 (16), ...
+842f9d942aa72abe 64x64  -> root/6/8/5 (48), root/6/9/5 (48), root/6/8/5/1 (16), ...
+7eace41433e0b1a7 32x32  -> root/6/1/5 (48), root/6/2/5 (48), root/6/1/5/1 (16), ...
+```
+
+`root/6` = `CART_ROOT_isLevels`, `…/5` = the texture set each level block embeds, `…/5/1` = its
+`isBitmaps` child (first bitmap at offset 16). Level 4's child 5 parses as a textbook set —
+format word `[1, 2, 6, 6, 255, 0]`, one 2048-byte bitmap, one 32-byte palette — which is exactly
+residue `9180483d…`'s shape. **So the runtime decoded a correct, cart-resident texture that the
+offline bake never enumerated**: 37 levels embed their own texture set and contribute 5 keys
+absent from the 4723-key global population; the three residues are among them. Detail and the fix:
+[phase5b-the-levels-embed-their-own-texture-sets.md](phase5b-the-levels-embed-their-own-texture-sets.md).
+
+**What survives from the body above:** the observation (3 decodes the bake cannot serve), the
+statistics that ruled out "garbage/stale memory" (nibble entropy, adjacency coherence, zero-byte
+fraction, a real shared palette, no 4-bit-shift match) and rule #1's lesson that an absence must be
+searched in every slice the runtime reads. **What is retracted:** the "dropped block load leaves the
+previous occupant's bytes" mechanism — a previous occupant would itself be cart data, and cart data
+is now shown to contain these bitmaps, so the buffer had nothing foreign in it at all.
