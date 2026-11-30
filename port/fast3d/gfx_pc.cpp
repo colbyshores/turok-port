@@ -1019,6 +1019,41 @@ static uint32_t tile_line_or_fallback(int tile, uint32_t num, uint32_t den) {
     return line;
 }
 
+/* ★★★ 3DS-6 (iter 190) — the base-level height of a loaded texture span.
+ *
+ * A texture's `LoadedTexture.size_bytes` is the byte span the display list's load block moved.
+ * For a plain 32x32 RGBA16 tile that is exactly one level (2048 B = 32 rows of 64 B), so
+ * `size_bytes / line_size_bytes` IS the height. But Turok's `TEXTURE_FORMAT_MM16RGBA` path does not
+ * call the `gDPLoadTextureBlock` macros: it runs a precompiled mip display list that issues a
+ * hard-coded `gsDPLoadBlock(G_TX_LOADTILE, 0, 0, 1372, 0)` (src/PR/tengine/dlists.c:65) covering the
+ * base level PLUS five mip levels laid contiguously in TMEM (343 words = 2746 B). Dividing that span
+ * by the line size yields 42 rows — a height no engine format can produce (`1 << m_HeightShift`,
+ * src/PR/tengine/textload.c:239-240). The RDP samples only the base level (32 rows); the extra rows
+ * are mips it never addresses as V. So when the span quotient is not a power of two (a multi-level
+ * load) and the render tile declares a clean power-of-two height, that declared height is the base
+ * level — and it is what BOTH the importer (upload dimensions) and the shader's V divisor
+ * (`tex_height[t]`, used at gfx_pc.cpp:2332/2340) must use; they share this one formula.
+ *
+ * 3DS-only by design: this repairs the REFERENCE (Fast3D) arm's decode on the device, which is the
+ * arm 3DS-6 measures the native path against (the native arm already reads the declared 1<<shift
+ * height, textload.c:239-240). It is a no-op for every single-level import (POT span => same value)
+ * and for every non-16b format, so it cannot move a normal texture, and gating on PLATFORM_3DS keeps
+ * the PC ground truth byte-identical. */
+static uint32_t tex_span_height(uint32_t size_bytes, uint32_t line_size, int tile, uint8_t siz) {
+#if defined(PLATFORM_PORT) && defined(PLATFORM_3DS)
+    const uint32_t h_span = line_size ? size_bytes / line_size : 0;
+    const uint32_t h_tile = rdp.texture_tile[tile].height;
+    if (siz == G_IM_SIZ_16b &&
+        h_span && (h_span & (h_span - 1)) != 0 &&      /* span quotient non-POT => multi-level load */
+        h_tile && (h_tile & (h_tile - 1)) == 0)          /* declared height is a clean POT */
+        return h_tile;
+    return h_span;
+#else
+    (void)tile; (void)siz;
+    return line_size ? size_bytes / line_size : 0;
+#endif
+}
+
 static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const uint8_t* addr = loaded_texture.addr;
     const uint32_t size_bytes = loaded_texture.size_bytes;
@@ -1044,7 +1079,7 @@ static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture,
 
     const uint32_t safe_line = tile_line_or_fallback(tile, 2, 1);
     const uint32_t width = safe_line / 2;
-    const uint32_t height = size_bytes / safe_line;
+    const uint32_t height = tex_span_height(size_bytes, safe_line, tile, G_IM_SIZ_16b);
 
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
@@ -2103,7 +2138,7 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
                 line_size = 1;
             }
 
-            tex_height[i] = tex_size_bytes / line_size;
+            tex_height[i] = tex_span_height(tex_size_bytes, line_size, tile, rdp.texture_tile[tile].siz);
             switch (rdp.texture_tile[tile].siz) {
                 case G_IM_SIZ_4b:
                     line_size <<= 1;

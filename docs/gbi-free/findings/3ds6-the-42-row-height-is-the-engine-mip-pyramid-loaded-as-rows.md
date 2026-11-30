@@ -91,7 +91,7 @@ for a 32×32 RGBA16 base. One `gDPLoadBlock` with `lrs` **hard-coded to 1372** l
 Fast3D turns that constant into bytes at
 [`port/fast3d/gfx_pc.cpp:2771`](../port/fast3d/gfx_pc.cpp) —
 `orig_size_bytes = (lrs + 1) << rdp.texture_to_load.siz >> 1` — with `siz = 2` (LOAD_BLOCK is `G_IM_SIZ_16b`
-for every CI/RGBA load block, `gbi.h:425-427`), giving `(1372 + 1) * 2 = 2746` bytes, which is exactly the
+for every CI/RGBA load block, `src/PR/tengine/u64inc/gbi.h:361-363`), giving `(1372 + 1) * 2 = 2746` bytes, which is exactly the
 `size=2746` the census measured on all 23 base-level imports.
 
 Then the upload's height is derived as

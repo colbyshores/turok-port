@@ -4310,7 +4310,7 @@ The span is **2746 bytes**, and 2746 is a *constant*, not a computation:
   precompiled display list the engine runs for `TEXTURE_FORMAT_MM16RGBA`
   (`src/PR/tengine/textload.c:556`, with `gSPTexture(..., 5, ...)` at `:604-607` setting max LOD 5).
 - `port/fast3d/gfx_pc.cpp:2771` — `orig_size_bytes = (lrs + 1) << rdp.texture_to_load.siz >> 1`; with
-  `siz = 2` (`gbi.h:425-427`) that is `1373 * 2 = 2746` B, which is the **base level + five mip levels** laid
+  `siz = 2` (`src/PR/tengine/u64inc/gbi.h:361-363`) that is `1373 * 2 = 2746` B, which is the **base level + five mip levels** laid
   contiguously in TMEM (343 words = 2744 B from the DL's own TMEM offsets `0/256/320/336/340/342`).
 - `port/fast3d/gfx_pc.cpp:2106` — `tex_height[i] = tex_size_bytes / line_size` = `2746 / 64` = **42 rows**, so the
   RGBA16 importer reads `42 * 64 = 2688` of those bytes and paints rows 32…41 with mip data (picture-like rows,
@@ -4346,3 +4346,32 @@ The native arm decodes the engine's declared `32 x 32`; the reference compresses
 fills the rest with mip rows. The pair's `mae 6.0475` is pricing a dimension mismatch, so the next unit is a
 reference-side height fix (prefer the tile's declared height, fall back to the span quotient) with an A/A check on
 both platforms before any sampler question is re-opened.
+
+## Prefer the tile's declared height, not the load span — and make the repair provably inert (iter 190)
+
+Iter 189 named the fix (prefer `rdp.texture_tile[tile].height` over `size_bytes / line_size`), and iter 190 shipped
+it narrowly enough that it cannot move a normal texture. The whole change is one helper,
+`port/fast3d/gfx_pc.cpp:1042` `tex_span_height()`, used at the two places the same quotient was derived:
+`import_texture_rgba16` (`port/fast3d/gfx_pc.cpp:1082`, the upload dimensions) and the per-draw `tex_height[i]`
+(`port/fast3d/gfx_pc.cpp:2141`, the shader's `v / tex_height[t]` divisor at `:2332`/`:2340`).
+
+- **The gate is a data invariant, not a config flag:** return the declared tile height **only** when the span
+  quotient is *non-power-of-two* (the signature of a multi-level load — no `1 << m_HeightShift` format can produce
+  one, `src/PR/tengine/textload.c:239-240`) **and** the declared height is a clean POT. Every one-level 16b import
+  returns the identical old value; every non-16b import is untouched (the guard is `siz == G_IM_SIZ_16b`). That is
+  what makes it safe to land on the *reference* arm.
+- **The census proves the override fires, without a second boot.** `[gbimp]` already prints the render tile's
+  declared `th`, so the same arm-A boot that validated the fix answers "does `h_tile == 32`?": the mip lanes read
+  `size=2746 line=2746 tline=64 tw=32 th=32` ⇒ span 42 (non-POT), tile 32 (POT) ⇒ the helper returns 32 on all 96
+  rows' `size=2746` lanes. The control lane (`size=2048`, `line=64`) already yields 32 and stays 32.
+- **Gate the platform, not the concept.** This repairs the 3DS Fast3D arm (the one 3DS-6 measures against) and is
+  `PLATFORM_3DS`-gated, so the PC ground truth is byte-identical by construction — a device-side decode repair
+  should not move every PC golden. Verify the PC side with a `-fsyntax-only` compile of the file before the 3DS
+  build, not a full `golden_ab.sh`.
+- **Do not bundle formats the census does not cover.** Iter 189 also saw non-POT heights `22, 20, 11`; those are
+  other importers (CI4/CI8/32b) with no `siz == 2` census row here. Extending the same non-POT guard to them is a
+  separate, evidence-first unit — bundling them would trade a provable fix for a guess.
+
+Result: `VERDICT: BOOT_OK` on the device gate, `frame_capture.ppm` still renders (7,396 distinct colours), and the
+next unit is the honest parity `mae` on the standing A/B pair now that the reference no longer uploads a 32×42 mip
+pyramid as a texture.
