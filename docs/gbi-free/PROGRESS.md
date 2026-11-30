@@ -711,6 +711,7 @@
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md)
   - **iter 134 — the band has no draw owner** (26–45 of 60 draws/frame reach it, spanning both combiners `cc=12`
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+1 more in findings/)
+  - → iter 163 detail: [3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md](findings/3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md) (the fog **magnitude** family closed with a number — 0.65 % — and the per-pixel projection's null is 4/5 of its effect)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -2556,3 +2557,57 @@ band), and let that decide the placement arm.
   `|B − B′|` — both native arms already exist in `/tmp` — printed like `--by-luma`/`--by-grad`. Collapse to ≈0 in
   the top fog-share bucket ⇒ the residual is the **unfogged combiner output** and the programme moves to
   `cc=12/13` stage precision (the one thing never opened); no collapse ⇒ the "depth weighted" reading is wrong.
+
+### Iter 163 (Phase 3DS-6) — the fog scalar family is worth 0.65 %, and the per-pixel fit is overfit
+
+Finding: [`findings/3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md`](findings/3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md).
+
+**Box still open** (`mae 6.0475` — no renderer change). The unit is iter 162 §6's named NEXT: bucket the
+residual by the ablated fog stage's own per-pixel share. Implementing it produced a second instrument on the
+way, and the two of them **retire two families and one attribution method by arithmetic**, at zero boot cost
+(all three captures already on disk: A `d1faf4ce…`, B `9a9100fa…`, C `4db069ea…`).
+
+- **`tools/ppm_ab.py --by-cond C.ppm`** — the residual conditioned on a **third arm's** per-pixel
+  contribution `|B − C|`, i.e. the ablation axis. Neither `--by-luma` nor `--by-grad` can ask this: both
+  condition on the reference, which knows nothing about which draws the native arm ran.
+- **★ iter 162 §6's collapse test FAILS ⇒ its prediction is retracted.** The top fog-share bucket is
+  `mae 5.78` (share 28.7) and the peak is in the **middle** (8.76 at share 4–7); the fogged population is
+  73.6 % of pixels and **88.3 %** of the budget, the zero-share population 26.4 % and 11.7 % — a 1.20×/0.44×
+  weighting, not the split §6 expected. "The residual is the unfogged combiner output" is wrong as stated,
+  and it was killed before it cost a boot. (Also: bucket 0 is **not** "the shared Fast3D content" — the
+  bottom band's share-0 population is `mae 15.75` on `sdA 28.7`, the fog-invariant weapon/shade class.)
+- **★ The heavy-fog population is not one population.** Same fog share, four regions: interior 31.9 share →
+  `mae 2.50` (`sdB/sdA` 0.994, i.e. exact); top band 22.4 → **11.18** (1.154); bottom band 26.3 → **9.86**
+  (1.372); stripe 20.5 → 4.03. The heavy-fog component is **screen-position dependent**, not magnitude
+  dependent, and `sdB/sdA` **crosses 1** between share 8–15 (0.82) and share 16+ (1.28) — a sign that flips
+  with the term's own share is why no single scalar can work.
+- **★ `--sweep-scale C.ppm` — an exact model of the ablated arm, validated on a real device capture.** A
+  terminal TEV lerp makes `B(s) = B + (s−1)(B − C)` exact, so a whole family of arms is predictable from two
+  captures. Predicted `nativefogscale 85` = `mae 6.9020` against iter 153 §3's **measured** 6.9632 (0.9 %
+  apart; per pixel 0.2993 against an ablation effect of 1.4558). The family's optimum is `s = 1.05` →
+  **6.0088, i.e. 0.65 % of the error**, with `bad_pct` moving the wrong way (27.40 → 28.44 %).
+  **The fog-factor magnitude family is now closed with a number**: iter 153 could only say ×0.85 loses; this
+  says the entire scalar family spans 0.65 % and no boot on that lever can pay for itself. §2's crossover
+  explains why: the stripe wants `s < 1` and the top band wants `s > 1`.
+- **★ `--project C.ppm` — and the attribution method it retires.** The per-pixel "how much of the residual
+  is aligned with the fog direction" fit reports **79.7 % reachable** over the stable population (share ≥ 8,
+  43.7 % of the frame, `mae 6.31 → 1.28`)… and **75.7 % with the direction taken from a different pixel**.
+  The null is four-fifths of the effect, so the projection is an overfit trap; the tool now prints the nulls
+  inseparably from the real arm so the mistake cannot be repeated. (Iter 154's `--owner-rgb` `k` is unaffected:
+  one `k` per population of probes, not one per pixel.)
+- Finding-level method rules kept: an ablation of a term **both** arms share can prove load-bearing but never
+  wrongness (iter 162 §4, re-applied here to the scale sweep); a per-pixel free parameter is never attribution.
+- Build: **PC untouched and 3DS untouched** — `tools/ppm_ab.py` is host-side only; `git status --porcelain`
+  lists no C/C++ modification, no Makefile change, so `build_3ds/turok.3dsx` (iter 162 `BOOT_OK`) and the PC
+  tree are the same artifacts the numbers came from. The tool's three new switches are exercised directly on
+  the pair (and `--json` carries `by_cond` / `sweep` / `project`).
+- **NEXT (named, one unit):** *what makes the same fog share exact in the interior and 4× worse at the frame's
+  vertical extremes?* The population is already bounded (top band share-16+ `mae 11.18` over 2 232 probes,
+  bottom band share-16+ `mae 9.86` over 8 234) ⇒ run the **existing** owner lattice (`--owner`/`--owner-loser`,
+  `ownermap.pgm`) restricted to those two populations: different owners ⇒ the heavy-fog split is *which draws*
+  sit at the frame's edges (a coverage/seam question); same owners ⇒ it is the per-vertex fog factor varying
+  across that material's triangles and the search moves to the vertex stage. One boot only if the owner map
+  must be regenerated. `cc=12/13` chain-vs-decode field precision (`gfx_citro3d.cpp:653`/`:715-800` against
+  `tgfx_c3d.c:1281`) remains the standing programme and is **not** indicated here.
+- Playbook: "Predict the lever's whole family before booting it" + "A per-pixel free parameter is not
+  evidence — design the null into the instrument".

@@ -45,6 +45,39 @@ findings/3ds6-the-mip-chain-is-not-the-bands-owner-and-the-ac-deficit-is-flat.md
 
   tools/ppm_ab.py /tmp/iter130_A.ppm /tmp/iter144_mip1.ppm --region 0,280,400,344 --by-grad
 
+`--by-cond C.ppm` conditions the residual on a THIRD ARM's own per-pixel contribution, measured as the
+abs luma difference |B - C|. This is the ABLATION axis: C is the same native arm with one term removed
+(`nativefog 0` for the fog stage), so |B - C| is that term's own share of each pixel, and the question it
+answers is *which population carries the residual* -- the one where the term acts, or the one where it
+is ~0. Neither `--by-luma` nor `--by-grad` can answer it: both condition on the REFERENCE image, which
+knows nothing about which draws the native arm actually ran. Iter 162 raised it as the check on its own
+"the residual is depth/fog weighted" reading; the collapse-to-zero test is stated in its §6.
+
+  tools/ppm_ab.py /tmp/iter161_A.ppm /tmp/iter161_B.ppm --by-cond /tmp/iter162_fog0.ppm
+
+`--sweep-scale C.ppm` and `--project C.ppm` are the two ways to USE `--by-cond`. Both take C = the same
+arm with one term ablated, and both exist because of the same fact: when the ablated term is a TERMINAL
+lerp stage (the fog stage is `out = T*(1-f) + F*f`, and C is that stage removed, i.e. `T`), then the arm at
+factor-scale `s` is exactly
+
+    B(s) = B + (s-1) * (B - C)
+
+so a whole family of arms can be PREDICTED from two existing captures. `--sweep-scale` prints `mae` and
+`bad_pct` per `s` and marks the optimum, i.e. it says whether a boot on the lever can pay for itself at all.
+It is validated on a real device arm: predicting `nativefogscale 85` from B and C reproduces the captured
+arm to per-pixel `mae` 0.30 against an ablation effect of 1.46 (iter 163).
+
+  tools/ppm_ab.py /tmp/iter161_A.ppm /tmp/iter161_B.ppm --sweep-scale /tmp/iter162_fog0.ppm
+
+`--project` asks the second question: how much of the residual is ALIGNED with the ablated term's direction
+`B - C`, per pixel? It fits one free `k` per pixel and reports the L1 reduction -- and because a free
+parameter on a 3-channel budget is nearly free, it ALWAYS prints two NULL arms beside the real one (the same
+fit with the direction taken from a different pixel). Iter 163 measured real 79.7 % against null 75.6 %:
+the projection is an overfit trap unless the null is printed beside it, so the null cannot be omitted. Read
+the DIFFERENCE, never the headline number.
+
+  tools/ppm_ab.py A.ppm B.ppm --project C.ppm
+
 `--partition` appends the FOUR NAMED REGIONS every 3DS-6 residual claim is stated in, as fractions of
 the frame so they land on a 240x400 capture exactly where the prose rects did (`stripe 0,40,96,280`,
 `interior 96,40,240,280`, `top band 0,0,240,40`, `bottom band 0,280,240,400`). They are fractions, not
@@ -342,6 +375,175 @@ def by_grad_stats(w, h, pa, pb, reg):
                      'resid': a['sd'] / n,
                      'resid_sd': sd(a['sd'], a['sdd'], n)})
     return rows
+
+
+# Buckets for `--by-cond`, on |B - C| up to a 1-luma rounding step. The 0-0 bucket matters: it is the
+# population where the ablated term contributes NOTHING, i.e. where an "unfogged colour" error would have
+# to live. Bounds are inclusive-exclusive except the last.
+COND_BUCKETS = [(0, 1), (1, 2), (2, 4), (4, 8), (8, 16), (16, 256)]
+
+
+def by_cond_stats(w, h, pa, pb, pc, reg):
+    """Residual conditioned on a THIRD arm's own contribution: |B - C| in mean-channel luma.
+
+    C is arm B with ONE term ablated (e.g. `nativefog 0`), so |B - C| is that term's per-pixel share and
+    the buckets are "how much of this pixel does the term account for". Two readings:
+
+      * the residual `B - A` collapsing to ~0 in the TOP bucket and carrying the mass in bucket 0 means the
+        term's own population is already right and the error lives where the term does nothing -- for the
+        fog stage that is the unfogged combiner output (`texel * shade * constant`), which moves the search
+        off the fog and onto the TEV chain;
+      * the residual living in the SAME buckets as the term means the term is where the difference is made,
+        and its magnitude/placement is the owner.
+
+    `C == B %` is the ablation's own coverage in the bucket (pixels the term does not touch at all), which
+    is why bucket 0 is not automatically "the shared Fast3D content" -- it also holds native draws whose
+    factor is ~0 (iter 153 §3 measured the near band as exactly that).
+    """
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    acc = [{'n': 0, 'sab': 0.0, 'sdd': 0.0, 'sa': 0.0, 'saa': 0.0, 'sb': 0.0, 'sbb': 0.0,
+            'sd': 0.0, 'sabs': 0.0, 'eq': 0} for _ in COND_BUCKETS]
+    for y in range(y0, y1):
+        base = y * w
+        for x in range(x0, x1):
+            o = (base + x) * 3
+            la = (pa[o] + pa[o + 1] + pa[o + 2]) / 3.0
+            lb = (pb[o] + pb[o + 1] + pb[o + 2]) / 3.0
+            lc = (pc[o] + pc[o + 1] + pc[o + 2]) / 3.0
+            share = lb - lc
+            if share < 0:
+                share = -share
+            for i, (lo, hi) in enumerate(COND_BUCKETS):
+                if lo <= share < hi:
+                    a = acc[i]
+                    d = lb - la
+                    a['n'] += 1
+                    a['sab'] += share
+                    a['sd'] += d
+                    a['sdd'] += d * d
+                    a['sa'] += la; a['saa'] += la * la
+                    a['sb'] += lb; a['sbb'] += lb * lb
+                    a['sabs'] += (abs(pa[o] - pb[o]) + abs(pa[o + 1] - pb[o + 1])
+                                  + abs(pa[o + 2] - pb[o + 2])) / 3.0
+                    a['eq'] += 1 if (pb[o] == pc[o] and pb[o + 1] == pc[o + 1]
+                                     and pb[o + 2] == pc[o + 2]) else 0
+                    break
+
+    def sd(s, sq, nn):
+        m = s / nn
+        v = sq / nn - m * m
+        return (v ** 0.5) if v > 0 else 0.0
+
+    nrect = sum(a['n'] for a in acc) or 1
+    rows = []
+    for (lo, hi), a in zip(COND_BUCKETS, acc):
+        if a['n'] == 0:
+            continue
+        nn = a['n']
+        sda = sd(a['sa'], a['saa'], nn)
+        sdb = sd(a['sb'], a['sbb'], nn)
+        rows.append({'share': f'{lo}-{hi - 1 if hi < 256 else "+"}', 'n': nn,
+                     'pct': 100.0 * nn / nrect,
+                     'share_mean': a['sab'] / nn,
+                     'c_eq_pct': 100.0 * a['eq'] / nn,
+                     'mae': a['sabs'] / nn,
+                     'a_sd': sda, 'b_sd': sdb,
+                     'ratio': (sdb / sda) if sda > 0 else 0.0,
+                     'resid': a['sd'] / nn,
+                     'resid_sd': sd(a['sd'], a['sdd'], nn)})
+    return rows
+
+
+def sweep_scale_stats(w, h, pa, pb, pc, reg, lo, hi, step):
+    """Predict every arm `B(s) = B + (s-1)*(B - C)` and score it against A.
+
+    Exact for a TERMINAL lerp stage whose ablation C removes it (see the module docstring). Returns one row
+    per `s` with `mae` and `bad_pct` (metric `max`, thresh 10 -- the frame verdict's own definition, passed
+    in so the caller can override). The value this function exists for is the ARGMIN: if the best `s` is
+    within noise of 1.0, no arm on that scalar can pay for a boot, which retires a family by arithmetic.
+    """
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    rows = []
+    ns = int(round((hi - lo) / step)) + 1
+    for i in range(ns):
+        s = lo + i * step
+        if s < 0:
+            continue
+        tot = 0.0
+        bad = 0
+        cnt = 0
+        for y in range(y0, y1):
+            base = y * w
+            for x in range(x0, x1):
+                o = (base + x) * 3
+                ds = 0
+                mx = 0
+                for ch in range(3):
+                    v = pb[o + ch] + (s - 1.0) * (pb[o + ch] - pc[o + ch])
+                    if v < 0:
+                        v = 0
+                    elif v > 255:
+                        v = 255
+                    d = abs(pa[o + ch] - v)
+                    ds += d
+                    if d > mx:
+                        mx = d
+                tot += ds
+                if mx > 10:
+                    bad += 1
+                cnt += 1
+        if cnt == 0:
+            continue
+        rows.append({'s': round(s, 3), 'mae': tot / (3.0 * cnt), 'bad_pct': 100.0 * bad / cnt})
+    return rows
+
+
+def project_stats(w, h, pa, pb, pc, reg, null_shifts):
+    """How much of the residual is aligned with `B - C`, with the NULL controls that make it readable.
+
+    One free `k` per pixel, L1-minimised over a fixed grid: `after = |(A-B) - k*(B-C)|`. A free parameter
+    on three channels always reduces the error, and the amount it reduces by is dominated by that freedom
+    rather than by the direction being right -- so the same fit is run with `B - C` sampled from a shifted
+    pixel (a direction that means nothing) and both numbers are returned and printed together.
+    """
+    x0, y0, x1, y1 = reg
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(w, x1), min(h, y1)
+    ks = [v / 20.0 for v in range(-40, 41)]
+    out = []
+    for label, (dx, dy) in [('real', (0, 0))] + [(f'null{dx:+d}{dy:+d}', (dx, dy)) for dx, dy in null_shifts]:
+        n = 0
+        se = 0.0
+        sr = 0.0
+        for y in range(y0, y1):
+            base = y * w
+            for x in range(x0, x1):
+                o = (base + x) * 3
+                qx, qy = (x + dx) % w, (y + dy) % h
+                oq = (qy * w + qx) * 3
+                bc = (pb[oq] - pc[oq], pb[oq + 1] - pc[oq + 1], pb[oq + 2] - pc[oq + 2])
+                share = (abs(bc[0]) + abs(bc[1]) + abs(bc[2])) / 3.0
+                if share < 8.0:
+                    continue
+                ab = (pa[o] - pb[o], pa[o + 1] - pb[o + 1], pa[o + 2] - pb[o + 2])
+                n += 1
+                se += (abs(ab[0]) + abs(ab[1]) + abs(ab[2])) / 3.0
+                best = None
+                for k in ks:
+                    v = (abs(ab[0] - k * bc[0]) + abs(ab[1] - k * bc[1])
+                         + abs(ab[2] - k * bc[2])) / 3.0
+                    if best is None or v < best:
+                        best = v
+                sr += best
+        if n == 0:
+            continue
+        out.append({'arm': label, 'n': n, 'mae_before': se / n, 'mae_after': sr / n,
+                    'reached_pct': 100.0 * (1.0 - sr / se)})
+    return out
 
 
 def shift_stats(w, h, pa, pb, reg, rng):
@@ -720,6 +922,10 @@ def main(argv):
     metric, thresh, cells, as_json = 'max', 10, 0, False
     by_luma = False
     by_grad = False
+    cond_path = None
+    sweep_path = None
+    project_path = None
+    sweep_rng = (-0.20, 1.40, 0.05)
     shift_rng = -1
     owner_path = None
     owner_log = None
@@ -749,6 +955,12 @@ def main(argv):
             by_luma = True
         elif a == '--by-grad':
             by_grad = True
+        elif a == '--by-cond':
+            k += 1; cond_path = args[k]
+        elif a == '--sweep-scale':
+            k += 1; sweep_path = args[k]
+        elif a == '--project':
+            k += 1; project_path = args[k]
         elif a == '--shift':
             k += 1; shift_rng = int(args[k])
         elif a == '--owner':
@@ -1056,6 +1268,87 @@ def main(argv):
                 {k: (round(v, 2) if isinstance(v, float) else v) for k, v in r.items()} for r in rows]})
 
     grad_out = []
+    cond_out = []
+    if cond_path:
+        # `--by-cond C.ppm`: residual conditioned on a THIRD arm's own per-pixel contribution |B - C|
+        # (the ablation axis). See by_cond_stats.
+        wc, hc, pc = read_ppm(cond_path)
+        if (wc, hc) != (w, h):
+            raise SystemExit(f"--by-cond size mismatch: {wc}x{hc} vs {w}x{h}")
+        rects = regions if regions else [(0, 0, w, h)]
+        for reg in rects:
+            rows = by_cond_stats(w, h, pa, pb, pc, reg)
+            if not rows:
+                continue
+            if not as_json:
+                print(f"  by-cond over {str(reg)} (C = {cond_path}; bucket = |B - C| mean-channel luma,"
+                      f" i.e. the ablated term's own share):")
+                print(f"    {'|B-C|':>7} {'n':>7} {'% rect':>7} {'share':>6} {'C==B%':>6} "
+                      f"{'mae':>7} {'sd A':>6} {'sd B':>6} {'sdB/sdA':>8} {'resid B-A':>10} {'resid sd':>9}")
+                for r in rows:
+                    print(f"    {r['share']:>7} {r['n']:>7} {r['pct']:>6.2f}% {r['share_mean']:6.2f} "
+                          f"{r['c_eq_pct']:>6.1f} {r['mae']:7.2f} {r['a_sd']:6.2f} {r['b_sd']:6.2f} "
+                          f"{r['ratio']:8.3f} {r['resid']:+10.2f} {r['resid_sd']:9.2f}")
+            cond_out.append({'rect': list(reg), 'cond': cond_path, 'rows': [
+                {k2: (round(v, 3) if isinstance(v, float) else v) for k2, v in r.items()} for r in rows]})
+
+    grad_out = []
+    sweep_out = []
+    project_out = []
+    for extra, keep in ((sweep_path, 'sweep'), (project_path, 'project')):
+        if extra:
+            we, he, pe = read_ppm(extra)
+            if (we, he) != (w, h):
+                raise SystemExit(f"--{keep} size mismatch: {we}x{he} vs {w}x{h}")
+            if keep == 'sweep':
+                rects = regions if regions else [(0, 0, w, h)]
+                for reg in rects:
+                    rows = sweep_scale_stats(w, h, pa, pb, pe, reg, *sweep_rng)
+                    if not rows:
+                        continue
+                    best = min(rows, key=lambda r: r['mae'])
+                    ident = min(rows, key=lambda r: abs(r['s'] - 1.0))
+                    if not as_json:
+                        print(f"  scale sweep over {str(reg)} (C = {extra}; predicted arm B(s) = B + (s-1)(B-C),"
+                              f" exact for a terminal lerp stage):")
+                        print(f"    {'s':>6} {'mae':>9} {'bad_pct':>9}")
+                        for r in rows:
+                            mark = '  <- optimum' if r is best else ('  <- shipped (s=1)' if r is ident else '')
+                            print(f"    {r['s']:6.2f} {r['mae']:9.4f} {r['bad_pct']:8.2f}%{mark}")
+                        print(f"    best s={best['s']:.2f}: mae {ident['mae']:.4f} -> {best['mae']:.4f} "
+                              f"({100.0 * (1.0 - best['mae'] / ident['mae']):+.2f}% of the error), "
+                              f"bad_pct {ident['bad_pct']:.2f}% -> {best['bad_pct']:.2f}%")
+                    sweep_out.append({'rect': list(reg), 'cond': extra, 'rows': [
+                        {'s': r['s'], 'mae': round(r['mae'], 4), 'bad_pct': round(r['bad_pct'], 4)}
+                        for r in rows],
+                        'best_s': best['s'], 'best_mae': round(best['mae'], 4),
+                        'identity_mae': round(ident['mae'], 4)})
+            else:
+                rects = regions if regions else [(0, 0, w, h)]
+                for reg in rects:
+                    rows = project_stats(w, h, pa, pb, pe, reg, ((37, 91), (61, 13)))
+                    if not rows:
+                        continue
+                    if not as_json:
+                        real = rows[0]
+                        nul = [r for r in rows[1:]]
+                        worst = max(nul, key=lambda r: r['reached_pct']) if nul else None
+                        print(f"  projection over {str(reg)} (C = {extra}; per-pixel free k on |(A-B) - k*(B-C)|,"
+                              f" pixels with fog share >= 8):")
+                        print(f"    {'arm':>10} {'n':>7} {'mae before':>11} {'mae after':>10} {'reached':>8}")
+                        for r in rows:
+                            print(f"    {r['arm']:>10} {r['n']:>7} {r['mae_before']:8.2f} {r['mae_after']:5.2f}"
+                                  f" {r['reached_pct']:9.1f}%")
+                        if worst:
+                            print(f"    -> the NULL arms reach {worst['reached_pct']:.1f}% for free, so only the"
+                                  f" EXCESS ({real['reached_pct'] - worst['reached_pct']:+.1f} pp) is evidence"
+                                  f" that the residual is aligned with the fog direction.")
+                    project_out.append({'rect': list(reg), 'cond': extra, 'rows': [
+                        {'arm': r['arm'], 'n': r['n'], 'mae_before': round(r['mae_before'], 4),
+                         'mae_after': round(r['mae_after'], 4),
+                         'reached_pct': round(r['reached_pct'], 2)} for r in rows]})
+
+    grad_out = []
     if by_grad:
         # Residual conditioned on A's own LOCAL GRADIENT: the filter-vs-compression discriminator
         # (see by_grad_stats). Rows: bucket, n, mean |grad A|, sd A/B, `sdB/sdA`, mean residual.
@@ -1125,6 +1418,12 @@ def main(argv):
             out['by_luma'] = luma_out
         if grad_out:
             out['by_grad'] = grad_out
+        if cond_out:
+            out['by_cond'] = cond_out
+        if sweep_out:
+            out['sweep'] = sweep_out
+        if project_out:
+            out['project'] = project_out
         if shift_out:
             out['shift'] = shift_out
         if scan_out:

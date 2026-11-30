@@ -3769,3 +3769,36 @@ Two supporting habits landed here: **(1)** verify a stale arm before quoting it 
 reproduced to `mae 14.19 → 14.20` on one `--no-build` boot, which is what makes the offline measurement
 quotable; **(2) put a repeated region definition in the tool** — `tools/ppm_ab.py --partition` now carries the
 four named regions as fractions of the frame, so the next iteration cannot hand-type a rect differently.
+
+### 3DS-6 iter 163 — predict the lever's whole family before booting it, and design the null into the instrument
+
+Two habits, both learned from one offline iteration that retracted a prediction, closed a family and killed an
+attribution method without spending a boot.
+
+**(1) If the ablated term is a TERMINAL lerp stage, the whole lever family is arithmetic.** For the fog stage,
+`B = T·(1−f) + F·f` and the ablation `C` *is* `T`, so the arm at any factor scale is exactly
+`B(s) = B + (s−1)(B − C)`. `tools/ppm_ab.py --sweep-scale C.ppm` prints that family and its optimum. It was
+validated against a **real device capture** of one member (predicted `mae 6.9020` vs measured 6.9632 on
+`nativefogscale 85`; per pixel `0.2993` against an ablation effect of `1.4558`) — and then it showed the optimum
+is `s = 1.05`, worth **0.65 %** of the error with `bad_pct` moving the wrong way. That is the difference between
+"×0.85 loses, so maybe ×1.15 wins" (a boot per guess) and "the entire family spans 0.65 %, stop": *a lever whose
+whole family can be predicted should be predicted before it is built.* The reason no scalar can win is visible in
+the same iteration's data — `sdB/sdA` **crosses 1** between fog share 8–15 (0.82) and 16+ (1.28), so one region
+wants less fog and another wants more, and the sweep's optimum is the collision.
+
+**(2) A free parameter per pixel is not evidence — the null must be part of the measurement.** The natural next
+question, "how much of the residual is aligned with `B − C`?", is a one-parameter per-pixel L1 fit and it reported
+**79.7 % reachable**. The same fit with the direction taken from a **different pixel** reports **75.7 %**: three
+channels against one free parameter is nearly free, so the fit mostly measures its own freedom. `--project` now
+prints the null arms in the same table as the real one, so the mistake cannot be made by forgetting a control —
+*when a control is essential, put it inside the instrument rather than in the analyst's habits.* (A population-level
+`k`, one per material over many probes, is a different estimator and was unaffected.)
+
+**(3) An ablation axis answers a question no reference-side axis can.** `--by-cond C.ppm` conditions the residual
+on the third arm's own per-pixel share, which is how "is the residual where the term acts, or where it does
+nothing?" became decidable at all: 73.6 % of pixels are fogged and carry **88.3 %** of the error budget, so the
+mass IS in the term's population — but the top-share bucket is *not* the worst (`mae 5.78`, peak in the middle at
+8.76), which refuted the prediction it had been built to test. And within that population the same fog share is
+exact in one place and 4× worse at the frame's edges (interior 2.50, top band 11.18, bottom 9.86), which is a
+**screen-position** fact rather than a magnitude one. *A conditioning axis that crosses the arms (rather than
+staying inside the reference) is what turns "which mechanism" into "which population".*
