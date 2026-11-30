@@ -914,7 +914,20 @@ void CEngineApp__Idle(CEngineApp *pThis, void *pArg)
 
 void CEngineApp__SetupSegments(CEngineApp *pThis)
 {
+#if TUROK_GBI_DL
+	/* ★ P5 (TUROK_GBI_DL=0): `gSPSegment(dlp, 0, 0x0)` is a provable NO-OP in this port, unlike
+	 * the frame-level emits below. It writes `segmentPointers[0] = 0` (`gfx_pc.cpp:2677`), which is
+	 * already the array's initial value (`static uintptr_t segmentPointers[16]` at
+	 * `gfx_pc.cpp:309` is zero-initialised and nothing else in the tree ever sets segment 0 —
+	 * `grep -rn gSPSegment src/PR/tengine` matches this line only; the other hits are the N64 SDK
+	 * sample trees). And `seg_addr`'s identity fall-through (`gfx_pc.cpp:3340`) means a zeroed
+	 * segment is also the RESOLUTION default: a display-list/vertex/texture word is passed through
+	 * verbatim. So on this port the emit neither loads nor clears anything. Kept for TUROK_GBI_DL=1
+	 * because it is the N64's physical-addressing declaration and a real RSP would need it. */
 	gSPSegment(pThis->m_pDLP++, 0, 0x0);
+#else
+	(void) pThis;	/* the entry point stays: it is where the frame's DL pointer is anchored */
+#endif
 }
 
 void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
@@ -925,6 +938,15 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
 	*pB = pThis->m_FogColor[2] & 0xf8;
 }
 
+/* ★ P5 classification of this function's 16 emits (they stay at TUROK_GBI_DL=0): they ARE the
+ * frame clear, not a mirror of one. `CEngineApp__ClearBuffers` records the clear INTENT into the
+ * native HAL a few lines down (`tgfx_set_frame_clear`, gated on S4), but the recorder is only half
+ * of the S4 seam — the executor `tgfx_frame_clear_apply()` is implemented in BOTH backends
+ * (`port/src/tgfx_gl.c:636`, `port/src/tgfx_c3d.c:341`) and is called from NOWHERE in the tree
+ * (`grep -rn tgfx_frame_clear_apply` = the two definitions + the header). So today the RDP fills
+ * below are the only clear either arm performs; compiling them out would leave the native arm
+ * drawing onto an uncleared buffer. They leave with the interpreter, in Phase 5, together with the
+ * executor's call site. */
 void CEngineApp__ClearBuffers(CEngineApp *pThis)
 {
 	BYTE		r, g, b;
@@ -1028,6 +1050,11 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 #endif
 }
 
+/* ★ P5 classification: the same shape as ClearBuffers — the mid-frame z reset recorded into the
+ * HAL (`tgfx_clear_depth_rect`, S4) has no executor wiring either, and this fill is what actually
+ * maxes the z-buffer before the first-person weapon. The two `gDPSetColorImage` calls around it are
+ * the colour-image redirect that Fast3D honours through `rdp.color_image_address`, so they are
+ * stream state, not decoration. All 9 emits stay; they leave with the interpreter. */
 void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 {
 #ifdef PLATFORM_PORT
@@ -1116,6 +1143,9 @@ void CEngineApp__BuildDispList(CEngineApp *pThis)
 	// Erase top and bottom line of letterbox to fix nasty aliasing pixel bits
 	if (CCamera__InLetterBoxMode(pCamera))
 	{
+		/* ★ P5 classification: 5 emits, not deletable — a 2px 2D correction fill that no native
+		 * seam stages (it is not the S13 tint: XLU_SURF + G_CC_PRIMITIVE black, two 1px rows, drawn
+		 * AFTER the HUD so it sits on top of it). The interpreter is its transport today. */
 		gDPPipeSync(pThis->m_pDLP++);
 		gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
@@ -1404,7 +1434,19 @@ void CEngineApp__SetupDraw(CEngineApp *pThis)
 	// must be after CCamera__Update()
 	CCamera__DisplayListSetup(&pThis->m_Camera, &pThis->m_pDLP);
 
-
+	/* ★ P5 classification of the rest of this function: NOT deletable, and not because the native
+	 * path mirrors them — because the INTERPRETER still reads them. There are two readers:
+	 *   - `gDPSetTextureFilter(G_TF_BILERP)` writes `rdp.other_mode_h` TEXTFILT, which the
+	 *     interpreter resolves per draw (`gfx_pc.cpp:2174`, `:2283`, `:2306`) for every section it
+	 *     still draws in this same frame, and the marker block snapshots it into the native
+	 *     material (`cmd->filt0/filt1`). It also inverts the HUD's own G_TF_POINT convention
+	 *     (gfx_pc.cpp:3041).
+	 *   - the three fog emits below (G_FOG geometry mode, fog position, fog colour) are the SOURCE
+	 *     of the native fog: the S2 marker publishes them from the interpreter's live state
+	 *     (`gfx_pc.cpp:3469` `tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset)`, `:3488`
+	 *     `tgfx_set_geom_fog((rsp.geometry_mode & G_FOG) ? 1 : 0)`) — there is no other path from
+	 *     `m_FogStart`/`m_FogColor` into the C3D fog LUT / the TEV fog stage. Compiling them out
+	 *     would not delete an emit, it would delete the native fog's input. */
 	gDPSetTextureFilter(pThis->m_pDLP++, G_TF_BILERP);
   	//gDPSetTextureFilter(pThis->m_pDLP++, G_TF_POINT);
 
@@ -1415,9 +1457,18 @@ void CEngineApp__SetupDraw(CEngineApp *pThis)
 	// G_AD_PATTERN produces darker pixels on the cloud border
 	// G_AD_NOTPATTERN produces lighter pixels on the cloud border
 
+#if TUROK_GBI_DL
+	/* ★ P5 (TUROK_GBI_DL=0): both dithers are DEAD on every backend of this port. They write the
+	 * `other_mode_h` ALPHADITHER / COLORDITHER fields (`gbi.h:569` / `gbi.h:580`, the latter marked
+	 * "unsupported in HW 2.0"), and no reader exists: every `other_mode_h` consumer in `port/`
+	 * masks a DIFFERENT field — CYCLETYPE 20-21, TEXTFILT 12-13, TEXTLUT 14-15, TEXTDETAIL 16-17,
+	 * G_TP_PERSP, G_TL_LOD (`gfx_pc.cpp:1912,2068,2073,2174,2278,2283,2306,2410,2953-2956,3098,3234,
+	 * 3290-3292`) — and the only `dither` hit in the interpreter is G_AC_DITHER, an ALPHACOMPARE
+	 * value, not these fields. The native HAL has no dither input at all. */
   	gDPSetColorDither(pThis->m_pDLP++, G_CD_MAGICSQ);
 	gDPSetAlphaDither(pThis->m_pDLP++, G_AD_NOTPATTERN);
 	//gDPSetAlphaDither(pThis->m_pDLP++, G_AD_PATTERN);
+#endif	// TUROK_GBI_DL
 #endif	// SCREEN_SHOT
 
 #ifdef USE_FOG
@@ -1606,6 +1657,14 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 
 	if (pThis->m_dwCheatFlags & CHEATFLAG_PENANDINKMODE)
 	{
+		/* ★ P5 classification — the one OPEN P5 item in this file. A 7-emit full-screen 2D fill
+		 * (blend colour white, prim depth max, G_ZS_PRIM, G_RM_VISCVG) under
+		 * CHEATFLAG_PENANDINKMODE; same family as S13's tint (CEngineApp__RenderTint) but with NO
+		 * native transport — `tgfx_native_stage_tint` stages a CLD_SURF alpha blend, this pass is a
+		 * VISCVG fill with its own prim depth and depth source, so it cannot ride that stage without
+		 * a new TGfxRender preset. Today the INTERPRETER is its transport at every TUROK_NATIVE
+		 * mask. Do not gate it until that preset exists (gating would silently delete the cheat
+		 * under TUROK_GBI_DL=0). */
 		gDPPipeSync(pThis->m_pDLP++);
 		gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);
 		gDPSetBlendColor(pThis->m_pDLP++, 255, 255, 255, 255);
@@ -1684,6 +1743,8 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 
 	if (pThis->m_dwCheatFlags & CHEATFLAG_PENANDINKMODE)
 	{
+		/* not gateable — see the P5 classification in CEngineApp__DrawTITLE (no native VISCVG
+		 * transport; the interpreter is this pass's only transport) */
 		gDPPipeSync(pThis->m_pDLP++);
 		gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);
 		gDPSetBlendColor(pThis->m_pDLP++, 255, 255, 255, 255);
@@ -3131,6 +3192,11 @@ void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
 	pThis->m_pCurrentFrameData->m_pLineList = (even_odd) ? line_list_a : line_list_b;
 }
 
+/* ★ P5 classification: 3 emits, none deletable. `rspinit_dl`/`rdpinit_dl` are the frame's INITIAL
+ * RSP/RDP state, and the interpreter's state survives across frames (`rsp`/`rdp` are file-scope
+ * statics in gfx_pc.cpp), so dropping them changes what the frame starts with — including the
+ * `geometry_mode` bits the native marker reads (G_FOG/G_LIGHTING/…) and which the per-frame
+ * SetupDraw does NOT re-assert wholesale. They leave with the interpreter. */
 void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 {
 	// pointers to build the display list
@@ -3379,6 +3445,10 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 	cpu_time = ((float)CYCLES_TO_NSEC(osGetTime() - startTime))/1000000;
 
 	// end the display list
+	/* ★ P5 classification: STRUCTURAL, not an emit. The S2 marker that carries every native draw
+	 * lives IN this list, so the list still has to terminate for `gfx_run` to walk it —
+	 * `gSPEndDisplayList` is what stops the walk (`gfx_pc.cpp` G_ENDDL -> cmd = NULL). They leave
+	 * only when the DL build itself leaves (the P5 acceptance step). */
 	gDPFullSync(pThis->m_pDLP++);
 	gSPEndDisplayList(pThis->m_pDLP++);
 
@@ -3413,7 +3483,7 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 
 		CEngineApp__DrawMap(pThis);
 
-		gDPFullSync(pThis->m_pDLP++);
+		gDPFullSync(pThis->m_pDLP++);	/* structural — see the note on the world list's terminator */
 		gSPEndDisplayList(pThis->m_pDLP++);
 
 		pFData->m_LineListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pLineList));

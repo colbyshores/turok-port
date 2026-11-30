@@ -4890,3 +4890,37 @@ fills without wiring the executor leaves every `TUROK_GBI_DL=0` frame uninitiali
 itself, `tools/golden_ab.sh:99`); that run's report was reverted, not filed.
 Finding: [findings/p5-tengine-c-the-tint-fallback-is-pure-emit-and-the-clears-are-the-transport-owed.md](findings/p5-tengine-c-the-tint-fallback-is-pure-emit-and-the-clears-are-the-transport-owed.md)
 
+
+## iter 300 — P5 file 13b (`tengine.c`, complete): 3 dead emits gated by READER ENUMERATION, and the file's 4 classes closed
+
+`tengine.c` is now fully classified and the last file in the P5 series has no unexamined site left. ~64 live
+emits fall into four classes and **exactly three are deletable today**, and they are deletable for a reason
+stronger than every earlier file's: **no consumer anywhere in `port/` reads the state field they write.** (1)
+`CEngineApp__SetupSegments`' `gSPSegment(dlp, 0, 0x0)` (`src/PR/tengine/tengine.c:927`) writes
+`segmentPointers[0] = 0` (`port/fast3d/gfx_pc.cpp:2677`) — already that array's initial value
+(`port/fast3d/gfx_pc.cpp:309`, zero-initialised), and nothing in the game ever sets segment 0 (`grep -rn
+gSPSegment src/PR/tengine` matches that line alone). `seg_addr`'s identity fall-through
+(`port/fast3d/gfx_pc.cpp:3340`) means a zeroed segment is also the *resolution* default, so the command neither
+loads nor clears anything — **this refines the iter 299 entry above, which filed `gSPSegment` as "DL framing":
+it is not framing, it is a no-op.** (2)+(3) `gDPSetColorDither`/`gDPSetAlphaDither`
+(`src/PR/tengine/tengine.c:1468`) write the `other_mode_h` COLORDITHER (`lib/ultralib/include/PR/gbi.h:580`,
+"unsupported in HW 2.0") and ALPHADITHER (`lib/ultralib/include/PR/gbi.h:569`) fields, and every
+`other_mode_h` consumer in the port masks a different field (CYCLETYPE 20-21, TEXTFILT 12-13, TEXTLUT 14-15,
+TEXTDETAIL 16-17, `G_TP_PERSP`, `G_TL_LOD`); the interpreter's only *dither* hit is `G_AC_DITHER`, an
+ALPHACOMPARE value. The rest stay, and the file now says why at each site: the fog emits
+(`src/PR/tengine/tengine.c:1479`) are the **input** the S2 marker publishes into the native fog; the texture
+filter (`src/PR/tengine/tengine.c:1450`) is read by the interpreter's remaining draws; the `rspinit_dl`/
+`rdpinit_dl` pushes are the frame's initial interpreter state; **25 clear emits** stay because
+`tgfx_frame_clear_apply` still has no caller; and the two `CHEATFLAG_PENANDINKMODE` blocks + the 1px letterbox
+row fix (`src/PR/tengine/tengine.c:1143`) are VISCVG/XLU_SURF passes with **no native transport at all** (the
+interpreter is their transport at every `TUROK_NATIVE` mask). **Method this file adds: measure a cumulative
+gate by CROSS-BUILD PIXEL IDENTITY on the native arm** — `TUROK_NATIVE=all` with `TUROK_GBI_DL=1` vs `=0`,
+four scenes (`w0`, `pause`, `map`, `tint`) at 640x480 headless EGL → **identical pixel signature, mae 0** on all
+four — instead of trying to bisect which already-converted file moved which pixel; and never read the GBI-arm
+pair as a per-file signal (here it is mae 32.6/255, which is the whole-tree delete of thirteen files, a
+structurally broken configuration by construction). Code really leaves: PC `tengine.o` `.text` 39382 → 39048 B;
+ARM (`arm-none-eabi-gcc -O2`, `Makefile.3ds` flags) 78052 → 77604 B; both gate values compile and link.
+**The remaining P5 work is not a file — it is the DL build, and its three prerequisites are now named: wire the
+frame-clear executor, add the two missing 2D presets, then delete `BuildDispList`'s emits with the two
+`gSPEndDisplayList` terminators.**
+Finding: [findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md)

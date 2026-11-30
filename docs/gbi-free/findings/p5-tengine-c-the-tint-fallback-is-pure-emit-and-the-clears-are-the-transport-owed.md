@@ -87,3 +87,21 @@ zero-value class: unreachable in normal play, so gating them changes no referenc
   `onscrn.c` did** — the big count is dominated by frame clears, DL framing and interpreter-state
   initialisation, none of which is a redundant copy. Classify by *what reads the state back* first
   (`gate-a-gbi-emit-by-what-the-native-marker-reads.md`), then count.
+
+## Update (iter 300, 2026-12-07) — one classification above is superseded, and the file is now complete
+
+The body's "Never gate, DL framing" bucket lists `gSPSegment` (`tengine.c:917`) alongside
+`gDPFullSync`/`gSPEndDisplayList`. **That is right for the terminators and wrong for `gSPSegment`.** The
+terminators are structural (the S2 marker rides the list, so the list must end); `gSPSegment(dlp, 0, 0x0)`
+only writes `segmentPointers[0] = 0` (`port/fast3d/gfx_pc.cpp:2677`), which is already that array's
+zero-initialised default (`port/fast3d/gfx_pc.cpp:309`), and no code in the game ever sets segment 0. So it is
+a **no-op and deletable** — it is now gated (`TUROK_GBI_DL`), together with the two dead dither emits. The
+observation above stands (it was filed as framing because it sits next to the terminators); the *inference*
+"it must stay because the list still exists" is what a reader enumeration refutes.
+
+Everything else above is confirmed and extended: the clears still have no `tgfx_frame_clear_apply` caller, and
+the whole file's ~64 live emits are now classified (3 deletable, 25 clear/owed-executor, 21 interpreter state
+authority, 19 with no transport — the two `CHEATFLAG_PENANDINKMODE` VISCVG blocks and the 1px letterbox rows).
+Cumulative neutrality measured cross-build on the native arm: `TUROK_NATIVE=all` with `TUROK_GBI_DL=1` vs `=0`
+is pixel-identical (`mae 0`) on `w0`, `pause`, `map`, `tint`.
+See [p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md](p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md).
