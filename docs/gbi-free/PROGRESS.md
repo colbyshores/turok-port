@@ -1254,6 +1254,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T153847Z.md`
 > sha256 of the pre-compaction file: `bb3700863693467aa0f10dff3b7d2da5fe6c2d59fda09f621f5a429199e68539`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T154525Z.md`
+> sha256 of the pre-compaction file: `57c2712c15c49c61bc242292ac6d4d4e97f3c91f56d0e20da84b2adb947cfdc5`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1527,17 +1533,6 @@
     display list (`sun.c:409-441`: `gDPLoadTextureBlock` → `gDPSetColorImage(pDest)` → `gSPTextureRectangle` → restore)
     sits *after* two unconditional port returns — the S12 native arm (`tgfx_native_seam(TGFX_SEAM_S12)` → CPU ray) and
     the Fast3D arm (`#ifdef PLATFORM_PORT`: Fast3D does not honour the color-image redirect, so the readback is skipped
-  - **PARTIAL (iter 293) — SIX files converted (`fx.c` S9, `textload.c` S2, `particle.c` S8, `map.c` S11, `sun.c` S12, `scene.c` S6).**
-    `scene.c` needed a **classification, not a sweep**: of its 38 GBI sites only **two are draw emits** (the S6 sky fan
-    `scene.c:4362-4367` and its staging-failure fallback `:4429-4436`) — both now under `#if TUROK_GBI_DL`; the other 36 are
-    the interpreter's LIVE STATE (clip ratio, `G_FOG` clear, cycle type, env colour, geometry mode, identity matrix) that a
-    native draw still reads at its marker, so gating them would change the native arm silently (the `pause.c` stale
-    `current_render_mode` lesson, from the other side). Evidence: gate 1 vs 0 at `TUROK_NATIVE=all` on `w0` = **MAE 0**, and
-    at `TUROK_NATIVE=0` = **MAE 48.5/255** (positive control: the deleted fan *was* the sky); ARM TU compiles at both gates
-    (55,144 → 54,984 B). Finding: [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md).
-    Also classified, no gating needed: `camera.c` (all 6 = MVP/viewport/scissor/lookat AUTHORITY) and `mantis.c`
-    (`gSPSetLights1` = light authority). Remaining real draw-emit files: `geometry.c`, `onscrn.c`, `tengine.c`, `romstruc.c`,
-    `pause.c`'s bar (still no transport).
   - → detail: [p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md), [p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md), [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
