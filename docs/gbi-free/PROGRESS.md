@@ -1530,6 +1530,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T211930Z.md`
 > sha256 of the pre-compaction file: `954a804c0075e4d43a82c249069b3aa0bcc43b8c05eb9948d13e557e5c7b95ee`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T212932Z.md`
+> sha256 of the pre-compaction file: `caf76308dc98d1e8eded5125c243ce35922a1e8d445be2448ac9ef9a03fdc0a8`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1818,19 +1824,7 @@
     state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md) … (+2 more in findings/)
-  - **ITER 339 — the MESH half's equality sentence is CLOSED and gated on the runtime side: 504/504
-    sections byte-identical (shade masked), 0 not-in-bake; bake-ON vs bake-OFF capture `mae 0.0000`.**
-    `port/src/tgfx_meshbake.c` (+header) is the reader (`turok.cfg bake_mesh` / `$TUROK_BAKE_MESH`,
-    prefix `$TUROK_BAKE_MESHPFX`, default OFF); `geometry.c:2533-2551` tries it BEFORE the transpose
-    so a hit skips transpose + 6·n swaps + slot-map build while the load-time light bake still runs;
-    `TUROK_BAKE_MESH_DUMP` writes `<key>.mesh`, `tools/bake_check.py --mesh` compares with
-    `cn[0..2]` masked, `tools/bake_gate.sh --mesh` is the gate. ★ The green gate could not see the
-    one real bug: the row's index BYTE length was compared to a COUNT capacity, so every hit was
-    refused and the C path rebuilt everything — a deliberately corrupted bake (`mae 0`) exposed it;
-    the fix turned that into 147/147 mismatches. Still open: the pre-swizzled RGBA5551/RGB565
-    texture payload, the flash-size decision, on-device perf, and the 188 morph nodes (by rule).
-  - → detail: [phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md](findings/phase5b-the-mesh-bake-reader-and-the-gate-that-could-not-see-a-dead-lookup.md)
+  - → detail: [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md) … (+1 more in findings/)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
