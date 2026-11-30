@@ -312,3 +312,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T16:11:54Z | 297 | deepseek-v4.1-flash | done | green | f3d6780 | 3 | P5 cleanup — file 11 (`camera.c` S4): only `gSPPerspNormalize` is gateable; the frame-level projection/viewport/scissor are authority (measured) — done — build green [emu:BOOT_OK] |
 | 2026-11-30T16:17:56Z | 298 | deepseek-v4.1-flash | done | n/a | 3330b55 | 2 | P5 file 12 (`romstruc.c`) classification — done — build green |
 | 2026-11-30T16:24:56Z | 299 | deepseek-v4.1-flash | done | green | b90a529 | 4 | P5 cleanup / `tengine.c` S13 tint fallback gated (+ full 74-site classification, S4 clear transport named as owed) — done — build green [emu:BOOT_OK] [review:FAIL] |
+| 2026-11-30T16:33:26Z | 300 | deepseek-v4.1-flash | done | green | 13b6ec9 | 4 | P5 cleanup — `tengine.c` classification complete + 3 dead emits gated (S2-marker/reader discipline) — done — build green [emu:BOOT_OK] |
