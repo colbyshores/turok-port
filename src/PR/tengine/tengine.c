@@ -947,16 +947,28 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
  * (port/fast3d/gfx_pc.cpp, right after that backend's own colour+depth clear and before the frame's
  * first draw), and `tgfx_frame_owned()` defaults to `TUROK_GBI_DL == 0`
  * (port/src/tgfx_common.c:555) — compiling these rects out and taking ownership of the clear are ONE
- * act, so the two cannot drift apart. What stays OUTSIDE the gate is deliberate: the
- * `gDPSetColorImage` redirect and the `gDPSetCycleType` toggles are STREAM STATE the frame ends in
- * (colour image back on the framebuffer) and the interpreter reads them; and
+ * act, so the two cannot drift apart.
+ *
+ * ★ P5 STEP 9 (iter 319) — the clear's STREAM STATE is gated too. Iter 301 left the
+ * `gDPSetColorImage` redirects and the `gDPSetFillColor` loads OUTSIDE the gate on the theory that
+ * the interpreter reads them; the iter-318 emitter census (finding
+ * p5-the-dead-state-words-have-two-emitter-classes.md) proved no reader survives the rasteriser gate —
+ * `gfx_dp_set_color_image` / `gfx_dp_set_fill_color` are the only consumers and their bodies are
+ * compiled out under `TUROK_GBI_RASTER == 0`, so the walker's `gfx_dead_state_word()` alarm names
+ * exactly these eight sites. With the rects gone and `tgfx_frame_clear_apply()` owning the clear
+ * (colour AND depth, from the S4 intent recorded below) there is nothing left to redirect FOR.
+ * `gDPPipeSync`/`gDPSetCycleType` stay: neither is RDP raster state and both are walker no-ops.
  * `CEngineApp__ClearZBuffer`'s fill is a DIFFERENT seam — the mid-frame z reset the first-person
  * weapon depends on. It is gated too, but by its own transport (a staged clear op replayed at its
  * marker; see the comment over that function) rather than by the frame owner. */
 #if TUROK_GBI_DL
 #define turokFrameClearFill(p, x0, y0, x1, y1)	gDPFillRectangle((p)++, x0, y0, x1, y1)
+#define turokClearColorImage(p, fmt, siz, w, addr)	gDPSetColorImage((p)++, fmt, siz, w, addr)
+#define turokClearFillColor(p, c)					gDPSetFillColor((p)++, c)
 #else
 #define turokFrameClearFill(p, x0, y0, x1, y1)	((void) 0)
+#define turokClearColorImage(p, fmt, siz, w, addr)	((void) 0)
+#define turokClearFillColor(p, c)					((void) 0)
 #endif
 
 void CEngineApp__ClearBuffers(CEngineApp *pThis)
@@ -971,13 +983,13 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	//////////////////////////////////////////////////////////////////////////
 
 //#ifdef	USE_ZBUFFER
-	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b,
+	turokClearColorImage(pThis->m_pDLP, G_IM_FMT_RGBA, G_IM_SIZ_16b,
 			SCREEN_WD, RDP_ADDRESS(zbuffer));
 
 	gDPPipeSync(pThis->m_pDLP++);
 	gDPSetCycleType(pThis->m_pDLP++, G_CYC_FILL);
 
-	gDPSetFillColor(pThis->m_pDLP++,
+	turokClearFillColor(pThis->m_pDLP,
 			GPACK_ZDZ(G_MAXFBZ, 0) << 16 | GPACK_ZDZ(G_MAXFBZ, 0));
 
 	turokFrameClearFill(pThis->m_pDLP, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
@@ -989,7 +1001,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	//////////////////////////////////////////////////////////////////////////
 
 	//gDPSetCycleType(pThis->m_pDLP++, G_CYC_FILL);
-	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
+	turokClearColorImage(pThis->m_pDLP, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
 		   			  RDP_ADDRESS(CEngineApp__GetFrameData(pThis)->m_pFrameBuffer));
 
 	CEngineApp__GetFogColor(pThis, &r, &g, &b);
@@ -1021,7 +1033,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	if (CCamera__InLetterBoxMode(pCamera))
 	{
 		// Fill borders with black
-		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(0,0,0,0) << 16 | GPACK_RGBA5551(0,0,0,0)) ;
+		turokClearFillColor(pThis->m_pDLP, GPACK_RGBA5551(0,0,0,0) << 16 | GPACK_RGBA5551(0,0,0,0)) ;
 
 		turokFrameClearFill(pThis->m_pDLP, 0, 0,
 													 SCREEN_WD - 1, pCamera->m_LetterBoxTop - 1) ;
@@ -1031,7 +1043,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 
 		// Fill rest of screen with fog color
 //		gDPPipeSync(pThis->m_pDLP++);
-		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(r,g,b,1) << 16 |
+		turokClearFillColor(pThis->m_pDLP, GPACK_RGBA5551(r,g,b,1) << 16 |
 				GPACK_RGBA5551(r,g,b,1));
 
 		turokFrameClearFill(pThis->m_pDLP, 0, pCamera->m_LetterBoxTop,
@@ -1041,7 +1053,7 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	else
 	{
 		// Fill screen with fog color
-		gDPSetFillColor(pThis->m_pDLP++, GPACK_RGBA5551(r,g,b,1) << 16 |
+		turokClearFillColor(pThis->m_pDLP, GPACK_RGBA5551(r,g,b,1) << 16 |
 				GPACK_RGBA5551(r,g,b,1));
 
 		turokFrameClearFill(pThis->m_pDLP, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
@@ -1099,24 +1111,24 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 	// Reset Z buffer
 	//////////////////////////////////////////////////////////////////////////
 
-	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b,
+	turokClearColorImage(pThis->m_pDLP, G_IM_FMT_RGBA, G_IM_SIZ_16b,
 			SCREEN_WD, RDP_ADDRESS(zbuffer));
 
 	gDPPipeSync(pThis->m_pDLP++);
 	gDPSetCycleType(pThis->m_pDLP++, G_CYC_FILL);
 
-	gDPSetFillColor(pThis->m_pDLP++,
+	turokClearFillColor(pThis->m_pDLP,
 			GPACK_ZDZ(G_MAXFBZ, 0) << 16 | GPACK_ZDZ(G_MAXFBZ, 0));
 
 	/* P5: the reset's EXECUTION is the staged op + marker above when the native path owns the frame;
-	 * this fill is Fast3D's execution of the same reset. `gDPSetFillColor` stays because it is stream
-	 * state (the interpreter keeps rdp.fill_color), the rect is the work. */
+	 * this fill is Fast3D's execution of the same reset. The `gDPSetFillColor` load is gated with it
+	 * (both are read only by `gfx_dp_*`, compiled out at `TUROK_GBI_RASTER == 0`). */
 #if TUROK_GBI_DL
 	gDPFillRectangle(pThis->m_pDLP++, sx, sy, ex, ey);
 #endif
 //	gDPPipeSync(pThis->m_pDLP++);
 
-	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
+	turokClearColorImage(pThis->m_pDLP, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
 		   			  RDP_ADDRESS(CEngineApp__GetFrameData(pThis)->m_pFrameBuffer));
 	gDPPipeSync(pThis->m_pDLP++);
 

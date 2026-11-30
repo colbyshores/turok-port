@@ -5407,3 +5407,26 @@ alone is RDP-only and dead at `=0`. Gate by *symbol*, and leave `rspinit_dl` alo
 
 Finding: [findings/p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md)
 Pattern (promoted, add-only): `30-architecture/patterns/a-display-list-has-producers-its-consumer-stack-cannot-name.md`
+
+## iter 319 — P5: the frame clear's stream state is gated, and the alarm says so
+
+Iter 318 left an ordered list; this turn does its step (1). `CEngineApp__ClearBuffers` and
+`CEngineApp__ClearZBuffer` now emit neither `G_SETCIMG` (`gDPSetColorImage`) nor `G_SETFILLCOLOR`
+(`gDPSetFillColor`) under `TUROK_GBI_DL=0`: one macro pair (`src/PR/tengine/tengine.c:966-971`) covers
+eight sites (`:986`, `:1004`, `:1114`, `:1131` colour-image; `:992`, `:1036`, `:1046`, `:1056`, `:1120`
+fill colours). The justification is the iter-318 census — both words' only consumers are
+`gfx_dp_set_color_image`/`gfx_dp_set_fill_color`, whose bodies the rasteriser gate compiles out — and the
+proof is the walker's own alarm: a `=0` warp-0 frame printed **10** dead-word classes before the gate
+(`ed fe ff f7 fd f5 f3 f2 fa fc`) and **8** after (`ff`, `f7` gone, nothing else moved), while the frame
+stayed **byte-identical** (`compare -metric AE` = 0 at 320x240 *and* 640x480, old `=0` binary vs new, same
+config). The `=1` reference arm is untouched by construction and its standing A/B numbers re-measured
+(`title 0.27 / w0 0.91 / w2000 0.95`, `bad_pct 0.0000` → PASS).
+
+**What was NOT gated, and why that matters:** the letterbox 2-px correction's `gDPSetPrimColor`
+(`tengine.c:1185`) — a live 2D fill with no native transport, so its `0xfa` alarm firing forever is
+*information, not debt*. **The rule this turn adds to the series:** a "this is stream state the
+interpreter reads" defence has an expiry condition — the consumer being compiled out — and the expiry is
+*checkable*: watch an alarm class disappear while the frame's md5 holds, instead of reasoning about what
+the interpreter might still use.
+
+Finding: [findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md)
