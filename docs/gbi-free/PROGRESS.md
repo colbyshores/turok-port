@@ -1380,6 +1380,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T183433Z.md`
 > sha256 of the pre-compaction file: `fd966b76e8f32d39d5d667d170c7652623a0b4a603b4cd3f2ac21024cf3aa4d6`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T183746Z.md`
+> sha256 of the pre-compaction file: `43efb1a5030aaec5c548acb94d1d197c8fd00e493030e36d38c9cae7c6077c27`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1654,17 +1660,7 @@
     (`:177`, `:182`, `:212`), table assembled in scene-table order new-else-retained (`:222-242`), and a
     footer + log line naming the retained scenes (`:244-255`). Both arms measured: `--mask all --only
     pause` on the current `GFX=egl` tree kept all 16 rows (`pause` refreshed to `mae 0.72 / bad_pct
-    0.0000 %`, replacing a `0.88` row measured on an older binary), while the identical command against
-    `git show HEAD:tools/golden_ab.sh` reduced the same 16-row input to 1 row and still exited 0.
-    **Remaining for this box: the compile-time Fast3D flag** — Fast3D is still built unconditionally
-    (`tools/build_port.sh:88-93`, `Makefile.3ds:136`).
-  - **PARTIAL (iter 312) — ★ THE `pause` BLOCKER WAS THE GOLDEN SCENE, NOT THE MISSING TRANSPORT.**
-    The scene row `pause|90|150|` captured a frame in which the pause overlay is **not up**: that frame is
-    BYTE-IDENTICAL (`mae 0.0000`, `diff_pct 0.0000`, 0 differing pixels) to the same frame with no fake
-    input at all, so the stored `golden/pause.png` — and therefore every `pause` row in `AB-REPORT.md` —
-    has been a plain warp-0 world frame. Row is now `pause|200|300|` and the golden was regenerated from
-    that pose (`sha e43aa460…04bcc`): at frame 200 the menu is up (`mae 15.83 / bad_pct 42.20 %` vs the
-  - → detail: [golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md), [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md) … (+1 more in findings/)
+  - → detail: [golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md), [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
