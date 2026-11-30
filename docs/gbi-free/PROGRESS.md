@@ -1536,6 +1536,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T212932Z.md`
 > sha256 of the pre-compaction file: `caf76308dc98d1e8eded5125c243ce35922a1e8d445be2448ac9ef9a03fdc0a8`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T213320Z.md`
+> sha256 of the pre-compaction file: `d6bd4167a2d245b5cffcf0004f7c00155da63876e5279c93042129199f16e2e2`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1824,17 +1830,7 @@
     state its own box's sentence rejects — `not-in-bake` is now exit 1 with `--allow-missing` as the
     only opt-out; an **empty dump** now also fails (`dumped 0` = the instrument never fired, which
     used to exit 0 = "compared nothing" read as "compared everything"). Falsified on the old
-  - **ITER 340 — the flash-size decision that gated the PRE-SWIZZLED / 16-bit payload is measured, and it
-    is not close: +64 KiB for the swizzle, −16.6 MiB for the 16-bit tier.** Census over the retail cart
-    (4782 pairs, 4728 unique keys, 6.3 s): linear RGBA8 34.69 MiB; **PICA-tiled RGBA8 34.76 MiB** (only
-    256 keys are non-POT and pad at all); **tiled 16-bit 17.38 MiB**; and 3492 opaque keys → RGB565 vs
-    1236 alpha keys → RGBA4, i.e. the same rule `scratchToLo16` already applies
-    (`port/fast3d/gfx_citro3d.cpp:1123`). Nothing was wired this turn: the remaining work is a five-item
-    wiring list (emitter section, `tgfx_bake_textures_read_swz`, the `tgfx_tex_create` fast path at the
-    key's own call site — `c3d_tex_upload` at `port/src/tgfx_c3d.c:803` does not know the key — the
-    `c3d_texel_word` probe at `:651` learning the 16-bit layout, and a `--swz` gate with a corrupted-
-    payload falsifier), recorded in the finding below.
-  - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md) … (+2 more in findings/)
+  - → detail: [phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md](findings/phase5b-the-preswizzled-payload-costs-64-kib-and-the-16-bit-tier-halves-it.md), [phase5b-the-levels-embed-their-own-texture-sets.md](findings/phase5b-the-levels-embed-their-own-texture-sets.md), [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
