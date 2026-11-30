@@ -510,6 +510,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T060651Z.md`
 > sha256 of the pre-compaction file: `47f4c952c50f066c61167013659dcf786435b160ec2bec80ce076ea503635758`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T061919Z.md`
+> sha256 of the pre-compaction file: `40edf55fd4d100f1cd0d7259831be8f50d99241d9f584b06ff667f859facfb84`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -745,20 +751,7 @@
   - → detail: [3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md](findings/3ds5a-native-mvp-is-tf-times-mp-not-a-copy.md), [3ds5b-linear-heap-lock-belongs-to-the-allocator.md](findings/3ds5b-linear-heap-lock-belongs-to-the-allocator.md), [3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md](findings/3ds5c-the-emulator-is-not-a-hardware-oracle-so-the-rules-become-assertions.md)
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md), [3ds6-the-tev-chain-is-what-erases-the-world.md](findings/3ds6-the-tev-chain-is-what-erases-the-world.md), [3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md](findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md)
-  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+2 more in findings/)
-  - **iter 169 — both register-source lanes REFUTED (constant lane was closed in iter 168).** The two levers the
-    prior note named were built as plan-time substitutions in `c3d_plan_stage` (`port/src/tgfx_c3d.c:1284`, now
-    cycle-aware) and scored with two frame-locked `tools/ralph_3ds_ab.sh` pairs (`warp 2000`, frame 300, arm A
-    md5 `d1faf4ce…` identical across all three boots): `nativeshadeprev=1` → **mae 6.0475 → 13.5811** with every
-    one of the four named regions worse (a *global darkening*, i.e. the reference's cycle-1 `SHADE` operand is
-    NOT `GPU_PREVIOUS` — its per-draw chain selector picks `envS` = `INPUT_2→PRIMARY`,
-    `port/fast3d/gfx_citro3d.cpp:2151-2177`); `nativeaprimshade=1` → **6.0452** (interior 1.32 → 1.31, the other
-    three regions within 0.01 = inert). So the arms agree on the register AND on the folded constant for every
-    band owner ⇒ **the residual is the texel VALUE**, and the named next unit is the native texture-byte census
-    keyed by content hash, printed per-channel beside the reference's `[gbitex]` sum
-    (`port/src/tgfx_gl.c:945` / `port/fast3d/gfx_opengl.cpp:751`) — that is the only axis left, and a per-channel
-    sum is what makes a channel permutation visible. Levers ship default 0, substitution skipped entirely when 0.
-    → detail: [3ds6-both-register-source-lanes-are-refuted-so-the-residual-is-the-texel-value.md](findings/3ds6-both-register-source-lanes-are-refuted-so-the-residual-is-the-texel-value.md)
+  - → detail: [3ds6-frame-locked-device-capture.md](findings/3ds6-frame-locked-device-capture.md), [3ds6-native-world-emits-no-visible-fragments.md](findings/3ds6-native-world-emits-no-visible-fragments.md), [3ds6-depth-remap-and-the-clip-census.md](findings/3ds6-depth-remap-and-the-clip-census.md), [3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md](findings/3ds6-the-fog-shadow-was-a-lie-about-hardware-state.md) … (+3 more in findings/)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
