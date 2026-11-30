@@ -5759,3 +5759,36 @@ rule: **a bake tool's equality gate must be the runtime's own output, not a re-i
 agreement with a comment.**
 
 Finding: [findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
+
+## iter 331 — Phase 5b: the bake equality gate, run (292/295 byte-identical, 0 mismatches)
+
+The iter-330 note named the next gate precisely: a Python mirror cannot assert "byte-for-byte with
+the runtime", so dump the runtime's own `rgba[]` under the bake's key and compare. That is now a
+committed instrument plus a gate, not a paragraph:
+
+- `src/PR/tengine/textload.c` — `TUROK_BAKE_DUMP=<dir>` writes `<dir>/<key>.bin` (RGBA8) from
+  `turokNativeDecodeTexture`, keyed by the **same input-identity FNV** as `tools/bake_3ds.py`
+  (6-byte format word → raw bitmap slice → palette block); `TUROK_BAKE_DUMP_RAW=1` also writes the
+  raw inputs so a disagreement can be located in the cartridge by byte search.
+- `tools/bake_check.py <dumpdir> <prefix>` — the gate. It reports `matched / mismatch /
+  not-in-bake` **separately**: a mismatch is a decoder disagreement (the bake is wrong), a miss is
+  inputs the bake's walk never visits (the *runtime* is reading something else).
+
+Result over warps 0/2000/3000/6000/8000 (retail ROM, `TUROK_NATIVE=all`, 50 frames each):
+**295 textures decoded, 292 byte-identical, 0 mismatches, formats 0/1/3/4**. The mirror is
+therefore validated against the runtime on essentially the whole population, including the two
+easiest-to-invert details (`(v*255)/31`, and the CI4 nibble order `(i&1) ? low : high`).
+
+The 3 misses are **not** interpretation differences: their bitmap content is absent at every
+8-byte shift inside every decompressed root-3 set, and absent from all 11 decompressed roots of
+the cart. Each is an early-in-the-level-load decode of an otherwise normal set (`nb=1 np=1`, sane
+`fmt`/dims, 32 B palette) — the signature of a **transient/stale texture-set block pointer** during
+level construction, i.e. one wasted upload that is never sampled (the golden A/B is 16/16 PASS).
+Named next probe: check `pThis->m_pceTextureSet` against the cart cache's current address at the
+decode site; until then the bake lookup must treat them as ordinary misses.
+
+Transferable rule, and it is the iter-330 rule's second half: **name the runtime dump with the
+same key the bake indexes, and keep "missing from the bake" distinct from "byte mismatch" in the
+gate — they mean opposite things and only one of them is a bug in the bake.**
+
+Finding: [findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md)

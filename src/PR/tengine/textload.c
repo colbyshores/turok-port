@@ -204,6 +204,103 @@ TGfxTex g_turok_native_tex = TGFX_NULL;
 static uint16_t turokSwap16(uint16_t v) { return (uint16_t)((v << 8) | (v >> 8)); }
 static BYTE     turokScale5to8(int v)   { return (BYTE)((v * 255) / 31); }
 
+/* ----------------------------------------------------------------------------------------
+ * Phase 5b bake-equality instrument (see
+ * docs/gbi-free/findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md).
+ *
+ * TUROK_BAKE_DUMP=<dir> writes the decoded RGBA8 of every texture this run decodes, named by
+ * the SAME input-identity FNV the offline bake uses (tools/bake_3ds.py:texture_key — FNV-1a 64
+ * over the 6-byte format word, then the exact raw bitmap bytes the decoder reads, then the
+ * palette block). That makes "the bake matches the runtime byte for byte" a file compare
+ * instead of an argument. Inert unless the variable is set.
+ * -------------------------------------------------------------------------------------- */
+/* The engine headers `#define abs(n)` collide with <stdio.h>, so the port idiom (see fx.c:991)
+ * is explicit externs rather than an include. */
+extern char *getenv(const char*) ;
+extern int sprintf(char*, const char*, ...) ;
+extern void *fopen(const char*, const char*) ;
+extern int fclose(void*) ;
+extern unsigned int fwrite(const void*, unsigned int, unsigned int, void*) ;
+extern int fprintf(void*, const char*, ...) ;
+extern void *stderr ;
+static unsigned long long turokFnv1a64(unsigned long long h, const void *pv, int n)
+{
+	const unsigned char *p = (const unsigned char*) pv;
+	int i;
+
+	for (i = 0; i < n; i++)
+	{
+		h ^= (unsigned long long) p[i];
+		h *= 1099511628211ULL;
+	}
+	return h;
+}
+
+static void turokNativeBakeDump(const char *pDir,
+                                int nFormat, int nWidthShift, int nHeightShift,
+                                int nBitmapIndex, int nPaletteIndex,
+                                const BYTE *pBitmap, int nBitmapBytes,
+                                const BYTE *pPalette, int nPaletteBytes,
+                                const BYTE *pRgba, int nRgbaBytes,
+                                int nNumBitmaps, int nNumPalettes)
+{
+	char path[512];
+	void *fp;
+	unsigned long long h;
+	unsigned char key[6];
+	static int sDumped = 0;
+
+	key[0] = (unsigned char) nFormat;
+	key[1] = (unsigned char) nWidthShift;
+	key[2] = (unsigned char) nHeightShift;
+	key[3] = (unsigned char) (nBitmapIndex & 0xff);
+	key[4] = (unsigned char) (nPaletteIndex & 0xff);
+	key[5] = 0;
+
+	h = turokFnv1a64(1469598103934665603ULL, key, 6);
+	h = turokFnv1a64(h, pBitmap, nBitmapBytes);
+	if (pPalette && nPaletteBytes > 0)
+		h = turokFnv1a64(h, pPalette, nPaletteBytes);
+
+	sprintf(path, "%s/%016llx.bin", pDir, h);
+	fp = fopen(path, "rb");
+	if (fp)
+	{
+		fclose(fp);
+		return;                     /* byte-identical inputs already dumped */
+	}
+
+	fp = fopen(path, "wb");
+	if (!fp)
+		return;
+	fwrite(pRgba, 1, (size_t) nRgbaBytes, fp);
+	fclose(fp);
+
+	/* TUROK_BAKE_DUMP_RAW: also write the exact raw inputs the key covers, so a bake miss can
+	 * be located in the cartridge by byte search (which root/block it came from). */
+	if (getenv("TUROK_BAKE_DUMP_RAW"))
+	{
+		char rpath[512];
+
+		sprintf(rpath, "%s/%016llx.raw", pDir, h);
+		fp = fopen(rpath, "wb");
+		if (fp)
+		{
+			fwrite(key, 1, 6, fp);
+			fwrite(pBitmap, 1, (size_t) nBitmapBytes, fp);
+			if (pPalette && nPaletteBytes > 0)
+				fwrite(pPalette, 1, (size_t) nPaletteBytes, fp);
+			fclose(fp);
+		}
+	}
+
+	sDumped++;
+	fprintf(stderr, "[bakedump] %d key=0x%016llx fmt=%d %dx%d bmp=%d/%dB pal=%d/%dB nb=%d np=%d\n",
+	        sDumped, h, nFormat, 1 << nWidthShift, 1 << nHeightShift,
+	        nBitmapIndex, nBitmapBytes, nPaletteIndex, nPaletteBytes,
+	        nNumBitmaps, nNumPalettes);
+}
+
 static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, int nPalette)
 {
 	CIndexedSet			isBitmaps, isPalettes;
@@ -211,6 +308,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	void					*pbBitmaps, *pbPalettes;
 	const BYTE			*pBitmap = NULL;
 	const WORD			*pPalette = NULL;
+	DWORD					nPaletteBytes = 0;
 	BYTE					*rgba;
 	int					nPalettes, w, h, n, i;
 	uint64_t				hash;
@@ -234,7 +332,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	CIndexedSet__ConstructFromRawData(&isPalettes, pbPalettes, FALSE);
 	nPalettes = CIndexedSet__GetBlockCount(&isPalettes);
 	if (nPalettes > 0 && nPalette >= 0 && nPalette < nPalettes)
-		pPalette = (const WORD*) CIndexedSet__GetBlock(&isPalettes, nPalette);
+		pPalette = (const WORD*) CIndexedSet__GetBlockAndSize(&isPalettes, nPalette, &nPaletteBytes);
 
 	w = 1 << pFormat->m_WidthShift;
 	h = 1 << pFormat->m_HeightShift;
@@ -317,6 +415,38 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 			CIndexedSet__Destruct(&isPalettes);
 			CIndexedSet__Destruct(&isBitmaps);
 			return;
+	}
+
+	{
+		static const char *sBakeDumpDir = NULL;
+		static int sBakeDumpInit = 0;
+
+		if (!sBakeDumpInit)
+		{
+			sBakeDumpDir = getenv("TUROK_BAKE_DUMP");
+			sBakeDumpInit = 1;
+		}
+		if (sBakeDumpDir)
+		{
+			int nBitmapBytes = n;
+
+			switch (pFormat->m_Format)
+			{
+				case TEXTURE_FORMAT_CI4_RGBA:
+				case TEXTURE_FORMAT_CI4_IA:     nBitmapBytes = n / 2; break;
+				case TEXTURE_FORMAT_32_RGBA:    nBitmapBytes = n * 4; break;
+				case TEXTURE_FORMAT_MM16RGBA:   nBitmapBytes = n * 2; break;
+				default:                        nBitmapBytes = n;     break;
+			}
+			turokNativeBakeDump(sBakeDumpDir,
+			                    pFormat->m_Format, pFormat->m_WidthShift, pFormat->m_HeightShift,
+			                    nBitmap, nPalette,
+			                    pBitmap, nBitmapBytes,
+			                    (const BYTE*) pPalette, (int) nPaletteBytes,
+			                    rgba, n * 4,
+			                    CIndexedSet__GetBlockCount(&isBitmaps),
+			                    CIndexedSet__GetBlockCount(&isPalettes));
+		}
 	}
 
 	/* content hash: format/dims + the DECODED bytes (stable across cart-cache relocation) */

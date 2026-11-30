@@ -1770,7 +1770,24 @@
     over the decoded RGBA8 (`textload.c:317-326`) — so a lookup keyed on them cannot skip a decode. The key must be
     an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
     Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
-  - → detail: [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md), [phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
+  - **★ EQUALITY GATE MET for the texture half (iter 331).** `turokNativeDecodeTexture`
+    (`src/PR/tengine/textload.c`, inside `#ifdef PLATFORM_PORT`) now carries
+    `TUROK_BAKE_DUMP=<dir>` (+ `TUROK_BAKE_DUMP_RAW=1` for the raw inputs), writing the decoded
+    RGBA8 under the SAME input-identity FNV the bake indexes; `tools/bake_check.py <dumpdir>
+    <prefix>` is the gate and reports `matched / mismatch / not-in-bake` separately. Measured over
+    warps 0/2000/3000/6000/8000 (retail ROM, `TUROK_NATIVE=all`, 50 frames each): **295 textures
+    decoded, 292 byte-identical to the bake, 0 byte mismatches, formats 0/1/3/4 exercised.** The 3
+    residues are `NOT-IN-BAKE` — their bitmap content is absent at every 8-byte shift from every
+    decompressed root-3 set and from all 11 decompressed cart roots, and each fires early in a
+    level load on an otherwise-normal set (`nb=1 np=1`), i.e. a **transient/stale texture-set
+    pointer** (one wasted upload per affected load; golden A/B is 16/16 PASS). Named next probe:
+    compare `pThis->m_pceTextureSet` against the cart cache's current block address at the decode
+    site. **Still open for the box:** the runtime lookup itself (a `turok.cfg bake_textures 1`
+    hit path = `linearAlloc` copy of `len` bytes, miss = today's decode) with the golden A/B as its
+    gate, the mesh half (blocked on the iter-329 light/version/cheat-flag decision), and the
+    flash-size product call (34.6 MiB RGBA8 / ≈17 MiB at 16-bit vs a per-level subset).
+    PC `tools/build_port.sh` (egl) and 3DS `make -f Makefile.3ds` both green.
+  - → detail: [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md), [phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
