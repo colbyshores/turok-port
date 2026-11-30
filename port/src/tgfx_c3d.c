@@ -2779,8 +2779,10 @@ static struct {
  * same magnitude as the signal everywhere else. A band at the very edge of the view is exactly what a
  * projection/clip divergence or one covering draw looks like, and those two are told apart by ONE
  * number: how many of the frame's draws reach that band. `BAND_NY` is 1 - 2*32/240 = 0.7333 (the
- * measured band's inner edge), applied to BOTH poles because the capture's rotation does not say which
- * panel edge is which — an arm that fires on the wrong pole is still a measurement. */
+ * measured band's inner edge). ★ iter 149: the predicate now tests the VIEW-VERTICAL component (local `nx`
+ * = +N_y), because that is the axis capture_x carries — the old test read local `ny` = -N_x, i.e. it counted
+ * draws reaching the view's LEFT/RIGHT edges and called them "the band". Both poles are still counted, so an
+ * arm that lands on the wrong one is still visible as a population rather than as a null. */
 #define C3D_BAND_NY 0.72f
 
 /* ★ 3DS-6 (iter 142) — THE VIEWMODEL RECT, in CAPTURE pixels, plus the NDC->capture map it rests on.
@@ -2791,24 +2793,41 @@ static struct {
  * `natshade` mean cannot confirm or refute that for one draw: it read `shade=0.551 amb=0.242 dir=0.348`,
  * i.e. the shading is live *somewhere* in the frame — which is why iter 141 §5.2 asked for this rect.
  *
- * ★★ THE `capture_x` SIGN WAS WRONG, AND IT WAS WRONG FROM THE DAY IT WAS WRITTEN (corrected iter 148).
- * The map is
- *   capture_x = (0.5 - 0.5*ny)*240      capture_y = (0.5 + 0.5*nx)*400
- * — the `capture_y` half as originally derived, the `capture_x` half MIRRORED. Two independent measurements
- * agree: (i) the source, `buildTransform`'s rotation is `out.x = +in.y, out.y = -in.x`
- * (gfx_citro3d.cpp:2496-2501) and `applyViewport` maps `portrait-X <- landscape-Y` (:2843-2845), so a
- * point's portrait-x runs AGAINST its landscape-y, i.e. against +ndc_y; (ii) the artefact, iter 148's
- * per-draw prediction at the patch centre `(77,78,61)` matches this frame's pixels at capture `(218,300)`
- * (`A 81,80,64` / `B 75,73,60`) and is impossible at `(22,300)`, where the reference reads `185,142,91`
- * when a 64 %-fogged surface there cannot exceed 143. The old text "the band sits at x<34, identified as the
- * nearest ground, so capture_x=0 <-> ny=-1" was an ASSUMPTION about which panel edge is near, and it is the
- * assumption that put every owner attribution since iter 142 on the wrong edge: see findings/
- * 3ds6-the-sampled-texel-and-the-flipped-pixel-map.md. The consequence to keep in mind when reading older
- * notes: the rects called "the band"/"the patch" were attributed to geometry that actually covers the
- * MIRRORED edge, so the residual's heavy edge (per-column mae 10-12 at capture x<60 vs 4.1-4.6 at x>190)
- * has never had an owner named.
- * The owner line still prints the px bbox it measured, so a map that is flipped reads as a `vm=0`
- * population with the owners' px on the wrong pole — absence stays distinguishable from zero. */
+ * ★★ THE TWO HALVES OF THIS MAP WERE CROSSED FROM THE DAY IT WAS WRITTEN, AND ITER 148 MIRRORED THE WRONG
+ * ONE. Corrected iter 149. It is now
+ *   capture_x = (0.5 + 0.5*N_y)*240      capture_y = (0.5 + 0.5*N_x)*400
+ * where (N_x, N_y) are the VIEW's NDC after `mp` — i.e. capture_x carries the view's VERTICAL component and
+ * capture_y its HORIZONTAL one. Four facts, three of them measured on this iteration's artifacts:
+ *
+ *  (i) AXIS PAIRING IS FORCED BY LENGTHS. The capture is 240 px wide x 400 px tall; the game's landscape
+ *      image is 400 x 240. So the 240-wide capture axis can only be the game's 240-ROW axis. Measured: per
+ *      capture-x mean luma of the reference runs 53,55,52,56,66,77,77,77,76,76,75,72 over 20-px buckets —
+ *      a monotone climb to the fog colour `0x505040` (80,80,64) and then flat. That is ground -> horizon ->
+ *      sky going with capture_x, i.e. the game's VERTICAL sweep. The 400 axis is the horizontal one (its
+ *      per-bucket means are flat, 63-72, as a horizontal sweep is).
+ *  (ii) SIGN OF capture_x, measured: capture_x = 0 is the NEAR FIELD and capture_x = 239 the sky/fog. The
+ *      view's bottom is N_y = -1, so the map must be `+0.5*N_y`, not `-0.5*N_y`. (iter 148's flip would put
+ *      N_y = +1 — the sky — at capture_x = 0, which the pixels refute.)
+ * (iii) SIGN OF capture_y, measured: Turok's first-person weapon is the only saturated content in the frame
+ *      (750 px with max-min > 60 and max > 120, 636 of them in one 40x40 cell) and it sits at capture_y
+ *      280..320, i.e. the >200 half. A weapon is at the view's RIGHT (N_x > 0), so capture_y must carry
+ *      `+0.5*N_x`.
+ * (iv) THE CROSSING in the code is why no `pred` ever landed: the census's local `nx` is `mvp.r[0]` =
+ *      `out.x` = `+N_y` (the mono transform is `out.x = +c.y, out.y = -c.x`, :2232-2233, composed as
+ *      `out = tf*g`, :2205-2217) and its local `ny` is `mvp.r[1]` = `-N_x`. The old code scaled capture_x
+ *      from local `ny` (= -N_x, the HORIZONTAL component) and capture_y from local `nx` (= +N_y, the
+ *      VERTICAL one) — the transpose of the truth.
+ *
+ * ★ THE CONSEQUENCE, and why iter 148's "artefact" evidence was self-confirming: with the crossing plus
+ * iter 148's mirror, the patch centre that the census *tested* was the ANTIPODE of the rect it reported.
+ * Its measured owners (`mat 10/11`, unlit, neutral `txl=0x484b39`, `fogc=0x505040`, 64 % fogged) describe the
+ * SKY, and `pred = (77,78,61)` therefore "matched" the pixel at `(218,300)` (`A 81,80,64`) — because that is
+ * where the census was pointing. `(22,300)` reads `A 185,142,91`, which is not a fogged surface at all: it is
+ * the near field, at the bottom of the view, right of centre — i.e. THE VIEWMODEL, exactly the cells iter 141
+ * conditioned and iter 142 named. The vertical *positional* of the heavy residual (`capture x < 60`, worst at
+ * `0,280,44,320`) is unaffected by any of this; only its ATTRIBUTION moves back to the viewmodel.
+ * The owner line still prints the px bbox it measured, so a crossed map reads as a `vm=0` population with
+ * the owners' px on the wrong axis — absence stays distinguishable from zero. */
 #define C3D_CAP_W 240.0f
 #define C3D_CAP_H 400.0f
 #define C3D_VMRECT_X0 0.0f      /* the cells iter 141 conditioned, in CAPTURE px, untouched here */
@@ -2951,10 +2970,12 @@ static int c3d_census_draw(const float *v, int n, const float *mp, float *bb, fl
             if (ok) in_panel = 1;
             if (nx < xlo) xlo = nx; if (nx > xhi) xhi = nx;
             if (ny < ylo) ylo = ny; if (ny > yhi) yhi = ny;
-            if (ny <= -C3D_BAND_NY || ny >= C3D_BAND_NY) band = 1;
+            if (nx <= -C3D_BAND_NY || nx >= C3D_BAND_NY) band = 1;   /* iter 149: the VIEW-VERTICAL axis */
             /* iter 142: the same projected vertex in CAPTURE px (the space iter 141's cells live in) */
-            {   float cx = (0.5f - 0.5f * ny) * C3D_CAP_W;   /* iter 148: the mirrored half of the map */
-                float cy = (0.5f + 0.5f * nx) * C3D_CAP_H;
+            {   /* iter 149: capture_x <- the view's VERTICAL component (local nx = +N_y), capture_y <- the
+                 * horizontal one (local ny = -N_x). See C3D_VMRECT_X0's block comment for the four facts. */
+                float cx = (0.5f + 0.5f * nx) * C3D_CAP_W;
+                float cy = (0.5f - 0.5f * ny) * C3D_CAP_H;
                 if (cx < pxlo) pxlo = cx; if (cx > pxhi) pxhi = cx;
                 if (cy < pylo) pylo = cy; if (cy > pyhi) pyhi = cy;
             }
@@ -3101,11 +3122,12 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
     pl = &s_nat_mats[mi - 1].plan;
     c3d_native_tf_mono(&mono);
     c3d_native_mvp(&mvp, mp, &mono);
-    /* the rect's centre, in the NDC the compose above produces. `capture_y = (0.5+0.5*nx)*400` inverts to
-     * the plain form; `capture_x = (0.5-0.5*ny)*240` inverts to `ny = 1 - 2*px/240` — the MIRRORED half of
-     * the map, corrected in iter 148 (see C3D_VMRECT_X0's block comment for the two measurements). */
-    cnx = 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H - 1.0f;
-    cny = 1.0f - 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W;
+    /* The rect's centre in the two NDC components the compose above produces: `pr[0]` is local `nx` = +N_y
+     * and `pr[1]` is local `ny` = -N_x, so the X half inverts capture_x = (0.5+0.5*nx)*240 and the Y half
+     * inverts capture_y = (0.5-0.5*ny)*400. iter 149: the two halves were crossed, and iter 148 additionally
+     * mirrored one of them — see C3D_VMRECT_X0's block comment. */
+    cnx = 2.0f * (0.5f * (C3D_PATCH_X0 + C3D_PATCH_X1)) / C3D_CAP_W - 1.0f;
+    cny = 1.0f - 2.0f * (0.5f * (C3D_PATCH_Y0 + C3D_PATCH_Y1)) / C3D_CAP_H;
     for (t = 0; t + 2 < ni; t += 3) {
         float pr[3][3], pw[3];
         int ok = 1;
@@ -3190,12 +3212,17 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
                  * pixel moves through the texture. Computed from the same two quantities a minification
                  * argument is made of, so "this draw is minified N:1" becomes a number in the log. */
                 if (have_uv) {
-                    pxw = fabsf(pr[0][1] - pr[2][1]);
-                    if (fabsf(pr[1][1] - pr[0][1]) > pxw) pxw = fabsf(pr[1][1] - pr[0][1]);
-                    if (fabsf(pr[1][1] - pr[2][1]) > pxw) pxw = fabsf(pr[1][1] - pr[2][1]);
-                    pxh = fabsf(pr[0][0] - pr[2][0]);
-                    if (fabsf(pr[1][0] - pr[0][0]) > pxh) pxh = fabsf(pr[1][0] - pr[0][0]);
-                    if (fabsf(pr[1][0] - pr[2][0]) > pxh) pxh = fabsf(pr[1][0] - pr[2][0]);
+                    /* iter 149: `pr[0]` is local nx = +N_y = capture X and `pr[1]` is local ny = -N_x =
+                     * capture Y, so the capture-X extent scales by CAP_W and the capture-Y one by CAP_H.
+                     * They were scaled the other way round while the map's halves were crossed, which
+                     * mis-scaled `tpp` by 400/240 on each axis, in opposite directions (a cross-terms
+                     * artefact, not a texel fact). */
+                    pxw = fabsf(pr[0][0] - pr[2][0]);
+                    if (fabsf(pr[1][0] - pr[0][0]) > pxw) pxw = fabsf(pr[1][0] - pr[0][0]);
+                    if (fabsf(pr[1][0] - pr[2][0]) > pxw) pxw = fabsf(pr[1][0] - pr[2][0]);
+                    pxh = fabsf(pr[0][1] - pr[2][1]);
+                    if (fabsf(pr[1][1] - pr[0][1]) > pxh) pxh = fabsf(pr[1][1] - pr[0][1]);
+                    if (fabsf(pr[1][1] - pr[2][1]) > pxh) pxh = fabsf(pr[1][1] - pr[2][1]);
                     pxw *= 0.5f * C3D_CAP_W; pxh *= 0.5f * C3D_CAP_H;
                     if (pxw < 1e-3f) pxw = 1e-3f;
                     if (pxh < 1e-3f) pxh = 1e-3f;
@@ -3298,8 +3325,8 @@ static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
             if (cw <= 0.0f) { ok = 0; break; }
             nx = (mvp.r[0].x * x + mvp.r[0].y * y + mvp.r[0].z * z + mvp.r[0].w) / cw;
             ny = (mvp.r[1].x * x + mvp.r[1].y * y + mvp.r[1].z * z + mvp.r[1].w) / cw;
-            c[k][0] = (0.5f - 0.5f * ny) * C3D_CAP_W;   /* the map C3D_PATCH_* rests on (iter 148 sign) */
-            c[k][1] = (0.5f + 0.5f * nx) * C3D_CAP_H;
+            c[k][0] = (0.5f + 0.5f * nx) * C3D_CAP_W;   /* the map C3D_PATCH_* rests on (iter 149) */
+            c[k][1] = (0.5f - 0.5f * ny) * C3D_CAP_H;
             c[k][2] = (mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w) / cw;
             if (c[k][0] < xlo) xlo = c[k][0]; if (c[k][0] > xhi) xhi = c[k][0];
             if (c[k][1] < ylo) ylo = c[k][1]; if (c[k][1] > yhi) yhi = c[k][1];

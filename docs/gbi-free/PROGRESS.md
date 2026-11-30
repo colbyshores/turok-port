@@ -2030,3 +2030,66 @@ tile behind the mix) is **refuted from the flags**, and the "one stage is adding
   pixels at `(22,300)` (`A 185,142,91` / `B 104,63,27`). `pred ≈ A` ⇒ the native chain is faithful there and
   the residual is composite/overdraw; `pred` matching neither ⇒ the heavy edge's difference is structural
   (what is drawn), and the `mat/cc/lit` of whatever wins there names it.
+
+### iter 149 (Phase 3DS-6) — the census's capture map had its two axes crossed; iter 148's mirror reverted
+
+- **Box still open** (`mae 6.0475` unchanged — this iteration touches no rendered pixel). The only source edit
+  is the NDC→capture map inside the `debug 1`-only census (`port/src/tgfx_c3d.c`, file is
+  `#if defined(PLATFORM_3DS)`, so the PC leg is untouched by construction). 3DS green (`build_3ds/turok.3dsx`).
+- **What was wrong, twice.** The map shipped (after iter 148) as `capture_x=(0.5−0.5*ny)*240`,
+  `capture_y=(0.5+0.5*nx)*400`. Both halves are wrong: the census's local `nx` is `mvp.r[0]` = `out.x` = `+N_y`
+  (`c3d_native_tf_mono` `m->r[0].y=+1` at `:2232-2233`, composed `out = tf*g` at `:2205-2217`) and its local
+  `ny` is `−N_x`, so the code paired **capture_x with the view's HORIZONTAL component** — a transpose — and
+  iter 148 additionally mirrored the sign of a half.
+- **Two measurements that need nothing from the census.** (a) The capture is 240 wide × 400 tall and the game
+  is 400 × 240, so the 240-wide axis can only be the game's 240-row axis; and on the reference frame
+  (`/tmp/iter130_A.ppm`) mean luma per 20-px bucket of capture_x runs `53.3 54.5 51.8 55.6 66.4 75.6 76.9 76.8
+  76.4 76.1 74.8 72.0` — a monotone climb to the fog colour `0x505040` and then flat, i.e. ground→horizon→sky
+  along capture_x, while capture_y's means are flat. (b) Sign: capture_x=0 is the near field (sd 17.7) and
+  capture_x=239 the sky (sd 6.65), so the map is `+0.5*N_y`; and the frame's only saturated content (750 px
+  with max−min>60, **636 of them in the single cell at `x 0..40, y 280..320`**) is the weapon, at the view's
+  right, so capture_y carries `+0.5*N_x`. Corrected at all three projection sites **and** in the `pxw`/`pxh`
+  footprint scaling (which had been mis-scaling `tpp` by 400/240 in opposite directions).
+- **Why iter 148's prediction "matched".** With the crossing plus the mirror, the point the census *tested*
+  was the **antipode** of the rect it reported — and an antipode of the near field is the **sky**. The owners
+  it named (`mat 10/11`, unlit, neutral `txl=0x484b39`, `fogc=0x505040`, 64 % fogged) describe a fog-coloured
+  sky, and `pred=(77,78,61)` could only match there. `A(300,22)=185,142,91` was dismissed as "impossible for
+  this draw" — correct, it is not that draw.
+- **What the rect is, three ways.** `C3D_PATCH/VMRECT 0,280,44,320` is `N_y≈−0.82, N_x≈+0.5`: bottom of the
+  view, right of centre = **the first-person weapon** — the same cells iter 141 isolated by image conditioning
+  (`B = 0.23*A + 44.4`, a mix toward the ambient shade 57.6) and iter 142 named. Per-pixel over that rect
+  (`iter130_A` vs `iter148_B2`): means agree to ≤0.4/channel (94.3→94.1, 67.9→67.4, 34.8→34.4) while the fit is
+  `B = 0.66*A + 31.8` (R, corr 0.739; 0.55/0.43 on G/B) at ≤1 texel/px (iter 147) ⇒ surviving family is
+  **which texel / which texture**, not shade, fog or filtering. Outside it the frame is 22.5 % bit-identical
+  (83.3 % in `x≥100, y 110..270`); per-column mae 11.5/10.0 at `x<40` → ~4 at `x>200`.
+- **Population changes expected next boot:** `bandc` now tests the view-vertical component (`|N_y|≥0.72`,
+  local `nx`) instead of the horizontal — a shifted population is the check that the arm fired.
+- → detail: [findings/3ds6-the-capture-map-had-its-axes-crossed.md](findings/3ds6-the-capture-map-had-its-axes-crossed.md)
+- **NEXT (named, one boot):** read the two columns iter 148 built and could not use — the sampled texel `txl`
+  and `pred` — against `A(300,22)=185,142,91`. `pred ≈ A` ⇒ native sampling is faithful and the difference is
+  composite/overdraw; `pred ≈ B` ⇒ the native draw's own state already differs and the next question is which
+  texture the reference's orange comes from.
+
+#### iter 149 — addendum: the corrected map's first reading (one boot, `BOOT_OK`)
+
+- `bandc f=300 band=46 of 60` on the **corrected** (view-vertical) axis — the arm fired; population shifts
+  vs the old horizontal test, as §6 predicted.
+- `vmrect f=300 vm=8 of 60` (bbox overlap) beside `patchc f=300 cov=0` (no triangle contains the *centre
+  point*) — different questions, not a contradiction.
+- First covering triangle after the fix, `f=360`:
+  `mat=29/cc=13/lit=1/sh=0.606/tpp=0.61,0.19/txl=ae8057@38,20/pred=83314a/cn=192,97,216/fogc=505040`.
+  **`txl=(174,128,87)` is warm orange — the reference's own family (`A(300,22)=185,142,91`)** at 0.19
+  texel/px (magnified), so the *texture* half is faithful and "wrong texture bound" is retired for this
+  pixel. **`pred=(131,49,74)` is magenta**: the pixel dies in the *combine*, with a non-neutral shade
+  (`sh=0.606`) and a purple constant (`cn=192,97,216`).
+- **Instrument defect measured, not inferred:** `patchc f=2100` is ~300 frames of *staging* at ~7 stager
+  calls/frame, while `s_own_frames` (the capture's clock) stayed **< 300** in 180 s — so `capture_frame 300`
+  never fired (`frame_capture.ppm` 15 min stale) and `ownermap.pgm` was again the **frame-0** lattice
+  (`owner f=0 probes=0/960`). The report cadence (`s_calls`) and the capture index (`s_frame_no`) are
+  different clocks; no census line has ever described the captured frame.
+- **NEXT (named, one unit):** (a) key the census report + owner dump on
+  `turokGfxRenderFrame() == g_cfg_capture_frame` and pick a reachable index, then (b) run a **frame-locked
+  A/B** (same `capture_frame` both arms — the scene drifts between 300 and 360: `fullyOut` 26→23, verts
+  7221→6912, so cross-frame pixel comparison is invalid), and (c) answer the sharpened question: does the
+  native `input1` shade lane for material 29 carry what Fast3D reads for the same vertices? Print per-material
+  `sh` min/max/count from `natshade` (it reads the vertex lane) rather than the frame mean.
