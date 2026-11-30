@@ -68,3 +68,26 @@ the residual's uv-position component at ≲0.03 texel and refutes iter 166 §5's
 `docs/gbi-free/findings/3ds6-the-half-texel-convention-is-at-its-optimum-and-a-position-shift-cannot-raise-variance.md`.
 The lever ships **default 0 and gated on `!= 0`** (byte-identical when unarmed); guest cfg restored byte-for-byte
 after the run.
+| 2026-11-30T06:12Z | `native s1,s2,s3,s4,s5,s7 + nativeshadeprev=1` | 300 | 13.5811 | 54.3458 % | d1faf4ce | 556473a3 |
+| 2026-11-30T06:13Z | `native s1,s2,s3,s4,s5,s7 + nativeaprimshade=1` | 300 | 6.0452 | 27.4312 % | d1faf4ce | e2530520 |
+
+## iter 169 — the two register-source levers (both refuted)
+
+Named by `findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md`
+§5. Two separate frame-locked pairs, same arm-A md5 as the standing arm (`d1faf4ce…`) — the reference arm is
+reproducible across boots, which is what makes the comparison legitimate.
+
+| when | arm B | frame | mae | bad_pct | md5 A | md5 B |
+|---|---|---|---|---|---|---|
+| 2026-11-30T06:31Z | `native s1,s2,s3,s4,s5,s7` + `nativeshadeprev=1` | 300 | **13.5811** | 54.3458 % | d1faf4ce | 556473a3 |
+| 2026-11-30T06:34Z | `native s1,s2,s3,s4,s5,s7` + `nativeaprimshade=1` | 300 | **6.0452** | 27.4312 % | d1faf4ce | e2530520 |
+
+**Verdict: neither register lane is the residual.** `nativeshadeprev` is a *global darkening* (stripe
+8.06→22.81, interior 1.32→2.24, top 9.04→17.82, bottom 9.11→18.39; region means drop) — so the reference's
+cycle-1 `SHADE` operand is the interpolated shade, not the cycle-0 result, and its per-draw chain selector
+(`gfx_citro3d.cpp:2151-2177`) picks `envS` for a varying second input, i.e. exactly the register the native
+planner already uses. `nativeaprimshade` is *inert* (6.0475→6.0452, interior 1.32→1.31, the other three regions
+within 0.01) — the cc=13 alpha PRIM population is too small to appear in `mae`. Detail:
+`docs/gbi-free/findings/3ds6-both-register-source-lanes-are-refuted-so-the-residual-is-the-texel-value.md`.
+Both levers ship **default 0 and skip their substitution entirely when 0** (byte-identical when unarmed); guest
+cfg restored byte-for-byte after each run.

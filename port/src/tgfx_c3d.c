@@ -1281,11 +1281,21 @@ typedef struct {
  * When the material DOES carry TEX1 the selector stays on unit 1, which is the honest mapping until
  * 3DS-4 grows a second tile upload; no native seam sets the flag today (only onscrn.c's HUD does, and
  * S10 is not native on this backend), so this cannot silently substitute one texture for another. */
-static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, int have_tex1)
+/* ★ 3DS-6 (iter 169) — THE TWO REGISTER-SOURCE LEVERS (see the block in port/src/config.c). `cyc` is the
+ * N64 cycle index; the reference's divergences are cycle-1-specific or alpha-pipe-specific, so the
+ * planner has to know which it is building. Both levers mirror the Fast3D 3DS arm's env chain
+ * (gfx_citro3d.cpp:662-668 `tevSrc`, :824 `buildTev` first pass) and are inert at 0. */
+static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, int have_tex1, int cyc)
 {
     int cls[4], i;
     int do_single, do_multiply, do_mix;
     int func, *fsrc, *fop, *fconst;
+    extern int g_cfg_nativeshadeprev, g_cfg_nativeaprimshade;
+    /* 1 = this stage's SHADE operand should read the cycle-0 result instead of the interpolant. */
+    const int shade_as_prev = (g_cfg_nativeshadeprev && cyc >= 1);
+    /* 1 = the alpha pipe's PRIMITIVE operand should read the interpolated shade alpha instead of the
+     * PRIM constant (cc=13's opaque-fine / translucent-divergent case). */
+    const int aprim_as_shade = (g_cfg_nativeaprimshade && alpha);
 
     for (i = 0; i < 4; i++) cls[i] = alpha ? c3d_cls_a(c[i]) : c3d_cls_rgb(c[i]);
     /* `cls[i] == C3D_S_CZERO` in the C slot is the do_single form (gfx_cc.cpp: c[..][2]==SHADER_0). */
@@ -1316,9 +1326,14 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, 
                 case C3D_S_TEX1: srcc = have_tex1 ? GPU_TEXTURE1 : GPU_TEXTURE0;
                                  if (!alpha && (c[k] == G_CCMUX_TEXEL1_ALPHA)) op = GPU_TEVOP_RGB_SRC_ALPHA;
                                  break;
-                case C3D_S_PRIMARY: srcc = GPU_PRIMARY_COLOR; break;
+                case C3D_S_PRIMARY: srcc = shade_as_prev ? GPU_PREVIOUS : GPU_PRIMARY_COLOR; break;
                 case C3D_S_PREV:    srcc = GPU_PREVIOUS; break;
-                case C3D_S_CPRIM: case C3D_S_CENV: case C3D_S_CLIT: case C3D_S_CZERO:
+                case C3D_S_CPRIM:
+                    if (aprim_as_shade) { srcc = GPU_PRIMARY_COLOR; break; }
+                    srcc = GPU_CONSTANT;
+                    /* fall through to the shared constant folding below */
+                    /* FALLTHROUGH */
+                case C3D_S_CENV: case C3D_S_CLIT: case C3D_S_CZERO:
                     srcc = GPU_CONSTANT;
                     if (cl == C3D_S_CZERO) op = alpha ? GPU_TEVOP_A_ONE_MINUS_SRC_ALPHA
                                                       : GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR;
@@ -1529,8 +1544,8 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
          * folded constant instead of assuming it. */
         if (rgb[0] == rgb[1] || rgb[2] == G_CCMUX_0) { rgb[0] = rgb[1] = rgb[2] = G_CCMUX_0; }
         if (al[0] == al[1] || al[2] == G_ACMUX_0)    { al[0] = al[1] = al[2] = G_ACMUX_0; }
-        c3d_plan_stage(s, rgb, 0, have_tex1);
-        c3d_plan_stage(s, al, 1, have_tex1);
+        c3d_plan_stage(s, rgb, 0, have_tex1, cyc);
+        c3d_plan_stage(s, al, 1, have_tex1, cyc);
         if (s->const_collide) p->unsupported++;
     }
     /* (the fog STAGE is appended after the render-mode block below: whether the factor may ride the

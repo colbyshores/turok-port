@@ -192,6 +192,43 @@ int   g_cfg_nativeuvbias = 0;        /* turok.cfg `nativeuvbias <tenths>` — 3D
                                         Value is TENTHS of a texel added to the bias lane on BOTH axes (clamped
                                         -100..100); 0 = shipped, byte-identical (the addend is skipped entirely,
                                         not added as 0.0f, so no arm that does not ask for it can move a bit). */
+/* ★ 3DS-6 (iter 169) — TWO REGISTER-SOURCE LEVERS, named by the offline constant-lane comparison
+   (findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md
+   §5). That note closed the "the constant word differs" dichotomy: neither band owner reads a folded
+   constant in the arm the reference actually runs, so the live candidates are the OPERAND SOURCES, which
+   the two rules name differently:
+
+     nativeshadeprev    — cc=12 cycle 1 is `COMBINED,0,SHADE,0`. The native planner maps G_CCMUX_SHADE to
+                          C3D_S_PRIMARY -> GPU_PRIMARY_COLOR (the interpolated shade); the reference's env
+                          chain numbers SHADE as INPUT_2 and in cycle 1, with one interpolant, tevSrc()
+                          returns GPU_PREVIOUS (the cycle-0 result) — the documented `COMBINED*COMBINED`
+                          approximation. 1 = mirror the reference (PREV). Predicted to move the BOTTOM
+                          band, where the shade GRADIENT is steep (flat-lit interior is identical either
+                          way).
+     nativeaprimshade   — cc=13 cycle-0 alpha is `TEXEL0,0,PRIMITIVE,0`. PRIMITIVE is the first
+                          input-numbered token of the ALPHA pass, so the reference makes it INPUT_1 =
+                          GPU_PRIMARY_COLOR (the shade alpha, because tevSrc() is pipe-agnostic); the
+                          native folds the actual PRIM constant (the faithful N64 `TEXEL0.a * PRIM.a`).
+                          1 = mirror the reference (shade alpha). Predicted to move the TRANSLUCENT cc=13
+                          draws only — opaque draws have prim.a == shade.a == 255.
+   Both are read at PLAN time (replay stays pure playback) and both skip their substitution entirely when
+   0, so an arm that does not ask for them cannot move a bit.
+
+   ★★ BOTH WERE MEASURED (iter 169) AND BOTH ARE REFUTED — they ship OFF and stay as record.
+     nativeshadeprev=1 : whole-frame mae 6.0475 -> 13.5811, and every one of the four named regions worse
+                         (stripe 8.06 -> 22.81, interior 1.32 -> 2.24, top band 9.04 -> 17.82, bottom band
+                         9.11 -> 18.39; means DROP, e.g. stripe 52.5/58.9/34.9 -> 28.0/30.7/20.2). Multiplying
+                         cycle 0 by its own result is a global darkening, so the reference is NOT reading
+                         GPU_PREVIOUS for these draws — the surviving branch of its own rule is
+                         `sBuildI2Const == true`, i.e. INPUT_2 folded to the per-draw CONSTANT
+                         (port/fast3d/gfx_citro3d.cpp:670-676), not the finding's §3.1 reading.
+     nativeaprimshade=1: whole-frame mae 6.0475 -> 6.0452, interior 1.32 -> 1.31, stripe/top/bottom
+                         unchanged to 0.01 — i.e. inert. The cc=13 alpha PRIM register is not the residual's
+                         lane either; the band owners' translucent population is too small to matter.
+   ⇒ per the finding's §5 the third branch holds: the residual is the TEXEL VALUE, and the next unit is the
+   native texture-byte census keyed by content hash (the 3DS twin of the PC `[texcensus]`). */
+int   g_cfg_nativeshadeprev  = 0;    /* turok.cfg `nativeshadeprev <0|1>` — 0 shipped, 1 reference-shaped */
+int   g_cfg_nativeaprimshade = 0;    /* turok.cfg `nativeaprimshade <0|1>` — 0 shipped, 1 reference-shaped */
 int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
                                         CHANNEL. The native plan appends a TEV fog stage whose factor rides either
                                         PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
@@ -523,6 +560,8 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativeuvbias"))     { int s = (int)val; g_cfg_nativeuvbias = (s < -100) ? -100 : ((s > 100) ? 100 : s); }
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
+        else if (!strcmp(key, "nativeshadeprev"))  g_cfg_nativeshadeprev  = (int)val ? 1 : 0; /* iter 169 */
+        else if (!strcmp(key, "nativeaprimshade")) g_cfg_nativeaprimshade = (int)val ? 1 : 0; /* iter 169 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
@@ -605,6 +644,8 @@ void turokConfigSave(void)
     fprintf(f, "nativeuvbias %d\n",        g_cfg_nativeuvbias);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
+    fprintf(f, "nativeshadeprev %d\n",    g_cfg_nativeshadeprev);
+    fprintf(f, "nativeaprimshade %d\n",   g_cfg_nativeaprimshade);
     fprintf(f, "linlock %d\n",           g_cfg_linlock);
     fprintf(f, "linstress %d\n",         g_cfg_linstress);
     fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);

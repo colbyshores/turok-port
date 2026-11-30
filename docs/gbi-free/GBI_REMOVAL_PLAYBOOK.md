@@ -3946,3 +3946,24 @@ arm routes the same selector to a non-constant source — read the operand **sou
 register from the value; (ii) `tevSrc` being pipe-agnostic while `shader_input_mapping` is per-pipe means the
 reference can read the wrong register when a pipe's first input-numbered token is not the shade. Retire a
 "folded constant" family by checking that the fold is *read* before blaming its value.
+
+## A register-source A/B must name the arm the other side actually selects, not the branch its source shows
+
+3DS-6's iter-168 note read the reference's `tevSrc(SHADER_INPUT_2)` and predicted that the native cycle-1
+`SHADE` operand should be `GPU_PREVIOUS` (the "COMBINED²" approximation). Built as a lever and measured, it cost
+**mae 6.05 → 13.58** — a *global multiplicative darkening* (region means 52.5/58.9/34.9 → 28.0/30.7/20.2), not a
+band-shaped perturbation — which refuted the prediction outright. The cause is that `SHADER_INPUT_2` has three
+branches in that file and a per-draw **selector two thousand lines below** (`gfx_citro3d.cpp:2151-2177`) chooses
+which one runs; for a scene whose cycle-1 second input varies per vertex, it picks `envS`, i.e. `INPUT_2 →
+GPU_PRIMARY_COLOR` — the very register the native planner already used. The sibling lever (`nativeaprimshade`)
+came back *inert* (6.0475 → 6.0452), retiring a second axis.
+
+Two rules follow, and both are cheap. **First: read the selector, not the branch.** When the other arm maps an
+input through a mode flag (`sBuildI2Const`, `sBuildSwap`, `chainSel` in that file), a static quote of one branch
+is a guess about hardware you cannot see; the prediction is only as good as naming which mode the draw is in.
+**Second: make the lever's prediction DIRECTIONAL and large enough that one boot is decisive.** "A multiplicative
+lane is a global darkening; a positional/filter lane is band-shaped; an empty axis moves nothing" distinguishes
+all three outcomes in a single frame-locked pair, whereas a prediction whose magnitude sits near the run-to-run
+noise floor costs two boots and returns an argument. A refuted lever that moves the frame a lot and one that moves
+it not at all are *different answers* — the first says the reference is elsewhere, the second says the axis is
+empty — and neither needs a second measurement to be believed.
