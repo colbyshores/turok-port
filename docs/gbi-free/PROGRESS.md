@@ -1236,6 +1236,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T151423Z.md`
 > sha256 of the pre-compaction file: `953db8df9d297784fd07bcc4c1d4538819469985f49244005733b01effc033a1`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T152411Z.md`
+> sha256 of the pre-compaction file: `ab0311f458565bf9ab54603b98ad562c526a6fd4a725d3368ee5b388c8151215`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1509,22 +1515,7 @@
     `MapNativeFlush` names `G_CC_SHADE` + `G_RM_AA_XLU_LINE`'s net effect itself), the `MAP_VTX`/`MAP_LINE`
     GBI branches compile away under `TUROK_GBI_DL=0`, but **both `gSPMatrix(MODELVIEW)` loads stay** and so does
     the `gSPMatrix(mtx_map, PROJECTION)` one — they are the map's MVP authority (the batches replay at their
-    NOOP markers under the interpreter's live MP). Measured with the isolated-TU control: gate1-vs-gate0 on the
-    native arm (map open) **AE=0 / mae 0.00**, on the Fast3D arm **AE=2058 px / mae 0.706** (the emits painted
-    the whole map) and gate0+`TUROK_NATIVE=0` draws **no map at all** (the named hole). **★ The instrument
-    exposed a defect in the golden set: the `map` scene (`fakeinput 10`, frame 200) contains NO automap** — a
-    dynamic-draw census shows zero `TGFX_PRIM_LINES` stages at that frame, so every `map` A/B row so far was
-    measuring the world (`mae 0.72` is the world residual). A REAL map frame (`turok.cfg forcemap 1`) measures
-    `mae 0.722 / bad_pct 0.0000` native-vs-GBI. Re-pointing the golden row is open work — see
-    [findings/the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md).
-  - **PARTIAL (iter 287) — the gate exists and one file is converted; 13 files remain, then the Decompress DL build.**
-    `TUROK_GBI_DL` (`port/include/turok_port.h`, UNCONDITIONAL so the N64 build can never see it as 0) is the
-    compile-time gate, wired through `tools/build_port.sh:50` and `Makefile.3ds:65`; default `1` keeps every A/B
-    instrument alive. `src/PR/tengine/fx.c` is converted (S9): the prologue's EMITS are gated but its two
-    `current_*_mode` DECISIONS are kept, because `FxSwooshNative` copies them into the native material
-    (`fx.c:917-918`) — a wholesale gate would have changed the material silently. **Proved pixel-neutral where the
-  - → detail: [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
-  - → detail: [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md)
+  - → detail: [the-golden-map-scene-does-not-contain-the-map.md](findings/the-golden-map-scene-does-not-contain-the-map.md), [p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md](findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
