@@ -22,6 +22,11 @@
 #   tools/ralph_3ds_ab.sh --mask s1,s2,s3,s4,s5,s7 --set nativemip=1
 #   tools/ralph_3ds_ab.sh --no-build --secs 60     # reuse build_3ds/turok.3dsx
 #   tools/ralph_3ds_ab.sh --region 0,280,400,344   # extra args go straight to ppm_ab.py
+#   tools/ralph_3ds_ab.sh --mask s1,s2 --set nativemip=1 --baseline-b dd1afda8
+#                                 # warns loudly when B equals a KNOWN baseline-B md5: that means the
+#                                 # LEVER is inert (population 0 / never executed), which is a different
+#                                 # finding from "the axis is neutral" (iter 181: nativepoint=1 reproduced
+#                                 # the standing B md5 exactly and the run still printed AB_OK)
 #
 # Exit: 0 = both arms booted, captures differ, metric printed; 7 = a capture never appeared;
 #       8 = the two arms are byte-identical (mask inert); 5 = a boot did not reach the game loop.
@@ -36,6 +41,7 @@ MASK=""
 SECS=40
 WORK=""
 B_SETS=()
+BASE_B=""  # optional known baseline-B md5 (prefix ok): B == it means the LEVER was inert
 EXTRA=()   # extra ppm_ab.py args (everything from the first unrecognised token on)
 
 cfg_set() { # key value  — rewrite `key <v>` in the guest cfg (append if absent), atomically
@@ -57,6 +63,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --mask)     MASK="$2"; shift 2 ;;
     --set)      B_SETS+=("$2"); shift 2 ;;
+    --baseline-b) BASE_B="$2"; shift 2 ;;
     --no-build) DO_BUILD=0; shift ;;
     --secs)     SECS="$2"; shift 2 ;;
     --out-dir)  WORK="$2"; shift 2 ;;
@@ -120,6 +127,12 @@ fi
 
 # ---- the metric (one definition, in the repo): tools/ppm_ab.py --------------------------------
 echo "3dsab: A=$MA B=$MB"
+# ★ A lever that changes NOTHING reproduces the standing B md5 and would otherwise read as
+# "the axis is neutral" (iter 181: `nativepoint 1` -> B == the standing 9a9100fa..., AB_OK). Say so.
+if [ -n "$BASE_B" ] && [ "${MB:0:${#BASE_B}}" = "$BASE_B" ]; then
+  echo "3dsab: ★ LEVER INERT — B == the baseline-B md5 ($BASE_B); the lever changed no pixel."
+  echo "3dsab:   that is NOT 'the axis is neutral': check the lever's POPULATION (is its input ever set?)."
+fi
 REPORT="$WORK/run.txt"
 python3 "$REPO/tools/ppm_ab.py" "$WORK/A.ppm" "$WORK/B.ppm" "${EXTRA[@]+"${EXTRA[@]}"}" | tee "$REPORT"
 MAE="$(awk '/^  mae /{print $2}' "$REPORT" | head -1)"

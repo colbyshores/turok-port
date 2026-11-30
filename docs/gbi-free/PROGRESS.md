@@ -3381,3 +3381,29 @@ This iteration attacked the attribution itself, because the arm leaves S8-S12 on
   stays byte-identical, and read the three outcomes: ratio→1 with `mae` down ⇒ it is the filter; ratio **above** 1
   ⇒ the material key marks POINT draws the reference samples linearly; no movement ⇒ the flag is not on the band
   owners and the attenuation is a LOD effect (`nativemip 1` is the same experiment on the other axis).
+
+### Iter 181 — 3DS-6: the filter family is dead by POPULATION; the LOD ceiling is worth 2.2 %
+
+Implemented iter 180 §5's named unit (`nativepoint <0|1>`: per-draw `C3D_TexSetFilter` at the native bind site,
+keyed on `TGFX_MF_TEX_POINT`, default off so the shipped frame stays byte-identical —
+[`../port/src/tgfx_c3d.c:2982-2998`](../port/src/tgfx_c3d.c)) and booted it as a third arm on the B side.
+
+- **The lever is INERT, and the population is why, not the magnitude.** Arm B′ (`native s1,…,s7` +
+  `nativepoint 1`) reproduced the standing native md5 **exactly** (`9a9100fa…` vs `9a9100fa…`, `mae 6.0475`
+  unchanged). The same boot's `ownmat` dump shows **32 of 32** world materials at `pt=0` — and
+  `TGFX_MF_TEX_POINT` has exactly one publisher in the tree, the HUD 2-D staging
+  ([`../src/PR/tengine/onscrn.c:3675`](../src/PR/tengine/onscrn.c)). So the lever can only ever assert the
+  create-time `GPU_LINEAR` for the world.
+- **It exonerates the filter rather than leaving it open**, because the GL leg keys on the SAME bit
+  (`tgfx_gl.c:1494`) and still realises 0.95 mae on the same scenes: the reference's world draws are bilinear on
+  both legs, so "native is smoother because of the filter" is not available as an explanation.
+- **The other sampling axis, measured for real:** `nativemip 1` gives `mae 6.0475 → 5.9146` (−2.2 %) and
+  `bad_pct 27.3875 → 26.5135` (md5 `dd1afda8…`). Real, non-zero, and worth 0.13 of the 6.05.
+- **Retraction (of iter 180 §4's candidate, not of its observation):** the hp-ratio `0.611` attenuation is not
+  the filter and not the LOD range. The remaining named suspect for a variance-removing operation *inside* the
+  draw is the s16 fixed-point texcoord path (`uv_quant` / the `uvx[1]` quadratic scale) — the one interpolant the
+  C3DS arm has and the GL arm does not, and the only one that has never been ablated.
+- Harness: `tools/ralph_3ds_ab.sh` gained `--baseline-b <md5>` → prints `★ LEVER INERT` when B reproduces a known
+  baseline, because its existing guard only catches A == B (mask did nothing), not "the lever did nothing".
+- Finding: `docs/gbi-free/findings/3ds6-the-filter-family-is-dead-by-population-and-the-lod-ceiling-owns-2-2-percent.md`
+  (published to the vault). Box **not** ticked; no default changed.

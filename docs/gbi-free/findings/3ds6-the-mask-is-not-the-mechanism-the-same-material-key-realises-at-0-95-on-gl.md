@@ -36,7 +36,8 @@ Two structural confounds follow from the mask, and neither had ever been exclude
 1. **the seven seams might not be the whole frame** — S6/sky and S8-S14 stay on Fast3D in arm B, so a residual
    could be "the part of the frame the mask leaves alone";
 2. **the frame is a MIX of both arms** — the standing frame is 32 native draws plus 8 Fast3D cmds
-   ([`docs/gbi-free/ab/AB-3DS.md:20`](../ab/AB-3DS.md)) — so cross-arm state interaction is possible in principle.
+   (`docs/gbi-free/ab/AB-3DS.md`, the "Two manual boots" paragraph's `natfogref` line: "the world is the 32
+   native draws and the Fast3D arm is left with 8 cmds") — so cross-arm state interaction is possible in principle.
 
 Both are properties of the *mask*, not of PICA — so both are measurable on the PC leg, which runs the same mask
 plumbing (`tools/golden_ab.sh:143` sets `TUROK_NATIVE="$mask"`), the same engine-side staging

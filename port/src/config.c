@@ -257,6 +257,20 @@ int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS
                                         all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
                                         the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
                                         plan (the control arm for "per-draw is wrong"). */
+int   g_cfg_nativepoint = 0;         /* turok.cfg `nativepoint <0|1>` — 3DS-6 (iter 181) THE PER-DRAW SAMPLER
+                                        FILTER, the one SAMPLING property the native arm is known not to mirror.
+                                        At create the native path stamps `C3D_TexSetFilter(GPU_LINEAR, GPU_LINEAR)`
+                                        on every texture (tgfx_c3d.c c3d_tex_upload) while the reference honours the
+                                        material's own `G_TF_POINT` bit per draw (gfx_citro3d.cpp:1809-1814,
+                                        `other_mode_h & (3<<G_MDSFT_TEXTFILT) != G_TF_POINT`). The lever
+                                        re-asserts the filter at the SAME per-draw bind site as the wrap pair and
+                                        the LOD ceiling — all three are properties of the shared (content-hash
+                                        keyed) C3D_Tex object, so a per-material value has to be re-applied before
+                                        every bind or it belongs to whichever draw ran last. Direction it tests
+                                        (iter 180 §4-5): native bilinear vs reference nearest makes the native arm
+                                        the SMOOTHER one, i.e. it ATTENUATES detail at the measured hp ratio 0.611
+                                        without moving the mean. 0 = shipped (create-time bilinear for every draw,
+                                        frame byte-identical); 1 = per-draw. */
 int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3DS-6 (iter 143) STAGE ABLATION.
                                         Neutralises the (n-1)-th TEV stage of every native plan to a pass-through
                                         (REPLACE(PREVIOUS) on both pipes — the same neutralisation the chain's tail
@@ -575,6 +589,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativefogwinv"))    g_cfg_nativefogwinv = (int)val ? 1 : 0;  /* 0 ship / 1 reference behind-camera rule */
         else if (!strcmp(key, "nativeuvbias"))     { int s = (int)val; g_cfg_nativeuvbias = (s < -100) ? -100 : ((s > 100) ? 100 : s); }
         else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
+        else if (!strcmp(key, "nativepoint"))     g_cfg_nativepoint    = (int)val ? 1 : 0;  /* iter 181: per-draw sampler filter */
         else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
         else if (!strcmp(key, "nativeshadeprev"))  g_cfg_nativeshadeprev  = (int)val ? 1 : 0; /* iter 169 */
         else if (!strcmp(key, "nativeaprimshade")) g_cfg_nativeaprimshade = (int)val ? 1 : 0; /* iter 169 */
@@ -660,6 +675,7 @@ void turokConfigSave(void)
     fprintf(f, "nativefogwinv %d\n",       g_cfg_nativefogwinv);
     fprintf(f, "nativeuvbias %d\n",        g_cfg_nativeuvbias);
     fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
+    fprintf(f, "nativepoint %d\n",         g_cfg_nativepoint);
     fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
     fprintf(f, "nativeshadeprev %d\n",    g_cfg_nativeshadeprev);
     fprintf(f, "nativeaprimshade %d\n",   g_cfg_nativeaprimshade);

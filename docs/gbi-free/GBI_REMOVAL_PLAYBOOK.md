@@ -4173,3 +4173,23 @@ and cannot reach a single pixel.
 3. **Record the unreachable difference, loudly, in the artifact.** An unread half that differs will be
    rediscovered by the next reader as "the two arms disagree" — printing it as `UNUSED half differs: rgb` costs one
    line and prevents a repeated investigation.
+
+### iter 181 — count a lever's population before you score it (`nativepoint`, `nativemip`)
+
+The per-draw sampler filter was built exactly as iter 180 §5 asked (bind-site `C3D_TexSetFilter` keyed on
+`TGFX_MF_TEX_POINT`, behind the default-off `nativepoint` key) and produced a frame **byte-identical** to the
+standing native arm. The reason was in a dump that had been printed for three iterations: the same boot's
+`ownmat` line prints `pt=%d`, and all 32 world materials read `pt=0` — `TGFX_MF_TEX_POINT` is published by
+exactly one site in the tree (the HUD 2-D staging, `src/PR/tengine/onscrn.c:3675`), so no world section can ever
+arm the lever. And the GL leg closes the question rather than leaving it open: `tgfx_gl.c` keys on the same bit
+and realises the same frames at 0.95 mae, so the reference's world draws are bilinear on both legs and the
+create-time `GPU_LINEAR` already matches them. The other member of the sampling family, the LOD ceiling, was then
+measured for real (`nativemip 1`: `mae 6.0475 → 5.9146`, `bad_pct 27.3875 → 26.5135`) — real, but 2.2 % of the
+residual.
+
+Three transferable rules: (1) **an inert lever is not a neutral lever** — `mae unchanged` only means "this axis
+does not own the residual" if the axis was exercised; check the population first, and report "inert (population
+0)" as its own verdict. (2) The population question is usually answerable from an existing debug line, offline —
+this one was, and reading it that way cost nothing. (3) A harness that guards against "A == B means the mask did
+nothing" also needs "B == the standing B means the *lever* did nothing": `tools/ralph_3ds_ab.sh` now takes
+`--baseline-b <md5>` and prints `★ LEVER INERT` when the arm reproduces it.

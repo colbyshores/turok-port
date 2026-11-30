@@ -222,3 +222,22 @@ consumed by `tgfx_gl.c`, the plan is exonerated too. `mae 6.0475` is produced by
 16/16 PASS, worst `mae 1.14`); a first pass with the stale `/tmp/turok_golden_build/turok` read
 `pause 0.73 / map 0.32`, i.e. the *binary* was the variable, not the tree. Detail:
 `docs/gbi-free/findings/3ds6-the-mask-is-not-the-mechanism-the-same-material-key-realises-at-0-95-on-gl.md`.
+| 2026-11-30T08:30Z | `native s1,s2,s3,s4,s5,s7 + nativepoint=1` | 300 | 6.0475 | 27.3875 % | d1faf4ce | 9a9100fa |
+| 2026-11-30T08:31Z | `native s1,s2,s3,s4,s5,s7 + nativemip=1` | 300 | 5.9146 | 26.5135 % | d1faf4ce | dd1afda8 |
+
+### iter 181 — two sampling levers, both `BOOT_OK`, one INERT and one worth 2.2 %
+
+Frame-locked pair (`warp 2000`, `capture_frame 300`, mask `native s1,s2,s3,s4,s5,s7`, `/tmp/iter181`,
+`/tmp/iter181m`; rows above are the tool's own, guest cfg restored byte-for-byte between arms).
+
+| arm B′ | B′ vs the standing native B | reading |
+|---|---|---|
+| + `nativepoint 1` | **byte-identical** (`9a9100fa…`) | **the lever never executed**: `pt=0` on 32/32 world materials — `TGFX_MF_TEX_POINT` has one publisher and it is the HUD path (`onscrn.c:3675`) |
+| + `nativemip 1` | `mae 6.0475 → 5.9146`, `bad_pct 27.3875 → 26.5135 %` | the LOD ceiling is real and owns **2.2 %** of the residual |
+
+**Verdict: the sampling family is measured dead in both members**, and iter 180's hp-ratio `0.611` attenuation is
+retracted as a filter/LOD effect while standing as an observation. `nativepoint` ships OFF (default byte-identical)
+and stays as the lever that becomes live the day a world section publishes the bit. The tool gained
+`--baseline-b <md5>` so an arm that reproduces a known baseline prints `★ LEVER INERT` instead of reading as
+"neutral". Detail:
+`docs/gbi-free/findings/3ds6-the-filter-family-is-dead-by-population-and-the-lod-ceiling-owns-2-2-percent.md`.

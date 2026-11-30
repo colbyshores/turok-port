@@ -18,10 +18,10 @@
  * ★ MATERIAL-KEY AUDIT (2026-11-29) — the checklist for the S2/C3D pass, measured rather than
  * assumed. `tgfx_gl.c` consumes 11 of the 13 `TGFX_MF_*` bits (FOG, LIGHTING, CULL_BACK, TEXGEN,
  * CLAMP_S/T, MIRROR_S/T, ALPHA_MASK, TEX_POINT, NO_MIP). CONSUMED so far (iter 130): FOG, LIGHTING,
- * TEXGEN, CLAMP_S/T, MIRROR_S/T and ALPHA_MASK; STILL UNCONSUMED: CULL_BACK (a CPU-side decision, the GPU
- * is told NONE — see c3d_plan_build), TEX_POINT (a TEXTURE property the GL arm also stamps at create
- * time) and NO_MIP. Every PICA path below must read the same flags or the 3DS will silently render the
- * GL look minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
+ * TEXGEN, CLAMP_S/T, MIRROR_S/T, ALPHA_MASK and (iter 181, behind the `nativepoint` lever) TEX_POINT;
+ * STILL UNCONSUMED: CULL_BACK (a CPU-side decision, the GPU is told NONE — see c3d_plan_build) and
+ * NO_MIP (consumed only through `plan.mip` when `nativemip 1` builds a chain). Every PICA path below must
+ * read the same flags or the 3DS will silently render the GL look minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
  * in `src/PR/tengine` — depth arrives via `tgfx_set_depth_state()` (see the note in turok_gfx.h),
  * so do NOT implement them here and assume they are live.
  */
@@ -801,9 +801,12 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
         }
     }
     /* Sampler policy mirrors the GL arm's default (tgfx_gl.c): bilinear magnification and a
-     * repeat wrap. ★ OPEN, unchanged from the GL arm: the per-draw G_TF_POINT bit (TGFX_MF_TEX_POINT)
-     * is a MATERIAL flag and the sampler is a TEXTURE property, so a point-sampled draw still gets
-     * bilinear here. Measured inert at the HUD's 2x magnification (iter 82), and the vault's
+     * repeat wrap. ★ The per-draw G_TF_POINT bit (TGFX_MF_TEX_POINT) is a MATERIAL flag and the
+     * sampler is a TEXTURE property, so the value stamped here is only the DEFAULT every draw
+     * inherits — the per-draw half is asserted at the bind site (`nativepoint 1`, 3DS-6 iter 181)
+     * for the same reason the wrap pair and the LOD ceiling are. It was measured inert at the HUD's
+     * 2x magnification (iter 82); the lever exists because MINIFICATION is the regime where the two
+     * filters differ by a whole high-pass octave (iter 180 hp ratio 0.611), and the vault's
      * `fast3d-cache-node-default-sampler-is-a-no-op-before-upload` is the hazard being avoided by
      * setting this AFTER C3D_TexInit (before the upload the param block does not exist). */
     C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
@@ -2976,6 +2979,22 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
          * mutation is a couple of ALU ops on a word, so a shadow here buys nothing and can go stale. */
         C3D_TexSetWrap((C3D_Tex *) gtex, (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_s,
                                         (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_t);
+        /* ★ 3DS-6 (iter 181) — THE PER-DRAW SAMPLER FILTER (`nativepoint 1`). Same site and same reason
+         * as the wrap pair directly above and the LOD ceiling above it: the filter is a property of the
+         * shared `C3D_Tex`, so the material's `TGFX_MF_TEX_POINT` cannot live at create time — whichever
+         * draw wrote it last would own it. The reference resolves the bit per draw from `other_mode_h`
+         * and re-applies it before its own bind (gfx_citro3d.cpp:1809-1814).
+         * ★ ARMED ⇒ ASSERTED FOR BOTH STATES: skipping the LINEAR case would leave a point draw's
+         * GPU_NEAREST on the texture for the next linear draw — the same shared-object trap the wrap
+         * comment names. Default 0 leaves the create-time GPU_LINEAR in force, so the shipped frame is
+         * byte-identical and the whole block costs one global load per textured draw. */
+        { extern int g_cfg_nativepoint;
+          if (g_cfg_nativepoint) {
+              GPU_TEXTURE_FILTER_PARAM f = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
+                                           ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
+                                           : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
+              C3D_TexSetFilter((C3D_Tex *) gtex, f, f);
+          } }
         C3D_TexBind(0, (C3D_Tex *) gtex);
     }
     /* ★ 3DS-6: NAME the resolved plan for the first few world draws. The remaining 3DS-6 surface is
