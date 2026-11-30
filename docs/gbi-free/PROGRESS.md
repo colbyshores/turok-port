@@ -1494,6 +1494,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T204834Z.md`
 > sha256 of the pre-compaction file: `8155d2f9f24762b5f21452e1fc892240129fa01c54d45c3091135130939e9916`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T205434Z.md`
+> sha256 of the pre-compaction file: `749855cca2613e31bdd63948ad2e91e6f18f8021c7a90ab8913f6dfa40aacfde`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1771,17 +1777,6 @@
     symbols**, residue exactly the 12-function contract — and the artifact **BOOTS**: `BOOT_OK` with
     **1052 `[tgfx3ds]` native draw records** in `boot.log` plus a non-black capture (400x240 band, 4242
     distinct colours), so the records cannot come from a rasteriser absent from the binary. ★ **What is
-    new is that conjunct 2 can no longer drift:** the `native-only` target now asserts it itself
-    (`Makefile.3ds:255-265`, `NM=$(PREFIX)nm tools/check_no_fast3d.sh $(OUTPUT).elf`) — previously the
-    same census was run by hand each turn — and the tool fails on a *new* undeclared `gfx_*` dependency,
-    not only on known rasteriser symbols. Verified end-to-end in one command in 30 s.
-  - **BLOCKED (human product call, not engineering): which renderer the SHIPPED artifact uses.**
-    `make`/`release` still default `TUROK_GBI_DL=1`, and at `=1` `port/src/tgfx_common.c:36` starts
-    `g_turok_native = 0`, i.e. **the release CIA renders through Fast3D today**. Moving it to the native
-    renderer is one flag (`release: TUROK_GBI_DL=0`), but it is a user-facing renderer switch that would
-    ship the parked, non-zero device residual (3DS-6; `AB-3DS.md` standing `mae 6.9673 / bad_pct 29.48 %`)
-    — and it would retire the on-device A/B's reference arm (`tools/ralph_3ds_ab.sh` needs both arms from
-    ONE 3dsx). So the decision is the user's; the loop should not flip it.
   - → detail: [p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md), [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
