@@ -2775,6 +2775,7 @@ static void c3d_fogref_report(void);
 static void c3d_census_patch_reset(void);
 static void c3d_census_frame_clear(void);
 static int  s_own_frames;
+static int  s_natcen_plog, s_natcen_plog12, s_natcen_plog13, s_natcen_want;
 
 /* The port's RENDER frame index (port/src/turok_gfx.c) — the index `turok.cfg capture_frame` and the
  * PC `TUROK_CAPTURE_FRAME` are both keyed to, so a per-frame instrument can name the captured frame. */
@@ -2806,6 +2807,9 @@ void tgfx_c3d_native_frame_reset(void)
        * `!s_cen.draws` guard so an all-Fast3D arm (arm A) still prints it. See its own declaration. */
       if (g_cfg_debug && want) { c3d_fogref_report(); c3d_census_report(); }
       if (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) c3d_owner_dump();
+      /* iter 185: re-arm the native binding census for THIS frame (see s_natcen_want's declaration). */
+      s_natcen_want = (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) ? 1 : 0;
+      s_natcen_plog = s_natcen_plog12 = s_natcen_plog13 = 0;
     }
     s_own_frames++;
     c3d_census_patch_reset();
@@ -2961,6 +2965,23 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     return s_nat_mat_count;
 }
 
+/* ★★★ 3DS-6 (iter 185) — THE NATIVE BINDING CENSUS IS PER FRAME NOW, NOT ONCE AT BOOT.
+ *
+ * iter 184 gave the native `natdraw` line a bytes-only `thb=` content hash and the reference's
+ * `[gbdraw]` line the same hash, so a per-draw diff of `thb` was finally possible. But the native
+ * sample's counters were FUNCTION statics inside `tgfx_c3d_apply_native_draw`, never reset — so the
+ * sample fired only on the FIRST render frame (boot), reached its caps (3 + 6 cc12 + 6 cc13) and was
+ * silent forever after. A frame-locked capture at `capture_frame 300` therefore carried the reference's
+ * per-frame `[gbdraw]` rows (its cap IS reset each frame) but no native rows at all — the two arms
+ * could not be compared at the captured frame. (`boot.log` for arm B confirms it: 594 `[gbdraw]` rows,
+ * 15 `natdraw` rows, all 15 inside the boot span.)
+ *
+ * Lifting the counters to file scope and resetting them here — at the same frame boundary that resets
+ * the reference's `sGbDrawLog` (`gfx_citro3d.cpp` `start_frame`) — makes the native sample describe the
+ * captured frame exactly, so a frame-locked A/B logs both arms' bound content for the same frame.
+ * `s_natcen_want` gates the sample so it fires for the capture frame when a capture is locked, and on
+ * the old ~300-frame diagnostic cadence otherwise (mirroring the `c3d_owner_dump` cadence above). */
+
 /* Apply a retained material and upload this draw's vertex uniforms. Called by replayRange at REPLAY
  * time with the frame's render target bound and this cmd's viewport already set — the same contract as
  * tgfx_c3d_apply_native_uv, which it generalises (that one is now the material-less probe path).
@@ -3029,7 +3050,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * blend src/dst, depth test/write, cull, alpha-test ref, zero-coverage, fog mode) and whether its
      * texture resolved to a GPU image (`tex`). A plan that is unsupported, over-budget, or alpha-tested
      * to nothing is then a named cause instead of an inference. */
-    { extern int g_cfg_debug; static int s_plog, s_plog13, s_plog12;
+    { extern int g_cfg_debug;
       /* ★★★ 3DS-6 (iter 156) — THE `cc=13` OWNERS' OWN PLAN. The first-three-draws sample never contains
        * one of them (iter 155 §5), and the four largest residuals in the owner table are exactly the four
        * draws whose combiner reads SHADE (`cc=13` = `TUROK_CC(G_CC_ROB_LIGHTED_TEXTURE, G_CC_FXMODE_NONE)`,
@@ -3039,8 +3060,9 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
        * ★ iter 178 — and for the first six `cc=12` draws, which is the OTHER band-owner class
        * (finding 3ds6-the-bands-owners-sample-at-most-one-texel-per-pixel). `sub` is the new
        * operand-substitution count and `ref` the reference's chain choice for this draw's batch. */
-      if (g_cfg_debug && (s_plog < 3 || (nm->mat.key.combine == 12 && s_plog12 < 6) ||
-                          (nm->mat.key.combine == 13 && s_plog13 < 6))) {
+      if (g_cfg_debug && s_natcen_want &&
+          (s_natcen_plog < 3 || (nm->mat.key.combine == 12 && s_natcen_plog12 < 6) ||
+                                 (nm->mat.key.combine == 13 && s_natcen_plog13 < 6))) {
           char lb[400];
           /* ★ 3DS-6 (iter 172) — `au`/`as` name the SAME two predicates the reference's `[gbreffog]` line
            * prints (`alphaUsed`, `alphaUsesShade`), evaluated by the native gate's own helpers, so a lane
@@ -3106,9 +3128,9 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                   plat3dsBootLog(lb);
               }
           }
-          if (s_plog < 3)                              s_plog++;
-          else if (nm->mat.key.combine == 13)          s_plog13++;
-          else                                         s_plog12++;
+          if (s_natcen_plog < 3)                              s_natcen_plog++;
+          else if (nm->mat.key.combine == 13)                 s_natcen_plog13++;
+          else                                                s_natcen_plog12++;
       } }
     memset(uvx, 0, sizeof uvx); memset(tgv, 0, sizeof tgv); memset(lights, 0, sizeof lights);
     /* ---- 3DS-3d: the UV path, transcribed from tgfx_gl.c:1362-1395 so the two arms are ONE function ----
