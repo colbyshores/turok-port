@@ -998,6 +998,7 @@
 - [ ] **3DS-6 — 3DS parity: measure the native path against Fast3D ON THE DEVICE.** The PC leg's acceptance is `tools/golden_ab.sh`; the 3DS leg needs the equivalent on hardware (Mandarine for iteration, real 3DS for the verdict). Use the same `mae` + visible-coverage gate, not `diff_pct` (see the metric notes in the P1 box).
   - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md) (iter 180: in-frame control + high-pass split)
   - → detail: [3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md](findings/3ds6-the-residual-is-native-owned-and-it-attenuates-detail.md), [3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md](findings/3ds6-the-residual-is-two-mechanisms-and-the-fine-one-is-not-a-resampling.md), [3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md](findings/3ds6-the-natdraw-line-now-carries-the-bound-content-hash.md), [3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md](findings/3ds6-the-reference-arm-now-carries-a-per-draw-binding-census-and-one-shared-text-identity.md)
+  - → detail: [3ds6-the-shade-formula-is-arithmetically-identical-and-the-band-population-is-mostly-unlit.md](findings/3ds6-the-shade-formula-is-arithmetically-identical-and-the-band-population-is-mostly-unlit.md) (iter 211: shade arithmetic closed; band's owners are 7 unlit + 4 lit)
 - [x] **3DS render stub — the P0.2 PROF instrument (DONE).** `turok.cfg` key `renderstub 1` suppresses ALL GPU rendering on the 3DS (draw recording in `gfx_citro3d_draw_triangles`, the replay's `C3D_DrawArrays`, and the texture upload) while the game logic keeps running. Verified in Mandarine: with the stub on the game still reaches the game loop (boot.log `MEM frame=180`) and the frame is blank (1 colour, mean 0); with it off the same build renders (7,972 colours). That is exactly the P0.2 pair: PROF normally, PROF with `renderstub 1`, and the difference is the rendering cost — leaving the **game-sim floor** the Old 3DS feasibility verdict is judged against.
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
@@ -3807,3 +3808,46 @@ it in the branch that ends the "quantiser vs different image" fork by refuting b
   0.89× is inferred from the shared texture-only arm, not measured. Divergence also recorded: the .pica comment
   cites `gfx_pc.cpp:1541-1554` for the shade term (stale — that range is `gfx_sp_matrix`'s tail).
 - Finding: [findings/3ds6-the-shade-lane-is-under-modulated-in-the-near-band-and-white-overshoots-it.md](findings/3ds6-the-shade-lane-is-under-modulated-in-the-near-band-and-white-overshoots-it.md).
+
+### Iter 211 — 3DS-6: the shade *arithmetic* is identical to within 1 LSB on every on-panel band draw, and the band's shade population turns out to be 7 **unlit** world draws + 4 lit viewmodel draws
+
+**No box ticked** (3DS-6 still needs a real-hardware verdict). Executes iter 194 §Next in the branch that
+note predicted would end the shade question if it came out this way: **same inputs, same result**. The
+lit-formula fork is closed; iter 194's white-shade ablation is re-read as pricing the shade **source** lane,
+not the lighting. Instrument-only (`debug 1` path), no default changed, guest cfg restored.
+
+- **The instrument (`natshade2`):** `c3d_census_shade` now runs **both** formulas over the **same** inputs —
+  the reference's `int` accumulator with per-light truncation
+  ([`port/fast3d/gfx_pc.cpp:1750-1773`](../port/fast3d/gfx_pc.cpp)) and the shader's float accumulate + one
+  clamp ([`port/fast3d/shaders/tgfx_native.v.pica:181-203`](../port/fast3d/shaders/tgfx_native.v.pica)) — and
+  a new per-draw line prints `ref`/`shd`/`dmax`/`ndiff` **beside the inputs** (`nrm` = mean decoded normal,
+  `i0` = mean `n.l` of light 0, `amb`, `L0C`, `L0K`) for every on-panel lit draw of the captured frame
+  (re-armed at the frame boundary beside `s_natcen_want`, cap 16, [`port/src/tgfx_c3d.c`](../port/src/tgfx_c3d.c)
+  `s_shd2`). One boot: `warp 2000`, `native s1,s2,s3,s4,s5,s7`, all native levers at their shipped defaults,
+  `VERDICT: BOOT_OK`.
+- **The read.** All four lit on-panel draws report `dmax = 1`, `ndiff = 0` (`ref` 0.6043/0.5202/0.7102/0.9817
+  vs `shd` 0.6054/0.5211/0.7115/0.9817) — the per-light truncation is worth ≤1 LSB and moves no vertex by a
+  whole unit, *one-sided* in the direction iter 194 §5 predicted. Their shade is **not** stuck at the ambient
+  (0.52…0.98 against `amb = 0.242`), so iter 142's "this draw's shade is the ambient alone" is dead; the inputs
+  are well-formed (`|L0C| = 0.9995` ⇒ `i0` is a real cosine, spreading 0.139…0.863; mean normals distinct per
+  draw up to `|nrm| = 0.99`).
+- **And the population is the finding.** `natshade f=60 lit=4 of 32` — the four lit draws are exactly the four
+  `vm=1 band=1 stripe=1` viewmodel draws. Of the 11 on-panel **and** band draws, **7 are unlit** `cc=12`/`cc=13`
+  world draws (`nst=3 fog=1 fsi=2 fc=505040`, sharing `tr=88251 tg=86278`, `bandd #0…#7`). `nativeshade 1`
+  whites out `r4.rgb` **after** the lit/unlit branch, so iter 194's measured 0.76↔0.89 and its
+  `mae 6.09 → 7.56` are dominated by the seven unlit draws — i.e. that ablation priced the **shade source lane**
+  (`cn` bytes × the material's lit flag), not the lighting. `TGFX_MF_LIGHTING` itself cannot diverge between
+  arms: it is derived from the very condition `DrawSection` uses to emit `G_LIGHTING`
+  ([`src/PR/tengine/geometry.c:890-900`](../src/PR/tengine/geometry.c)).
+- **Caveat carried:** `capture_frame 60`, not the standing 300 — llvmpipe runs ≈1.2 s/frame with the census on
+  (a 70 s boot reached frame 50), so 300 would have cost ≈6 min for the frame index alone. The frame-60 draw
+  population (32 staged / 19 on-panel / 11 in-band) matches the recorded frame-300 populations, but the
+  frame-60 PPM is **not** joinable to the standing A/B pair, so nothing in this iteration prices pixels.
+- **NEXT (named, one instrument + one boot):** the seven unlit band owners are now the population. Add
+  `fa`/`fc` (the native varying's fog factor and the interpreter's own expression on the same `mp` — both
+  already computed by the patch column) to the unlit band draws' line and read whether the native factor is
+  **saturated at 1.0** where the interpreter's is not on the *same vertex*: that is the difference between the
+  seven being painted with the fog colour (a mix toward a constant — the residual's shape since iter 134) and
+  being painted with their own texture. iter 193's 4× `nativefogscale` null (0 of 16 000 band pixels) is
+  consistent with saturation but never showed the pair on one vertex.
+- Finding: [findings/3ds6-the-shade-formula-is-arithmetically-identical-and-the-band-population-is-mostly-unlit.md](findings/3ds6-the-shade-formula-is-arithmetically-identical-and-the-band-population-is-mostly-unlit.md).

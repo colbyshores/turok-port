@@ -4435,3 +4435,26 @@ readings are wrong, and a single 4× arm shows why.
 Next unit: `nativeshade 1` on the standing arm, scored by `--by-grad` plus the band's local-detail measure —
 either outcome names an owner for the contrast term (`TGFX_CC_*`'s light term vs `c3d_plan_build`'s stage
 select for the LIGHTED family).
+
+## An ablation prices the lane's SOURCE; split the population by the branch that feeds it before attributing it
+
+`nativeshade 1` whites out a shader's shade lane **after** the lit/unlit branch, so on a frame where 7 of the
+band's 11 draws are unlit (their shade is the baked vertex colour, not lighting) the ablation's effect is
+dominated by the *source bytes*, not the lighting formula. The measured ratio (`native 0.76×` of the
+texture-only arm where the reference reaches `0.89×`) was read for an iteration as "the lit lane
+under-modulates"; the population census that came with the shade-input line — `natshade lit=4 of 32`, and those
+four being exactly the `vm=1` draws — is what makes the difference visible. **Before attributing an ablation's
+effect to a mechanism, count how many of the affected draws actually execute the branch the mechanism lives
+in; a lane forced to a constant on N draws whose feeding branch differs prices N different sources.**
+
+## Recompute the other side's formula on the *same* inputs and publish `dmax`/`ndiff`
+
+Where two legs compute the same quantity by different arithmetic — here the interpreter's `int` accumulator
+that truncates each light's contribution toward zero (`r += intensity * col`) against the shader's float
+accumulate-and-clamp- once — the cheapest retirement of "it is the arithmetic" is not an ablation and not a
+mean: it is one line per draw carrying **`dmax` (worst per-channel difference) and `ndiff` (vertices off by a
+whole unit)**, computed on the identical stored inputs. `dmax = 1, ndiff = 0` retires the term outright *and*
+records its sign and size (`≤ ndir` LSB, one-sided), which a mean cannot: `ref` and `shd` differing by
+`0.0011` looks the same whether it is a rounding or a systematic bias. Print the inputs on the same line
+(`nrm`, `i0`, `amb`, `L0C`, `L0K`) so "same inputs" is a measured claim, not an assumption — a degenerate mean
+normal would have moved the suspect to the attribute decode in the same boot.

@@ -2794,6 +2794,9 @@ static void c3d_census_patch_reset(void);
 static void c3d_census_frame_clear(void);
 static int  s_own_frames;
 static int  s_natcen_plog, s_natcen_plog12, s_natcen_plog13, s_natcen_want;
+/* iter 211: the shade-input census's per-frame line cap (see `s_shd2`). Declared here because the frame
+ * boundary that re-arms it (tgfx_c3d_native_frame_reset) sits above the census's own definitions. */
+static int  s_shdin_log;
 
 /* The port's RENDER frame index (port/src/turok_gfx.c) — the index `turok.cfg capture_frame` and the
  * PC `TUROK_CAPTURE_FRAME` are both keyed to, so a per-frame instrument can name the captured frame. */
@@ -2828,6 +2831,8 @@ void tgfx_c3d_native_frame_reset(void)
       /* iter 185: re-arm the native binding census for THIS frame (see s_natcen_want's declaration). */
       s_natcen_want = (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) ? 1 : 0;
       s_natcen_plog = s_natcen_plog12 = s_natcen_plog13 = 0;
+      /* iter 211: same cadence for the shade-input lines — one captured frame's worth. */
+      s_shdin_log = 0;
     }
     s_own_frames++;
     c3d_census_patch_reset();
@@ -3479,6 +3484,41 @@ static struct { int draws, lit; double s_shade, s_amb, s_dir; } s_shd;
 /* iter 142: the LAST call's per-draw means, so an owner line can name ITS shade rather than the frame mean. */
 static float s_shd_dr_shade, s_shd_dr_amb, s_shd_dr_dir; static int s_shd_dr_lit;
 
+/* ★★★ 3DS-6 (iter 211) — THE SHADE *INPUT* CENSUS (`natshade2`), i.e. the last split of the shade lane.
+ *
+ * iter 194 measured the band's AC with the shade lane forced white and concluded the lane OWNS the band's
+ * contrast (native 0.76x against the reference's 0.89x) while retracting iter 193's frame-wide reading. Its
+ * §Next named one instrument that decides the remaining fork, and this is it: the same per-vertex INPUTS fed
+ * to BOTH formulas, printed with both formulas' outputs.
+ *
+ * Why a two-formula print is the discriminator, and not merely "print the inputs": the two arms do NOT run
+ * the same arithmetic on those inputs. The interpreter accumulates the shade in an **int** and truncates
+ * every light's contribution toward zero as it lands (`r += intensity * col`, [`../port/fast3d/gfx_pc.cpp:1760`]);
+ * the native shader accumulates in **float** and clamps once ([`shaders/tgfx_native.v.pica:181-203`]). Up to
+ * `ndir` LSB per channel of the residual is therefore EXPLAINED before any boot — so the boot's job is to
+ * price it, not to assume it: `dmax` <= 1 and `ndiff` ~ 0 means the arithmetic is gone as a suspect and the
+ * band's 0.76x is a *normal/input* fact (or not the shade at all); `dmax` of 3+ on the band's draws means the
+ * lane's own arithmetic is the mechanism and the reference's truncation is the thing to port.
+ *
+ * The INPUTS are printed for the same reason iter 194 could not finish: "same inputs, different result" and
+ * "different normals" are only distinguishable if the normals are on the line. `nrm` is the mean DECODED
+ * normal (-1..1, the shader's own int8 reinterpretation), `i0` the mean `n.l` of directional light 0, and
+ * `amb`/`L0C`/`L0K` the ambient and light-0 direction/colour the draw was frozen with. A band draw whose
+ * `nrm` is degenerate (all vertices the same component, or |nrm| far from 1) is a MESH-DECODE fact and the
+ * shader formula is not implicated at all.
+ * `debug 1` only; a play build computes and prints none of it. */
+static struct {
+    int n;                  /* vertices scored for THIS draw */
+    int band;               /* the draw reaches the edge band (set by the caller, not the census) */
+    double ref, shd;        /* mean shade of the reference (int-truncating) / shader (float) formula, 0..1 */
+    double dmax;            /* max |ref - shader| over channels and vertices, 0..255 units */
+    int ndiff;              /* vertices with at least one channel off by >= 1 */
+    double nrm[3];          /* mean decoded normal, -1..1 */
+    double i0;              /* mean n.l of directional light 0 (pre-clamp) */
+    double amb[3];          /* ambient, 0..255 */
+    double c0[3], k0[3];    /* directional light 0: direction coeffs, colour */
+} s_shd2;
+
 /* Returns 1 when the draw reaches the edge band, and fills `bb` with {nxLo,nxHi,nyLo,nyHi} in NDC so
  * the caller (which is the only place that knows the material and its resolved plan) can name it.
  * ★ 3DS-6 (iter 187) — bit 3 (8) is `IN_PANEL`: at least one projected vertex of the draw lands inside
@@ -3557,6 +3597,8 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
     s_shd.draws++;
     s_shd_dr_shade = s_shd_dr_amb = s_shd_dr_dir = 0.0f;
     s_shd_dr_lit = 0;
+    s_shd2.n = 0;                     /* "the census did not score this draw" — never read as a zero shade */
+    s_shd2.band = 0;
     if (!(matflags & TGFX_MF_LIGHTING) || ndir <= 0) return;
     s_shd_dr_lit = 1;
     s_shd.lit++;
@@ -3564,28 +3606,54 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
     step = step_in > 0 ? step_in : 1;
     {
         double acc_lit = 0.0, acc_amb = 0.0, acc_dir = 0.0;
-        int cnt = 0;
+        double acc_ref = 0.0, acc_dmax = 0.0, acc_nrm[3] = { 0, 0, 0 }, acc_i0 = 0.0;
+        int cnt = 0, cnt_diff = 0;
         for (i = 0; i + step <= n; i += step) {
             const float *p = &v[i * 10];
             /* the shader's own int8 reinterpretation: 0..255 byte -> -128..127, then /127 */
             float nx = p[6], ny = p[7], nz = p[8], best = 0.0f, r[3];
+            /* iter 211: the REFERENCE formula on the SAME inputs — an int accumulator that truncates each
+             * light's contribution, exactly `r += intensity * col` at gfx_pc.cpp:1760-1766. */
+            int fr[3];
+            float d0 = 0.0f;
+            int j2;
             if (nx >= 128.0f) nx -= 256.0f;
             if (ny >= 128.0f) ny -= 256.0f;
             if (nz >= 128.0f) nz -= 256.0f;
             nx *= (1.0f / 127.0f); ny *= (1.0f / 127.0f); nz *= (1.0f / 127.0f);
             r[0] = s_lit_amb[0]; r[1] = s_lit_amb[1]; r[2] = s_lit_amb[2];
+            fr[0] = (int) s_lit_amb[0]; fr[1] = (int) s_lit_amb[1]; fr[2] = (int) s_lit_amb[2];
             for (j = 0; j < ndir; j++) {
                 float d = nx * s_lit_coeff[j][0] + ny * s_lit_coeff[j][1] + nz * s_lit_coeff[j][2];
-                if (d < 0.0f) continue;
+                if (j == 0) d0 = d;
+                if (d < 0.0f) continue;          /* the reference's `if (intensity > 0.0f)` */
                 if (d > best) best = d;
                 r[0] += d * s_lit_col[j][0];
                 r[1] += d * s_lit_col[j][1];
                 r[2] += d * s_lit_col[j][2];
+                /* truncation toward zero of the SUM, which is what C's `int += float` does */
+                fr[0] = (int) ((float) fr[0] + d * s_lit_col[j][0]);
+                fr[1] = (int) ((float) fr[1] + d * s_lit_col[j][1]);
+                fr[2] = (int) ((float) fr[2] + d * s_lit_col[j][2]);
             }
             for (j = 0; j < 3; j++) { if (r[j] > 255.0f) r[j] = 255.0f; }
+            for (j2 = 0; j2 < 3; j2++) { if (fr[j2] > 255) fr[j2] = 255; if (fr[j2] < 0) fr[j2] = 0; }
+            {
+                int diff = 0;
+                for (j2 = 0; j2 < 3; j2++) {
+                    double dd = (double) r[j2] - (double) fr[j2];
+                    if (dd < 0) dd = -dd;
+                    if (dd > acc_dmax) acc_dmax = dd;
+                    if (dd >= 1.0) diff = 1;
+                }
+                if (diff) cnt_diff++;
+            }
             acc_lit += (r[0] + r[1] + r[2]) * (1.0f / 765.0f);
+            acc_ref += ((double) fr[0] + (double) fr[1] + (double) fr[2]) * (1.0 / 765.0);
             acc_amb += (s_lit_amb[0] + s_lit_amb[1] + s_lit_amb[2]) * (1.0f / 765.0f);
             acc_dir += best;
+            acc_nrm[0] += (double) nx; acc_nrm[1] += (double) ny; acc_nrm[2] += (double) nz;
+            acc_i0 += (double) d0;
             cnt++;
         }
         if (cnt) {
@@ -3595,6 +3663,14 @@ static void c3d_census_shade(const float *v, int n, unsigned matflags, int ndir,
             s_shd.s_shade += acc_lit / cnt;
             s_shd.s_amb   += acc_amb / cnt;
             s_shd.s_dir   += acc_dir / cnt;
+            s_shd2.n = cnt;
+            s_shd2.ref = acc_ref / cnt; s_shd2.shd = acc_lit / cnt;
+            s_shd2.dmax = acc_dmax; s_shd2.ndiff = cnt_diff;
+            s_shd2.nrm[0] = acc_nrm[0] / cnt; s_shd2.nrm[1] = acc_nrm[1] / cnt; s_shd2.nrm[2] = acc_nrm[2] / cnt;
+            s_shd2.i0 = acc_i0 / cnt;
+            s_shd2.amb[0] = s_lit_amb[0]; s_shd2.amb[1] = s_lit_amb[1]; s_shd2.amb[2] = s_lit_amb[2];
+            s_shd2.c0[0] = s_lit_coeff[0][0]; s_shd2.c0[1] = s_lit_coeff[0][1]; s_shd2.c0[2] = s_lit_coeff[0][2];
+            s_shd2.k0[0] = s_lit_col[0][0]; s_shd2.k0[1] = s_lit_col[0][1]; s_shd2.k0[2] = s_lit_col[0][2];
         }
     }
 }
@@ -4454,6 +4530,29 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                        (double) bb[0], (double) bb[1], (double) bb[2], (double) bb[3],
                        thb, cc, ni, tsr, tsg, tsb, tsa);
               plat3dsBootLog(cl);
+          }
+          /* ★★★ 3DS-6 (iter 211) — THE SHADE-INPUT LINE (`natshade2`), see `s_shd2`'s block comment.
+           * Printed for every ON-PANEL lit draw (bit 3) rather than for the band alone, because the thing that
+           * makes the band's numbers readable is the within-frame control next to them: the same census on the
+           * same boot's non-band lit draws. `band=` carries the band fact, so the two populations can be split
+           * without a second run, and a null (no line at all) is distinguishable from a zero (a line with
+           * `n=0`) by the `s_shd2.n` gate. Capped so a frame cannot swamp the log. */
+          if (s_natcen_want && s_shd_dr_lit && s_shd2.n > 0 && (flags & 8) && s_shdin_log < 16) {
+              char sl[320];
+              s_shd2.band = flags & 1;
+              snprintf(sl, sizeof sl,
+                       "[tgfx3ds] natshade2 #%d f=%d d=%d mat=%d band=%d vm=%d n=%d "
+                       "nrm=%.2f,%.2f,%.2f i0=%.3f amb=%d,%d,%d L0C=%.2f,%.2f,%.2f L0K=%d,%d,%d "
+                       "ref=%.4f shd=%.4f dmax=%.0f ndiff=%d",
+                       s_shdin_log, turokGfxRenderFrame(), didx, mi, s_shd2.band,
+                       (flags & 2) ? 1 : 0, s_shd2.n,
+                       s_shd2.nrm[0], s_shd2.nrm[1], s_shd2.nrm[2], s_shd2.i0,
+                       (int) s_shd2.amb[0], (int) s_shd2.amb[1], (int) s_shd2.amb[2],
+                       s_shd2.c0[0], s_shd2.c0[1], s_shd2.c0[2],
+                       (int) s_shd2.k0[0], (int) s_shd2.k0[1], (int) s_shd2.k0[2],
+                       s_shd2.ref, s_shd2.shd, s_shd2.dmax, s_shd2.ndiff);
+              plat3dsBootLog(sl);
+              s_shdin_log++;
           }
           /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the
            * rect; this proves WHICH draw's triangle covers its centre and at what z (see C3D_PATCH_X0). */
