@@ -5264,10 +5264,32 @@ same arm with `TUROK_PAUSEBAR_GBI=1` is `mae 0.0000 / 0 differing px`, and the s
 an agreement about pixels rather than an equality about nothing. `TUROK_GBI_DL=1` vs `=0` is likewise
 `mae 0.0000` at both alphas; ref-vs-native on the scene is `mae 0.7401 / bad_pct 0.235 %`; 3DS emu gate
 `BOOT_OK`. **The P5 cleanup box's remaining half is the build flag — `Fast3D` is still compiled
-unconditionally (`tools/build_port.sh:90-92`, `Makefile.3ds:136`), not more per-file work.**
+unconditionally (`tools/build_port.sh:88-93`, `Makefile.3ds:136`), not more per-file work.**
 Finding: [findings/p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md](findings/p5-the-pause-bar-rides-the-particle-transport-and-is-pixel-exact.md).
 **Tooling defect found while recording that row:** `tools/golden_ab.sh --only` rewrites
 `AB-REPORT.md` from scratch (a one-scene run truncated a 16-row report to 1 row and still printed
 `RESULT: PASS`) — the same subset-truncation bug `tools/golden_capture.sh:78-82` already fixed for its
 manifest. Refresh with `--mask all` (no `--only`) until the merge is added. Finding:
 [findings/golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md).
+
+## iter 314 — P5 tooling: `--only` now MERGES the A/B report (and the defect is reproduced against `HEAD` to prove it)
+
+`tools/golden_ab.sh --only` rewrote `docs/gbi-free/ab/AB-REPORT.md` from scratch, so a one-scene
+refresh left a one-row report and still printed `RESULT: PASS` (iter 313, reproduced 16 rows → 1).
+It now snapshots the existing data rows (`tools/golden_ab.sh:120-130`), writes each captured scene's
+row — **including `REF-FAILED`/`NATIVE-FAILED`** — to its own file (`:177`, `:182`, `:212`), and
+assembles the table in scene-table order preferring the new row and falling back to the retained one
+(`:222-242`), with a footer naming every retained scene and a log line that prints the retained list
+(`:244-255`). Same pattern `tools/golden_capture.sh:78-82` already had for its manifest — the repo
+contained the fix, it had not been applied to the second instrument.
+
+**Both arms measured.** Positive: `--mask all --only pause` on the current `GFX=egl` tree left all 16
+rows, `pause` refreshed to `mae 0.72 / bad_pct 0.0000 %`. Negative: the identical command against
+`git show HEAD:tools/golden_ab.sh` reduced the same 16-row input to 1 row and still exited 0. Two
+by-products: the shipped `pause` row had been `0.88` from an **older binary** (now measured on the
+tree it describes), and a merged report is a **mixed-binary** artifact unless every row is refreshed
+— hence the explicit retained list rather than a single `generated:` timestamp that implies one run.
+
+P5 cleanup's remaining half is unchanged and is the *build flag*: Fast3D is still compiled
+unconditionally (`tools/build_port.sh:88-93`, `Makefile.3ds:136`), not more per-file conversion.
+Finding: [findings/golden-ab-only-truncates-the-report.md](findings/golden-ab-only-truncates-the-report.md).

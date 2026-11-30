@@ -44,3 +44,39 @@ because `PASS` still prints.
   then append the untouched ones — the capture script's pattern.
 - Until then: refresh the whole report (`--mask all`, no `--only`) when a row must be updated, or the
   row update comes at the cost of every other row.
+
+## Fix applied (iteration 314)
+
+`tools/golden_ab.sh` now merges instead of replacing, using the sibling's shape but keeping the
+report **ordered by the scene table** rather than "new rows then old":
+
+- Before anything is written, the existing data rows are snapshotted out of `AB-REPORT.md`
+  (`grep -E '^\| [A-Za-z0-9_-]+ \| '`, `tools/golden_ab.sh:120-130`).
+- Each captured scene writes its row to its own file (`$WORK/rows/<scene>.row`) instead of appending
+  to the report — the success path at `tools/golden_ab.sh:212` and both capture-failure paths
+  (`:177`, `:182`), so a `REF-FAILED`/`NATIVE-FAILED` row merges too.
+- After the loop the table is assembled by walking `$SCENES` in order, taking this run's row when it
+  exists and the retained row otherwise (`tools/golden_ab.sh:222-242`), then the header, the table,
+  an explicit `> NOT re-captured this run …` footer naming every retained scene, and the timestamp
+  (`:244-253`).
+- The closing log line now reports the pass/skip counts **and** the retained list, so a subset run is
+  visible in the log as well as in the diff.
+
+### Both controls, measured
+
+- **Positive (merge):** `--mask all --only pause` against the 16-row report (fresh `GFX=egl` build of
+  the current tree, `/tmp/turok_golden_build`) left **16 rows**, with `pause` refreshed to
+  `mae 0.72 / bad_pct 0.0000 %` and the other 15 named in the retained footer. Header + 16 rows =
+  the same row count as before the run.
+- **Negative (the defect still exists in `HEAD`'s script):** the same command run against
+  `git show HEAD:tools/golden_ab.sh` (written to a throwaway path so its `cd $(dirname $0)/..`
+  resolves into the repo) and the same prior report reduced it to **1 row** (`tint`, the scene it
+  re-measured) while printing `RESULT: PASS` — i.e. 16 → 1, the reported bug, reproduced on the
+  pre-fix code with nothing else changed.
+
+Two useful side observations. (1) The `pause` row in the shipped report had been `0.88`, measured on
+an **older binary**; the current tree measures `0.72 / 0.0000 %`, so the report now carries a row
+produced by the code it is supposed to describe. (2) The merge makes it *possible* to refresh one row
+without destroying fifteen, which is what the P5 acceptance box needs — but it also makes an
+accumulated report a **mixed-binary** artifact unless every row is refreshed, which is why the footer
+names the retained rows instead of pretending the whole table is one run.

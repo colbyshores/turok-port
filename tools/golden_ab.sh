@@ -113,9 +113,22 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/ref" "$WORK/nat" "$WORK/diff" "$OUT_DIR"
+mkdir -p "$WORK/ref" "$WORK/nat" "$WORK/diff" "$WORK/rows" "$OUT_DIR"
 
 REPORT="$OUT_DIR/AB-REPORT.md"
+
+# ★ `--only` must NOT destroy the report (2026-11-30, findings/golden-ab-only-truncates-the-report.md).
+# The report used to be rewritten from scratch, so a one-scene refresh left a ONE-row report while
+# still printing RESULT: PASS — the parity record for every other scene silently vanished. Same defect
+# `tools/golden_capture.sh:78-82` already fixed for its manifest. The fix is the sibling's: snapshot the
+# existing data rows BEFORE any truncation, write this run's rows to per-scene files, then assemble the
+# table in SCENE-TABLE order taking the new row when there is one and the retained row otherwise.
+OLD_ROWS="$WORK/old_rows"
+: > "$OLD_ROWS"
+if [ -n "$ONLY" ] && [ -f "$REPORT" ]; then
+  grep -E '^\| [A-Za-z0-9_-]+ \| ' "$REPORT" >> "$OLD_ROWS" 2>/dev/null || true
+fi
+
 {
   echo "# GBI-free A/B parity report"
   echo ""
@@ -130,7 +143,7 @@ REPORT="$OUT_DIR/AB-REPORT.md"
   echo ""
   echo "| scene | mae | bad_pct (>${FUZZ}/255) | max_delta | diff_pct | verdict |"
   echo "|---|---|---|---|---|---|"
-} > "$REPORT"
+} > "$WORK/header.md"
 
 want() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0 ;; esac; return 1; }
 
@@ -161,12 +174,12 @@ while IFS='|' read -r name frame maxf envv; do
   echo "ab: [$name] capturing ref (native=0) and test (native=$MASK)"
   if ! capture "$WORK/ref/$name.png" "$name" "$frame" "$maxf" "$envv" 0; then
     echo "ab: [$name] reference capture FAILED (no image from the GBI path)" >&2
-    printf '| %s | - | - | - | REF-FAILED |\n' "$name" >> "$REPORT"
+    printf '| %s | - | - | - | REF-FAILED |\n' "$name" > "$WORK/rows/$name.row"
     FAILED=1; NSKIP=$((NSKIP+1)); continue
   fi
   if ! capture "$WORK/nat/$name.png" "$name" "$frame" "$maxf" "$envv" "$MASK"; then
     echo "ab: [$name] native capture FAILED (no image from the native path — crash or hang?)" >&2
-    printf '| %s | - | - | - | NATIVE-FAILED |\n' "$name" >> "$REPORT"
+    printf '| %s | - | - | - | NATIVE-FAILED |\n' "$name" > "$WORK/rows/$name.row"
     FAILED=1; NSKIP=$((NSKIP+1)); continue
   fi
   # AE = count of differing pixels (a COUNT — not quantum-scaled).
@@ -196,7 +209,7 @@ while IFS='|' read -r name frame maxf envv; do
   awk -v e="$MAE" -v me="$MAX_MAE" -v b="$BADPCT" -v mb="$MAX_BAD_PCT" \
       'BEGIN{ exit !(e<=me && b<=mb) }' || VERDICT="FAIL"
   echo "ab: [$name] mae=$MAE bad_pct=$BADPCT max_delta=$PAE diff_pct=$PCT -> $VERDICT"
-  printf '| %s | %s | %s%% | %s | %s%% | %s |\n' "$name" "$MAE" "$BADPCT" "$PAE" "$PCT" "$VERDICT" >> "$REPORT"
+  printf '| %s | %s | %s%% | %s | %s%% | %s |\n' "$name" "$MAE" "$BADPCT" "$PAE" "$PCT" "$VERDICT" > "$WORK/rows/$name.row"
   if [ "$VERDICT" = "PASS" ]; then NPASS=$((NPASS+1)); else FAILED=1; fi
   if [ "$KEEP" = 1 ]; then
     mkdir -p "$OUT_DIR/png"
@@ -206,12 +219,40 @@ while IFS='|' read -r name frame maxf envv; do
   fi
 done <<< "$SCENES"
 
+# Assemble the final report: header, then one row per scene in the SCRIPT's scene order, preferring
+# this run's row and falling back to the retained one. Rows are never silently dropped.
+: > "$WORK/table.md"
+RETAINED=""
+while IFS='|' read -r name frame maxf envv; do
+  [ -n "$name" ] || continue
+  row=""
+  if [ -f "$WORK/rows/$name.row" ]; then
+    row="$(cat "$WORK/rows/$name.row")"
+  elif [ -s "$OLD_ROWS" ]; then
+    row="$(grep -F "| $name |" "$OLD_ROWS" | head -1 || true)"
+  fi
+  [ -n "$row" ] || continue
+  printf '%s\n' "$row" >> "$WORK/table.md"
+  if [ -n "$ONLY" ]; then
+    case ",$ONLY," in
+      *",$name,"*) : ;;
+      *) RETAINED="${RETAINED:+$RETAINED, }$name" ;;
+    esac
+  fi
+done <<< "$SCENES"
+
 {
+  cat "$WORK/header.md"
+  cat "$WORK/table.md"
+  if [ -n "$RETAINED" ]; then
+    echo ""
+    echo "> NOT re-captured this run (rows retained from the previous report, so their mask/gate may differ): $RETAINED"
+  fi
   echo ""
   echo "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)  mask=$MASK  gate(mae<=$MAX_MAE, visible-coverage<=$MAX_BAD_PCT% at >$FUZZ/255)  max_delta + diff_pct diagnostic only"
-} >> "$REPORT"
+} > "$REPORT"
 
-echo "ab: report -> $REPORT"
+echo "ab: report -> $REPORT (${NPASS} pass, ${NSKIP} skipped/failed${RETAINED:+; retained: $RETAINED})"
 if [ "$FAILED" = 1 ]; then echo "ab: RESULT: FAIL (see the table above)"; exit 1; fi
 echo "ab: RESULT: PASS"
 exit 0
