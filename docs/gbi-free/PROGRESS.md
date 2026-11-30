@@ -1368,6 +1368,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T181523Z.md`
 > sha256 of the pre-compaction file: `7c0df5f666b6d7d4c4080d02de183420406d4b8c4e4163bc3e247b34e9e029b2`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T182432Z.md`
+> sha256 of the pre-compaction file: `2dc8802f9ebb96d588d822cd173d40f79f047b0142b6f00c5a3a49a1914aee72`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1642,20 +1648,7 @@
     input at all, so the stored `golden/pause.png` — and therefore every `pause` row in `AB-REPORT.md` —
     has been a plain warp-0 world frame. Row is now `pause|200|300|` and the golden was regenerated from
     that pose (`sha e43aa460…04bcc`): at frame 200 the menu is up (`mae 15.83 / bad_pct 42.20 %` vs the
-    no-input frame) and `CPause__DrawBar` owns real pixels (`TUROK_BARALPHA=255` vs `0` on that pose:
-    `mae 0.81 / bad_pct 2.33 %`; on the old pose the same lever is inert). **This withdraws the iter-292
-    INFERENCE that the bar's staged NOOP marker "never reaches the G_NOOP replay" — that reading came
-    from a frame with no bar in it, so nothing was falsified and the transport question is OPEN.** Two
-    capture-only probes land in `pause.c` (`TUROK_BARALPHA`, `TUROK_BARLOG`) and the block comment above
-    the draw was rewritten to carry the measurement. **Next:** re-add the `TGFX_PRIM_TRIS` stage and A/B
-    the frame-200 pose (then gate the emit under `TUROK_GBI_DL` only if the staged bar lands).
-  - → detail: [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md)
-  - **PARTIAL (iter 311) — ★ P5 STEP 8: `DrawSection`'s RDP-STATE emits are gated, and the file's terminal boundary is named.**
-    Five of six state words had **no native reader** once traced (`tex_lod` → `TGFX_MF_NO_MIP` from the texture FORMAT,
-    texture-off → the material's `TGFX_NULL`, prim colour → the `turokRecord*` capture + `m_pFormat->m_Effect`, blend
-    colour → nothing, alpha-compare → the pre-existing direct `s_dl_ac_thresh` publication), so they now expand to
-    `((void)0)` under `TUROK_GBI_DL=0` through one-line wrappers (`src/PR/tengine/geometry.c:254-266`); the capture
-  - → detail: [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md) … (+1 more in findings/)
+  - → detail: [the-pause-golden-scene-was-a-world-frame.md](findings/the-pause-golden-scene-was-a-world-frame.md), [p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md](findings/p5-the-drawsections-rdp-state-emits-are-gated-and-the-geometry-mode-boundary.md), [p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md](findings/p5-the-decompress-dl-build-is-deleted-keep-the-layout-drop-the-build.md), [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
