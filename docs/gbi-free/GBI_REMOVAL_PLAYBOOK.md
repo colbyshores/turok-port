@@ -5792,3 +5792,46 @@ same key the bake indexes, and keep "missing from the bake" distinct from "byte 
 gate — they mean opposite things and only one of them is a bug in the bake.**
 
 Finding: [findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md)
+
+## iter 332 — Phase 5b: the bake lookup is wired, pixel-identical, and the decode turns out to be per-FRAME
+
+The runtime half of the texture bake exists and is gated. `port/src/tgfx_texbake.c` (+
+`port/include/tgfx_texbake.h`) reads the `<prefix>.idx`/`<prefix>.bin` pair `tools/bake_3ds.py
+--emit` writes, sorts the rows and answers a hit with one `fseek`+`fread`; the 34.6 MiB payload
+stays on disk (the index is 75 KiB). `src/PR/tengine/textload.c:400-440` computes the
+input-identity key through one helper shared with the dump (`turokNativeTexKey`, `:275`) and reads
+the bake into the `rgba[]` the decode already allocates, falling through to the C switch on a miss.
+Lever: `bake_textures` (`port/src/config.c:72`), default 0 — the flash-size decision is still open,
+so this is a dev/host lever; `$TUROK_BAKE_TEXTURES` / `$TUROK_BAKE_TEXTEX` override from the
+environment (the port's env-over-config idiom, which also means the golden A/B can exercise it
+without a config file).
+
+The gate is **by pixels, not by dump**: same binary, `TUROK_NATIVE=all`, same frame, bake off vs on
+→ `mae 0.0000`, 0 differing pixels on `w0`, `w2000`, `particles`. That is strictly stronger than
+iter-331's key-by-key comparison, because a miss falls back to the C decode: the three stale-block
+keys cannot perturb the frame, so every `AB-REPORT.md` row applies unchanged to the bake arm.
+
+**★ The measurement that re-frames the phase: the decode is not rare.** Counting it (the bake logs
+its hit/miss totals) gives **~4 000 decodes in 20 frames and >32 000 in 120 at warp 0** (~200 per
+rendered frame), ~50/frame at warp 6000. The engine's change gate (`textload.c:594-603`) is a
+last-used cache of ONE — `rp_current_textureset`/`currentBitmap`/tile flags — so a world pass that
+alternates textures re-decodes on nearly every section draw. The seam's own comment ("once per
+texture change, not per section per frame") was true of the *gate* and false of the *frame*. And
+this cost exists **only on the native arm** (the decode is inside `TGFX_SEAM_TEXTURE_USERS`), so
+the bake is an Old-3DS frame-time lever, not the I/O saving the item's wording implies.
+
+Corollary that also raises the stale-block probe's value: the 117 misses in a 120-frame run are the
+same one or two keys re-decoded every frame, not 3 one-off decodes — the iter-331 census counted
+distinct *keys* (deduped by the dump file's existence), not decode *calls*.
+
+Transferable rules: (1) **measure a bake's call rate before sizing it** — a decode behind a
+one-entry change cache is per-draw work, and that inverts the cost model; (2) **gate a lookup by
+pixels against the decode**, because a miss must fall back and a `mae 0` result proves the fallback
+path too; (3) **keep the payload on disk** when it is tens of MiB but consulted a few hundred times
+a second.
+
+Still open in the box: the flash-size decision (34.6 MiB RGBA8 / ~17 MiB 16-bit / a per-level
+subset), the device-side ms figure (PC 4.03 s vs 3.99 s over 400 frames = noise; P0.2 PROF, blocked
+on hardware), and the mesh half (blocked on the iter-329 light-state decision).
+
+Finding: [findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md)
