@@ -1736,7 +1736,29 @@
     `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
     half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
     `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
-  - → detail: [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
+  - **PARTIAL (iter 328) — the "move the walker into its own TU" plan is REFUTED AS SIZED: measured at
+    `TUROK_GBI_RASTER == 0`, the walker+frame region references 18 of the file's 20 file-scope objects
+    and 17 of those are SHARED with the remaining backend plumbing (frame buffers, `gfx_wapi`/`gfx_rapi`,
+    `segmentPointers`, the texture upload buffer, the combiner pool). The split is an internal
+    shared-state header, not a cut — exactly 1 object (`s_bk_frame_clear_pending`) moves for free. So
+    conjunct 2's remainder is a multi-turn packaging refactor of a coherent "frame driver + marker tee"
+    unit, and doing it half-way would link two copies of the state (worse than the status quo).
+    What IS measured and true today: the rasteriser family is absent from `build_3ds_native/turok.elf`,
+    the `=0` oplist is state+markers only (2 146 cmds/frame at w0), and the 12-symbol residue is 9
+    plumbing functions the native path calls + the 3 tee entry points.
+    ★ CORRECTION to iter 324's census line above: `gfx_run_dl` is **not** gone from the native ELF —
+    the tee's body keeps that name (`nm` shows `_ZL10gfx_run_dlP3Gfx` plus three of its block-local
+    statics), so the residue is the tee *by name*, not just by function count.
+  - **MECHANICAL GATE (iter 328):** `tools/check_no_fast3d.sh <elf>` encodes conjunct 2 as an
+    assertion — no rasteriser symbol linked AND the residue inside the declared 12-function + WM +
+    backend contract. Smoke-tested on both artifacts: `build_3ds_native/turok.elf` (`=0`) PASS,
+    `build_3ds/turok.elf` (`=1`) FAIL with 11 rasteriser symbols (the falsifiable control). Run it
+    on a fresh `make -f Makefile.3ds native-only` to gate a release candidate.
+  - BLOCKED (conjunct 2's *shipping* half): flipping `release`/`archive` to `TUROK_GBI_DL=0` ships the
+    parked world-shading residual (3DS `all` row `mae 6.9673 / bad_pct 29.48 %`) — needs the 3DS-6
+    verdict (`HANDOFF-3DS6.md`) or an explicit user call, not a headless one. Conjunct 1 stays MET
+    (16/16 PASS, worst `mae 1.14`).
+  - → detail: [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md), [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.

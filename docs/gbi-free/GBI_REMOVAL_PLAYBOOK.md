@@ -5631,3 +5631,36 @@ split**; conjunct (a)'s remainder stays architectural (marker staging + state pu
 and conjunct (b) stays a product decision blocked on the 3DS-6 verdict.
 
 Finding: [findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md)
+
+## iter 328 — P5 acceptance: size a planned refactor with a census BEFORE moving code
+
+The prescription two entries up ("move the state-only walker into its own TU and drop
+`gfx_pc.cpp` from the native-only link") reads like a cut along an existing seam, so the tempting
+move is to start moving lines. The cheap check that stopped it: **strip the config's dead text
+first, then intersect the file-scope objects the region under discussion touches against those the
+remainder touches.** At `TUROK_GBI_RASTER == 0` (2 116 of 4 584 lines survive), the
+`gfx_run_dl`+frame region touches **18 of 20** file-scope objects and **17 are shared** with the
+remaining plumbing — `gfx_wapi`/`gfx_rapi`, `active_fb`/`fbActive`/`game_framebuffer*`,
+`segmentPointers`, `tex_upload_buffer`, `color_combiner_pool`, … Exactly one object
+(`s_bk_frame_clear_pending`) moves for free. That is not a seam, it is a weld: the marker tee *is*
+the frame driver (it opens/closes the backend frame and owns the framebuffer selection the native arm
+replays into), which is precisely what the vault's Seam-3 pattern says a capture TEE must be. So the
+honest plan is a packaging refactor with an internal header for 17 objects — multi-turn, and
+dangerous to start half-way (a partial move links two copies of the state). The transferable rule:
+**when a plan item says "move X into its own file", measure X's file-scope dependency closure in the
+configuration that will actually build, and let the count decide — a region that touches ~90 % of its
+file's state is a rename, not a split.**
+
+Finding: [findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md)
+
+## iter 328 (cont.) — turn a repeated hand-census into a gate, then try to make the gate fail
+
+Conjunct 2 of P5 acceptance had been "measured by hand" (`nm | grep`) in four separate turns, so the
+gate lived in prose. Encoding it (`tools/check_no_fast3d.sh`) exposed two defects that only a
+deliberate control reveals: (a) the natural anchored patterns matched **nothing** on the `=1`
+control ELF because the interpreter's functions are C++ statics and `nm` shows them mangled
+(`_ZL11gfx_sp_tri1hhhb`) — a pattern that matches nothing passes everything; (b) the corrected
+substring pattern over-matched the *tee's own* functions (`gfx_run_dl`, `gfx_sp_matrix`,
+`gfx_flush`), which would make the gate unfalsifiable-by-construction. The rule: **after writing a
+gate, run it against the artifact that MUST fail and read the count.** A zero from a control that
+possesses the property is a bug in the pattern, not a pass.
