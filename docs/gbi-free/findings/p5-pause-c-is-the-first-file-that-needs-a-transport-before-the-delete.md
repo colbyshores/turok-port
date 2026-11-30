@@ -3,7 +3,7 @@ title: "P5 pause.c: the first file whose delete needs a NEW transport first — 
 type: finding
 status: active
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 source: ralph
 confidence: medium
 project: turok
@@ -56,7 +56,7 @@ converted as they stood. `pause.c` **cannot**, because its only GBI draw has no 
    `diff_pct`**, which a staged-then-deleted 2058-px-class overlay could not be. `[hud] box` lines
    prove the pause *menu* is up (`px=(70,30 180x1)` borders), so the scene has the menu but not the
    selection bar. Same vacuity class as the automap scene
-   (`the-golden-map-scene-does-not-contain-the-map.md`) and the S9 `verts=0` frames: **a golden scene
+   (`docs/gbi-free/findings/the-golden-map-scene-does-not-contain-the-map.md`) and the S9 `verts=0` frames: **a golden scene
    named after a feature is not evidence that the feature's pixels are in it.**
 
 **Therefore the stage is backed OUT and `CPause__DrawBar`'s emit stays ungated** (a documented hole,
@@ -100,3 +100,10 @@ whose draw has no transport, census the *golden scene* for that draw, not just t
 - Cheaper alternative if the pause DL turns out to bypass `gfx_run`: stage the bar on the *2-D*
   transport (`QUADS_NDC`, 18 quads per bar) which the HUD path already proves works, at the cost of
   more staged records per bar.
+
+## See also (the method this file is one instance of)
+
+- `docs/gbi-free/findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md`
+  — the compile-time-gate method and the §8 "a file whose draw has no transport must not be gated" rule.
+- `docs/gbi-free/findings/the-golden-map-scene-does-not-contain-the-map.md`
+  — the same golden-scene vacuity, measured first on the automap.

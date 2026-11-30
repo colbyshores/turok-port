@@ -4355,11 +4355,17 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				else
 #endif
 				{
+					/* ★ P5 (`TUROK_GBI_DL`): this is one of the only two DRAW emits in scene.c (the
+					 * other is the staging-failure fan below); everything else the file emits is state
+					 * AUTHORITY (clip ratio, G_FOG clear, cycle type, env colour, the identity matrix) that
+					 * a native draw still reads through the interpreter at its marker, so it stays. */
+#if TUROK_GBI_DL
    			gSPVertex((*ppDLP)++,
 							 RSP_ADDRESS(fv[even_odd][l][side]),
 							 3, 0);
 
 				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
+#endif
 				}
 			}
 		}
@@ -4420,6 +4426,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				        nSkyDyn / 3, (int) mat.key.combine, (int) mat.key.render,
 				        mat.env[0], mat.env[1], mat.env[2]); }
 		}
+#if TUROK_GBI_DL
 		else
 		{
 			/* staging failed: re-emit the fan on the GBI path (the loop above did not) */
@@ -4429,6 +4436,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
 			}
 		}
+#endif
 	}
 #endif
 }

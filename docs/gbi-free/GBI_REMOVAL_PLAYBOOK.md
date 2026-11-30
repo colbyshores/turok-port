@@ -4738,3 +4738,22 @@ must name `XLU_SURF` literally (the one place the "copy the mode globals" rule i
 confirmed the `pause` golden scene does **not** contain the bar (its A/B row is byte-identical to the
 standing one, `diff_pct` included) — same vacuity class as the automap scene.
 Finding: [findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md](findings/p5-pause-c-is-the-first-file-that-needs-a-transport-before-the-delete.md)
+
+### iter 293 — `scene.c` (P5 #7): 38 macro sites, 2 draw emits, and why the other 36 must NOT be gated
+
+`scene.c` is the first P5 file where the work is CLASSIFICATION rather than a sweep: of 38 `gSP*`/`gDP*`
+sites only two are draw emits — the S6 sky fan (`scene.c:4362-4367`) and its staging-failure fallback
+(`:4429-4436`) — and both are now under `#if TUROK_GBI_DL`. The other 36 are the interpreter's **live
+state** (clip ratio, `gSPClearGeometryMode(G_FOG)`, cycle type, texture filter/persp, env colour,
+geometry mode, identity matrix, pipe syncs) which the native arm still reads back at its marker
+(`port/fast3d/gfx_pc.cpp:3428` hands the native draw the interpreter's live light/fog/MP). Gating a
+state emit therefore silently changes the NATIVE frame while deleting no triangle — the same failure
+class as `pause.c`'s direct `gDPSetRenderMode` leaving `current_render_mode` stale. State emits leave
+WITH the interpreter (P5 acceptance), not before it.
+
+Evidence: whole-tree gate 1 vs 0 at `TUROK_NATIVE=all` on `w0` = `compare -metric MAE` **0**; the same
+pair at `TUROK_NATIVE=0` = **48.5/255**, i.e. the deleted fan really was the sky (the positive control
+that keeps the "identical" measurement from being vacuous). ARM TU compiles at both gates (55,144 →
+54,984 B; PC 5,893,540 → 5,879,736 B). Also classified as no-gate-needed: `camera.c` (projection /
+persp-normalize / viewport / scissor / lookat = authority) and `mantis.c` (`gSPSetLights1` = authority).
+Finding: [findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md](findings/p5-scene-c-draw-emits-are-only-the-sky-the-rest-is-state-authority.md)
