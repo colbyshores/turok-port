@@ -5489,3 +5489,30 @@ only callers are `#if 0` is a *dead-code* gate; the same gate on a reachable fun
 label which one you are doing.
 
 Finding: [findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md)
+
+## iter 322 — P5: `onscrn.c` and `scene.c` reach zero raster-state emits, and a census correction
+
+Two files closed this turn, and one prior claim had to be corrected. iter 321 declared `onscrn.c`
+"GBI-free at `TUROK_GBI_DL=0`", but its census table enumerated only `fd/f5/f3/f2/e6/e4/fa` — it
+never checked `0xfb` (`G_SETENVCOLOR`) or `0xf6` (`G_FILLRECT`), so four lens-flare / weapon-select
+env emits and the box's GBI fallback fill survived. This turn gated them (they are the
+**publish-first latch** class: each `gDPSetEnvColor` already had its `on16_env()` twin on the next
+line, and `on16_tex` folds `s_on16_env` into the precombine), plus the sky's CI4_IA env emit in
+`scene.c` (the S6 sky material rebuilds `mat.env` from the same `m_LevelInfo.m_WhiteColor[]`).
+
+The census after the change emits exactly three raster-state classes at `=0`, all named residue:
+`ed` (camera scissor — measured-blocked, the S4 marker reads the interpreter scissor as native
+view state), `fe`/`fc` (the static `Gfx` arrays in `dlists.c`, which are data a preprocessor flag
+cannot reach), and `tengine.c`'s letterbox 2px fill + pen-and-ink cheat + fog colour (no native
+transport / state authority). So **P5's file-by-file emit work is complete**; the box stays open
+only on the acceptance half (Fast3D not linked into the 3DS release build), which is a
+build-flag + state-only-marker-walker decision.
+
+**The lesson worth banking:** carry the FULL opcode table, not the last finding's subset — a
+census is only as strong as the opcode set it enumerates, and omitting one row produced a
+"GBI-free" claim that was false for five sites. And name the publish-first latch as a reusable
+pattern: a file that mirrors every state emit into a file-local native latch on the adjacent line
+is trivially gateable, because the emit is the reference arm's copy and the latch is the native
+arm's input.
+
+Finding: [findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md)

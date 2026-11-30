@@ -1696,13 +1696,24 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
-  - **PARTIAL (iter 321) — ★ `onscrn.c` IS NOW GBI-FREE AT `TUROK_GBI_DL=0` (zero RDP raster opcodes in
-    the preprocessed text), so the HUD/text file — the biggest emitter after `tengine.c` — is closed.**
-    Four families gated (`src/PR/tengine/onscrn.c`): the font prologue `COnScreen__InitFontDraw`
-    (`:2784`-`:2839`), the three `COnScreen__Prepare*Font` ramp reloads (`:2868`/`:2887`/`:2903`, `FontType`
-    kept), the two glyph fall-back bodies + the static `font_texture_load_16x16_dl[]` (`:2930`/`:2985`/
-    `:3069`), and the eight colour emits (text shadow/body at `:3305`/`:3315`/`:3337`/`:3347`, box
-  - → detail: [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md)
+  - **PARTIAL (iter 322) — the file-by-file emit work is COMPLETE. `onscrn.c` and `scene.c` now emit
+    zero raster-state words at `TUROK_GBI_DL=0` (only `G_NOOP` markers + `G_RDPPIPESYNC` no-ops).**
+    ★ A CORRECTION to iter 321: its census table enumerated only `fd/f5/f3/f2/e6/e4/fa` and missed
+    `0xfb` (`G_SETENVCOLOR`) / `0xf6` (`G_FILLRECT`), so four lens-flare+weapon-select env emits
+    (`onscrn.c:1538,1562,1619,1630`) and the box `onbox_fill` GBI fallback (`:2274`) survived it;
+    all are gated now, as is the sky CI4_IA env emit (`scene.c:4040`, whose S6 material rebuilds
+    `mat.env` from the same `m_LevelInfo.m_WhiteColor[]`). Together they are the **publish-first
+    latch** class (each env emit had its `on16_env()` twin on the next line). Gate neutral on the
+    native arm, measured: w0 `mae 0.0013` (1 bad px), w6000 `mae 0.0721` (2 bad px), the
+    `TUROK_QA_SUN` lens-flare scene `mae 0.0009`; the `=1` arm is preprocessed-identical to HEAD on
+    both files (0 diff lines), so `AB-REPORT.md` stands. `=0` links + renders (`rc=0`, 17067
+    colours); 3DS `BOOT_OK`. **The remaining `=0` raster residue is exactly 3 named classes:**
+    `ed` camera scissor (measured-blocked — the S4 marker reads the interpreter scissor), `fe`/`fc`
+    the static `Gfx` arrays in `dlists.c` (data, not emits), and `tengine.c`'s letterbox 2px fill +
+    pen-and-ink cheat + fog colour (no native transport / state authority). **What is left for the
+    box is the ACCEPTANCE half only** — "Fast3D not linked into the 3DS release build" (a build-flag
+    + state-only marker-walker decision, not an emit migration).
+  - → detail: [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md), [p5-the-dead-state-words-have-two-emitter-classes.md](findings/p5-the-dead-state-words-have-two-emitter-classes.md), [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)

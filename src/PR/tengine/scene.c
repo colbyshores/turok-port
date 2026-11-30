@@ -4028,6 +4028,14 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			//gDPSetCombineMode((*ppDLP)++, G_CC_BLENDIA, G_CC_BLENDIA);
 			//gDPSetCombineMode((*ppDLP)++, G_CC_MODULATERGBA, G_CC_MODULATERGBA);
 
+			/* ★ P5 (TUROK_GBI_DL=0): the env colour is PURE EMIT for the native sky. The S6
+			 * staging below (`scene.c` sky material) rebuilds `mat.env[0..2]` from the SAME
+			 * source constants — `m_LevelInfo.m_WhiteColor[]` for this CI4_IA branch, 255 for
+			 * the other formats, which emit nothing here — and nothing else in a native-only
+			 * frame reads `rdp.env_color` (the rasteriser's consumers are compiled out, and the
+			 * marker only publishes fog/geometry/MP). So with the display-list build off the
+			 * word has no reader. */
+#if TUROK_GBI_DL
 // /*
 			gDPSetEnvColor((*ppDLP)++,
 								 pThis->m_LevelInfo.m_WhiteColor[0],
@@ -4035,6 +4043,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 								 pThis->m_LevelInfo.m_WhiteColor[2],
 								 255);
 // */
+#endif
 /*
 			gDPSetEnvColor((*ppDLP)++,
 								 pThis->m_LevelInfo.m_BlackColor[0],

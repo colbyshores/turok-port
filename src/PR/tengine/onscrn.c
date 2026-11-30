@@ -1530,9 +1530,15 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 			// draw lens artifact centered around the point
 			if (Sun && !cnt)
 			{
+				/* ★ P5 (TUROK_GBI_DL=0): publish-first latch — the emit below is the S10 reference
+				 * arm's copy; `on16_env` on the next line is the NATIVE arm's input (`on16_tex`
+				 * folds `s_on16_env` into the precombined texels, and `Draw16BitScaledGraphic`
+				 * below stages through that), so with the display-list build off nothing reads it. */
+#if TUROK_GBI_DL
 				gDPSetEnvColor((*ppDLP)++,
 									 255, 255, 255,		// rgb
 									 (BYTE) (255*Opacity));					// alpha
+#endif
 #ifdef PLATFORM_PORT
 				on16_env(255, 255, 255, (int) (BYTE) (255*Opacity));
 				s_on16_tex_point = 0;	/* the G_TF_BILERP DrawSun emits (:1335) */
@@ -1551,11 +1557,14 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 					break;
 				}
 
+				/* ★ P5 (TUROK_GBI_DL=0): same publish-first latch as the sun flare above. */
+#if TUROK_GBI_DL
 				gDPSetEnvColor((*ppDLP)++,
 									 color[cnt*3+0],
 									 color[cnt*3+1],
 									 color[cnt*3+2],
 									 (BYTE) (alpha[cnt]*Opacity));
+#endif
 #ifdef PLATFORM_PORT
 				on16_env(color[cnt*3+0], color[cnt*3+1], color[cnt*3+2],
 						 (int) (BYTE) (alpha[cnt]*Opacity));
@@ -1602,18 +1611,26 @@ void DrawWeaponSelectItem(Gfx **ppDLP, int index, float x, float y, float xscale
 	mod = 64.0*cos((FLOAT)frame_number/2.0) ;
 	if (WeaponSelectBarrel.m_Selected == index)
 	{
+		/* ★ P5 (TUROK_GBI_DL=0): publish-first latch — the same class as the text/box colours
+		 * (iter 321). Each env emit here has its `on16_env` twin on the next line, which is what
+		 * the S10-staged icon (`Draw16BitScaledGraphic`) folds into its precombine, so with the
+		 * display-list build off the env word has no consumer. */
+#if TUROK_GBI_DL
 		gDPSetEnvColor((*ppDLP)++,
 							 192+mod,192+mod,192+mod,	// rgb
 							 alpha);				// a
+#endif
 #ifdef PLATFORM_PORT
 		on16_env((int) (192+mod), (int) (192+mod), (int) (192+mod), alpha);
 #endif
 	}
 	else
 	{
+#if TUROK_GBI_DL
 		gDPSetEnvColor((*ppDLP)++,
 							 alpha/2, alpha/2, alpha/2,	// rgb
 							 alpha);				// a
+#endif
 #ifdef PLATFORM_PORT
 		on16_env(alpha/2, alpha/2, alpha/2, alpha);
 #endif
@@ -2252,8 +2269,10 @@ static void onbox_fill(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 {
 	if (on16_native_on())
 		onbox_stage(ppDLP, X1, Y1, X2, Y2, Red, Green, Blue, Alpha);
+#if TUROK_GBI_DL
 	else
 		gDPScisFillRectangle((*ppDLP)++, X1,Y1,X2,Y2) ;
+#endif
 }
 #define	ONBOX_FILL(dl,x1,y1,x2,y2,r,g,b,a)	onbox_fill(dl,x1,y1,x2,y2,r,g,b,a)
 #else
