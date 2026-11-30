@@ -5343,3 +5343,37 @@ build green and boot a warp-0 frame rc=0 (`TUROK_NATIVE=all`). **Still open:** g
 acceptance "Fast3D not linked into 3DS release build" half.
 
 Finding: [findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md](findings/p5-the-rasteriser-half-of-the-walker-is-now-a-build-gate.md)
+
+## iter 317 — P5: the rasteriser's DEFINITIONS leave the native-only build (the unused-function census)
+
+Iter 316 gated the rasteriser's opcode **bodies**; the functions those bodies call were still compiled
+into the object, so the flag was true of the *dispatch* and false of the *code*. This turn gates the
+**definitions** under the same `TUROK_GBI_RASTER` flag, and the way to find them is the finding: the build
+compiles with `-w`, so `-Wunused-function` was switched back on for `gfx_pc.cpp` and read as a census of
+what the `=0` build has already orphaned. It cascaded through three rounds — 26 blocks (triangle path +
+the RDP texture/combine/fill family) → 11 (`gfx_generate_cc`, the shader-program/combiner cache,
+`gb_material_snapshot`, `ccmux/acmux_to_string`, `gfx_texture_cache_lookup`, `import_texture` + its nine
+per-format decoders) → 2 (`tile_line_or_fallback`, `tex_span_height`). Gating the triangle path is what
+orphans the **shader JIT** and the **texture import** family: nothing else in a native-only frame touches
+them. Measured on one TU with identical flags: `text 48114 → 19048` bytes (≈60%), reference arm unchanged
+(`=1` object identical to `HEAD`'s, and the `=1` preprocessed token stream diffs empty against `HEAD`).
+
+**★ The trap that cost the first compile: the gate macro must be defined before its first use.** The
+`TUROK_GBI_DL`/`TUROK_GBI_RASTER` block sat next to `gfx_run_dl` — *after* every definition it now gates —
+so `#if TUROK_GBI_RASTER` read as 0 in **both** arms; the `=0` build stayed green while the `=1` build lost
+the definitions and kept the calls ("`gfx_sp_vertex` was not declared in this scope"). The block now sits at
+the top of the file (`port/fast3d/gfx_pc.cpp:38-70`). **Build both arms after touching a gate; the
+reference arm is the one that catches a misplaced `#if`.**
+
+**★ Dead inputs keep an alarm.** Ten raster-state opcodes (`ed f2 f3 f5 f7 fa fc fd fe ff`, ≈110 words per
+frame) are still emitted by the game at `=0` — the "dead `rdp`-state class" iter 315 named. Their cases are
+now a label-only chain ending in `gfx_dead_state_word()`, one warning **per distinct opcode** rather than
+per occurrence, so a live emit stays visible (absence must not read as zero) and the residual count is a
+measurement. Verified: both arms boot warp 0 with `TUROK_NATIVE=all` rc=0 and produce **byte-identical**
+captures (`compare -metric MAE` → `0`); against the stored `golden/w0.png` both read `mae 0.90/255` (the
+same value the reference arm reads), and the `=0` arm's `pause` scene reads `mae 0.72/255`, matching the
+row already in `AB-REPORT.md`. What a native-only build still needs from Fast3D is now small and named:
+the state+marker half of `gfx_run_dl` plus `gfx_start_frame`/`gfx_end_frame`.
+
+Finding: [findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md)
+Pattern (promoted): `50-tooling/the-unused-function-warning-is-the-link-exclusion-census.md`

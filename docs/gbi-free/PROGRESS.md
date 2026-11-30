@@ -1666,6 +1666,22 @@
   - → detail: [3ds7f-the-last-three-capability-bits-need-no-new-transport.md](findings/3ds7f-the-last-three-capability-bits-need-no-new-transport.md)
 
 - [ ] P5 cleanup: remove `Gfx **ppDLP` emits + Decompress DL build; Fast3D only behind a debug build flag.
+  - **PARTIAL (iter 317) — the rasteriser's DEFINITIONS now leave the native-only build; `-Wunused-function`
+    is the census that found them.** Under `TUROK_GBI_RASTER == 0` the definitions of the triangle path
+    (`gfx_sp_vertex`/`_modify_vertex`/`gfx_sp_tri1`/`_tri4`/`gfx_sp_line3d`), the RDP texture/combine/fill
+    family, the whole **texture-import** family (`import_texture` + 9 per-format decoders +
+    `gfx_texture_cache_lookup`) and the **shader/combiner JIT** (`gfx_generate_cc`,
+    `gfx_lookup_or_create_shader_program`/`_color_combiner`, `gb_material_snapshot`) are compiled out
+    (`port/fast3d/gfx_pc.cpp`), plus the six RDP cases become label-only no-ops that warn once per distinct
+    opcode (`gfx_dead_state_word`, `:61-70`). One TU, same flags: `text 48114 → 19048`. Reference arm
+    **provably** untouched (the `=1` object and preprocessed token stream are identical to `HEAD`'s);
+    runtime: both arms `NATIVE=all` warp-0 rc=0 with **byte-identical** captures, matching the stored golden
+    (`mae 0.90`) and the `pause` row (`mae 0.72`). ★ The trap: the gate macro MUST precede its first use —
+    it sat next to `gfx_run_dl`, so `#if TUROK_GBI_RASTER` read 0 in BOTH arms, green at `=0` and 10
+    "not declared" errors at `=1`. **Still open:** gate the *emitters* of the ten dead RDP state words
+    (`ed f2 f3 f5 f7 fa fc fd fe ff`, ≈110/frame) — until then the walker's dead-state chain is load-bearing;
+    then P5 acceptance (Fast3D unlinked from the 3DS release build).
+  - → detail: [p5-the-rasteriser-definitions-leave-the-native-only-build.md](findings/p5-the-rasteriser-definitions-leave-the-native-only-build.md)
   - **PARTIAL (iter 316) — the rasteriser half of the walker is now a compile-time gate (`TUROK_GBI_RASTER`).**
     `TUROK_GBI_DL=0` now compiles the `G_VTX`/`G_TRI1`/`G_TRI2`/`G_LINE3D`/`G_TRI4` bodies OUT of
     `gfx_run_dl` (`port/fast3d/gfx_pc.cpp:3379-3394` gate block; bodies at `:3589`, `:3630`, `:3641`, `:3655`),

@@ -35,6 +35,39 @@
 #include "gfx_screen_config.h"
 #include "turok_trace.h"     /* gated pipeline trace (BK_TR / BK_TR_EVERY) */
 
+/* ── P5 RASTERISER BUILD GATE ──────────────────────────────────────────────────────────────────
+ * `TUROK_GBI_DL` (port/include/turok_port.h:34) is the P5 build flag. This file is compiled with it
+ * (tools/build_port.sh F3D_D / Makefile.3ds F3D_CFLAGS). When the display-list build is OFF, the game
+ * emits no geometry/raster opcodes at all (measured: G_VTX 0, G_TRI1 0, G_TRI2 0, G_LINE3D 0 under
+ * TUROK_GBI_DL=0 — see findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md),
+ * so the walker needs to keep only the STATE + MARKER half (G_NOOP markers, G_MTX/G_POPMTX/G_MOVEMEM,
+ * geometry mode, G_DL/G_ENDDL). TUROK_GBI_RASTER gates the pure-geometry/raster opcode BODIES out so
+ * that half is genuinely absent from the build; the state setters are NEVER gated (the marker path
+ * reads rsp/rdp state back). Default follows TUROK_GBI_DL, so the =1 A/B reference arm is unchanged. */
+#ifndef TUROK_GBI_DL
+#define TUROK_GBI_DL 1
+#endif
+#if TUROK_GBI_DL
+#define TUROK_GBI_RASTER 1
+#else
+#define TUROK_GBI_RASTER 0
+#endif
+
+#if !TUROK_GBI_RASTER
+/* An RDP raster-state word reached the walker in a native-only build. Nothing rasterises through
+ * rdp.scissor/viewport/tile/combine in that build, so the word is dropped — but a dropped word
+ * must not read as "nothing was emitted": warn ONCE per opcode, so a *live* emit that survives a
+ * future file-by-file gate shows up instead of vanishing (the "absence is not zero" rule). */
+static void gfx_dead_state_word(uint32_t opcode) {
+    static unsigned char s_seen[256];
+    if (!s_seen[opcode & 0xffu]) {
+        s_seen[opcode & 0xffu] = 1;
+        fprintf(stderr, "[gfx] GBI_DL=0: RDP raster state op=%02x has no reader — dropped\n",
+                (unsigned)(opcode & 0xffu));
+    }
+}
+#endif /* !TUROK_GBI_RASTER */
+
 uintptr_t gfxFramebuffer;
 
 #define ALIGN(x, a) (((x) + (a - 1)) & ~(a - 1))
@@ -394,6 +427,7 @@ long  g_foglog_n = 0;
  * combiner) and only THEN calls gfx_flush() for the previous batch. Every `[gbiwatch]` row therefore
  * printed a material word belonging to a *different* row of Turok's table and `ccid=-1` (undecodable).
  * Snapshotting at the batch's FIRST triangle fixes the attribution. */
+#if TUROK_GBI_RASTER
 static void gb_material_snapshot(void) {
     const int ft = rdp.first_tile_index;
     const int tmem = rdp.texture_tile[ft].tmem;
@@ -437,6 +471,7 @@ static void gb_material_snapshot(void) {
     g_gbiflush_fogoff = (int) rsp.fog_offset;
     g_gbiflush_geomfog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_flush(void) {
     if (buf_vbo_len > 0) {
@@ -592,6 +627,7 @@ static void gfx_flush(void) {
     }
 }
 
+#if TUROK_GBI_RASTER
 static struct ShaderProgram* gfx_lookup_or_create_shader_program(uint64_t shader_id0, uint32_t shader_id1) {
     struct ShaderProgram* prg = gfx_rapi->lookup_shader(shader_id0, shader_id1);
     if (prg == NULL) {
@@ -601,7 +637,9 @@ static struct ShaderProgram* gfx_lookup_or_create_shader_program(uint64_t shader
     }
     return prg;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static const char* ccmux_to_string(uint32_t ccmux) {
     static const char* const tbl[] = {
         "G_CCMUX_COMBINED",
@@ -628,7 +666,9 @@ static const char* ccmux_to_string(uint32_t ccmux) {
         return tbl[ccmux];
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static const char* acmux_to_string(uint32_t acmux) {
     static const char* const tbl[] = {
         "G_ACMUX_COMBINED or G_ACMUX_LOD_FRACTION",
@@ -642,7 +682,9 @@ static const char* acmux_to_string(uint32_t acmux) {
     };
     return tbl[acmux];
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_generate_cc(struct ColorCombiner* comb, const ColorCombinerKey& key) {
     bool is_2cyc = (key.options & (uint64_t)SHADER_OPT_2CYC) != 0;
 
@@ -826,7 +868,9 @@ static void gfx_generate_cc(struct ColorCombiner* comb, const ColorCombinerKey& 
     // comb->prg = gfx_lookup_or_create_shader_program(shader_id0, shader_id1);
     memcpy(comb->shader_input_mapping, shader_input_mapping, sizeof(shader_input_mapping));
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static struct ColorCombiner* gfx_lookup_or_create_color_combiner(const ColorCombinerKey& key) {
     if (prev_combiner != color_combiner_pool.end() && prev_combiner->first == key) {
         return &prev_combiner->second;
@@ -841,6 +885,7 @@ static struct ColorCombiner* gfx_lookup_or_create_color_combiner(const ColorComb
     gfx_generate_cc(&prev_combiner->second, key);
     return &prev_combiner->second;
 }
+#endif /* TUROK_GBI_RASTER */
 
 void gfx_texture_cache_clear() {
     gfx_flush();
@@ -887,6 +932,7 @@ static inline void gfx_texture_cache_forget_node(const TextureCacheNode* node) {
     }
 }
 
+#if TUROK_GBI_RASTER
 static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key, uint32_t content_sig) {
     TextureCacheMap::iterator it = gfx_texture_cache.map.find(key);
     TextureCacheNode** n = &rendering_state.textures[i];
@@ -946,6 +992,7 @@ static bool gfx_texture_cache_lookup(int i, const TextureCacheKey& key, uint32_t
     *n = node;
     return false;
 }
+#endif /* TUROK_GBI_RASTER */
 
 void gfx_texture_cache_delete(const uint8_t* orig_addr) {
     gfx_flush();
@@ -1010,6 +1057,7 @@ extern "C" void bkPortTexRangeInvalidate(const void *start, const void *end) {
 /* BK DLs can leave the render tile's LINE field 0 (load-block style); the
  * imports below divide by it. Derive the row size from the tile's texel width
  * instead (num/den = bytes per texel), mirroring the CI4/CI8 fix. */
+#if TUROK_GBI_RASTER
 static uint32_t tile_line_or_fallback(int tile, uint32_t num, uint32_t den) {
     uint32_t line = rdp.texture_tile[tile].line_size_bytes;
     if (line == 0) {
@@ -1018,6 +1066,7 @@ static uint32_t tile_line_or_fallback(int tile, uint32_t num, uint32_t den) {
     }
     return line;
 }
+#endif /* TUROK_GBI_RASTER */
 
 /* ★★★ 3DS-6 (iter 190) — the base-level height of a loaded texture span.
  *
@@ -1039,6 +1088,7 @@ static uint32_t tile_line_or_fallback(int tile, uint32_t num, uint32_t den) {
  * height, textload.c:239-240). It is a no-op for every single-level import (POT span => same value)
  * and for every non-16b format, so it cannot move a normal texture, and gating on PLATFORM_3DS keeps
  * the PC ground truth byte-identical. */
+#if TUROK_GBI_RASTER
 static uint32_t tex_span_height(uint32_t size_bytes, uint32_t line_size, int tile, uint8_t siz) {
 #if defined(PLATFORM_PORT) && defined(PLATFORM_3DS)
     const uint32_t h_span = line_size ? size_bytes / line_size : 0;
@@ -1053,7 +1103,9 @@ static uint32_t tex_span_height(uint32_t size_bytes, uint32_t line_size, int til
     return line_size ? size_bytes / line_size : 0;
 #endif
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const uint8_t* addr = loaded_texture.addr;
     const uint32_t size_bytes = loaded_texture.size_bytes;
@@ -1084,7 +1136,9 @@ static void import_texture_rgba16(int tile, const LoadedTexture& loaded_texture,
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_rgba32(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1114,7 +1168,9 @@ static void import_texture_rgba32(int tile, const LoadedTexture& loaded_texture,
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, addr, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_ia4(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1144,7 +1200,9 @@ static void import_texture_ia4(int tile, const LoadedTexture& loaded_texture, bo
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_ia8(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1171,7 +1229,9 @@ static void import_texture_ia8(int tile, const LoadedTexture& loaded_texture, bo
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_ia16(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1198,7 +1258,9 @@ static void import_texture_ia16(int tile, const LoadedTexture& loaded_texture, b
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_i4(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1226,7 +1288,9 @@ static void import_texture_i4(int tile, const LoadedTexture& loaded_texture, boo
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_i8(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
     const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1252,6 +1316,7 @@ static void import_texture_i8(int tile, const LoadedTexture& loaded_texture, boo
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
     // DumpTexture(loaded_texture.otr_path, rgba32_buf, width, height);
 }
+#endif /* TUROK_GBI_RASTER */
 
 static inline void palette_to_rgba32(const uint16_t palentry, uint8_t *rgba32_buf) {
     if (rdp.palette_fmt == G_TT_IA16) {
@@ -1274,6 +1339,7 @@ static inline void palette_to_rgba32(const uint16_t palentry, uint8_t *rgba32_bu
     }
 }
 
+#if TUROK_GBI_RASTER
 static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
 	const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1309,7 +1375,9 @@ static void import_texture_ci4(int tile, const LoadedTexture& loaded_texture, bo
 
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bool gen_mipmaps) {
 	const RawTexMetadata* metadata = &loaded_texture.raw_tex_metadata;
     const uint8_t* addr = loaded_texture.addr;
@@ -1340,6 +1408,7 @@ static void import_texture_ci8(int tile, const LoadedTexture& loaded_texture, bo
 
 	gfx_rapi->upload_texture(tex_upload_buffer, width, height, gen_mipmaps);
 }
+#endif /* TUROK_GBI_RASTER */
 
 #ifdef PLATFORM_PORT
 /* GBI-free S2 native world-draw replay (port/src/tgfx_common.c). Called from the G_NOOP
@@ -1380,6 +1449,7 @@ extern "C" void gfx_citro3d_set_bottom_recording(int on); // 3DS bottom-screen (
 static inline void pdFacadeArmUpload(uintptr_t addr) { (void)addr; }
 #endif
 
+#if TUROK_GBI_RASTER
 static void import_texture(int i, int tile, bool importReplacement) {
     LoadedTexture& loaded_texture = rdp.loaded_texture[rdp.texture_tile[tile].tmem];
     const uint8_t fmt = rdp.texture_tile[tile].fmt;
@@ -1513,6 +1583,7 @@ static void import_texture(int i, int tile, bool importReplacement) {
         sysFatalError("Bad texture format in tile %d: %02x %02x", tile, fmt, siz);
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_normalize_vector(float v[3]) {
     float s = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -1534,12 +1605,14 @@ static void calculate_normal_dir(const Light_t* light, float coeffs[3]) {
     gfx_normalize_vector(coeffs);
 }
 
+#if TUROK_GBI_RASTER
 static void calculate_normal_dir(const struct NormalColor *vcn, float coeffs[3]) {
     const float light_dir[3] = { vcn->x / 127.f, vcn->y / 127.f, vcn->z / 127.f };
 
     gfx_transposed_matrix_mul(coeffs, light_dir, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1]);
     gfx_normalize_vector(coeffs);
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_matrix_mul(float res[4][4], const float a[4][4], const float b[4][4]) {
     float tmp[4][4];
@@ -1665,6 +1738,7 @@ static void gfx_sp_pop_matrix(uint32_t count) {
     }
 }
 
+#if TUROK_GBI_RASTER
 static float gfx_adjust_x_for_aspect_ratio(float x, float w = 1.f) {
     if (fbActive) {
         return x;
@@ -1672,6 +1746,7 @@ static float gfx_adjust_x_for_aspect_ratio(float x, float w = 1.f) {
         return (rsp.aspect_ofs * w + x) * rsp.aspect_scale / gfx_current_dimensions.aspect_ratio;
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
 #ifdef PLATFORM_PORT
 /* WIDESCREEN 2D pillarbox: scale a clip-space X (NDC) into the centered 4:3 region so 2D content (HUD texrects,
@@ -1695,6 +1770,7 @@ static void gfx_adjust_width_height_for_scale(uint32_t& width, uint32_t& height)
     }
 }
 
+#if TUROK_GBI_RASTER
 static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* vertices) {
     SUPPORT_CHECK(n_vertices <= MAX_VERTICES);
 
@@ -1865,7 +1941,9 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
         d->color.a = vcn->a; // can be required for SHADE_ALPHA even if fog is enabled
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_sp_modify_vertex(uint16_t vtx_idx, uint8_t where, uint32_t val) {
     SUPPORT_CHECK(where == G_MWO_POINT_ST);
 
@@ -1876,12 +1954,15 @@ static void gfx_sp_modify_vertex(uint16_t vtx_idx, uint8_t where, uint32_t val) 
     v->u = s;
     v->v = t;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static inline int gfx_lod_tile_offset(const int i) {
     if (gfx_detail_textures_enabled)
         return ((rdp.tex_lod && !rdp.tex_detail) ? 0 : i);
     return (rdp.tex_lod ? rdp.tex_detail : i);
 }
+#endif /* TUROK_GBI_RASTER */
 
 #ifdef PLATFORM_3DS
 // §29 near-plane clipping support: linearly interpolate a LoadedVertex (out = a + t*(b-a))
@@ -1889,6 +1970,7 @@ static inline int gfx_lod_tile_offset(const int i) {
 // attribute is interpolated so the clipped piece is correct (pos/uv/color/fog). The new
 // vertex lands exactly on the near plane (z=-w), so it is "in front" and never re-clipped
 // (also guarded by s_in_near_clip in gfx_sp_tri1).
+#if TUROK_GBI_RASTER
 static void gfx_lerp_vtx(struct LoadedVertex* out, const struct LoadedVertex* a, const struct LoadedVertex* b, float t) {
     out->x  = a->x  + t * (b->x  - a->x);
     out->y  = a->y  + t * (b->y  - a->y);
@@ -1903,6 +1985,7 @@ static void gfx_lerp_vtx(struct LoadedVertex* out, const struct LoadedVertex* a,
     out->fog = (uint8_t)(a->fog + t * ((int)b->fog - (int)a->fog) + 0.5f);
     out->clip_rej = 0;
 }
+#endif /* TUROK_GBI_RASTER */
 #endif
 
 size_t g_turok_tri_calls = 0, g_turok_tri_cliprej = 0;   /* PORT draw-path probe */
@@ -1920,6 +2003,7 @@ static void gfx_compute_depth_state(bool *test, bool *update, bool *compare, boo
     *zmode = rdp.other_mode_l & ZMODE_DEC;
 }
 
+#if TUROK_GBI_RASTER
 static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bool is_rect) {
     g_turok_tri_calls++;
     struct LoadedVertex* v1 = &rsp.loaded_vertices[vtx1_idx];
@@ -2446,7 +2530,9 @@ static void gfx_sp_tri1(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t vtx3_idx, bo
         gfx_flush();
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static inline void gfx_sp_tri4(Gfx *cmd) {
     // the game issues gSPTri2 for quads, which uses G_TRI4 with 2 empty triangles
     uint8_t x = C1(0, 4);
@@ -2481,6 +2567,7 @@ static inline void gfx_sp_tri4(Gfx *cmd) {
         gfx_sp_tri1(x, y, z, false);
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
 /* F3DEX G_LINE3D (0xb5) — Turok draws the in-game MAP with the gspL3DEX line microcode
  * (map.c: region edges + the player arrow, all gSPLine3D i.e. wd=0). The RDP renders a
@@ -2489,6 +2576,7 @@ static inline void gfx_sp_tri4(Gfx *cmd) {
  * (combiner/blend/fog/scissor). The endpoints were already transformed (and widescreen
  * aspect-adjusted) at G_VTX, so the expansion happens in final NDC. Width scales with the
  * window height so the line keeps its N64 proportion at any resolution. */
+#if TUROK_GBI_RASTER
 static void gfx_sp_line3d(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t wd) {
     const struct LoadedVertex* e0 = &rsp.loaded_vertices[vtx1_idx];
     const struct LoadedVertex* e1 = &rsp.loaded_vertices[vtx2_idx];
@@ -2525,6 +2613,7 @@ static void gfx_sp_line3d(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t wd) {
     gfx_sp_tri1(MAX_VERTICES + 5, MAX_VERTICES + 7, MAX_VERTICES + 6, false);
     rsp.geometry_mode = saved_gm;
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_sp_geometry_mode(uint32_t clear, uint32_t set) {
     rsp.geometry_mode &= ~clear;
@@ -2694,6 +2783,7 @@ static void gfx_sp_texture(uint16_t sc, uint16_t tc, uint8_t level, uint8_t tile
     }
 }
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32_t lrx, uint32_t lry) {
     float x = ulx / 4.0f;
     float y = lry / 4.0f;
@@ -2709,14 +2799,18 @@ static void gfx_dp_set_scissor(uint32_t mode, uint32_t ulx, uint32_t uly, uint32
 
     rdp.viewport_or_scissor_changed = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_texture_image(uint32_t format, uint32_t size, uint32_t width, uint32_t tex_flags, const void* addr) {
     rdp.texture_to_load.addr = (const uint8_t*)addr;
     rdp.texture_to_load.siz = size;
     rdp.texture_to_load.width = width;
     rdp.texture_to_load.tex_flags = tex_flags;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t tmem, uint8_t tile, uint32_t palette,
                             uint32_t cmt, uint32_t maskt, uint32_t shiftt, uint32_t cms, uint32_t masks,
                             uint32_t shifts) {
@@ -2752,7 +2846,9 @@ static void gfx_dp_set_tile(uint8_t fmt, uint32_t siz, uint32_t line, uint32_t t
     rdp.textures_changed[0] = true;
     rdp.textures_changed[1] = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_tile_size(uint8_t tile, uint16_t uls, uint16_t ult, uint16_t lrs, uint16_t lrt) {
     rdp.texture_tile[tile].uls = uls;
     rdp.texture_tile[tile].ult = ult;
@@ -2763,7 +2859,9 @@ static void gfx_dp_set_tile_size(uint8_t tile, uint16_t uls, uint16_t ult, uint1
     rdp.textures_changed[0] = true;
     rdp.textures_changed[1] = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_load_tlut(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt) {
     // SUPPORT_CHECK(tile == G_TX_LOADTILE);
     SUPPORT_CHECK(rdp.texture_to_load.siz == G_IM_SIZ_16b);
@@ -2800,7 +2898,9 @@ static void gfx_dp_load_tlut(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
 
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t dxt) {
     // SUPPORT_CHECK(tile == G_TX_LOADTILE);
     SUPPORT_CHECK(uls == 0);
@@ -2840,7 +2940,9 @@ static void gfx_dp_load_block(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t
 
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t lrs, uint32_t lrt) {
     SUPPORT_CHECK(tile == G_TX_LOADTILE);
 
@@ -2887,7 +2989,9 @@ static void gfx_dp_load_tile(uint8_t tile, uint32_t uls, uint32_t ult, uint32_t 
 
     rdp.textures_changed[0] = rdp.textures_changed[1] = true;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_combine_mode(uint32_t rgb, uint32_t alpha, uint32_t rgb_cyc2, uint32_t alpha_cyc2) {
     rdp.combine_mode = rgb | (alpha << 16) | ((uint64_t)rgb_cyc2 << 28) | ((uint64_t)alpha_cyc2 << 44);
 }
@@ -2899,21 +3003,27 @@ static inline uint32_t color_comb(uint32_t a, uint32_t b, uint32_t c, uint32_t d
 static inline uint32_t alpha_comb(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     return (a & 7) | ((b & 7) << 3) | ((c & 7) << 6) | ((d & 7) << 9);
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_grayscale_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.grayscale_color.r = r;
     rdp.grayscale_color.g = g;
     rdp.grayscale_color.b = b;
     rdp.grayscale_color.a = a;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_env_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.env_color.r = r;
     rdp.env_color.g = g;
     rdp.env_color.b = b;
     rdp.env_color.a = a;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_prim_color(uint8_t m, uint8_t l, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.prim_lod_fraction = l;
     rdp.prim_color.r = r;
@@ -2927,6 +3037,7 @@ static void gfx_dp_set_prim_color(uint8_t m, uint8_t l, uint8_t r, uint8_t g, ui
     rdp.tex_min_lod = m;
 
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_dp_set_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.fog_color.r = r;
@@ -2935,6 +3046,7 @@ static void gfx_dp_set_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.fog_color.a = a;
 }
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_fill_color(uint32_t packed_color) {
     uint16_t col16 = (uint16_t)packed_color;
     uint32_t r = col16 >> 11;
@@ -2946,12 +3058,16 @@ static void gfx_dp_set_fill_color(uint32_t packed_color) {
     rdp.fill_color.b = SCALE_5_8(b);
     rdp.fill_color.a = a * 255;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_subpixel_offset(int16_t x, int16_t y) {
     rdp.subpixel_ofs_x = x;
     rdp.subpixel_ofs_y = y;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
     uint32_t saved_other_mode_h = rdp.other_mode_h;
     uint32_t cycle_type = (rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE));
@@ -3033,6 +3149,7 @@ static void gfx_draw_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lr
         rdp.other_mode_h = saved_other_mode_h;
     }
 }
+#endif /* TUROK_GBI_RASTER */
 
 #ifdef PLATFORM_PORT
 /* ★ TEXRECT CENSUS PROBE (iter 76) — "the quads are never built" vs "the quads are built and dropped".
@@ -3071,6 +3188,7 @@ static void gb_texrect_probe_arm(void) {
     if (s_txr_f0 < 0) s_txr_f0 = 0;
 }
 
+#if TUROK_GBI_RASTER
 static void gb_texrect_probe(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, int tile) {
     if (s_txr_env == -1) gb_texrect_probe_arm();
     if (s_txr_env <= 0) return;
@@ -3091,8 +3209,10 @@ static void gb_texrect_probe(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry,
             (unsigned) rdp.texture_tile[rdp.first_tile_index].width,
             (unsigned) rdp.texture_tile[rdp.first_tile_index].height);
 }
+#endif /* TUROK_GBI_RASTER */
 #endif
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry, uint8_t tile, int16_t uls,
                                      int16_t ult, int16_t dsdx, int16_t dtdy, bool flip) {
     uint64_t saved_combine_mode = rdp.combine_mode;
@@ -3157,7 +3277,9 @@ static void gfx_dp_texture_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int3
     rdp.first_tile_index = saved_tile;
     rdp.combine_mode = saved_combine_mode;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
                                    int32_t ulx, int32_t uly, int16_t uls, int16_t ult,
                                    int32_t lrx, int32_t lry, int16_t lrs, int16_t lrt) {
@@ -3204,11 +3326,13 @@ static void gfx_dp_image_rectangle(int32_t tile, int32_t w, int32_t h,
 
     rdp.combine_mode = saved_combine_mode;
 }
+#endif /* TUROK_GBI_RASTER */
 
 #ifdef PLATFORM_PORT
 extern "C" void gfx_opengl_dump_state(const char *tag) __attribute__((weak));
 #endif
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t lry) {
     if (rdp.color_image_address == rdp.z_buf_address) {
 #ifdef PLATFORM_PORT
@@ -3276,14 +3400,19 @@ static void gfx_dp_fill_rectangle(int32_t ulx, int32_t uly, int32_t lrx, int32_t
     gfx_draw_rectangle(ulx, uly, lrx, lry);
     rdp.combine_mode = saved_combine_mode;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_z_image(void* z_buf_address) {
     rdp.z_buf_address = z_buf_address;
 }
+#endif /* TUROK_GBI_RASTER */
 
+#if TUROK_GBI_RASTER
 static void gfx_dp_set_color_image(uint32_t format, uint32_t size, uint32_t width, void* address) {
     rdp.color_image_address = address;
 }
+#endif /* TUROK_GBI_RASTER */
 
 static void gfx_sp_set_other_mode(uint32_t shift, uint32_t num_bits, uint64_t mode) {
     uint64_t mask = (((uint64_t)1 << num_bits) - 1) << shift;
@@ -3376,23 +3505,6 @@ unsigned long g_turok_dl_op[256];      /* per-opcode histogram of the frame's di
 static int s_dlcount_env = -1;
 #endif
 
-/* ── P5 RASTERISER BUILD GATE ──────────────────────────────────────────────────────────────────
- * `TUROK_GBI_DL` (port/include/turok_port.h:34) is the P5 build flag. This file is compiled with it
- * (tools/build_port.sh F3D_D / Makefile.3ds F3D_CFLAGS). When the display-list build is OFF, the game
- * emits no geometry/raster opcodes at all (measured: G_VTX 0, G_TRI1 0, G_TRI2 0, G_LINE3D 0 under
- * TUROK_GBI_DL=0 — see findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md),
- * so the walker needs to keep only the STATE + MARKER half (G_NOOP markers, G_MTX/G_POPMTX/G_MOVEMEM,
- * geometry mode, G_DL/G_ENDDL). TUROK_GBI_RASTER gates the pure-geometry/raster opcode BODIES out so
- * that half is genuinely absent from the build; the state setters are NEVER gated (the marker path
- * reads rsp/rdp state back). Default follows TUROK_GBI_DL, so the =1 A/B reference arm is unchanged. */
-#ifndef TUROK_GBI_DL
-#define TUROK_GBI_DL 1
-#endif
-#if TUROK_GBI_DL
-#define TUROK_GBI_RASTER 1
-#else
-#define TUROK_GBI_RASTER 0
-#endif
 
 static void gfx_run_dl(Gfx* cmd) {
     // puts("dl");
@@ -3668,6 +3780,7 @@ static void gfx_run_dl(Gfx* cmd) {
                 break;
 
             // RDP Commands:
+#if TUROK_GBI_RASTER
             case G_SETTIMG: {
                 /* G_SETTIMG width is (width-1) in a 12-bit field (gbi.h gSetImage:
                  * _SHIFTL((width)-1, 0, 12)); reading only 10 bits truncated
@@ -3675,6 +3788,12 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_dp_set_texture_image(C0(21, 3), C0(19, 2), C0(0, 12), 0, seg_addr(cmd->words.w1));
                 break;
             }
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_SETTIMG:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
             case G_SETTIMG_FB_EXT:
                 gfx_flush();
                 gfx_rapi->select_texture_fb(cmd->words.w1);
@@ -3684,6 +3803,7 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_SETGRAYSCALE_EXT:
                 rdp.grayscale = cmd->words.w1;
                 break;
+#if TUROK_GBI_RASTER
             case G_LOADBLOCK:
                 gfx_dp_load_block(C1(24, 3), C0(12, 12), C0(0, 12), C1(12, 12), C1(0, 12));
                 break;
@@ -3700,24 +3820,50 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_LOADTLUT:
                 gfx_dp_load_tlut(C1(24, 3), C0(14, 10), C0(2, 10), C1(14, 10), C1(2, 10));
                 break;
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_LOADBLOCK:
+            case G_LOADTILE:
+            case G_SETTILE:
+            case G_SETTILESIZE:
+            case G_LOADTLUT:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
+#if TUROK_GBI_RASTER
             case G_SETENVCOLOR:
                 gfx_dp_set_env_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
             case G_SETPRIMCOLOR:
                 gfx_dp_set_prim_color(C0(8, 8), C0(0, 8), C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_SETENVCOLOR:
+            case G_SETPRIMCOLOR:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
             case G_SETFOGCOLOR:
                 gfx_dp_set_fog_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
+#if TUROK_GBI_RASTER
             case G_SETFILLCOLOR:
                 gfx_dp_set_fill_color(cmd->words.w1);
                 break;
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_SETFILLCOLOR:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
             case G_SETBLENDCOLOR:
                 rdp.blend_color.r = C1(24, 8);
                 rdp.blend_color.g = C1(16, 8);
                 rdp.blend_color.b = C1(8, 8);
                 rdp.blend_color.a = C1(0, 8);
                 break;
+#if TUROK_GBI_RASTER
             case G_SETINTENSITY_EXT:
                 gfx_dp_set_grayscale_color(C1(24, 8), C1(16, 8), C1(8, 8), C1(0, 8));
                 break;
@@ -3733,6 +3879,15 @@ static void gfx_run_dl(Gfx* cmd) {
                 gfx_dp_set_subpixel_offset(C0(0, 16), C1(0, 16));
                 break;
             }
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_SETINTENSITY_EXT:
+            case G_SETCOMBINE:
+            case G_SETSUBPIXELOFFSET_EXT:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
+#if TUROK_GBI_RASTER
             case G_TEXRECT:
             case G_TEXRECTFLIP: {
                 int32_t lrx, lry, tile, ulx, uly;
@@ -3812,6 +3967,20 @@ static void gfx_run_dl(Gfx* cmd) {
             case G_SETCIMG:
                 gfx_dp_set_color_image(C0(21, 3), C0(19, 2), C0(0, 11), seg_addr(cmd->words.w1));
                 break;
+#else /* !TUROK_GBI_RASTER — dead RDP raster state (no reader in a native-only build) */
+            case G_TEXRECT:
+            case G_TEXRECTFLIP:
+            case G_FILLRECT:
+            case G_FILLRECT_WIDE_EXT:
+            case G_TEXRECT_WIDE_EXT:
+            case G_IMAGERECT_EXT:
+            case G_SETSCISSOR:
+            case G_SETZIMG:
+            case G_SETCIMG:
+                gfx_dead_state_word(opcode);
+                break;
+#endif /* TUROK_GBI_RASTER */
+
             case G_SETFB_EXT:
                 gfx_flush();
                 if (cmd->words.w1) {
