@@ -186,3 +186,4 @@ transcripts in `loop/iter_NNN.log`; cumulative findings in `GBI_REMOVAL_PLAYBOOK
 | 2026-11-30T06:50:19Z | 172 | deepseek-v4.1-flash-th | done | green | 1054680 | 5 | 3DS-6 fog-lane census (reference vs native, both arms) — done — build green [emu:BOOT_OK] |
 | 2026-11-30T06:57:52Z | 173 | deepseek-v4.1-flash-th | ran | green | 1abb76a | 5 | Gates: PC `tools/build_port.sh` green, `make -f Makefile.3ds` green, both arms `VERDICT: BOOT_OK`, shipped defaults byte-identical (lever off; arm A's md5 unchanged). No git commands run; only `port/src/{config,tgfx_c3d}.c` + docs touched. [emu:BOOT_OK] |
 | 2026-11-30T07:08:02Z | 174 | deepseek-v4.1-flash-th | done | green | 5193039 | 4 | 3DS-6 / per-draw fog-factor spread census — done — build green [emu:BOOT_OK] |
+| 2026-11-30T07:15:55Z | 175 | deepseek-v4.1-flash-th | done | green | ae1fe29 | 4 | 3DS-6 stripe owner census (owners = same cc=12/13 world family as the bands) — done — build green [emu:BOOT_OK] |
