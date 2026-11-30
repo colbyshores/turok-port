@@ -1500,6 +1500,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T205434Z.md`
 > sha256 of the pre-compaction file: `749855cca2613e31bdd63948ad2e91e6f18f8021c7a90ab8913f6dfa40aacfde`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T205816Z.md`
+> sha256 of the pre-compaction file: `dd143254aa4a90e394237a681d7b9ed6bffdd0222241aaf82f552cc23e1abdc6`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1777,12 +1783,6 @@
     symbols**, residue exactly the 12-function contract — and the artifact **BOOTS**: `BOOT_OK` with
     **1052 `[tgfx3ds]` native draw records** in `boot.log` plus a non-black capture (400x240 band, 4242
     distinct colours), so the records cannot come from a rasteriser absent from the binary. ★ **What is
-    left is a product decision, not engineering:** `make`/`release` build `TUROK_GBI_DL=1`, so the shipped
-    CIA renders through Fast3D; moving it to the native arm is one flag but swaps the console's renderer
-    while 3DS-6's device residual is parked (`HANDOFF-3DS6.md`: `mae 6.9673 / bad_pct 29.48 %`) and retires
-    the reference arm `tools/ralph_3ds_ab.sh` needs. That call is the user's, so the box stays open.
-  - BLOCKED (iter 334): needs the user's release-renderer decision (`=0` ships native + the parked device
-    residual and drops the on-device A/B reference arm); both conjuncts are otherwise measured above.
   - → detail: [p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md](findings/p5-acceptance-the-native-only-artifact-is-built-gated-and-boots.md), [p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md](findings/p5-acceptance-the-walker-split-is-not-a-clean-cut-17-shared-statics.md), [p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md](findings/p5-acceptance-the-rasteriser-scratch-array-leaves-the-native-only-state.md), [p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md](findings/p5-acceptance-the-link-residue-is-12-functions-not-the-interpreter.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
@@ -1793,22 +1793,7 @@
     over the decoded RGBA8 (`textload.c:317-326`) — so a lookup keyed on them cannot skip a decode. The key must be
     an **input identity** (FNV over the raw block bytes; relocation-stable because RNC decode is a pure function).
     Second finding: the mesh blob would bake **runtime** light (`m_Scene.m_LightDirection` rotated by
-  - **ITER 334 — the named "stale block pointer" probe was run and the INFERENCE is refuted; the texture half is
-    otherwise complete.** The three decodes the bake cannot serve were characterised from their existing
-    `TUROK_BAKE_DUMP_RAW` files: the full bitmaps exist at **no offset** of the cart slice (iter 331 searched a
-    sparse 0/8/16/32/64 set), nor in the whole 8 MB ROM (~1.8 MB of which no `tools/` census ever reads), nor in
-    the v49 `cartdata.dat`; yet they are **coherent CI4 texture data** (nibble entropy 3.77/2.71/2.24 of 4, adjacency
-    coherence 0.17/0.35/0.39 — a fmt-3 cart reference measures 3.67/0.19) paired with palettes that ARE cart data
-    (6 and 323 cart occurrences). A stale pointer cannot give a perfect set + real palette + well-formed image;
-    the surviving mechanism is a **silently dropped block load** (`CCartCache__RequestBlock`'s `if (pData ||
-    alreadyRetreiving)` guard, the §10 level-2 invisible-enemy mechanism) leaving a prior occupant in the bitmap
-    buffer. **Next probe (named):** on a miss, compare the decoded buffer against *all* bitmaps of
-    `pThis->m_pceTextureSet` and against every texture the run already decoded — a hit proves a prior occupant; a
-    miss leaves runtime synthesis (feed one residue block through `tools/bake_3ds.py:decode_rgba` and diff against
-    the runtime `<key>.bin`). Still open in the box: that probe, the flash-size decision (34.6 MiB RGBA8 / ~17 MiB
-    16-bit / per-level subset), the device-side ms figure (P0.2, blocked on hardware), and the mesh half
-    (light-state decision).
-  - → detail: [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md), [phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md](findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md)
+  - → detail: [phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md](findings/phase5b-the-three-bake-miss-inputs-are-coherent-texture-data-not-stale-pointers.md), [phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md](findings/phase5b-the-runtime-bake-lookup-is-pixel-identical-and-the-decode-runs-200-times-per-frame.md), [phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md](findings/phase5b-the-texture-bake-matches-the-runtime-byte-for-byte-except-three-stale-decodes.md), [phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md](findings/phase5b-the-bake-key-cannot-be-the-content-hash-and-the-mesh-blob-bakes-runtime-light.md) … (+1 more in findings/)
 
 ## Phase 6 — Perf pass
 - [ ] Texture formats (T1), content-keyed caches (T2), render thread on core 2 (B1, New 3DS), draw-distance/LOD for Old 3DS, tighter CPU culling atop existing grid/view-volume test.
