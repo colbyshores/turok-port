@@ -1188,6 +1188,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T134838Z.md`
 > sha256 of the pre-compaction file: `378d137039e9be7340c0c5436ca739c381c1991829f556663de777e9e8a58456`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T135829Z.md`
+> sha256 of the pre-compaction file: `6b3084d720ccd3774477ea964844a4396386fe618a1695a7192132e853951335`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1437,7 +1443,8 @@
 > transport is still a stub.
 
 - [x] **3DS-7a — S6 sky: a real `tgfx_draw_dyn_mvp` on C3D.** The stub at `port/src/tgfx_c3d.c:4738` draws nothing (`(void)` its args). Acceptance: the native arm renders the sky (the S6 preset material, depth-test off) and an A/B row records `mae` for a sky scene; Fast3D stays the fallback.
-  - DONE (iter 282). `tgfx_draw_dyn_mvp` expands `TGfxVtxDyn` into the SAME 10-float VBO layout the retained-mesh path writes (pos4+uv2+rgba4), stages the SAME plan at the SAME record-time marker (`c3d_native_stage_mat`), and queues the SAME `NATF_WORLD` cmd with the game's own viewport/clip rect — so replay has one native path and the sky keeps DL stream order + per-eye correctness. `TGFX_PRIM_TRIS` only; a non-TRIS prim is REFUSED (the replay draw is fixed at `GPU_TRIANGLES`). `tgfx_native_seam_supported(TGFX_SEAM_S6)` now returns 1. Evidence: control arm (`s1..s5,s7`) reproduces the standing B md5 `9a9100fa` exactly (`mae 6.0923`, A `a1541468`); the S6 arm is `c5e9c13e`, `mae 6.9948` — differs, so the transport executed, and the top-band luma is 61.4 vs the reference's 60.2 with 0 % near-black (a sky, not a black fan). Rows + per-band table in `docs/gbi-free/ab/AB-3DS.md` §3DS-7a; finding `findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md`. **Still open:** the native sky's own residual (+0.9 whole-frame `mae` concentrated in rows 40-320) is recorded, not chased (3DS-6 parity is parked); no PC-leg re-measure was taken this turn (the C3D TU is 3DS-only).
+  - DONE (iter 282). `tgfx_draw_dyn_mvp` expands `TGfxVtxDyn` into the SAME 10-float VBO layout the retained-mesh path writes (pos4+uv2+rgba4), stages the SAME plan at the SAME record-time marker …
+  - → detail: [3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md](findings/3ds7a-the-dynamic-transport-is-the-mesh-transport-with-a-float-vertex-source.md)
 - [ ] **3DS-7b — S8/S9 particles + FX: the same dynamic transport.** `tgfx_draw_dyn_mvp` (`:4738`), staging already shared with the S2 path; includes `CFxSystem__DrawSwoosh`. Acceptance: the PC-leg oracle scenes (`particles`, `pflame`; PC `mae` 1.13 / 0.05) get device A/B rows.
 - [ ] **3DS-7c — S10 HUD/text/menus: `tgfx_2d_quad` / `tgfx_2d_fill`.** Stubs `:4744` / `:4748`. Acceptance: the HUD and the pause menu render on the device arm, with the text target taken from the PC golden capture (pixel-exact on PC).
 - [ ] **3DS-7d — S11 automap: `tgfx_draw_lines`.** Stub `:4734` returns without drawing. Acceptance: the map scene gets a device A/B row (PC leg `map` measured `mae 0.82`), with both matrix scopes (region/player/enemy lines + compass) drawn.
