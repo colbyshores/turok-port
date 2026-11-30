@@ -1350,6 +1350,12 @@
 > Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T174720Z.md`
 > sha256 of the pre-compaction file: `b9f3f25e00b456c5ebfa6586f8af07f287027375dc62bd931ef58156081cbc78`
 > Lossless: nothing was deleted — the archive is byte-identical to the original.
+
+> **Compacted** — the boxes below carry one-line summaries and pointers; the detail
+> lives in `docs/gbi-free/findings/` (and in the verbatim archive).
+> Archive of the pre-compaction file: `docs/gbi-free/progress-archive/PROGRESS-20261130T175913Z.md`
+> sha256 of the pre-compaction file: `238e8879f4382311a58f2eb83b24f0da1d78cad413bfa2bd317cf6aab6d23466`
+> Lossless: nothing was deleted — the archive is byte-identical to the original.
 - [x] **PD reuse table (spec §7 REFERENCE) — HIGHEST PRIORITY, do this FIRST.** Spec §7: *"Output first: a table of PD components with reuse / adapt / skip and one line of reasoning each. Do not write code until that table is reviewed."* `../perfect_dark` is a parallel, in-flight effort doing the IDENTICAL N64-GBI → native-Citro3D bypass, and it is AHEAD of us on several seams. Acceptance:
   - Table every relevant PD component → reuse / adapt / skip + one line of reasoning each, citing `../perfect_dark/<file>:<line>`.
   - → detail: [pd-reuse-table.md](findings/pd-reuse-table.md)
@@ -1624,22 +1630,7 @@
     `c3d_stage_frame_clear_bands`), at frame-open so the quads land in `sCmds` before the world's first
     draw — the stream position the reference arm's fill rects occupied. The full-screen case keeps the
     iter-308 `C3D_RenderTargetClear` colour-door (`port/src/tgfx_c3d.c:391`). **★ The enabler was a latent
-    bug:** `c3d_2d_quad` passed `(const float *)0` as `mp`, and `tgfx_draw_dyn_mvp` returns on `!mp`
-    (`port/src/tgfx_c3d.c:5659`), so every `tgfx_2d_fill` on C3D was a silent NO-OP; fixed to pass an
-    identity (`:5757`) — no shipped caller existed, so this changes no shipped rendering, it is what lets
-    the band reuse the fill. Depth/cycle/viewport+scissor are saved/set/restored around the staging
-    (`:5793`) because the plan freezes from the interpreter's LIVE word, stale at frame-open.
-    3DS `make -f Makefile.3ds` links + `tools/ralph_emu_check.sh --shot` → `BOOT_OK`; the band path is
-    inert under shipped `TUROK_GBI_DL=1` (`tgfx_frame_owned()==0`), so device letterbox render is the
-    remaining acceptance item (not a transport gap).
-  - → detail: [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md) … (+2 more in findings/)
-  - **PARTIAL (iter 308) — ★ P5 STEP 3: the S4 frame-COLOUR clear now executes on C3D by COLOUR, not by band.**
-    `gfx_citro3d_native_frame_clear_color(uint32_t rgba8)` (`port/fast3d/gfx_citro3d.cpp:4155`) stores the
-    fog colour at record time from `tgfx_frame_clear_apply` (`port/src/tgfx_c3d.c:403`, full-screen band
-    only — `s_fcbandn == 1 && … >= TGFX_SCREEN_WD/HT`); `end_frame` consumes it ONCE (`:3903`) and feeds the
-    backend's own `C3D_RenderTargetClear` that already ran every frame (`:3908`/`:3921`), so no clear
-    mechanism was built. ★ The same colour also had to be threaded into the EFFECT path: `useIndirect`
-  - → detail: [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md), [p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md](findings/p5-the-frame-clear-executor-now-has-its-call-site-and-the-rects-are-gone.md) … (+1 more in findings/)
+  - → detail: [p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md](findings/p5-the-letterbox-band-clear-reuses-the-2d-fill-transport.md), [p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md](findings/p5-the-frame-colour-clear-rides-the-target-clear-and-the-effect-path-clears-a-second-target.md), [p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md](findings/p5-the-c3d-depth-reset-has-its-executor-and-the-band-clear-cannot-be-a-scissored-clear.md), [p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md](findings/p5-the-last-2d-prologue-and-the-combine-emit-are-gated.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
 
 ## Phase 5b — Offline bake (Old 3DS lever)
