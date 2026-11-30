@@ -57,6 +57,7 @@ extern uint32_t g_turok_native;              /* the live seam mask; 0 = Fast3D o
 #define TGFX_SEAM_TEXTURE_USERS (TGFX_SEAM_S2 | TGFX_SEAM_S6 | TGFX_SEAM_S8 | TGFX_SEAM_S9 | TGFX_SEAM_S10)
 void     tgfx_native_init(void);             /* parse TUROK_NATIVE once (idempotent) */
 void     tgfx_native_set(uint32_t mask);     /* programmatic set (tests / cfg plumbing) */
+void     tgfx_native_announce(void);         /* publish the LIVE mask (stderr / device boot.log) */
 int      tgfx_native_seam(uint32_t seam);    /* 1 when seam is enabled */
 
 /* ---------- handles ---------- */

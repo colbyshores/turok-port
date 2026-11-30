@@ -5544,3 +5544,46 @@ Also recorded: a plain `DISPLAY`-set headless capture is black for *both* arms �
 artifact until proven otherwise.
 
 Finding: [findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
+
+## iter 324 — P5 acceptance: what `TUROK_GBI_DL=0` deletes, and what it cannot
+
+The gate's reach is now measured by symbol census rather than assumed. `arm-none-eabi-nm` on
+`build_3ds_native/turok.elf` (`BUILD=build_3ds_native TUROK_GBI_DL=0 all`) finds **no** rasteriser:
+`gfx_sp_tri1`/`_vertex`/`_modify_vertex`/`_tri4`/`_line3d`, `gfx_dp_fill_rectangle`,
+`gfx_dp_set_texture_image`, `gfx_dp_set_combine_mode`, `gfx_set_combine_mode`,
+`gfx_import_texture`, `gfx_texture_cache_lookup`, `gfx_generate_cc`,
+`gfx_lookup_or_create_shader_program`, `gfx_run_dl` — all absent. What *remains* is the
+interpreter's frame + walker half: `gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
+`gfx_set_framebuffer`, `gfx_texture_cache_clear/delete` (54 `gfx_*` symbols; 31 are `gfx_3ds_*`
+window-manager, 9 are `gfx_citro3d_*`).
+
+**That residue is structural, not an unfinished `#if`.** Turok's native arm is driven by markers
+(`G_NOOP`) that live *inside the display list*, and the state it reads back (lights, lookat,
+scissor, frame-clear decisions) is published by the same walk. The DL is the transport, so
+`gfx_run` has to keep walking it. The 9 `gfx_citro3d_*` symbols are not dead Fast3D either: the
+native path stages `DrawCmd`s and this backend replays them (the shared record/replay seam), which
+is why a `=0` device boot still prints the backend's `[gbdraw]` census. Unlinking the interpreter
+therefore needs a design step — the game calling the native HAL directly instead of emitting
+markers — not another compile-time gate. Until then "native-only" means *interpreter minus its
+rasteriser*, and that is the honest label.
+
+Conjunct 1 of the box is met and needs no re-measurement: `AB-REPORT.md` (`mask=all`) is 16/16
+PASS, worst `mae 1.14`, worst `bad_pct 0.0010 %`. Conjunct 2's second half (`flip release`) is
+blocked on 3DS-6, not on code: `release` builds `TUROK_GBI_DL=1`, and flipping it would ship the
+parked residual (`AB-3DS.md` `all`: `mae 6.9673 / bad_pct 29.48 %`).
+
+Shipped here: the instrument iter 323 named as owed — a native-only build **announces** its
+build-time default instead of being silent. `tgfx_native_announce()` was split out of
+`tgfx_native_set` (`port/src/tgfx_common.c:67`, public at `port/include/turok_gfx.h:60`) and
+`tgfx_native_init` gained a `#if !TUROK_GBI_DL` epilogue (`:165`) that fires only when no lever
+already spoke (`s_announced`), so the `=1` A/B instruments' logs are unchanged. On the booted
+artifact (`tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx`, verdict
+`BOOT_OK`) `boot.log` begins:
+
+    [tgfx] native-only build (TUROK_GBI_DL=0): mask defaults to 0x7fffffff
+    [tgfx] native mask = 0x7fffffff draw_supported=1 path_supported=0x00003fff nativemip=0
+
+`path_supported=0x3fff` = all fourteen seams, with the staged cfg still holding `native 0` (the
+`"0"`-is-not-an-override guard from iter 323 doing its job).
+
+Finding: [findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md)

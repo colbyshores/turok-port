@@ -39,6 +39,7 @@ uint32_t g_turok_native = TGFX_SEAM_ALL;       /* native-only build: every seam 
 #endif
 
 static int s_init_done = 0;
+static int s_announced = 0;                    /* the live mask has been published at least once */
 
 static int tgfx_nearclip_selftest(void);   /* PD-revision 3 (defined below) */
 int tgfx_frameclear_selftest(void);        /* S4 frame-clear bands (defined below) */
@@ -59,11 +60,14 @@ static int seam_from_token(const char *p, int len)
     return (uint32_t)1u << (n - 1);
 }
 
-void tgfx_native_set(uint32_t mask)
+/* Publishes the LIVE mask on both legs (stderr on the host, boot.log on the device). Split out of
+ * `tgfx_native_set` so the BUILD-default case can publish too: a native-only build starts at
+ * ALL and nothing calls set(), and a silent log must not be the evidence for "the arm is live"
+ * (iter 323's finding, owed instrument — landed iter 324). */
+void tgfx_native_announce(void)
 {
-    if (mask == g_turok_native) return;
-    g_turok_native = mask;
-    fprintf(stderr, "[tgfx] native mask = 0x%08x\n", (unsigned)mask);
+    s_announced = 1;
+    fprintf(stderr, "[tgfx] native mask = 0x%08x\n", (unsigned)g_turok_native);
 #ifdef PLATFORM_3DS
     /* ★ The 3DS has no env vars and no useful `stderr` (no console on hardware, and a shipped build
      * does not init one), so the mask announcement must ride the boot.log channel or "did the lever
@@ -85,11 +89,18 @@ void tgfx_native_set(uint32_t mask)
             if (tgfx_native_seam_supported(1u << i)) sup |= 1u << i;
         snprintf(b, sizeof b,
                  "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x nativemip=%d",
-                 (unsigned)mask, tgfx_native_draw_supported(), sup,
+                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup,
                  (int) g_cfg_nativemip);
         plat3dsBootLog(b);
     }
 #endif
+}
+
+void tgfx_native_set(uint32_t mask)
+{
+    if (mask == g_turok_native) return;
+    g_turok_native = mask;
+    tgfx_native_announce();
 }
 
 /* One parser for both transports: the TUROK_NATIVE env var (host) and the `native` turok.cfg key
@@ -144,12 +155,31 @@ void tgfx_native_init(void)
      * ONLY transport on a device. Precedence matters: tools/golden_ab.sh swaps arms by setting the env
      * var on one launch and not the other, so a cfg key must never override an explicit env arm. */
     e = getenv("TUROK_NATIVE");
-    if (e != NULL && e[0] != '\0') { mask_parse(e); return; }
+    if (e != NULL && e[0] != '\0') { mask_parse(e); goto out; }
 
     {   extern const char *turokCfgNativeMask(void);
         e = turokCfgNativeMask();
         if (e != NULL && e[0] != '\0' && strcmp(e, "0") != 0) mask_parse(e);
     }
+
+out:
+#if !TUROK_GBI_DL
+    /* A native-only build's mask is a BUILD default: nobody called set(), so without this the
+     * device log carries no mask line at all and "the arm ran and drew nothing" and "the arm did
+     * not run" stay the same observation. Announced once, and only when no lever already spoke. */
+    if (!s_announced) {
+        extern void plat3dsBootLog(const char *);
+        char b[96];
+        fprintf(stderr, "[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults to ALL\n");
+#ifdef PLATFORM_3DS
+        snprintf(b, sizeof b, "[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults to 0x%08x",
+                 (unsigned)g_turok_native);
+        plat3dsBootLog(b);
+#endif
+        (void)b;
+        tgfx_native_announce();
+    }
+#endif
 }
 
 int tgfx_native_seam(uint32_t seam)

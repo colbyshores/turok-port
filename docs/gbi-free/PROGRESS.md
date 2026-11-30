@@ -1711,6 +1711,28 @@
   - **DONE (iter 323) — the build flag is now a real configuration, not a lever nobody pulls.**
   - → detail: [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md), [p5-onscrn-and-scene-finish-the-raster-emit-census.md](findings/p5-onscrn-and-scene-finish-the-raster-emit-census.md), [p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md](findings/p5-onscrn-c-is-gbi-free-at-zero-the-font-and-box-colour-families.md), [p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md](findings/p5-the-frame-clears-stream-state-is-gated-and-two-alarm-classes-vanish.md) … (+1 more in findings/)
 - [ ] P5 acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into 3DS release build.
+  - **PARTIAL (iter 324) — conjunct 1 MET, conjunct 2 measured NOT MET (the walker is the residue).**
+    Golden set: `AB-REPORT.md` (2026-11-30T19:52Z, `mask=all`) = **16/16 PASS**, worst `mae 1.14`,
+    worst `bad_pct 0.0010 %`. Native-only artifact: `arm-none-eabi-nm build_3ds_native/turok.elf`
+    shows the whole rasteriser family gone (`gfx_sp_*`, `gfx_dp_*`, `gfx_import_texture`,
+    `gfx_texture_cache_lookup`, `gfx_generate_cc`, `gfx_run_dl`) but the interpreter's frame+walker
+    half still linked (`gfx_run`, `gfx_init`, `gfx_start_frame`, `gfx_end_frame`,
+    `gfx_set_framebuffer`; 31 `gfx_3ds_*` WM + 9 `gfx_citro3d_*` = the native path's own replay
+    backend). The marker protocol lives IN the display list, so the walker that finds `G_NOOP`
+    markers and publishes the state the native arm reads back cannot be removed by another `#if`.
+    **Landed this turn (the instrument iter 323 named as owed):** a native-only build now announces
+    its build default — `port/src/tgfx_common.c:67` `tgfx_native_announce()` (public,
+    `port/include/turok_gfx.h:60`) + a `#if !TUROK_GBI_DL` epilogue in `tgfx_native_init` (`:165`,
+    `s_announced` `:42`/`:170`, fires only when no lever spoke ⇒ `=1` logs unchanged). Verified on the
+    booted artifact: `boot.log` line 3-4 = `[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults
+    to 0x7fffffff` + `draw_supported=1 path_supported=0x00003fff`, verdict `BOOT_OK`.
+  - **BLOCKED (release flip):** `make -f Makefile.3ds release` still builds `TUROK_GBI_DL=1`, i.e.
+    ships the Fast3D arm. Flipping it to native-only would ship the parked 3DS-6 world-shading
+    residual (`AB-3DS.md` `all` row `mae 6.9673 / bad_pct 29.48 %`) — needs the 3DS-6 verdict
+    (`HANDOFF-3DS6.md`) or an explicit user call, not a build-flag edit.
+    Next headless-doable step for conjunct 2: move marker staging + state publication off the DL into
+    direct HAL calls so `gfx_run`/`gfx_start_frame`/`gfx_end_frame` have no caller (a design unit).
+  - → detail: [p5-acceptance-the-native-only-release-still-links-the-marker-walker.md](findings/p5-acceptance-the-native-only-release-still-links-the-marker-walker.md), [p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md](findings/p5-the-native-only-build-renders-itself-the-mask-must-be-a-build-default.md)
 
 ## Phase 5b — Offline bake (Old 3DS lever)
 - [ ] `tools/bake_3ds.py`: host tool writing per-section vertex/index blobs + pre-swizzled RGBA5551/RGB565 textures to romfs keyed by the runtime content hash; runtime Decompress/texture-load become lookup + linearAlloc copy. Must match PC runtime path byte-for-byte.
