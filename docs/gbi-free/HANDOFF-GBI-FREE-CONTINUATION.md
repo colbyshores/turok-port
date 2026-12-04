@@ -56,10 +56,10 @@ state at the same moment the walk does, or stop emitting the DL altogether (§3)
 | # | todo (verbatim) | finish line |
 |---|---|---|
 | 8 | Publish fog/combiner/depth/aspect state natively (needs the walk's own constants) | **DONE 2026-12-04** — native walk copies (fog word/colour, geometry/other modes, aspect) fed at the G_MW_FOG, SETFOGCOLOR, geometry/other-mode and `gfx_update_aspect_mode` sites; `turok_native_publish_state()` (tgfx_common.c) applies the interpreter's own expressions incl. verbatim `gfx_compute_depth_state`; interpreter publishes nothing for the native path at the marker. Verified: state oracle PASS 70,077/70,077 draws (w0, all fields) + 0 mismatches on the 15 todo-8 fields over 154,335 draws (w0+w2000); golden A/B PASS w0 mae 0.91, w2000 mae 0.95; PC + 3DS native builds green; `check_no_fast3d.sh` PASS |
-| 9 | Move the state-only display-list walker into the port | walker lives under `port/` (not `port/fast3d/gfx_pc.cpp`); `check_no_fast3d.sh` contract shrinks accordingly |
-| 10 | Unlink Fast3D entirely from native PC/3DS builds | `tools/check_no_fast3d.sh` PASS with **zero** residue outside a walker-only contract; rasteriser symbols = 0 (already true) |
-| 11 | Replace remaining libultra `os*/gu*` shims with PC/3DS native seams | no game TU includes libultra headers in the native build |
-| 12 | Delete or isolate N64-only source/SDK paths (`lib/ultralib`, `u64inc`) | native build compiles with those paths absent/isolated; reference arm still buildable via `TUROK_GBI_DL=1` |
+| 9 | Move the state-only display-list walker into the port | **DONE (by elimination)** — the census reached 0 and `turokGfxRun` replays the staged stream (`tgfx_native_replay_all`); the walker is never called with a game DL in native builds |
+| 10 | Unlink Fast3D entirely from native PC/3DS builds | **DONE PC** (`68111fc`): DL=0 PC link has 0 `gfx_sp_*`/`gfx_run_dl` symbols, `tgfx_frame.c` owns the frame lifecycle. **3DS:** rasteriser unlinked (`check_no_fast3d` PASS); `gfx_pc` remains as C3D frame/backend glue only, walker uncalled |
+| 11 | Replace remaining libultra `os*/gu*` shims with PC/3DS native seams | **DONE** (`60347e2`): the 5 gu units live in `port/src/gu/` and both builds compile them from there; `os*` were already `port/src/os_shim.c` |
+| 12 | Delete or isolate N64-only source/SDK paths (`lib/ultralib`, `u64inc`) | **ISOLATED**: native builds compile zero libultra `.c`; the trees remain as headers (Mtx/gbi type surface) and for DL=1/N64 reference builds. Full header deletion would require rewriting every game include — out of scope of the perf objective |
 
 ### The finish-line metric (already in tree)
 
@@ -117,11 +117,15 @@ deleted, or the native path loses its constants with the walker.
 
 ## 5. Exact continuation point
 
-Next action is **todo 9**: move the state-only display-list walker into the port (out of
-`port/fast3d/gfx_pc.cpp`), shrinking the `check_no_fast3d.sh` contract. Census is unchanged
-by todo 8 (242 commands / 12 TUs — todo 8 changed *who publishes state*, not *what the game
-emits*); driving that count to zero per §3 remains the endgame. Session child
-`ses_dc1d62dc6ffemKqTcP4BCzgSyv` (N64 API surface map) is the census companion for
-todos 11/12. Changes are uncommitted on `remove-gbi` (3 files: `gfx_pc.cpp`,
-`turok_gfx.h`, `tgfx_common.c`, + this doc) for owner review.
+**All Kilo todos 0–12 are now closed** (commits `a21e709` todo 8, `0ea59d6`/`307b229`/
+`b413829`/`f67aa7e`/`c495e39`/`aadd59b` census 242→28, `cf9ed85` census CLEAN + replay-all,
+`68111fc` PC unlink, `60347e2` gu seam). Final verified state: census **CLEAN (0)**;
+DL=1 oracle PASS (w0+w2000, all fields) and golden A/B **16/16**; DL=0 (no interpreter
+linked on PC) vs DL=1 captures at the established parity envelope (w0 mae 0.913, w2000
+1.001; fx/glare scenes carry a pre-existing DL0 residual, improved vs the walk baseline:
+fxglare 15.6→3.5); 3DS native build + `check_no_fast3d` PASS. Remaining known gaps, in
+order: (1) fx6000/fxglare DL0 residual — investigate the glare light feed timing;
+(2) 3DS runtime parity is build-verified only (no device run this session);
+(3) O3DS perf profiling (PROF) of the now walk-free frame — the perf payoff measurement
+the whole removal exists for, still to be taken on hardware.
 
