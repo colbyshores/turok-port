@@ -24,4 +24,4 @@
 | fxglare | 0.32 | 0.0000% | 23.44 | 46.0605% | PASS |
 | pflame | 0.05 | 0.0010% | 41.88 | 11.4505% | PASS |
 
-generated: 2026-12-04T05:06:46Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only
+generated: 2026-12-04T05:46:53Z  mask=all  gate(mae<=2.0, visible-coverage<=0.5% at >10/255)  max_delta + diff_pct diagnostic only

@@ -34,6 +34,7 @@
 #include "gfx_rendering_api.h"
 #include "gfx_screen_config.h"
 #include "turok_trace.h"     /* gated pipeline trace (BK_TR / BK_TR_EVERY) */
+#include "turok_statetrace.h" /* the per-draw GPU state oracle (see the header for WHY) */
 
 /* ── P5 RASTERISER BUILD GATE ──────────────────────────────────────────────────────────────────
  * `TUROK_GBI_DL` (port/include/turok_port.h:34) is the P5 build flag. This file is compiled with it
@@ -3665,6 +3666,65 @@ static void gfx_run_dl(Gfx* cmd) {
                      * differently on the two paths (findings/p1-depth-parity-preprojection). */
                     tgfx_native_set_aspect(rsp.aspect_ofs, rsp.aspect_scale,
                                            gfx_current_dimensions.aspect_ratio, fbActive ? 1 : 0);
+                    /* ★ THE PER-DRAW STATE ORACLE. This is the interpreter's live state AT THIS
+                     * DRAW — the values a native implementation must reproduce to shade this draw
+                     * identically. It is captured HERE (at the marker, i.e. at the exact point in the
+                     * stream where the draw happens) because that is the only point at which the
+                     * state is defined: the RSP's modelview stack and its lights are read at WALK
+                     * time, not at emit time, and the game rebuilds both every frame.
+                     *
+                     * A pixel diff cannot verify a native-state migration: the first attempt at it
+                     * produced an MP that matched this one element-for-element and a byte-identical
+                     * display list, yet the A/B went 16/16 -> 0/16, because the modelview the native
+                     * path held was ONE FRAME STALE. This trace names the offending FIELD for the
+                     * offending DRAW. See port/include/turok_statetrace.h. */
+                    if (tgfx_statetrace_enabled()) {
+                        TGfxStateSnapshot snap;
+                        int i, nl;
+                        memset(&snap, 0, sizeof snap);
+                        memcpy(snap.mp,  rsp.MP_matrix, sizeof snap.mp);
+                        memcpy(snap.mv,  rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1],
+                               sizeof snap.mv);
+                        memcpy(snap.proj, rsp.P_matrix, sizeof snap.proj);
+                        nl = (int)rsp.current_num_lights;
+                        if (nl > TGFX_TRACE_MAX_LIGHTS) nl = TGFX_TRACE_MAX_LIGHTS;
+                        snap.lights_n = nl;
+                        for (i = 0; i < nl; i++) {
+                            int have_coeff = i < MAX_LIGHTS;
+                            snap.lights_coeff[i][0] = have_coeff ? rsp.current_lights_coeffs[i][0] : 0.0f;
+                            snap.lights_coeff[i][1] = have_coeff ? rsp.current_lights_coeffs[i][1] : 0.0f;
+                            snap.lights_coeff[i][2] = have_coeff ? rsp.current_lights_coeffs[i][2] : 0.0f;
+                            snap.lights_col[i][0] = rsp.current_lights[i].col[0];
+                            snap.lights_col[i][1] = rsp.current_lights[i].col[1];
+                            snap.lights_col[i][2] = rsp.current_lights[i].col[2];
+                        }
+                        snap.lookat_enabled = rsp.lookat_enabled ? 1 : 0;
+                        memcpy(snap.lookat, rsp.current_lookat_coeffs, sizeof snap.lookat);
+                        snap.fog_rgba[0] = rdp.fog_color.r;
+                        snap.fog_rgba[1] = rdp.fog_color.g;
+                        snap.fog_rgba[2] = rdp.fog_color.b;
+                        snap.fog_rgba[3] = 255;
+                        snap.fog_mul = rsp.fog_mul;
+                        snap.fog_offset = rsp.fog_offset;
+                        snap.geom_fog = (rsp.geometry_mode & G_FOG) ? 1 : 0;
+                        snap.draw_fog = (((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) ||
+                                         ((rdp.other_mode_l >> 26) == G_BL_A_FOG)) ? 1 : 0;
+                        snap.cycle_2cyc = ((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE) ? 1 : 0;
+                        {
+                            bool dt, du, dc, dsp; uint16_t zm;
+                            gfx_compute_depth_state(&dt, &du, &dc, &dsp, &zm);
+                            snap.depth_test = dt ? 1 : 0;
+                            snap.depth_update = du ? 1 : 0;
+                            snap.depth_compare = dc ? 1 : 0;
+                            snap.depth_special = dsp ? 1 : 0;
+                            snap.zmode = (int)(zm >> 10);
+                        }
+                        snap.aspect_ofs = rsp.aspect_ofs;
+                        snap.aspect_scale = rsp.aspect_scale;
+                        snap.aspect_ratio = gfx_current_dimensions.aspect_ratio;
+                        snap.aspect_fb_active = fbActive ? 1 : 0;
+                        tgfx_statetrace_emit("ref", cmd->words.w1 & 0xffffu, &snap);
+                    }
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */
@@ -4142,6 +4202,9 @@ static bool s_bk_frame_clear_pending = true;
 
 extern "C" void gfx_start_frame(void) {
 #ifdef PLATFORM_PORT
+    /* The per-draw state trace's frame index: the diff tool aligns by (frame, draw), so the
+     * trace survives the game's own late-frame divergence between runs. */
+    tgfx_statetrace_frame_advance();
     s_bk_frame_clear_pending = true;
     g_turok_dl_cmds = 0;
     g_turok_dl_words = 0;

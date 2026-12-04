@@ -122,3 +122,9 @@ __pycache__/
 # pi MCP config can hold the obsidian Basic token — never commit it (loop uses global config)
 .pi/mcp.json
 .pi/
+
+# --- per-draw GPU state oracle traces (transient; regenerate with tools/state_trace_capture.sh) ---
+# These are ~100 MB per scene and are DERIVED: the state is a function of the interpreter, so a
+# committed copy would be a stale second source of truth. The capture tool writes the same
+# reference every time.
+docs/gbi-free/statetrace/
