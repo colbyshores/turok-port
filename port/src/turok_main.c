@@ -294,6 +294,22 @@ int main(int argc, char **argv)
     BL("main: start");
     { extern void turokConfigLoad(void); turokConfigLoad(); }   /* load turok.cfg before gfx/input init */
 #ifdef PLATFORM_3DS
+    /* First boot on a fresh SD: the folder is ensured above but no turok.cfg
+     * exists yet (the CIA bundles the ROM in RomFS, so nothing ever created
+     * one). Write the current defaults out so the file exists for hand-editing;
+     * never touch an existing file. 3DS-only: PC keeps no-file-means-defaults. */
+    { extern void turokConfigSave(void);
+      FILE *cf = fopen("sdmc:/3ds/turok/turok.cfg", "r");
+      if (cf) { fclose(cf); }
+      else {
+#ifdef TUROK_HW_HARNESS
+        /* The soak pulls boot.log over HTTP, which needs `debug 1`. */
+        extern int g_cfg_debug; g_cfg_debug = 1;
+#endif
+        turokConfigSave();
+      } }
+#endif
+#ifdef PLATFORM_3DS
     /* GBI-free 3DS-5b: optional two-thread linear-heap churn BEFORE anything else allocates (and before
      * the audio thread claims the syscore on an Old 3DS, or the side thread silently gets no contention).
      * `turok.cfg linstress <seconds>`; off by default so a normal boot is unchanged. */
