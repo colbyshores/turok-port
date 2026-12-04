@@ -28,6 +28,17 @@ marker: **all 16 elements match exactly**, for every draw in the map scene (240 
 
 ## Why it still failed the A/B
 
+> ★★ CORRECTION (2026-12-04): the "ONE FRAME STALE" diagnosis below was **WRONG**. It came from
+> a bad diagnostic — the modelview was dumped at REPLAY time (inside `tgfx_native_replay`), when the
+> shadow stack had already moved on to the LAST matrix op, not at the draw's own position. The real
+> causes were: the mirror could not see the POPs (so the native stack only ever grew and its
+> DEPTH ran away from the interpreter's, putting the native path on a different LEVEL of the
+> stack); an implicitly declared `sqrtf` (int return) truncating the coefficient root; and the
+> interpreter's light-coefficient CACHE semantics (a PROJECTION op and a POP do not invalidate it).
+> The MEASUREMENTS here remain valid — the DL is byte-identical and the captured MP matches
+> element-for-element — but the DIAGNOSIS does not. See
+> `p5-the-native-path-owns-its-modelview-lights-and-lookat-fed-by-the-walk.md`.
+
 The A/B (`tools/golden_ab.sh --mask all`) went from 16/16 PASS to 0/16 PASS. The cause is NOT the
 transform: the modelview the native path holds at the draw differs from the interpreter's by
 exactly ONE FRAME:
