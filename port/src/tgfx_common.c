@@ -1082,6 +1082,7 @@ static void turok_native_capture_state(TGfxNativeDraw *d)
 #define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
 static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
 static uint32_t       s_native_count;
+static uint32_t       s_replay_watermark;   /* DL=0 finale: draws already replayed this frame */
 
 /* Vertex pool for the dynamic staged draws. Owned by the staging list, so it rewinds with it
  * (end-of-frame, after both stereo eyes replay — the same PD failure-catalogue #7 rule). */
@@ -1292,6 +1293,7 @@ void tgfx_native_end_frame(void)
     s_rep_count = 0; s_rep_bad_idx = 0; s_rep_bad_exp = 0;
     s_rep_bad_exp_mesh = s_rep_bad_got_mesh = 0;
     s_native_count = 0;
+    s_replay_watermark = 0;     /* DL=0 finale: the next frame's tasks replay from draw 1 */
     s_dynn = 0;                 /* the dynamic vertex pool rewinds with the staging list */
     /* S4: the recorded frame-clear intent covers exactly the frame just replayed (both eyes on
      * 3DS). Dropping it here — not at start-of-frame — is the same rule as the staging rewind
@@ -1454,6 +1456,21 @@ static void rng_parse(void)
     if (done) return; done = 1;
     v = getenv("TUROK_NATIVE_RANGE");
     if (v && *v) { int a = 0, b = 0; if (sscanf(v, "%d,%d", &a, &b) == 2) { s_rng0 = a; s_rng1 = b; } }
+}
+
+/* Finale (DL=0): replay every staged draw in stage order — the staged list IS the
+ * native ordered command stream, so no display list and no marker walk are needed.
+ * Lights are published before each replay, exactly as the marker handler did.
+ * The game submits several gfx tasks per frame, so replay only the draws staged
+ * since the last task (a watermark), exactly as markers replayed once each. */
+void tgfx_native_replay_all(void)
+{
+    uint32_t i, n = s_native_count;
+    for (i = s_replay_watermark + 1; i <= n; i++) {
+        turok_native_publish_lights();
+        tgfx_native_replay(i, NULL);
+    }
+    s_replay_watermark = n;
 }
 
 void tgfx_native_replay(uint32_t idx, const float *mp_unused)

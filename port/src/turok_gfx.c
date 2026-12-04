@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <PR/mbi.h>          /* _SHIFTL (gbi.h's macros need it) */
 #include <PR/gbi.h>          /* Gfx */
 #include "gfx_api.h"         /* GfxInitSettings + gfx_init/gfx_run/... */
 #include "turok_gfx.h"       /* GBI-free HAL: tgfx_native_init (the TUROK_NATIVE lever) */
@@ -107,12 +108,28 @@ void turokGfxInit(int w, int h)
      * turokGfxEndFrame after each present — see tgfx_native_end_frame() (PD failure-cat #7). */
 }
 
-/* Interpret one N64 display list (the gfx task's data_ptr) through Fast3D. */
+/* Interpret one N64 display list (the gfx task's data_ptr) through Fast3D.
+ * DL=0 finale: there is no display list to interpret — the game staged its draws
+ * directly into the native command stream during the build phase, so replay that
+ * list in stage order instead of walking a DL. The frame clear/present still run
+ * through gfx_start_frame/gfx_end_frame (the frame-open clear apply lives there). */
 void turokGfxRun(void *dl)
 {
     if (!s_inited || !dl) return;
     if (!s_frame_open) { gfx_start_frame(); s_frame_open = 1; }
+#if TUROK_GBI_DL
     gfx_run((Gfx *)dl);
+#else
+    (void) dl;
+    /* The game's DL is never walked, but gfx_run's frame-open block (render-target
+     * bind, clear, native frame-clear wash) is still the frame's opening act, so
+     * run it over an empty, terminated list: all machinery, zero walk. (Todo 10
+     * moves this frame-open into the native backend and unlinks gfx_pc.) */
+    { static Gfx s_empty_dl[1]; static int s_empty_init;
+      if (!s_empty_init) { Gfx *p = s_empty_dl; gSPEndDisplayList(p++); s_empty_init = 1; }
+      gfx_run(s_empty_dl); }
+    tgfx_native_replay_all();
+#endif
 }
 
 /* Finish + present the current frame (osViSwapBuffer). Caller may capture between

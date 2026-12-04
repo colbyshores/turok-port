@@ -2022,7 +2022,9 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 		}
 		if (pidx != 0)
 		{
+			#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu)) ;
+			#endif
 		}
 		else
 #endif

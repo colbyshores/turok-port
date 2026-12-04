@@ -18,13 +18,19 @@
 #if TUROK_GBI_DL
 #define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
 #define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
+#define TUROK_PIPE_SYNC(pp)     gDPPipeSync((*(pp))++)
+#define TUROK_CYCLE(pp, c)      gDPSetCycleType((*(pp))++, (c))
 #else
 #define TUROK_TEXFILTER(pp, v)  ((void)0)
 #define TUROK_TEXPERSP(pp, v)   ((void)0)
+#define TUROK_PIPE_SYNC(pp)     ((void)0)
+#define TUROK_CYCLE(pp, c)      turok_native_walk_cycle_type((uint32_t)(c))
 #endif
 #else
 #define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
 #define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
+#define TUROK_PIPE_SYNC(pp)     gDPPipeSync((*(pp))++)
+#define TUROK_CYCLE(pp, c)      gDPSetCycleType((*(pp))++, (c))
 #endif
 
 
@@ -2265,8 +2271,8 @@ void COnScreen__DrawClipTexture(Gfx **ppDLP,
 //
 void COnScreen__InitBoxDraw(Gfx **ppDLP)
 {
-	gDPPipeSync((*ppDLP)++);
-	gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
+	TUROK_PIPE_SYNC(ppDLP);
+	TUROK_CYCLE(ppDLP, G_CYC_1CYCLE);
 
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 
@@ -2299,7 +2305,9 @@ void COnScreen__DrawBox(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 								UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
 {
 	// Setup color
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++);
+#endif
 #if TUROK_GBI_DL /* ★ P5 — the fill's colour rides the staged quad's material (onbox_stage args) */
 	gDPSetPrimColor((*ppDLP)++,
 						 255, 255,				// LOD stuff
@@ -2317,7 +2325,9 @@ void COnScreen__DrawBoxOutLine(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 
 										 UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
 {
 	// Setup color
+#if TUROK_GBI_DL
 	gDPPipeSync((*ppDLP)++);
+#endif
 #if TUROK_GBI_DL /* ★ P5 — see COnScreen__DrawBox */
 	gDPSetPrimColor((*ppDLP)++,
 						 255, 255,				// LOD stuff
@@ -2965,6 +2975,7 @@ void COnScreen__PrepareNintendoFont(Gfx **ppDLP)
 /* ★ P5 (TUROK_GBI_DL=0): this static display list is the GBI glyph's ramp/tile ramp — its only
  * reference is the gated fall-back body in `COnScreen__DrawFontTexture`, so it leaves with it. */
 #if TUROK_GBI_DL
+#if TUROK_GBI_DL
 Gfx font_texture_load_16x16_dl[] =
 {
 	gsDPSetTile(G_IM_FMT_I, G_IM_SIZ_16b, 0, 0, G_TX_LOADTILE, 0,
@@ -2981,6 +2992,7 @@ Gfx font_texture_load_16x16_dl[] =
 
 	gsSPEndDisplayList(),
 };
+#endif /* TUROK_GBI_DL */
 #endif /* TUROK_GBI_DL */
 void COnScreen__DrawFontTexture(Gfx **ppDLP,
 										void *pTexture,
@@ -3886,7 +3898,9 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)
 		return 0;
+	#if TUROK_GBI_DL
 	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	#endif
 	return 1;
 }
 
@@ -3985,7 +3999,9 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)
 		return 0;
+	#if TUROK_GBI_DL
 	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+	#endif
 	return 1;
 }
 #endif /* PLATFORM_PORT */

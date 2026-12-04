@@ -4475,7 +4475,9 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 		idx = tgfx_native_stage_dyn(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS);
 		if (idx != 0)
 		{
+			#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			#endif
 			{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*);
 			  extern void *stderr;
 			  if (getenv("TUROK_NATIVE_SKYLOG"))

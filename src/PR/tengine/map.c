@@ -556,7 +556,13 @@ static void MapNativeFlush(Gfx **ppDLP)
 
 		idx = tgfx_native_stage_dyn(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES);
 		if (idx != 0)
+		{
+#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+#else
+			(void) idx;
+#endif
+		}
 	}
 	s_mapNativeN = 0;
 }

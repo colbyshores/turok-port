@@ -1113,7 +1113,11 @@ void Mantis_PreDraw(CGameObjectInstance *pThis, CMantis *pMantis, Gfx **ppDLP)
 *****************************************************************************/
 void Mantis_PostDraw(CGameObjectInstance *pThis, CMantis *pMantis, Gfx **ppDLP)
 {
+#if TUROK_GBI_DL
 	gSPSetLights1((*ppDLP)++, thelight);
+#else
+	turok_native_walk_lights1(&thelight);
+#endif
 }
 
 

@@ -866,7 +866,9 @@ static void FxSwooshFlush(Gfx **ppDLP, TGfxMaterial *pmat)
 		UINT32 idx = tgfx_native_stage_dyn(s_fxSwooshStage, s_fxSwooshN, pmat, TGFX_PRIM_TRIS) ;
 		if (idx != 0)
 		{
+			#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu)) ;
+			#endif
 			s_fxSwooshStatVerts += s_fxSwooshN ;
 		}
 	}

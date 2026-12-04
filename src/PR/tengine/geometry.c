@@ -1670,7 +1670,9 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				uint32_t	idx = tgfx_native_stage((TGfxMesh) pGameSect->m_tgfxMesh, &mat);
 				if (idx != 0)
 				{
+					#if TUROK_GBI_DL
 					gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+					#endif
 					tgfxNativeDraw = TRUE;
 					turokStageTally();
 				}
@@ -1894,7 +1896,9 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 #if TUROK_GBI_DL
 			gSPDisplayList((*ppDLP)++, RSP_ADDRESS(Decal ? decal_shadow_state_dl : shadow_state_dl));
 #endif
+			#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			#endif
 #if TUROK_GBI_DL
 			gSPClipRatio((*ppDLP)++, FRUSTRATIO_5);
 #endif

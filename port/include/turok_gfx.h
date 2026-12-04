@@ -645,6 +645,7 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0
  * rendering of the SAME mesh with the rest of the frame held identical. 1 = selected/unset. */
 int tgfx_native_mesh_selected(TGfxMesh m);
 void     tgfx_native_replay(uint32_t idx, const float *mp);       /* called by the interpreter */
+void     tgfx_native_replay_all(void);   /* DL=0 finale: replay the staged list in order, no walk */
 
 /* GBI-free S2 — per-draw light + fog state handed to the backend by the interpreter at
  * replay time. Fast3D computes the light coefficients once per frame (its `current_lights`

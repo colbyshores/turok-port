@@ -3082,7 +3082,9 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 		}
 		if (pidx != 0)
 		{
+			#if TUROK_GBI_DL
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu));
+			#endif
 		}
 		else
 #endif

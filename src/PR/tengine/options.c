@@ -1187,7 +1187,11 @@ static void options_pad_draw_bottom(COptions *pThis, Gfx **ppDLP)
 {
 	int a = (int)(255 * pThis->m_Alpha) ;
 
-	gDPNoOpTag((*ppDLP)++, 0xB0770001u) ;	/* begin bottom-screen content */
+#if TUROK_GBI_DL
+	gDPNoOpTag((*ppDLP)++, 0xB0770001u) ;
+#elif defined(PLATFORM_3DS)
+	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(1); }
+#endif	/* begin bottom-screen content */
 
 	COnScreen__InitBoxDraw(ppDLP) ;
 	COnScreen__DrawHilightBox(ppDLP, PADBTM_LX0, PADBTM_Y0, PADBTM_LX1, PADBTM_Y1, 1, FALSE, 24, 40, 72, 220 * pThis->m_Alpha) ;
@@ -1200,7 +1204,11 @@ static void options_pad_draw_bottom(COptions *pThis, Gfx **ppDLP)
 	COnScreen__DrawText(ppDLP, text_btm_cancel, PADBTM_LX0 + 30, PADBTM_Y0 + 34, a, FALSE, TRUE) ;
 	COnScreen__DrawText(ppDLP, text_btm_clear,  PADBTM_RX0 + 34, PADBTM_Y0 + 34, a, FALSE, TRUE) ;
 
-	gDPNoOpTag((*ppDLP)++, 0xB0770000u) ;	/* end bottom-screen content */
+#if TUROK_GBI_DL
+	gDPNoOpTag((*ppDLP)++, 0xB0770000u) ;
+#elif defined(PLATFORM_3DS)
+	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(0); }
+#endif	/* end bottom-screen content */
 }
 #endif
 #endif	/* PLATFORM_PORT */

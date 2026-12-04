@@ -1145,7 +1145,14 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 		uint32_t idx = tgfx_native_stage_depth_clear();
 
 		if (idx != 0)
+		{
+#if TUROK_GBI_DL
 			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+#else
+			(void) idx;
+#endif
+		}
+
 	}
 #endif
 	TUROK_PIPE_SYNC(pThis->m_pDLP);
@@ -1238,13 +1245,19 @@ void CEngineApp__BuildDispList(CEngineApp *pThis)
 		TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 		CGeometry__SetCombineMode(&pThis->m_pDLP, G_CC_PRIMITIVE__G_CC_PRIMITIVE);
-		gDPSetPrimColor(pThis->m_pDLP++, 0, 0, 0, 0, 0, 0);
+	#if TUROK_GBI_DL
+	gDPSetPrimColor(pThis->m_pDLP++, 0, 0, 0, 0, 0, 0);
+#endif
 
+#if TUROK_GBI_DL
 		gDPFillRectangle(pThis->m_pDLP++, 0,			pCamera->m_LetterBoxTop,
 													 SCREEN_WD, pCamera->m_LetterBoxTop+1) ;
+#endif
 
+#if TUROK_GBI_DL
 		gDPFillRectangle(pThis->m_pDLP++, 0,			pCamera->m_LetterBoxBottom-1,
 													 SCREEN_WD, pCamera->m_LetterBoxBottom-1+1) ;
+#endif
 	}
 }
 
@@ -1759,7 +1772,9 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
-		gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+	#if TUROK_GBI_DL
+	gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+#endif
 	}
 
 	// prepare to font textures
@@ -1839,7 +1854,9 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
-		gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+	#if TUROK_GBI_DL
+	gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
+#endif
 	}
 
 	CEngineApp__DrawWater(pThis);
@@ -2179,7 +2196,9 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 		uint32_t idx = tgfx_native_stage_tint(Color);
 		if (idx != 0)
 		{
+			#if TUROK_GBI_DL
 			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+			#endif
 			return;
 		}
 	}
@@ -3552,8 +3571,12 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 	 * lives IN this list, so the list still has to terminate for `gfx_run` to walk it —
 	 * `gSPEndDisplayList` is what stops the walk (`gfx_pc.cpp` G_ENDDL -> cmd = NULL). They leave
 	 * only when the DL build itself leaves (the P5 acceptance step). */
+#if TUROK_GBI_DL
 	gDPFullSync(pThis->m_pDLP++);
+#endif
+#if TUROK_GBI_DL
 	gSPEndDisplayList(pThis->m_pDLP++);
+#endif
 
 	pFData->m_DisplayListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pDisplayList));
 
@@ -3586,8 +3609,12 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 
 		CEngineApp__DrawMap(pThis);
 
-		gDPFullSync(pThis->m_pDLP++);	/* structural — see the note on the world list's terminator */
-		gSPEndDisplayList(pThis->m_pDLP++);
+	#if TUROK_GBI_DL
+	gDPFullSync(pThis->m_pDLP++);
+#endif	/* structural — see the note on the world list's terminator */
+	#if TUROK_GBI_DL
+	gSPEndDisplayList(pThis->m_pDLP++);
+#endif
 
 		pFData->m_LineListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pLineList));
 		ASSERT((pThis->m_pDLP - pFData->m_pLineList) < LINELIST_LEN);
