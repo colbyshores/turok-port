@@ -929,6 +929,17 @@ void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set)
 { s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set; }
 void turok_native_walk_other_mode(uint32_t h, uint32_t l) { s_nat_other_h = h; s_nat_other_l = l; }
+void turok_native_walk_cycle_type(uint32_t cyc)
+{ s_nat_other_h = (s_nat_other_h & ~(3u << TUROK_CYCLE_SHIFT)) | (cyc & (3u << TUROK_CYCLE_SHIFT)); }
+void turok_native_walk_fog_position(int min, int max)
+{
+    /* gSPFogPosition's moveword arithmetic, verbatim (gbi.h:2704). */
+    if (max == min) return;
+    turok_native_walk_fog((int16_t)(128000 / (max - min)),
+                          (int16_t)(((500 - min) * 256) / (max - min)));
+}
+void turok_native_walk_depth_source(int prim)
+{ if (prim) s_nat_other_l |= TUROK_G_ZS_PRIM; else s_nat_other_l &= ~TUROK_G_ZS_PRIM; }
 void turok_native_walk_render_mode(uint32_t combined)
 {
     /* gDPSetRenderMode through the interpreter's SETOTHERMODE_L handler, verbatim:

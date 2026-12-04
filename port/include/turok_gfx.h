@@ -412,6 +412,9 @@ void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
 void turok_native_walk_other_mode(uint32_t h, uint32_t l);
 void turok_native_walk_render_mode(uint32_t combined);   /* c0|c1 of gDPSetRenderMode */
+void turok_native_walk_cycle_type(uint32_t cyc);         /* G_CYC_* pre-shifted word */
+void turok_native_walk_fog_position(int min, int max);   /* gSPFogPosition(min,max) */
+void turok_native_walk_depth_source(int prim);           /* gDPSetDepthSource */
 void turok_native_walk_aspect(float ofs, float scale, float ratio);
 void turok_native_walk_aspect_fb(int fb_active);
 void turok_native_publish_state(void);
