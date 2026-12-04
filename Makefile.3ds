@@ -133,7 +133,13 @@ PORT_C := $(filter-out port/src/audio.c port/src/audio_lib_stub.c, \
             $(wildcard port/src/*.c)) \
           port/fast3d/gfx_3ds.c
 # Port C++: the fast3d driver + Citro3D backend (NOT gfx_opengl/sdl2/osmesa/egl).
+ifeq ($(or $(TUROK_GBI_DL),0),1)
 PORT_CXX := port/fast3d/gfx_pc.cpp port/fast3d/gfx_cc.cpp port/fast3d/gfx_citro3d.cpp
+else
+# Native-only: no interpreter (gfx_pc) or combiner compiler (gfx_cc); the frame
+# lifecycle is port/src/tgfx_frame.c and the combiner probe stub stands in.
+PORT_CXX := port/fast3d/gfx_citro3d.cpp port/src/tgfx_cc_stub.cpp
+endif
 
 obj = $(OBJDIR)/$(1:.c=.o)
 GAME_O := $(GAME_C:%=$(OBJDIR)/%.o)
@@ -162,6 +168,9 @@ $(OBJDIR)/src/PR/tengine/%.c.o: src/PR/tengine/%.c
 	@mkdir -p $(@D)
 	$(CC) $(GAME_CFLAGS) -c $< -o $@
 $(OBJDIR)/port/fast3d/%.cpp.o: port/fast3d/%.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(F3D_CFLAGS) -c $< -o $@
+$(OBJDIR)/port/src/%.cpp.o: port/src/%.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(F3D_CFLAGS) -c $< -o $@
 $(OBJDIR)/port/fast3d/%.c.o: port/fast3d/%.c

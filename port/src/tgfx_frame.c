@@ -9,23 +9,7 @@
  */
 #include "turok_port.h"
 
-#if !TUROK_GBI_DL && defined(PLATFORM_3DS)
-/* 3DS: gfx_pc stays linked as frame/backend glue (its rasteriser is compiled
- * out and its walker is never called with a game DL), so the frame-open is
- * still its frame-open block, run over an empty terminated list. */
-#include <PR/mbi.h>
-#include <PR/gbi.h>
-#include "gfx_api.h"
-void tgfx_native_frame_open(void)
-{
-    static Gfx s_empty_dl[1];
-    static int s_empty_init;
-    if (!s_empty_init) { Gfx *p = s_empty_dl; gSPEndDisplayList(p++); s_empty_init = 1; }
-    gfx_run(s_empty_dl);
-}
-#endif
-
-#if !TUROK_GBI_DL && !defined(PLATFORM_3DS)
+#if !TUROK_GBI_DL
 
 #include <stddef.h>
 #include <stdint.h>
@@ -51,6 +35,7 @@ uint32_t gfx_msaa_level = 1;
 bool     gfx_framebuffers_enabled = false;
 bool     gfx_detail_textures_enabled = false;
 
+int g_turok_proj_is_2d = 0;   /* 2D-ortho projection classification (tgfx_common feeds it) */
 static int32_t s_window_pos_x, s_window_pos_y;
 static struct GfxWindowManagerAPI *s_wapi;
 static struct GfxRenderingAPI     *s_rapi;
@@ -213,4 +198,4 @@ void gfx_set_framebuffer(int fb, float noise_scale) { (void) fb; (void) noise_sc
 void gfx_copy_framebuffer(int fb_dst, int fb_src, int left, int top, int use_back)
 { (void) fb_dst; (void) fb_src; (void) left; (void) top; (void) use_back; }
 
-#endif /* !TUROK_GBI_DL && !PLATFORM_3DS */
+#endif /* !TUROK_GBI_DL */

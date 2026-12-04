@@ -703,6 +703,14 @@ void turok_native_walk_matrix(int flags, const float m[16])
     }
     if (flags & TUROK_G_MTX_PROJECTION) {
         memcpy(s_nmtx_proj, m, sizeof s_nmtx_proj);
+        {   /* The interpreter's 2D-ortho classification (gfx_pc.cpp:1701): the perspective
+             * column's L1 norm; the native C3D arm reads g_turok_proj_is_2d for its
+             * pillarbox decision, and at DL=0 this walk is its only source. */
+            extern int g_turok_proj_is_2d;
+            float p0 = s_nmtx_proj[3], p1 = s_nmtx_proj[7], p2 = s_nmtx_proj[11];
+            float persp = (p0 < 0 ? -p0 : p0) + (p1 < 0 ? -p1 : p1) + (p2 < 0 ? -p2 : p2);
+            g_turok_proj_is_2d = (persp < 0.5f) ? 1 : 0;
+        }
         /* ★ A PROJECTION op does NOT dirty the lights: the interpreter sets `lights_changed`
          * only in the MODELVIEW branch (gfx_pc.cpp:1719), so the light coefficients it keeps
          * CACHED stay cached across a projection change. Dirtying here would recompute the
