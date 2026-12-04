@@ -133,6 +133,9 @@ static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
 /* N64 / first-party build: no capture, straight to the GBI (byte-identical emit). */
 #define TUROK_SEC_RESET(ps)						((void) 0)
 #define turokEmitPrimColor(dl, m, l, r, g, b, a)	gDPSetPrimColor((*(dl))++, (m), (l), (r), (g), (b), (a))
+#define turokEmitRenderMode(pp, a, b)		gDPSetRenderMode((*(pp))++, (a), (b))
+#define turokEmitClearGeometryMode(pp, m)	gSPClearGeometryMode((*(pp))++, (m))
+#define turokEmitSetGeometryMode(pp, m)		gSPSetGeometryMode((*(pp))++, (m))
 #define turokEmitEnvColor(dl, r, g, b, a)		gDPSetEnvColor((*(dl))++, (r), (g), (b), (a))
 #endif
 
@@ -261,12 +264,20 @@ void CGeometry__ResetDrawModes(void)
 #define turokEmitPipeSync(p)				gDPPipeSync((p)++)
 #define turokEmitBlendColor(p, r, g, b, a)	gDPSetBlendColor((p)++, (r), (g), (b), (a))
 #define turokEmitAlphaCompare(p, f)			gDPSetAlphaCompare((p)++, (f))
+#define turokEmitRenderMode(pp, a, b)		gDPSetRenderMode((*(pp))++, (a), (b))
+#define turokEmitClearGeometryMode(pp, m)	gSPClearGeometryMode((*(pp))++, (m))
+#define turokEmitSetGeometryMode(pp, m)		gSPSetGeometryMode((*(pp))++, (m))
 #else
 #define turokEmitTexLod(p, v)				((void)0)
 #define turokEmitTextureOff(p)				((void)0)
 #define turokEmitPipeSync(p)				((void)0)
 #define turokEmitBlendColor(p, r, g, b, a)	((void)0)
 #define turokEmitAlphaCompare(p, f)			((void)0)
+/* DL=0: render/geometry modes feed the native copies directly (todo 8/9); the staged
+ * record captures them at stage time. Render-mode semantics probed verbatim. */
+#define turokEmitRenderMode(pp, a, b)		turok_native_walk_render_mode((uint32_t)((a) | (b)))
+#define turokEmitClearGeometryMode(pp, m)	turok_native_walk_geometry_mode((uint32_t)(m), 0u)
+#define turokEmitSetGeometryMode(pp, m)		turok_native_walk_geometry_mode(0u, (uint32_t)(m))
 #endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
@@ -494,20 +505,20 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 	switch (mode)
 	{
 		case	G_RM_PASS__G_RM_AA_ZB_XLU_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_PASS,
 									G_RM_AA_ZB_XLU_SURF2) ;
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_AA_ZB_XLU_SURF2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_AA_ZB_XLU_SURF2) ;
 			}
@@ -515,13 +526,13 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 		case	G_RM_PASS__G_RM_ZB_XLU_SURF2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_PASS,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_PASS,
 										G_RM_ZB_XLU_SURF2) ;
 			}
@@ -529,56 +540,56 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 		case	G_RM_PASS__G_RM_ZB_CLD_SURF2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_PASS,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_PASS,
 										G_RM_ZB_CLD_SURF2) ;
 			}
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_AA_ZB_XLU_DECAL2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_FOG_SHADE_A,
 									G_RM_AA_ZB_XLU_DECAL2) ;
 			break ;
 		case	G_RM_FOG_SHADE_A__RM_AA_ZB_XLU_SURF_ZUPD:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										RM_AA_ZB_XLU_SURF_ZUPD(2)) ;
 			}
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_AA_ZB_TEX_EDGE2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_FOG_SHADE_A,
 									G_RM_AA_ZB_TEX_EDGE2) ;
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_ZB_OPA_DECAL2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_FOG_SHADE_A,
 									G_RM_ZB_OPA_DECAL2) ;
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_AA_ZB_OPA_INTER2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_AA_ZB_OPA_INTER2) ;
 			}
@@ -586,13 +597,13 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 		case	G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_INTER2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_RA_ZB_OPA_INTER2) ;
 			}
@@ -600,13 +611,13 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 		case	G_RM_FOG_SHADE_A__G_RM_AA_ZB_OPA_SURF2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_AA_ZB_OPA_SURF2) ;
 			}
@@ -614,13 +625,13 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 		case	G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_SURF2:
 			if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_ZB_OPA_SURF2) ;
 			}
 			else
 			{
-				gDPSetRenderMode((*ppDLP)++,
+				turokEmitRenderMode(ppDLP,
 										G_RM_FOG_SHADE_A,
 										G_RM_RA_ZB_OPA_SURF2) ;
 			}
@@ -628,49 +639,49 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 
 		// scene
 		case	G_RM_AA_ZB_XLU_INTER__G_RM_AA_ZB_XLU_INTER2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_AA_ZB_XLU_INTER,
 									G_RM_AA_ZB_XLU_INTER2) ;
 			break ;
 
 		case	G_RM_ZB_CLD_SURF__G_RM_ZB_CLD_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_ZB_CLD_SURF,
 									G_RM_ZB_CLD_SURF2) ;
 			break ;
 
 		// fx
 		case	G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_AA_ZB_XLU_SURF,
 									G_RM_AA_ZB_XLU_SURF2) ;
 			break ;
 
 		// PARTICLE
 		case	G_RM_ZB_XLU_DECAL__G_RM_ZB_XLU_DECAL2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_ZB_XLU_DECAL,
 									G_RM_ZB_XLU_DECAL2) ;
 			break ;
 		case	RM_ROB_ZB_PCL_SURF_BLEND1__RM_ROB_ZB_PCL_SURF_BLEND2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									RM_ROB_ZB_PCL_SURF_BLEND(1),
 									RM_ROB_ZB_PCL_SURF_BLEND(2));
 			break ;
 		case	G_RM_AA_ZB_TEX_EDGE__G_RM_AA_ZB_TEX_EDGE2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_AA_ZB_TEX_EDGE,
 									G_RM_AA_ZB_TEX_EDGE2) ;
 			break ;
 
 		case	G_RM_AA_TEX_EDGE__G_RM_AA_TEX_EDGE2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_AA_TEX_EDGE,
 									G_RM_AA_TEX_EDGE2) ;
 			break ;
 
 		case	G_RM_CLD_SURF__G_RM_CLD_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_CLD_SURF,
 									G_RM_CLD_SURF2) ;
 			break ;
@@ -678,39 +689,39 @@ BOOL CGeometry__SetRenderMode(Gfx **ppDLP, DWORD mode)
 
 		// tengine
 		case	G_RM_NOOP__G_RM_NOOP2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_NOOP,
 									G_RM_NOOP2) ;
 			break ;
 		case	G_RM_XLU_SURF__G_RM_XLU_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_XLU_SURF,
 									G_RM_XLU_SURF2) ;
 			break ;
 		case	G_RM_VISCVG__G_RM_VISCVG2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_VISCVG,
 									G_RM_VISCVG2);
 			break ;
 		// ROMSTRUC
 		case	G_RM_FOG_SHADE_A__G_RM_ZB_CLD_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_FOG_SHADE_A,
 									G_RM_ZB_CLD_SURF2) ;
 			break ;
 		case	G_RM_FOG_SHADE_A__G_RM_ZB_XLU_DECAL2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_FOG_SHADE_A,
 									G_RM_ZB_XLU_DECAL2) ;
 			break ;
 		// ONSCRN
 		case	G_RM_PASS__G_RM_XLU_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_PASS,
 									G_RM_XLU_SURF2) ;
 			break ;
 		case	G_RM_PASS__G_RM_CLD_SURF2:
-			gDPSetRenderMode((*ppDLP)++,
+			turokEmitRenderMode(ppDLP,
 									G_RM_PASS,
 									G_RM_CLD_SURF2) ;
 			break ;
@@ -1564,7 +1575,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	if (pGameSect->m_dwMatFlags & MATERIAL_SHADE_ALPHA)
 		geomMode |= G_FOG;
 
-	gSPClearGeometryMode((*ppDLP)++, geomMode);
+	turokEmitClearGeometryMode(ppDLP, geomMode);
 
 	geomMode = 0;
 	if (!(pGameSect->m_dwMatFlags & MATERIAL_SHADE_ALPHA))
@@ -1602,7 +1613,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 		geomMode |= G_TEXTURE_GEN | G_LIGHTING;
 		//geomMode |= G_TEXTURE_GEN | G_LIGHTING | G_TEXTURE_GEN_LINEAR;
 
-	gSPSetGeometryMode((*ppDLP)++, geomMode);
+	turokEmitSetGeometryMode(ppDLP, geomMode);
 
 	// in decompressed section, block 1 is the display list
 	pbDispList = CIndexedSet__GetBlock(pisSection, 1);

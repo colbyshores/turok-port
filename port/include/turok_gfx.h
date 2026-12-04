@@ -411,6 +411,7 @@ void turok_native_walk_fog(int16_t mul, int16_t offset);
 void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
 void turok_native_walk_other_mode(uint32_t h, uint32_t l);
+void turok_native_walk_render_mode(uint32_t combined);   /* c0|c1 of gDPSetRenderMode */
 void turok_native_walk_aspect(float ofs, float scale, float ratio);
 void turok_native_walk_aspect_fb(int fb_active);
 void turok_native_publish_state(void);

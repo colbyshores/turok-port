@@ -929,6 +929,13 @@ void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set)
 { s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set; }
 void turok_native_walk_other_mode(uint32_t h, uint32_t l) { s_nat_other_h = h; s_nat_other_l = l; }
+void turok_native_walk_render_mode(uint32_t combined)
+{
+    /* gDPSetRenderMode through the interpreter's SETOTHERMODE_L handler, verbatim:
+     * mask = ((1<<29)-1)<<3 (G_MDSFT_RENDERMODE), value ORed unshifted (probed:
+     * w0=b900031d w1=combined -> other_mode_l=combined). */
+    s_nat_other_l = (s_nat_other_l & ~(((1u << 29) - 1u) << 3)) | combined;
+}
 void turok_native_walk_aspect(float ofs, float scale, float ratio)
 { s_nat_aspect_ofs = ofs; s_nat_aspect_scale = scale; if (ratio != 0.0f) s_nat_aspect_ratio = ratio; }
 void turok_native_walk_aspect_fb(int fb_active) { s_nat_aspect_fb = fb_active ? 1 : 0; }
@@ -991,7 +998,38 @@ typedef struct {
      * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation,
      * so a per-draw recomputation would NOT agree with it). */
     float    mp[16];
+    /* Todo 8/9: fog/combiner/depth/aspect CAPTURED AT STAGE TIME from the native copies.
+     * Used only in TUROK_GBI_DL=0 builds, where game sites feed the native copies directly
+     * at build time (in stream order, immediately before staging) — there is no walk left
+     * to publish at marker time. In DL=1 builds the marker publishes walk-fed state and
+     * these fields are unused. */
+    uint8_t  st_fog[4]; int16_t st_fmul, st_foff;
+    uint8_t  st_gf, st_df, st_cy2, st_dt, st_du, st_dc, st_dsp, st_zm;
+    float    st_ao, st_asc, st_arat; int st_afb;
 } TGfxNativeDraw;
+
+/* Snapshot the current native fog/combiner/depth/aspect state into a staged record,
+ * applying the same expressions turok_native_publish_state() publishes live. */
+static void turok_native_capture_state(TGfxNativeDraw *d)
+{
+    uint32_t cycle = (s_nat_other_h >> TUROK_CYCLE_SHIFT) & 3u;
+    d->st_fog[0] = s_nat_fog_col[0]; d->st_fog[1] = s_nat_fog_col[1];
+    d->st_fog[2] = s_nat_fog_col[2]; d->st_fog[3] = 255;
+    d->st_fmul = s_nat_fog_mul; d->st_foff = s_nat_fog_off;
+    d->st_gf = (s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0;
+    d->st_df = (((s_nat_other_l >> 30) == TUROK_BL_CLR_FOG) ||
+                ((s_nat_other_l >> 26) == TUROK_BL_A_FOG)) ? 1 : 0;
+    d->st_cy2 = (cycle == 1u) ? 1 : 0;
+    d->st_dt = (((s_nat_geom_mode & TUROK_G_ZBUFFER) == TUROK_G_ZBUFFER ||
+                 (s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) &&
+                (cycle == 0u || cycle == 1u)) ? 1 : 0;
+    d->st_du = ((s_nat_other_l & TUROK_Z_UPD) == TUROK_Z_UPD) ? 1 : 0;
+    d->st_dc = ((s_nat_other_l & TUROK_Z_CMP) == TUROK_Z_CMP) ? 1 : 0;
+    d->st_dsp = ((s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) ? 1 : 0;
+    d->st_zm = (uint8_t)((s_nat_other_l & TUROK_ZMODE_DEC) >> 10);
+    d->st_ao = s_nat_aspect_ofs; d->st_asc = s_nat_aspect_scale;
+    d->st_arat = s_nat_aspect_ratio; d->st_afb = s_nat_aspect_fb;
+}
 
 /* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
  * to happen at its own position in the stream, so it rides the same marker/replay transport as
@@ -1270,6 +1308,7 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
+    turok_native_capture_state(&s_native_draws[s_native_count]);
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT WALK TIME, NOT AT STAGE TIME: the
      * native modelview stack is fed by the display-list walk, so the stack's top only becomes this
      * draw's modelview when the walk reaches the draw. (A build-time capture measured a frame
@@ -1299,6 +1338,7 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
+    turok_native_capture_state(&s_native_draws[s_native_count]);
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1436,6 +1476,19 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * so the `lit_n > 0` test read whatever was in the static array (zero, because the array is
      * zero-initialised and never written) and the block never ran. The vestigial fields and the
      * read are removed rather than left to rot. (Found by the adversarial review.) */
+#if !TUROK_GBI_DL
+    /* DL=0: no walk publishes at the marker, so the draw is drawn with the state captured
+     * into its record at stage time (game sites fed the native copies in stream order). */
+    if (idx >= 1 && idx <= s_native_count) {
+        const TGfxNativeDraw *rd = &s_native_draws[idx - 1];
+        tgfx_set_fog(rd->st_fog, rd->st_fmul, rd->st_foff);
+        tgfx_set_geom_fog(rd->st_gf);
+        tgfx_set_draw_fog(rd->st_df);
+        tgfx_set_cycle_2cyc(rd->st_cy2);
+        tgfx_set_depth_state(rd->st_dt, rd->st_du, rd->st_dc, rd->st_dsp, (TGfxZMode)rd->st_zm);
+        tgfx_native_set_aspect(rd->st_ao, rd->st_asc, rd->st_arat, rd->st_afb);
+    }
+#endif
     /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The reference
      * side is emitted by the interpreter at the marker (gfx_pc.cpp); tools/state_trace_diff.py
      * compares the two field by field. */
