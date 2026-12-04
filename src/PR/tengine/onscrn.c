@@ -15,24 +15,16 @@
 /* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
  * carries filter/perspective per draw); gate at DL=0. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
-#define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
-#define TUROK_PIPE_SYNC(pp)     gDPPipeSync((*(pp))++)
-#define TUROK_CYCLE(pp, c)      gDPSetCycleType((*(pp))++, (c))
-#else
 #define TUROK_TEXFILTER(pp, v)  ((void)0)
 #define TUROK_TEXPERSP(pp, v)   ((void)0)
 #define TUROK_PIPE_SYNC(pp)     ((void)0)
 #define TUROK_CYCLE(pp, c)      turok_native_walk_cycle_type((uint32_t)(c))
-#endif
 #else
 #define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
 #define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
 #define TUROK_PIPE_SYNC(pp)     gDPPipeSync((*(pp))++)
 #define TUROK_CYCLE(pp, c)      gDPSetCycleType((*(pp))++, (c))
 #endif
-
 
 
 //#undef DISPLAY_FRAMERATE
@@ -72,7 +64,6 @@
 #define	BOSS_YPOS				 		16
 
 
-
 // compass position defines
 //#define	COMPASS_XPOS							((320/2)-(64/2))
 //#define	COMPASS_YPOS							16
@@ -95,7 +86,6 @@
 #define	RUNWALK_YPOS							16
 #define	RUNWALK_START_YPOS					-96
 #define	ONSCRN_RUNWALKSELECTION_TIMER		30		// run / walk selection timer before dropping off
-
 
 
 // numeral size & spacing
@@ -180,7 +170,6 @@ static t_WeaponInfo pExplosiveAmmoIcons[] =
 	4, 0,	 AmmoKamfOverlay,			// 14 TechWeapon2
 	0, 0,  AmmoEnergyOverlay,		// 15 Chronoscepter
 } ;
-
 
 
 static t_WeaponInfo pWeaponIcons[] =
@@ -665,7 +654,6 @@ static void *pRunWalkIcons[2]=
 };
 
 
-
 // Ammo overlay scripts
 DEFINE_OVERLAY_SCRIPT(AmmoInitOverlayScript)
 	OVERLAY_SCRIPT_ENTRY_SET_POS(20+32+68,240+96)
@@ -678,7 +666,6 @@ END_OVERLAY_SCRIPT
 DEFINE_OVERLAY_SCRIPT(AmmoDropOffOverlayScript)
 	OVERLAY_SCRIPT_ENTRY_DROP_OFF(6)
 END_OVERLAY_SCRIPT
-
 
 
 // Health overlay scripts
@@ -714,8 +701,6 @@ DEFINE_OVERLAY_SCRIPT(TokensChangeOverlayScript)
 END_OVERLAY_SCRIPT
 
 
-
-
 // Weapon Selection overlay scripts
 DEFINE_OVERLAY_SCRIPT(WeaponInitOverlayScript)
 	OVERLAY_SCRIPT_ENTRY_SET_POS(ONSCRN_WEAPONICON_SEL_X - 90,24)
@@ -739,9 +724,7 @@ DEFINE_OVERLAY_SCRIPT(RunWalkOnOverlayScript)
 END_OVERLAY_SCRIPT
 
 
-
 CBarrel		WeaponSelectBarrel ;
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -863,7 +846,6 @@ void COnScreen__Update(COnScreen *pThis)
 }
 
 
-
 //--------------------------------------------------------------------------------------
 // Draw ONSCREEN grafix
 //--------------------------------------------------------------------------------------
@@ -893,7 +875,6 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 #endif
 
 
-
 	//--------------------------------------------------------------------------------------
 	// display enemy modify stuff
 /*
@@ -909,7 +890,6 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 		COnScreen__DrawText(ppDLP, floatbuff, 64, 20+32, 255, FALSE, TRUE);
 	}
 */
-
 
 
 	// Prepare for drawing texture graphics
@@ -1206,7 +1186,6 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 #endif
 
 
-
 //#ifdef DISPLAY_COORDINATES
 #ifndef SHIP_IT
 	if (GetApp()->m_bDebug)
@@ -1362,8 +1341,6 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 }
 
 
-
-
 // draw sun flare
 //
 void COnScreen__DrawSunLensFlare(COnScreen *pThis, Gfx **ppDLP)
@@ -1377,7 +1354,6 @@ void COnScreen__DrawSunLensFlare(COnScreen *pThis, Gfx **ppDLP)
 	if (visible)
 		COnScreen__DrawLensFlare(pThis, ppDLP, x, y, opacity, TRUE, FALSE);
 }
-
 
 
 // draw all particle lens flares
@@ -1556,11 +1532,6 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 				 * arm's copy; `on16_env` on the next line is the NATIVE arm's input (`on16_tex`
 				 * folds `s_on16_env` into the precombined texels, and `Draw16BitScaledGraphic`
 				 * below stages through that), so with the display-list build off nothing reads it. */
-#if TUROK_GBI_DL
-				gDPSetEnvColor((*ppDLP)++,
-									 255, 255, 255,		// rgb
-									 (BYTE) (255*Opacity));					// alpha
-#endif
 #ifdef PLATFORM_PORT
 				on16_env(255, 255, 255, (int) (BYTE) (255*Opacity));
 				s_on16_tex_point = 0;	/* the G_TF_BILERP DrawSun emits (:1335) */
@@ -1580,13 +1551,6 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 				}
 
 				/* ★ P5 (TUROK_GBI_DL=0): same publish-first latch as the sun flare above. */
-#if TUROK_GBI_DL
-				gDPSetEnvColor((*ppDLP)++,
-									 color[cnt*3+0],
-									 color[cnt*3+1],
-									 color[cnt*3+2],
-									 (BYTE) (alpha[cnt]*Opacity));
-#endif
 #ifdef PLATFORM_PORT
 				on16_env(color[cnt*3+0], color[cnt*3+1], color[cnt*3+2],
 						 (int) (BYTE) (alpha[cnt]*Opacity));
@@ -1607,7 +1571,6 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 		sy += ystep*distance;
 	}
 }
-
 
 
 //------------------------------------------------------------------------------------
@@ -1637,22 +1600,12 @@ void DrawWeaponSelectItem(Gfx **ppDLP, int index, float x, float y, float xscale
 		 * (iter 321). Each env emit here has its `on16_env` twin on the next line, which is what
 		 * the S10-staged icon (`Draw16BitScaledGraphic`) folds into its precombine, so with the
 		 * display-list build off the env word has no consumer. */
-#if TUROK_GBI_DL
-		gDPSetEnvColor((*ppDLP)++,
-							 192+mod,192+mod,192+mod,	// rgb
-							 alpha);				// a
-#endif
 #ifdef PLATFORM_PORT
 		on16_env((int) (192+mod), (int) (192+mod), (int) (192+mod), alpha);
 #endif
 	}
 	else
 	{
-#if TUROK_GBI_DL
-		gDPSetEnvColor((*ppDLP)++,
-							 alpha/2, alpha/2, alpha/2,	// rgb
-							 alpha);				// a
-#endif
 #ifdef PLATFORM_PORT
 		on16_env(alpha/2, alpha/2, alpha/2, alpha);
 #endif
@@ -1796,7 +1749,6 @@ void COnScreen__SetTokens(COnScreen *pThis, int nTokens)
 }
 
 
-
 //----------------------------------------------------------------------------------------
 // set on screen ammo count
 //
@@ -1820,7 +1772,6 @@ void COnScreen__SetAmmo(COnScreen *pThis, int nAmmo, BOOL explosive)
 
 	pThis->m_ExplosiveAmmo = explosive ;
 }
-
 
 
 //----------------------------------------------------------------------------------------
@@ -1856,8 +1807,6 @@ void COnScreen__AddBossBar(COnScreen *pThis, CBoss *pBoss)
 }
 
 
-
-
 //----------------------------------------------------------------------------------------
 // set on screen air mode
 //
@@ -1877,7 +1826,6 @@ void COnScreen__SetAirMode(COnScreen *pThis, int mode)
 		}
 	}
 }
-
 
 
 //----------------------------------------------------------------------------------------
@@ -1952,12 +1900,6 @@ BOOL COnScreen__IsWeaponOverlayOn(COnScreen *pThis)
 }
 
 
-
-
-
-
-
-
 /////////////////////////////////////////////////////////////////////////////
 // Overlay code
 /////////////////////////////////////////////////////////////////////////////
@@ -1972,7 +1914,6 @@ void COverlay__Construct(COverlay *pThis, INT16 nScreenX, INT16 nScreenY)
 }
 
 
-
 // Start script into action
 //
 void COverlay__RunScript(COverlay *pThis, INT32 *pScript)
@@ -1981,7 +1922,6 @@ void COverlay__RunScript(COverlay *pThis, INT32 *pScript)
 	pThis->m_Mode = OVERLAY_READ_SCRIPT_MODE ;
 	COverlay__Update(pThis) ;
 }
-
 
 
 // Update overlay movement
@@ -2119,9 +2059,6 @@ void COverlay__Update(COverlay *pThis)
 }
 
 
-
-
-
 /////////////////////////////////////////////////////////////////////////////
 // Texture draw functions
 /////////////////////////////////////////////////////////////////////////////
@@ -2153,7 +2090,6 @@ void COnScreen__InitTextureDraw(Gfx **ppDLP, int Opacity)
 
 	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
 }
-
 
 
 // Draw texture
@@ -2260,9 +2196,6 @@ void COnScreen__DrawClipTexture(Gfx **ppDLP,
 #endif
 
 
-
-
-
 /////////////////////////////////////////////////////////////////////////////
 // Box draw functions
 /////////////////////////////////////////////////////////////////////////////
@@ -2291,10 +2224,6 @@ static void onbox_fill(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 {
 	if (on16_native_on())
 		onbox_stage(ppDLP, X1, Y1, X2, Y2, Red, Green, Blue, Alpha);
-#if TUROK_GBI_DL
-	else
-		gDPScisFillRectangle((*ppDLP)++, X1,Y1,X2,Y2) ;
-#endif
 }
 #define	ONBOX_FILL(dl,x1,y1,x2,y2,r,g,b,a)	onbox_fill(dl,x1,y1,x2,y2,r,g,b,a)
 #else
@@ -2305,15 +2234,6 @@ void COnScreen__DrawBox(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 Y2,
 								UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
 {
 	// Setup color
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++);
-#endif
-#if TUROK_GBI_DL /* ★ P5 — the fill's colour rides the staged quad's material (onbox_stage args) */
-	gDPSetPrimColor((*ppDLP)++,
-						 255, 255,				// LOD stuff
-						 Red, Green, Blue,	// R,G,B
-						 Alpha);					// Alpha
-#endif
 
 	ONBOX_FILL(ppDLP, X1,Y1,X2,Y2, Red, Green, Blue, Alpha) ;
 }
@@ -2325,15 +2245,6 @@ void COnScreen__DrawBoxOutLine(Gfx **ppDLP, INT32 X1, INT32 Y1, INT32 X2, INT32 
 										 UINT8 Red, UINT8 Green, UINT8 Blue, UINT8 Alpha)
 {
 	// Setup color
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++);
-#endif
-#if TUROK_GBI_DL /* ★ P5 — see COnScreen__DrawBox */
-	gDPSetPrimColor((*ppDLP)++,
-						 255, 255,				// LOD stuff
-						 Red, Green, Blue,	// R,G,B
-						 Alpha);					// Alpha
-#endif
 
 	// Top edge
 	ONBOX_FILL(ppDLP, X1,Y1, X2,Y1+Thickness, Red, Green, Blue, Alpha) ;
@@ -2384,9 +2295,6 @@ void COnScreen__DrawHilightBox(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 
 							 x1+thick, y2,
 							 dr,dg,db, alpha) ;
 }
-
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2458,7 +2366,6 @@ void COnScreen__DrawScaledGridGraphic(Gfx **ppDLP, CGridGraphic *Grid, float XPo
 #endif
 
 
-
 #if 0
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
@@ -2514,7 +2421,6 @@ void COnScreen__DrawCompassGraphic(Gfx **ppDLP, C16BitGraphic *Grid, INT16 XPos,
 
 	// use correct shift value
 	Shift = pThis->m_CompassPos ;
-
 
 
 	// make this be the centre of the compass
@@ -2581,7 +2487,6 @@ void COnScreen__DrawCompassGraphic(Gfx **ppDLP, C16BitGraphic *Grid, INT16 XPos,
 #endif
 
 
-
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
@@ -2644,84 +2549,8 @@ void COnScreen__DrawBarGraphic(Gfx **ppDLP, s16 X, s16 Y, float pos, float opaci
  * compiles out. It was the LAST one — unstaging it is what lets `CGeometry__SetCombineMode`'s emit
  * be gated too (iter 303 measured that deleting that emit while this texrect survived dropped the
  * boss bar: AE 3888 on `walk6000`). */
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++);
-	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
-	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
-
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(BarGradient), 256, G_IM_FMT_I,
-									BAR_WIDTH, BAR_HEIGHT, 0,
-									G_TX_NOMIRROR, G_TX_NOMIRROR,
-								   G_TX_NOMASK, G_TX_NOMASK,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, BAR_WIDTH/16, 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						(BAR_WIDTH-1)<< 2, (BAR_HEIGHT-1)<< 2);
-
-
-	gDPSetPrimColor((*ppDLP)++,
-						 0, 0,
-						 139, 78, 59,			//0, 200, 200,				// right rgb
-						 255);			// unused a
-	gDPSetEnvColor((*ppDLP)++,
-						 193, 172, 106,		//200, 0, 200, 	// left rgb
-						opacity);	  				// a
-
-	gDPLoadTextureBlock_4b((*ppDLP)++,
-							  RDP_ADDRESS(GradientOverlay), G_IM_FMT_I,
-							  BAR_WIDTH, BAR_HEIGHT, 0,
-							  G_TX_NOMIRROR, G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-#ifdef PLATFORM_PORT
-	/* ★★ S10 (iter 95) — THE MEASUREMENT THAT KEPT THIS BAR ON THE GBI PATH FOR 200 ITERATIONS.
- * ★ SUPERSEDED (iter 304): the bar IS staged now — the block at the head of this function. The
- * observation below stands (the iter-95 fold really did render a flat bar) but its INFERENCE did
- * not survive: the fold was fed the WRONG PRIM/ENV (the bar never published its own pair to
- * `s_on16_prim`/`s_on16_env`, so it inherited `COnScreen__Init16BitDraw`'s white), and it was the
- * single-texture precombine rather than the two-unit combiner the reference evaluates. Both are
- * fixed; the numbers are re-measured in findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md.
- * OLD NOTE, KEPT VERBATIM AS THE RECORD:
- * `COnScreen__DrawBarGraphic` is the health / boss / air bar: the SAME `G_CC_MULTIBIT_ALPHA` pair as
- * the font (:2500), with tile1 = `BarGradient` (the PRIM->ENV ramp) and tile0 = `GradientOverlay`
- * (the coverage), so `onfont_tex(GradientOverlay, BarGradient, BAR_WIDTH, BAR_HEIGHT, ...)` folds it
- * and `on16_stage_uv(..., u1 = width/BAR_WIDTH)` expresses the texrect's `X .. X+width` clip.
- *
- *	MEASURED (w6000, frame 120, `w6000`'s boss bar: 971 px differ, max 169): the GBI arm draws the
- *	bar with a proper horizontal ramp (the middle row reaches ENV.r = 193 at full coverage), while
- *	the folded quad is FLAT at ~40 across all 108 px. `TUROK_TEX_CENSUS=1` proves the texture IS
- *	created and IS re-created per opacity step of the fade-in (three distinct 112x9 creations), so
- *	the fold RUNS — and the font path proves the QUADS_NDC uv advance works (a glyph's coverage can
- *	only appear if u AND v advance). The open question is therefore inside the fold's inputs for the
- *	bar: the latched ENV.a (the bar's `opacity` is a per-frame fade, unlike the font's 255) and/or
- *	`GradientOverlay`'s runtime nibbles vs the header's. Next probes: `TUROK_NATIVE_ALPHALOG` /
- *	`TUROK_TEX_CENSUS` on a frame where the boss bar is fully faded in, or a texture-dump lever.
- * Leaving it on the GBI path is the honest state: a faint-but-wrong bar is worse than the measured
- * 0.05 mae the GBI arm already delivers.
- *
- * ★ CONSEQUENCE (iter 303, RESOLVED iter 304): while this texrect was still a raw GBI draw it
- * CONSUMED the interpreter's combine word, so `CGeometry__SetCombineMode`'s emit was NOT gateable by
- * `TUROK_GBI_DL` (gating it made the boss bar disappear from a `TUROK_GBI_DL=0` build, AE 3888).
- * The bar is staged now (the block at the head of this function), so this body is dead under
- * `TUROK_GBI_DL=0` and the combine emit is the next deletable (DONE iter 305) — see
- * findings/p5-the-bar-is-staged-and-the-gbi-2d-layer-is-complete.md. */
-#endif
-   gSPTextureRectangle((*ppDLP)++,
-							  X<<2, Y<<2,
-							  (X+width)<<2, (Y+BAR_HEIGHT)<<2,
-							  G_TX_RENDERTILE,
-							  0, 0, 1<<10, 1<<10);
-#endif /* TUROK_GBI_DL */
 
 }
-
 
 
 // --------------------------------------------------------------------------
@@ -2833,24 +2662,10 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
  * decision half: the two `Set*Mode` calls (they set `current_combine_mode`/`current_render_mode`,
  * which the staged 2-D quads copy), the `s_on16_tex_point` latch (the native twin of
  * `G_TF_BILERP`), `FontType` and the default colour/scale. */
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++);
-	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
-#endif
 
 	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 
-#if TUROK_GBI_DL
-	gSPTexture((*ppDLP)++,
-				  0x8000,
-				  0x8000,
-				  0, 0, G_ON);
-	gDPSetTextureLUT((*ppDLP)++, G_TT_NONE);
-
-	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
-	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
-#endif
 #ifdef PLATFORM_PORT
 	s_on16_tex_point = 0;          /* the font path samples bilinear (the line above) */
 #endif
@@ -2861,27 +2676,6 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 	FontType = LARGE_FONT ;
 #endif
 
-#if TUROK_GBI_DL
-	/* The FontRamp TMEM tile-1 load: read ONLY by the GBI glyph texrect's `G_CC_MULTIBIT_ALPHA`
-	 * (TILE1 = the ramp). The native glyph arms hand the same `FontRamp` to `onfont_tex` /
-	 * `onfont_tex2` directly (onscrn.c:3410), so with the display-list build off this load has no
-	 * consumer. */
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
-									16, 16, 0,
-									G_TX_WRAP, G_TX_WRAP,
-									4, 4,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, 1, 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						15 << 2, 15 << 2);
-#endif /* TUROK_GBI_DL */
 
 	// set the default color
 	COnScreen__SetFontColor(ppDLP, 200, 200, 138,
@@ -2916,47 +2710,20 @@ void COnScreen__SetFontScale(float XScale, float YScale)
 void COnScreen__PrepareLargeFont(Gfx **ppDLP)
 {
 	FontType = LARGE_FONT ;
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
-									16, 16, 0,
-									G_TX_WRAP, G_TX_WRAP,
-									4, 4,
-									G_TX_NOLOD, G_TX_NOLOD);
-#else
 	(void)ppDLP;
-#endif
 }
 
 void COnScreen__PrepareKanjiFont(Gfx **ppDLP)
 {
 	FontType = KANJI_FONT ;
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
-									16, 16, 0,
-									G_TX_WRAP, G_TX_WRAP,
-									4, 4,
-									G_TX_NOLOD, G_TX_NOLOD);
-#else
 	(void)ppDLP;
-#endif
 }
 
 
 void COnScreen__PrepareSmallFont(Gfx **ppDLP)
 {
 	FontType = SMALL_FONT ;
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(FontRamp), 256, G_IM_FMT_I,
-									16, 8, 0,
-									G_TX_WRAP, G_TX_WRAP,
-									4, 3,
-									G_TX_NOLOD, G_TX_NOLOD);
-#else
 	(void)ppDLP;
-#endif
 }
 
 void COnScreen__PrepareNintendoFont(Gfx **ppDLP)
@@ -2966,34 +2733,12 @@ void COnScreen__PrepareNintendoFont(Gfx **ppDLP)
 }
 
 
-
-
 // --------------------------------------------------------------------------
 // Draw 4bit texture combined with 4bit opacity for font
 // --------------------------------------------------------------------------
 
 /* ★ P5 (TUROK_GBI_DL=0): this static display list is the GBI glyph's ramp/tile ramp — its only
  * reference is the gated fall-back body in `COnScreen__DrawFontTexture`, so it leaves with it. */
-#if TUROK_GBI_DL
-#if TUROK_GBI_DL
-Gfx font_texture_load_16x16_dl[] =
-{
-	gsDPSetTile(G_IM_FMT_I, G_IM_SIZ_16b, 0, 0, G_TX_LOADTILE, 0,
-		G_TX_CLAMP, 4, G_TX_NOLOD, G_TX_CLAMP, 4, G_TX_NOLOD),
-	gsDPLoadSync(),
-	gsDPLoadBlock(G_TX_LOADTILE, 0, 0, (((16)*(16)+3)>>2)-1, CALC_DXT_4b(16)),
-	gsDPPipeSync(),
-	gsDPSetTile(G_IM_FMT_I, G_IM_SIZ_4b, ((((16)>>1)+7)>>3), 0,
-		G_TX_RENDERTILE, 0, G_TX_CLAMP, 4, G_TX_NOLOD, G_TX_CLAMP, 4,
-		G_TX_NOLOD),
-	gsDPSetTileSize(G_TX_RENDERTILE, 0, 0,
-		((16)-1) << G_TEXTURE_IMAGE_FRAC,
-		((16)-1) << G_TEXTURE_IMAGE_FRAC),
-
-	gsSPEndDisplayList(),
-};
-#endif /* TUROK_GBI_DL */
-#endif /* TUROK_GBI_DL */
 void COnScreen__DrawFontTexture(Gfx **ppDLP,
 										void *pTexture,
 										float XPos, float YPos,
@@ -3035,52 +2780,7 @@ void COnScreen__DrawFontTexture(Gfx **ppDLP,
  * the latched PRIM/ENV (`s_on16_prim`/`s_on16_env`), so with the display-list build off nothing
  * reads these words and the whole body compiles out. Last-resort bail: if the stager refuses
  * (texture cache full) the glyph is simply not drawn, exactly like `Draw16BitTexture`. */
-#if TUROK_GBI_DL
-	int	xstep ;
-	int	ystep ;
-
-	int xPosInt, xRightPosInt;
-	int yPosInt, yBottomPosInt;
-
-	xstep = (1<<10) ;
-	if (XScale != 0.0)
-		xstep *= (1/XScale) ;
-	ystep = (1<<10) ;
-	if (YScale != 0.0)
-		ystep *= (1/YScale) ;
-
-	xPosInt = (int) (XPos * (1 << 2));
-	xRightPosInt = (int) ((XPos + 16*XScale) * (1 << 2));
-	yPosInt = (int) (YPos * (1 << 2));
-	yBottomPosInt = (int) ((YPos + 16*YScale) * (1 << 2));
-
-
-
-	// detail tile uses first mip-map level tiled 4x4
-
-/*
-	gDPLoadTextureBlock_4b((*ppDLP)++,
-							  RDP_ADDRESS(pTexture), G_IM_FMT_I,
-							  16, 16, 0,
-							  G_TX_CLAMP, G_TX_CLAMP,
-							  4, 4,
-							  G_TX_NOLOD, G_TX_NOLOD);
-*/
-
-	// make shadows efficient!!!
-	// do this type thing for all on screen draw stuff!
-
-	gDPSetTextureImage((*ppDLP)++, G_IM_FMT_I, G_IM_SIZ_16b, 1, RDP_ADDRESS(pTexture));
-	gSPDisplayList((*ppDLP)++,	RSP_ADDRESS(font_texture_load_16x16_dl));
-
-   gSPTextureRectangle((*ppDLP)++,
-							  xPosInt, yPosInt,
-							  xRightPosInt, yBottomPosInt,
-							  G_TX_RENDERTILE,
-							  0, 0, xstep, ystep);
-#else
 	(void)ppDLP; (void)pTexture; (void)XPos; (void)YPos; (void)XScale; (void)YScale;
-#endif /* TUROK_GBI_DL */
 }
 
 void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
@@ -3113,44 +2813,8 @@ void COnScreen__DrawSmallFontTexture(Gfx **ppDLP,
 		}
 	}
 #endif
-#if TUROK_GBI_DL /* ★ P5 — same class as `DrawFontTexture`: pure GBI glyph emit, native twin staged */
-	int	xstep ;
-	int	ystep ;
-
-	int xPosInt, xRightPosInt;
-	int yPosInt, yBottomPosInt;
-
-	xstep = (1<<10) ;
-	if (XScale != 0.0)
-		xstep *= (1/XScale) ;
-	ystep = (1<<10) ;
-	if (YScale != 0.0)
-		ystep *= (1/YScale) ;
-
-	xPosInt = (int) (XPos * (1 << 2));
-	xRightPosInt = (int) ((XPos + 16*XScale) * (1 << 2));
-	yPosInt = (int) (YPos * (1 << 2));
-	yBottomPosInt = (int) ((YPos + 8*YScale) * (1 << 2));
-
-	gDPLoadTextureBlock_4b((*ppDLP)++,
-							  RDP_ADDRESS(pTexture), G_IM_FMT_I,
-							  16, 8, 0,
-							  G_TX_CLAMP, G_TX_CLAMP,
-							  4, 3,
-							  G_TX_NOLOD, G_TX_NOLOD);
-   gSPTextureRectangle((*ppDLP)++,
-							  xPosInt, yPosInt,
-							  xRightPosInt, yBottomPosInt,
-							  G_TX_RENDERTILE,
-							  0, 0, xstep, ystep);
-#else
 	(void)ppDLP; (void)pTexture; (void)XPos; (void)YPos; (void)XScale; (void)YScale;
-#endif /* TUROK_GBI_DL */
 }
-
-
-
-
 
 
 // --------------------------------------------------------------------------
@@ -3298,7 +2962,6 @@ void COnScreen__WriteSmallText(Gfx **ppDLP, char *String, float nX, float nY, fl
 }
 
 
-
 // --------------------------------------------------------------------------
 // Draw a string with drop shadow, in the desired colors
 // --------------------------------------------------------------------------
@@ -3349,22 +3012,11 @@ void COnScreen__DrawText(Gfx **ppDLP,
 	{
 		// ---------------------- draw shadow
 		// top color
-#if TUROK_GBI_DL
-		gDPSetEnvColor((*ppDLP)++,
-							pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4,						// rgb
-							Opacity);	// a
-#endif
 #ifdef PLATFORM_PORT
 		on16_env(pThis->m_TopR/4, pThis->m_TopG/4, pThis->m_TopB/4, Opacity);
 #endif
 
 		// bottom
-#if TUROK_GBI_DL
-		gDPSetPrimColor((*ppDLP)++,
-							 0, 0,
-							 pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4,		// rgb
-							 255);		// unused a
-#endif
 #ifdef PLATFORM_PORT
 		on16_prim(pThis->m_BottomR/4, pThis->m_BottomG/4, pThis->m_BottomB/4);
 #endif
@@ -3381,22 +3033,11 @@ void COnScreen__DrawText(Gfx **ppDLP,
 
 	// ---------------------- draw normal text
 	// top color
-#if TUROK_GBI_DL
-	gDPSetEnvColor((*ppDLP)++,
-						pThis->m_TopR, pThis->m_TopG, pThis->m_TopB,						// rgb
-						Opacity);	// a
-#endif
 #ifdef PLATFORM_PORT
 		on16_env(pThis->m_TopR, pThis->m_TopG, pThis->m_TopB, Opacity);
 #endif
 
 	// bottom
-#if TUROK_GBI_DL
-	gDPSetPrimColor((*ppDLP)++,
-						 0, 0,
-						 pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB,		// rgb
-						 255);		// unused a
-#endif
 #ifdef PLATFORM_PORT
 	on16_prim(pThis->m_BottomR, pThis->m_BottomG, pThis->m_BottomB);
 #endif
@@ -3898,9 +3539,6 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)
 		return 0;
-	#if TUROK_GBI_DL
-	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-	#endif
 	return 1;
 }
 
@@ -3999,9 +3637,6 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
 	if (idx == 0)
 		return 0;
-	#if TUROK_GBI_DL
-	gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-	#endif
 	return 1;
 }
 #endif /* PLATFORM_PORT */
@@ -4022,28 +3657,10 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
  * STAY — they are the DECISION half (they set `current_combine_mode`/`current_render_mode`, which
  * every staged 2-D quad copies into its `TGfxMaterial`), and so do the two latches above
  * (`on16_env`, `s_on16_tex_point`) which mirror the opacity + `G_TF_POINT` into the native arm. */
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++);
-	gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
-#endif
 
 	CGeometry__SetCombineMode(ppDLP, G_CC_16RGBA_4A__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_XLU_SURF2);
 
-#if TUROK_GBI_DL
-  gDPSetEnvColor((*ppDLP)++,
-						 255, 255, 255,	// rgb
-						 opacity);			// a
-
-	gSPTexture((*ppDLP)++,
-				  0x8000,
-				  0x8000,
-				  0, 0, G_ON);
-	gDPSetTextureLUT((*ppDLP)++, G_TT_NONE);
-
-	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
-	TUROK_TEXFILTER(ppDLP, G_TF_POINT);
-#endif
 }
 
 // --------------------------------------------------------------------------
@@ -4059,51 +3676,8 @@ void COnScreen__Draw16BitTexture(Gfx **ppDLP,
  * `else` of the native 2-D staging branch in COnScreen__Draw16BitGraphic (:4083), so with the S10
  * seam on it is never called. Gating the body removes the GBI instructions from the TU; the
  * default build keeps them (gate=1) so the GBI arm is intact for the A/B. */
-#if TUROK_GBI_DL
-//	if (((DWORD) pTexture) & 7)
-//		rmonPrintf("pTexture:%x\n", pTexture);
-//	if (((DWORD) pOpacity) & 7)
-//	{
-//		rmonPrintf("pOpacity:%x\n", pOpacity);
-//		rmonPrintf("width:%d height:%d\n", TextureWidth, TextureHeight);
-//	}
-
-	ASSERT(!((DWORD)pTexture & 0x07));
-	ASSERT(!((DWORD)pOpacity & 0x07));
-
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
-									TextureWidth, TextureHeight, 0,
-									G_TX_NOMIRROR, G_TX_NOMIRROR,
-								   G_TX_NOMASK, G_TX_NOMASK,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-  gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(pTexture), G_IM_FMT_RGBA, G_IM_SIZ_16b,
-							  TextureWidth, TextureHeight, 0,
-							  G_TX_NOMIRROR, G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, (TextureWidth/16), 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						(TextureWidth-1) << 2, (TextureHeight-1) << 2);
-
-
-	gSPTextureRectangle((*ppDLP)++,
-							  (XPos << 2), (YPos << 2),
-							  ((XPos + TextureWidth) << 2), ((YPos + TextureHeight) << 2),
-							  G_TX_RENDERTILE,
-							  0, 0, (1 << 10), (1 << 10));
-#else
 	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
 	(void)TextureWidth; (void)TextureHeight;
-#endif
 }
 
 void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
@@ -4134,40 +3708,8 @@ void COnScreen__Draw16BitScaledTexture(Gfx **ppDLP,
 /* ★ P5 (TUROK_GBI_DL): same class as COnScreen__Draw16BitTexture — pure GBI emit, only caller is
  * the native `else` at :4128. Gate only the emit half; the rect arithmetic above is cheap and
  * left in place so the `#else` below can reference every parameter. */
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
-									TextureWidth, TextureHeight, 0,
-									G_TX_NOMIRROR, G_TX_NOMIRROR,
-								   G_TX_NOMASK, G_TX_NOMASK,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(pTexture), G_IM_FMT_RGBA, G_IM_SIZ_16b,
-							  TextureWidth, TextureHeight, 0,
-							  G_TX_NOMIRROR, G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, (TextureWidth/16), 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						(TextureWidth-1) << 2, (TextureHeight-1) << 2);
-
-   gSPScisTextureRectangle((*ppDLP)++,
-							  xPosInt, yPosInt,
-							  xRightPosInt, yBottomPosInt,
-							  G_TX_RENDERTILE,
-							  0, 0, xstep, ystep);
-#else
 	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
 	(void)TextureWidth; (void)TextureHeight; (void)XScale; (void)YScale;
-#endif
 }
 
 
@@ -4183,40 +3725,8 @@ void COnScreen__Draw16BitScrollTexture(Gfx **ppDLP,
 											int TextureWidth, int TextureHeight,
 											int XOff, int YOff)
 {
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
-									TextureWidth, TextureHeight, 0,
-								   G_TX_WRAP, G_TX_WRAP,
-								   5, 5,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(pTexture), G_IM_FMT_RGBA, G_IM_SIZ_16b,
-							  TextureWidth, TextureHeight, 0,
-							  G_TX_WRAP, G_TX_WRAP,
-							  5, 5,
-							  G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, (TextureWidth/16), 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						(TextureWidth-1) << 2, (TextureHeight-1) << 2);
-
-
-   gSPTextureRectangle((*ppDLP)++,
-							  (XPos << 2), (YPos << 2),
-							  ((XPos + (TextureWidth-XOff)) << 2), ((YPos + (TextureHeight-YOff)) << 2),
-							  G_TX_RENDERTILE,
-							  (XOff<<5), (YOff<<5), (1 << 10), (1 << 10));
-#else
 	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
 	(void)TextureWidth; (void)TextureHeight; (void)XOff; (void)YOff;
-#endif /* TUROK_GBI_DL */
 }
 
 void COnScreen__Draw16BitClipTexture(Gfx **ppDLP,
@@ -4226,41 +3736,8 @@ void COnScreen__Draw16BitClipTexture(Gfx **ppDLP,
 											 int TextureWidth, int TextureHeight,
 											 int XSize, int YSize)
 {
-#if TUROK_GBI_DL
-	_gDPLoadTextureBlock_4b((*ppDLP)++,
-									RDP_ADDRESS(pOpacity), 256, G_IM_FMT_I,
-									TextureWidth, TextureHeight, 0,
-									G_TX_NOMIRROR, G_TX_NOMIRROR,
-									G_TX_NOMASK, G_TX_NOMASK,
-									G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(pTexture), G_IM_FMT_RGBA, G_IM_SIZ_16b,
-							  TextureWidth, TextureHeight, 0,
-							  G_TX_NOMIRROR, G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetTile((*ppDLP)++,
-				  G_IM_FMT_I, G_IM_SIZ_4b, (TextureWidth/16), 256, 1,
-				  0,
-				  0, 0, 0,
-				  0, 0, 0);
-	gDPSetTileSize((*ppDLP)++,
-						1, 0, 0,
-						(TextureWidth-1) << 2, (TextureHeight-1) << 2);
-
-
-
-   gSPTextureRectangle((*ppDLP)++,
-							  (XPos << 2), (YPos << 2),
-							  ((XPos + XSize) << 2), ((YPos + YSize) << 2),
-							  G_TX_RENDERTILE,
-							  0, 0, (1 << 10), (1 << 10));
-#else
 	(void)ppDLP; (void)pTexture; (void)pOpacity; (void)XPos; (void)YPos;
 	(void)TextureWidth; (void)TextureHeight; (void)XSize; (void)YSize;
-#endif /* TUROK_GBI_DL */
 }
 
 
@@ -4399,7 +3876,6 @@ void COnScreen__DrawCompass(UINT16 *pBuffer, COnScreen *pThis)
 */
 
 
-
 // -------------------------------------------------------------------------------------------------------------
 //
 // ONSCREEN TEXT DISPLAY
@@ -4496,8 +3972,6 @@ BOOL COnScreen__SearchForId(int id)
 	}
 	return FALSE ;
 }
-
-
 
 
 void COnScreen__UpdateGameText(Gfx **ppDLP)

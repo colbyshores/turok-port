@@ -1,5 +1,5 @@
-#ifndef GFX_PC_H
-#define GFX_PC_H
+#ifndef GFX_TEXCACHE_H
+#define GFX_TEXCACHE_H
 
 #include <stdbool.h>
 #include <stddef.h>

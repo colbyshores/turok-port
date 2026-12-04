@@ -27,13 +27,8 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
@@ -43,15 +38,6 @@
  * (no G_MW_CLIP case) and no native reader; PipeSync/TextureFilter/TexturePersp
  * likewise. Cycle/geometry feed the native copies at DL=0. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_PIPE_SYNC(p)     gDPPipeSync((p)++)
-#define TUROK_CYCLE(p, c)      gDPSetCycleType((p)++, (c))
-#define TUROK_CLIP(p, r)       gSPClipRatio((p)++, r)
-#define TUROK_TEXFILTER(p, v)  gDPSetTextureFilter((p)++, (v))
-#define TUROK_TEXPERSP(p, v)   gDPSetTexturePersp((p)++, (v))
-#define TUROK_GEOM_SET(p, m)   gSPSetGeometryMode((p)++, (m))
-#define TUROK_GEOM_CLR(p, m)   gSPClearGeometryMode((p)++, (m))
-#else
 #define TUROK_PIPE_SYNC(p)     ((void)0)
 #define TUROK_CYCLE(p, c)      turok_native_walk_cycle_type((uint32_t)(c))
 #define TUROK_CLIP(p, r)       ((void)0)
@@ -59,7 +45,6 @@
 #define TUROK_TEXPERSP(p, v)   ((void)0)
 #define TUROK_GEOM_SET(p, m)   turok_native_walk_geometry_mode(0u, (uint32_t)(m))
 #define TUROK_GEOM_CLR(p, m)   turok_native_walk_geometry_mode((uint32_t)(m), 0u)
-#endif
 #else
 #define TUROK_PIPE_SYNC(p)     gDPPipeSync((p)++)
 #define TUROK_CYCLE(p, c)      gDPSetCycleType((p)++, (c))
@@ -207,7 +192,6 @@ void CScene__Destruct(CScene *pThis)
 }
 
 
-
 #ifdef IG_DEBUG
 void CScene__AddCollisionInstance(CScene *pThis, CInstanceHdr *pInst)
 {
@@ -342,7 +326,6 @@ void CScene__CartridgeIndexReceived(CScene *pThis, CCacheEntry **ppceTarget)
                             &pThis->m_pceBinaryTypes,
                             rpBinaryTypes, binaryTypesSize,
                             "Binary Block Types");
-
 
 
    CIndexedSet__Destruct(&isIndex);
@@ -1256,7 +1239,6 @@ void CScene__SetupRealTimeLight(CScene *pThis)
 }
 
 
-
 void CScene__LevelInfoReceived(CScene *pThis, CCacheEntry **ppceTarget)
 {
 	void			*pbRomLevel;
@@ -1824,7 +1806,6 @@ void CScene__DecompressInstances(CScene *pThis, CCacheEntry **ppceTarget)
 						pGameInstance->m_AI.m_TeleportTime = CGameRegion__GetGroundHeight(pGameInstance->ah.ih.m_pCurrentRegion, pGameInstance->ah.ih.m_vPos.x, pGameInstance->ah.ih.m_vPos.z) ;
 					}
 					break ;
-
 
 
 				case AI_OBJECT_DEVICE_PORTAL:
@@ -4083,15 +4064,6 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			 * frame reads `rdp.env_color` (the rasteriser's consumers are compiled out, and the
 			 * marker only publishes fog/geometry/MP). So with the display-list build off the
 			 * word has no reader. */
-#if TUROK_GBI_DL
-// /*
-			gDPSetEnvColor((*ppDLP)++,
-								 pThis->m_LevelInfo.m_WhiteColor[0],
-								 pThis->m_LevelInfo.m_WhiteColor[1],
-								 pThis->m_LevelInfo.m_WhiteColor[2],
-								 255);
-// */
-#endif
 /*
 			gDPSetEnvColor((*ppDLP)++,
 								 pThis->m_LevelInfo.m_BlackColor[0],
@@ -4140,16 +4112,6 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			ASSERT(FALSE);
 			break;
 	}
-
-
-
-
-
-
-
-
-
-
 
 
   	TUROK_GEOM_CLR(*ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
@@ -4416,13 +4378,6 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 					 * other is the staging-failure fan below); everything else the file emits is state
 					 * AUTHORITY (clip ratio, G_FOG clear, cycle type, env colour, the identity matrix) that
 					 * a native draw still reads through the interpreter at its marker, so it stays. */
-#if TUROK_GBI_DL
-   			gSPVertex((*ppDLP)++,
-							 RSP_ADDRESS(fv[even_odd][l][side]),
-							 3, 0);
-
-				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
-#endif
 				}
 			}
 		}
@@ -4475,9 +4430,6 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 		idx = tgfx_native_stage_dyn(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS);
 		if (idx != 0)
 		{
-			#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-			#endif
 			{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*);
 			  extern void *stderr;
 			  if (getenv("TUROK_NATIVE_SKYLOG"))
@@ -4485,17 +4437,6 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				        nSkyDyn / 3, (int) mat.key.combine, (int) mat.key.render,
 				        mat.env[0], mat.env[1], mat.env[2]); }
 		}
-#if TUROK_GBI_DL
-		else
-		{
-			/* staging failed: re-emit the fan on the GBI path (the loop above did not) */
-			for (i = 0; i + 2 < nSkyDyn; i += 3)
-			{
-				gSPVertex((*ppDLP)++, RSP_ADDRESS(skyDyn), 3, 0);
-				gSP1Triangle((*ppDLP)++, 0, 1, 2, 0);
-			}
-		}
-#endif
 	}
 #endif
 }
@@ -4536,7 +4477,6 @@ CROMRegionSet* CScene__GetRegionAttributes(CScene *pThis, CGameRegion *pRegion)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CScene__GeneratePickup()
@@ -4567,7 +4507,6 @@ CDynamicSimple *CScene__GeneratePickup(CScene *pThis, CGameRegion *pRegion,
 														 vVel,
 														 vPos, pRegion, Time) ;
 }
-
 
 
 /*****************************************************************************

@@ -289,8 +289,6 @@ CBossModeInfo	MantisModeTable[] =
 } ;
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //
 // Scripts:
@@ -379,7 +377,6 @@ INT16	RightWallAttackScript_Stage2[]=
 	MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_A_MODE,
 	0
 } ;
-
 
 
 // Stage3
@@ -484,8 +481,6 @@ INT16	CeilingAttackScript_Stage4[]=
 } ;
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //
 // Special fx lights
@@ -522,9 +517,6 @@ DEFINE_SPECIALFX_SCRIPT(MantisFxHit)
 	SPECIALFX_SCRIPT_SET_COLOR(255,255,255, MAX_COL/4)
 	SPECIALFX_SCRIPT_FADE_COLOR(255,255,255, MIN_COL, 0.1)
 END_SPECIALFX_SCRIPT
-
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -600,9 +592,6 @@ CMantisStageInfo MantisStageInfo[] =
 } ;
 
 
-
-
-
 /*****************************************************************************
 *
 *
@@ -612,7 +601,6 @@ CMantisStageInfo MantisStageInfo[] =
 *
 *
 *****************************************************************************/
-
 
 
 /*****************************************************************************
@@ -712,9 +700,6 @@ CBoss *Mantis_Initialise(CGameObjectInstance *pThis)
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *	Function:		CCollisionInfo__SetMantisCollisionDefaults()
@@ -746,10 +731,6 @@ void CCollisionInfo__SetMantisCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->AirFriction				= 0.0;
 	pThis->WaterFriction				= 0.0;
 }
-
-
-
-
 
 
 /*****************************************************************************
@@ -803,12 +784,6 @@ void Mantis_SetupStageInfo(CGameObjectInstance *pThis, CMantis *pMantis, CMantis
 }
 
 
-
-
-
-
-
-
 /*****************************************************************************
 *
 *
@@ -818,7 +793,6 @@ void Mantis_SetupStageInfo(CGameObjectInstance *pThis, CMantis *pMantis, CMantis
 *
 *
 *****************************************************************************/
-
 
 
 /*****************************************************************************
@@ -914,10 +888,6 @@ void Mantis_Update(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_SetupMode()
@@ -990,7 +960,6 @@ void Mantis_CheckForDeath(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		Mantis_UpdateAnimSpeed()
@@ -1051,8 +1020,6 @@ void Mantis_UpdateAnimSpeed(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_PreDraw()
@@ -1085,7 +1052,6 @@ void Mantis_PreDraw(CGameObjectInstance *pThis, CMantis *pMantis, Gfx **ppDLP)
 	AI_GetDyn(pThis)->m_dwStatusFlags &= ~AI_EV_HIT ;
 
 
-
 	// Read special fx scripts
 	CSpecialFx__Update(&pMantis->m_SpecialFx) ;
 	CSpecialFx__Update(&pMantis->m_FlashSpecialFx) ;
@@ -1113,13 +1079,8 @@ void Mantis_PreDraw(CGameObjectInstance *pThis, CMantis *pMantis, Gfx **ppDLP)
 *****************************************************************************/
 void Mantis_PostDraw(CGameObjectInstance *pThis, CMantis *pMantis, Gfx **ppDLP)
 {
-#if TUROK_GBI_DL
-	gSPSetLights1((*ppDLP)++, thelight);
-#else
 	turok_native_walk_lights1(&thelight);
-#endif
 }
-
 
 
 /*****************************************************************************
@@ -1193,7 +1154,6 @@ CVector3	WallJumpPositions[] =
 } ;
 
 
-
 INT32 Mantis_ChooseWallJumpPos(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	INT32	Chosen = -1 ;
@@ -1249,9 +1209,6 @@ INT32 Mantis_ChooseWallJumpPos(CGameObjectInstance *pThis, CMantis *pMantis)
 
 	return pMantis->m_WallToAimForJumpPos ;
 }
-
-
-
 
 
 INT32 Mantis_ClosestWall(CGameObjectInstance *pThis, CMantis *pMantis)
@@ -1352,7 +1309,6 @@ INT32 Mantis_ClosestWall(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
 INT32 Mantis_DividingWall(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	CGameObjectInstance *pTurok = CEngineApp__GetPlayer(GetApp()) ;
@@ -1403,7 +1359,6 @@ INT32 Mantis_DividingWall(CGameObjectInstance *pThis, CMantis *pMantis)
 
 	return Wall ;
 }
-
 
 
 void Mantis_UpdateAction(CGameObjectInstance *pThis, CMantis *pMantis)
@@ -1500,7 +1455,6 @@ void Mantis_UpdateAction(CGameObjectInstance *pThis, CMantis *pMantis)
 	}
 #endif
 }
-
 
 
 /*****************************************************************************
@@ -1625,9 +1579,6 @@ void Mantis_GetTarget(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_FacingTurok()
@@ -1646,8 +1597,6 @@ BOOL Mantis_FacingTurok(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	return (abs(pMantis->m_Boss.m_DeltaAngle) < ANGLE_DTOR(10)) ;
 }
-
-
 
 
 /*****************************************************************************
@@ -1742,8 +1691,6 @@ BOOL Mantis_WallAtSide(CGameObjectInstance *pThis, CMantis *pMantis, FLOAT Dir)
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_WallAtLeftSide()
@@ -1765,7 +1712,6 @@ BOOL Mantis_WallAtLeftSide(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		Mantis_WallAtRightSide()
@@ -1785,7 +1731,6 @@ BOOL Mantis_WallAtRightSide(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	return Mantis_WallAtSide(pThis, pMantis, ANGLE_PI/2) ;
 }
-
 
 
 /*****************************************************************************
@@ -1841,7 +1786,6 @@ BOOL Mantis_NearWall(CGameObjectInstance *pThis, CMantis *pMantis)
 
 	return FALSE ;
 }
-
 
 
 /*****************************************************************************
@@ -1922,8 +1866,6 @@ void Mantis_CheckHitByExplosion(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_MaxWalkCheck()
@@ -1960,7 +1902,6 @@ BOOL Mantis_MaxWalkCheck(CGameObjectInstance *pThis, CMantis *pMantis, MantisSet
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		Mantis_ShouldStayOnWall()
@@ -1982,9 +1923,6 @@ BOOL Mantis_ShouldStayOnWall(CGameObjectInstance *pThis, CMantis *pMantis)
 	// Get target
 	return (pMantis->m_Boss.m_DistFromTarget <= MANTIS_STAY_ON_WALL_MAX_DIST) ;
 }
-
-
-
 
 
 /*****************************************************************************
@@ -2022,9 +1960,6 @@ BOOL Mantis_CanSpit(CGameObjectInstance *pThis, CMantis *pMantis)
 
 	return TRUE ;
 }
-
-
-
 
 
 /*****************************************************************************
@@ -2079,9 +2014,6 @@ void Mantis_CheckForCollapsingWall(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *	Function:		Mantis_StartGlow()
@@ -2101,10 +2033,6 @@ void Mantis_StartGlow(CGameObjectInstance *pThis, CMantis *pMantis, INT16 Count)
 	// Only glow if mantis is attacking
 //	CSpecialFx__StartScript(&pMantis->m_SpecialFx, pMantis->m_pStageInfo->pAttackGlowFx) ;
 }
-
-
-
-
 
 
 /*****************************************************************************
@@ -2213,8 +2141,6 @@ void Mantis_Code_FloorMovement(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:		 MANTIS_SLEEPING_FLOOR_MODE,
 //	Description: Pausing before breaking out of cacoon
@@ -2301,8 +2227,6 @@ void Mantis_Code_RAGE_FLOOR(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:		 MANTIS_???_FLOOR_MODE,
 //	Description: All attacks on the floor
@@ -2355,9 +2279,6 @@ void Mantis_Code_FloorAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
-
 void Mantis_Setup_CeilingAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 #if DEBUG_MANTIS_CEILING_TURNS
@@ -2385,7 +2306,6 @@ void Mantis_Code_CeilingAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 	if (pThis->m_asCurrent.m_cFrame >= (pThis->m_asCurrent.m_nFrames - 5))
 		Mantis_SetupMode(pThis, MANTIS_IDLE_CEILING_MODE) ;
 }
-
 
 
 void Mantis_Setup_LeftWallAttack(CGameObjectInstance *pThis, CMantis *pMantis)
@@ -2418,8 +2338,6 @@ void Mantis_Code_LeftWallAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 void Mantis_Setup_RightWallAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	// Going to break a wall? If so jump back to the floor
@@ -2448,7 +2366,6 @@ void Mantis_Code_RightWallAttack(CGameObjectInstance *pThis, CMantis *pMantis)
 			Mantis_Setup_RightWallAttack(pThis, pMantis) ;
 	}
 }
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2525,8 +2442,6 @@ void Mantis_Code_CeilingMovement(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:		 MANTIS_JUMP_CEILING_TO_FLOOR_MODE,
 //	Description: Jumping from ceiling back down to the floor
@@ -2540,10 +2455,6 @@ void Mantis_Code_JUMP_CEILING_TO_FLOOR(CGameObjectInstance *pThis, CMantis *pMan
 	if (pThis->m_asCurrent.m_cFrame >= (pThis->m_asCurrent.m_nFrames - 5))
 		Mantis_SetupMode(pThis, MANTIS_IDLE_FLOOR_MODE) ;
 }
-
-
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2688,9 +2599,6 @@ void Mantis_Code_JUMP_FLOOR_B(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
-
-
 /////////////////////////////////////////////////////////////////////////////
 //	Mode:			 MANTIS_JUMP_FLOOR_C_MODE
 //	Description: Landing back on floor
@@ -2713,8 +2621,6 @@ void Mantis_Code_JUMP_FLOOR_C(CGameObjectInstance *pThis, CMantis *pMantis)
 	if (pThis->m_asCurrent.m_cFrame >= (pThis->m_asCurrent.m_nFrames - 5))
 		Mantis_SetupMode(pThis, MANTIS_IDLE_FLOOR_MODE) ;
 }
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2852,7 +2758,6 @@ void Mantis_Code_JumpToWallC(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:		 MANTIS_JUMP_LEFT_WALL_TO_FLOOR_MODE,
 //					 MANTIS_JUMP_RIGHT_WALL_TO_FLOOR_MODE
@@ -2883,8 +2788,6 @@ void Mantis_Code_JumpWallToCeiling(CGameObjectInstance *pThis, CMantis *pMantis)
 	if (pThis->m_asCurrent.m_cFrame >= (pThis->m_asCurrent.m_nFrames - 5))
 		Mantis_Setup_CeilingAttack(pThis, pMantis) ;
 }
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2947,7 +2850,6 @@ void Mantis_Code_ExplodeLeftWall(CGameObjectInstance *pThis, CMantis *pMantis)
 }
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:		 MANTIS_EXPLODE_RIGHT_WALL_MODE,
 //	Description: Just been hit by an explosion on a right wall
@@ -2961,9 +2863,6 @@ void Mantis_Code_ExplodeRightWall(CGameObjectInstance *pThis, CMantis *pMantis)
 	if (pThis->m_asCurrent.m_cFrame >= (pThis->m_asCurrent.m_nFrames - 5))
 		Mantis_Setup_RightWallAttack(pThis, pMantis) ;
 }
-
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -2992,7 +2891,6 @@ void Mantis_Code_DEATH(CGameObjectInstance *pThis, CMantis *pMantis)
 	AI_Event_Dispatcher(&pTurok->ah.ih, &pTurok->ah.ih, AI_MEVENT_PRESSUREPLATE,
 							  pTurok->ah.ih.m_pEA->m_dwSpecies, pTurok->ah.ih.m_vPos, MANTIS_LEVEL_CRYSTAL_ID+100) ;
 }
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -3035,7 +2933,6 @@ void Mantis_Code_CINEMA(CGameObjectInstance *pThis, CMantis *pMantis)
 		}
 	}
 }
-
 
 
 /*****************************************************************************

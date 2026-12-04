@@ -31,57 +31,20 @@
  * UNGATED, so they must be defined on every target. See turok_align.h. */
 #include "turok_align.h"
 
-/* ── TUROK_GBI_DL — THE P5 BUILD FLAG (UNCONDITIONAL: PC + 3DS + N64) ───────────────────────
- * Phase 5 of GBI_FREE_SPEC.md is "delete the GBI from the game path": stop BUILDING display
- * lists (`gSP*`/`gDP*` emits) and keep Fast3D only as a debug build. That is a COMPILE-TIME
- * gate, not a runtime mask, and this is it:
+/* ── TUROK_GBI_DL — the GBI-removal build flag, now retired ───────────────────────────
+ * The GBI is gone from the game path: the flag is pinned 0 on every target (below),
+ * the =1 branches have been stripped from the tree, and the Fast3D interpreter
+ * (port/fast3d/gfx_pc.cpp + gfx_cc.cpp) is deleted. The game stages its draws
+ * directly into the native ordered command stream; there are no display lists.
  *
- *   TUROK_GBI_DL=1             — RETIRED on port targets (2026-12-04): the Fast3D interpreter
- *                              (port/fast3d/gfx_pc.cpp + gfx_cc.cpp) was deleted after the
- *                              census reached 0 and the native path was verified against it
- *                              (oracle + 16/16 golden A/B + Mandarine A/B). Port builds pin
- *                              the flag to 0; the =1 branches remain in source as the record
- *                              of the reference semantics. The N64 first-party tree still
- *                              builds its DL renderer (flag 1 there, below).
- *   TUROK_GBI_DL=0 (PC + 3DS) — the GBI emits in the converted files compile out (the native
- *                              staging calls are NOT gated, so the native path still draws).
- *
- * It is defined here, UNCONDITIONALLY, for two reasons: (a) the game source may test it in a
- * file that the N64 build also compiles, and an undefined macro reads as 0 in `#if` — which
- * would silently delete the N64's only renderer; (b) all three targets see the same default.
- *
- * ★ THE DEFAULT IS TARGET-AWARE: PC and 3DS are NATIVE-ONLY (the flag is 0), while the legacy N64
- * tree keeps the display-list renderer (the flag is 1). The build scripts also pass
- * `-DTUROK_GBI_DL=...` explicitly (tools/build_port.sh, Makefile.3ds), so the command line wins;
- * this header's default is the backstop for any build path that does NOT pass one.
- *
- * ★ The MECHANISM's limit, measured, not assumed: the native markers (gDPNoOpTag) ride the same
- * DL and the marker's matrix is the interpreter's LIVE MP, so a file can only be converted once
- * every seam it stages THROUGH the interpreter in that file has a transport. Convert file by
- * file (see docs/gbi-free/PROGRESS.md P5), and verify with a pixel-equivalence capture of the
- * TUROK_NATIVE=all arm (TUROK_GBI_DL=1 vs 0) before moving on.
- *
- * ★ WHAT IS LEFT AT `=0` (iter 315 census, `TUROK_NATIVE_DLCOUNT`, w0/pause/map): the frame DL is
- * 2146 commands with **zero** geometry/raster ops (G_VTX 0, G_TRI1 0, G_TRI2 0, G_CULLDL 0, G_LINE3D
- * 0, G_TEXRECT 0, G_FILLRECT 0) against 15692 commands and 737/5038/250 when the DL is live (=1,
- * TUROK_NATIVE=0). The remainder is ONLY 344 G_NOOP markers + the state words those markers read
- * back (geometry mode ~723, MP matrices 287+21 POPMTX, lookat 6) + ~110 rdp words with no consumer.
- * So "Fast3D behind a build flag" = replace `gfx_run_dl` with a state-only marker walker; the
- * rasteriser half is already unreachable. See
- * findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md.
- *
- * ★ THE PER-FILE FINISH LINE IS A COUNT, measured on the PREPROCESSED text:
- * `tools/gbi_census.sh` counts the GBI commands each game TU still emits at a given flag, and
- * `tools/gbi_sites.py` names the source lines whose GBI calls are not behind a `TUROK_GBI_DL`
- * gate. At `=0` the census reports ZERO GBI DRAW commands anywhere in the game source; what
- * survives is STATE plus the native markers. */
-#ifndef TUROK_GBI_DL
-#  if defined(PLATFORM_PORT) || defined(PLATFORM_3DS)
-#    define TUROK_GBI_DL 0
-#  else
-#    define TUROK_GBI_DL 1
-#  endif
-#endif
+ * `tools/gbi_census.sh` remains as the mechanical guard: it asserts ZERO GBI
+ * commands in the preprocessed game TUs. `tools/gbi_sites.py` names any line
+ * that would reintroduce one. See docs/gbi-free/HANDOFF-GBI-FREE-CONTINUATION.md
+ * for the removal record. */
+/* Pinned 0 on every target: the =1 interpreter (port/fast3d/gfx_pc.cpp +
+ * gfx_cc.cpp) was deleted, so no =1 build can link anywhere. The game never
+ * emits a display list; the native ordered command stream is the renderer. */
+#define TUROK_GBI_DL 0
 
 /* 3DS hang/crash trace: TUROK_TRACE("...") writes one line to sdmc:/3ds/turok/boot.log (when
  * `debug 1` in turok.cfg). The game source uses it UNGATED (e.g. the teleporter/warp chain), so

@@ -45,23 +45,14 @@ extern float g_cfg_drawdist;   /* draw-distance slider (1..~3); defined in port/
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_LIGHTS1(pp, name)     gSPSetLights1((*(pp))++, name)
-#else
 #define TUROK_LIGHTS1(pp, name)     turok_native_walk_lights1(&(name))
-#endif
 #else
 #define TUROK_LIGHTS1(pp, name)     gSPSetLights1((*(pp))++, name)
 #endif
@@ -78,7 +69,6 @@ extern float g_cfg_drawdist;   /* draw-distance slider (1..~3); defined in port/
 //#define RANDOM_AI
 //#define BOUNDS_HULKS
 //#define PLANT_FIX
-
 
 
 #define USE_ORIGINAL_MATRIX		0
@@ -459,7 +449,6 @@ void CGameRegion__FromWater(CGameRegion *pThis)
 }
 
 
-
 // changes the region set to be instant death
 // note REGIONSET, not individual triangle...
 void CGameRegion__MakeInstantDeath(CGameRegion *pThis)
@@ -501,9 +490,6 @@ void CGameRegion__UnMakeWarp(CGameRegion *pThis)
 	if (pRegionSet)
 		pRegionSet->m_dwFlags &= ~REGFLAG_WARPENTRANCE ;
 }
-
-
-
 
 
 void CGameRegion__MakeFallDeath(CGameRegion *pThis)
@@ -913,7 +899,6 @@ BOOL CGameRegion__GetGroundIntersection(CGameRegion *pThis, CVector3 *pvStart, C
 
 	//if (pvEnd->y >= pvStart->y)
 	//	return FALSE;
-
 
 
 	normalDotMovementDelta = CVector3__Dot(&vNormal, &vDelta);
@@ -3785,7 +3770,6 @@ void CGameObjectInstance__Advance(CGameObjectInstance *pThis)
 		return ;
 
 
-
 	if (pThis->m_WaitingForAnim == -1)
 	{
 		// not waiting for animation from cache
@@ -5955,7 +5939,6 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 	CInstanceHdr			*pPickup;
 
 
-
 #if 0
 	// Call Steve's collision
 	CVector3__MultScaler(&vVelocity, &pThis->m_vVelocity, frame_increment) ;
@@ -5968,7 +5951,6 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 										  pCI,
 										  ClimbUp, ClimbDown, EnterWater, ExitWater, TRUE) ;
 #endif
-
 
 
 	//rmonPrintf("climbUp:%d, climbDown:%d\n", ClimbUp, ClimbDown);
@@ -7434,7 +7416,6 @@ BOOL CAnimInstanceHdr__IsObstructed(CAnimInstanceHdr *pThis,
 //	}
 
 
-
 	if (pThis->ih.m_pEA->m_dwTypeFlags & AI_TYPE_CLIMBER)
 	{
 		climbUp = TRUE;
@@ -8620,7 +8601,6 @@ void CROMSoundElement__TakeFromElement(CROMSoundElement *pThis, CSoundElement *p
 #endif
 
 
-
 #ifndef WIN32
 
 int g_turok_dodraw_bound = 0;   /* PORT: nNodes of the object currently in DoDraw — bounds pmtDrawMtxs[nNode] */
@@ -8964,7 +8944,6 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 								AnimDraw.Inter = FALSE;
 
 
-
 								// Update special general purpose mode ai
 								switch(pThis->m_Mode)
 								{
@@ -9071,7 +9050,6 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 */
 	//}
 }
-
 
 
 void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
@@ -9317,7 +9295,6 @@ int CInstanceHdr__GetTurokTextureIndex(CInstanceHdr *pThis, int nNode)
 
 	return 0 ;
 }
-
 
 
 int CInstanceHdr__GetTextureIndex(CInstanceHdr *pThis, int nType, int nNode)
@@ -9719,7 +9696,6 @@ int CInstanceHdr__GetGateTextureIndex(CInstanceHdr *pThis, int nNode)
 }
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 // Lock texture index
 /////////////////////////////////////////////////////////////////////////////
@@ -9923,7 +9899,6 @@ int CGameObjectInstance__GetTurokModelIndex(CGameObjectInstance *pThis, int nNod
 }
 
 
-
 // if TREX is active, make legs partially vanish
 int CGameObjectInstance__GetTurokCorpseModelIndex(CGameObjectInstance *pThis, int nNode)
 {
@@ -9987,13 +9962,6 @@ int CGameObjectInstance__GetTurokFeathersModelIndex(CGameObjectInstance *pThis, 
 
 	return 0 ;
 }
-
-
-
-
-
-
-
 
 
 #define PORTAL_MORPH_FRAMES	10

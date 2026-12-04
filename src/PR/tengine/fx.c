@@ -45,13 +45,8 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
@@ -61,17 +56,12 @@
 #include "debug.h"
 
 
-
-
-
-
 /*****************************************************************************
 *	Constants
 *****************************************************************************/
 #define	LEAVE_SWOOSHES_ONSCREEN		0
 
 #define	SWOOSH_EDGE_SCALER	1000.0
-
 
 
 /*****************************************************************************
@@ -190,7 +180,6 @@ CSwooshInfo	MantisLeftHandSwooshInfo =
 } ;
 
 
-
 //////////////////////////////////////////////////////////////////////////////
 // Mantis feet swooshes
 //////////////////////////////////////////////////////////////////////////////
@@ -251,14 +240,6 @@ CSwooshInfo MantisRightRearFootSwooshInfo =
 	2,									 	// No of edge vertices
 	MantisFeetSwooshVertices		// Edge vertices
 } ;
-
-
-
-
-
-
-
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -381,8 +362,6 @@ CSwooshInfo	CampaignerRightHandSwooshInfo =
 } ;
 
 
-
-
 //////////////////////////////////////////////////////////////////////////////
 //
 //	TRex
@@ -467,8 +446,6 @@ CSwooshInfo	LonghuntRightFootEvadeSwooshInfo =
 	2,										// No of edge vertices
 	LonghuntFootSwooshVertices		// Edge vertices
 } ;
-
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -574,9 +551,6 @@ CSwooshInfo	LonghuntRightToesSwooshInfo =
 #endif
 
 
-
-
-
 /*****************************************************************************
 *	Functions
 *****************************************************************************/
@@ -658,8 +632,6 @@ void CFxSystem__AddEdgeToSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Mtx *pmtDraw
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		CSwoosh__SetupEdgeVertices()
@@ -721,7 +693,6 @@ void CSwoosh__SetupEdgeVertices(CSwoosh *pThis, CSwooshEdge *pEdge, Vtx *pVertex
 		pVertexList++ ;
 	}
 }
-
 
 
 /*****************************************************************************
@@ -815,8 +786,6 @@ BOOL CFxSystem__UpdateSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh)
 }
 
 
-
-
 #ifdef PLATFORM_PORT
 /*****************************************************************************
 *
@@ -866,9 +835,6 @@ static void FxSwooshFlush(Gfx **ppDLP, TGfxMaterial *pmat)
 		UINT32 idx = tgfx_native_stage_dyn(s_fxSwooshStage, s_fxSwooshN, pmat, TGFX_PRIM_TRIS) ;
 		if (idx != 0)
 		{
-			#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu)) ;
-			#endif
 			s_fxSwooshStatVerts += s_fxSwooshN ;
 		}
 	}
@@ -1077,84 +1043,8 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 		FxSwooshTally(FALSE, 0) ;
 #endif
 
-#if TUROK_GBI_DL
-		/* P5: this is the ONLY Gfx the fx system emits, so with TUROK_GBI_DL=0 the whole ribbon
-		 * body below compiles away. Anything FxSwooshNative DECLINED (a ribbon wider than
-		 * FX_SWOOSH_MAX_RUNG, or a stage overflow it flushed early) then draws NOTHING — a named
-		 * P5 hole rather than a silent Fast3D fallback, which is exactly the point of the gate. */
-		// Add 1st edge matrix to display list
-	  	TUROK_MATRIX(ppDLP, &pEdge1->m_mMatrix, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
-
-		while((pEdge1) && (pEdge2) && (pEdge1->m_LifeTime > 0) && (pEdge2->m_LifeTime > 0))
-		{
-			// Allocate vertices for edge1
-			pVertexList = CFxSystem__AllocateVertexList(pThis, NoOfVertices) ;
-			if (!pVertexList)
-				return ;
-
-			// Setup edge1 vertex list
-			CSwoosh__SetupEdgeVertices(pSwoosh, pEdge1, pVertexList) ;
-
-			// Add edge1 vertices to display list
-			gSPVertex((*ppDLP)++,
-						 RSP_ADDRESS(pVertexList),
-						 NoOfVertices, 0) ;					// Total, Start index
-
-			// Add edge2 matrix to display list
-		  	TUROK_MATRIX(ppDLP, &pEdge2->m_mMatrix, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
-
-			// Allocate vertices for edge2
-			pVertexList = CFxSystem__AllocateVertexList(pThis, NoOfVertices) ;
-			if (!pVertexList)
-				return ;
-
-			// Setup edge2 vertex list
-			CSwoosh__SetupEdgeVertices(pSwoosh, pEdge2, pVertexList) ;
-
-			// Add edge2 vertices to display list
-			gSPVertex((*ppDLP)++,
-						 RSP_ADDRESS(pVertexList),
-						 NoOfVertices, NoOfVertices) ; 	// Total, Start index
-
-			// Add triangles to join edges
-			for (i = 0 ; i < NoOfSides ; i++)
-			{
-				gSP2Triangles((*ppDLP)++,
-								  i, NoOfVertices+i, NoOfVertices+i+1, 0,
-								  i, NoOfVertices+i+1, i+1, 0);
-			}
-
-			// Close edges?
-			if (pSwoosh->m_pInfo->m_Flags & SWOOSH_CLOSE_EDGES)
-			{
-				gSP2Triangles((*ppDLP)++,
-								  i, NoOfVertices+i, NoOfVertices, 0,
-								  i, NoOfVertices, 0, 0);
-			}
-
-			// Next edge
-			pEdge1 = pEdge2 ;
-			pEdge2 = (CSwooshEdge *)pEdge2->m_Node.m_pPrev ;
-		}
-#endif /* TUROK_GBI_DL */
 	}
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 /*****************************************************************************
@@ -1172,7 +1062,6 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 #define CFxSystem__SwooshListHead(pThis)				(CSwoosh *)pThis->m_SwooshList.m_ActiveList.m_pHead
 #define CFxSystem__AllocateSwoosh(pThis)				(CSwoosh *)CDynamicList__AllocateNode(&pThis->m_SwooshList)
 #define CFxSystem__DeallocateSwoosh(pThis, pNode)	CDynamicList__DeallocateNode(&pThis->m_SwooshList, (CNode *)pNode)
-
 
 
 /*****************************************************************************
@@ -1268,7 +1157,6 @@ Vtx *CFxSystem__AllocateVertexList(CFxSystem *pThis, INT32 NoOfVertices)
 		return pVtx ;
 	}
 }
-
 
 
 /*****************************************************************************
@@ -1370,11 +1258,6 @@ void CFxSystem__StopSwooshesOnObject(CFxSystem *pThis, CGameObjectInstance *pObj
 		pSwoosh = (CSwoosh *)pSwoosh->m_Node.m_pNext ;
 	}
 }
-
-
-
-
-
 
 
 /*****************************************************************************
@@ -1482,8 +1365,6 @@ void CFxSystem__UpdateSwooshes(CFxSystem *pThis)
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		CFxSystem__DrawSwooshes()
@@ -1513,8 +1394,6 @@ void CFxSystem__DrawSwooshes(CFxSystem *pThis, Gfx **ppDLP)
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		CFxSystem__Draw()
@@ -1532,14 +1411,6 @@ void CFxSystem__DrawSwooshes(CFxSystem *pThis, Gfx **ppDLP)
 void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 {
 	// Set up draw stuff ready for transparent and colored polygons
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++) ;
-	CGeometry__SetRenderMode(ppDLP, G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2);
-	gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE) ;
-
-	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
-	gSPTexture((*ppDLP)++, 0, 0, 0, 0, G_OFF);
-#else
 	/* ★ P5 (TUROK_GBI_DL=0) — the GBI prologue is gone, but NOT the two decisions in it:
 	 * FxSwooshNative COPIES the engine's current_combine_mode/current_render_mode into the
 	 * native material (it never re-decides the mode), so the decision half has to survive the
@@ -1547,12 +1418,7 @@ void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 	 * set keeps the S9 material identical to the GBI arm's state with no display list involved. */
 	current_render_mode  = G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2 ;
 	current_combine_mode = G_CC_SHADE__G_CC_SHADE ;
-#endif
 	CTextureLoader__InvalidateTextureCache();
-#if TUROK_GBI_DL
-  	gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG);
-	gSPSetGeometryMode((*ppDLP)++, G_SHADE | G_SHADING_SMOOTH);
-#endif
 
 	// Update and draw those nice swooshes
 	CFxSystem__DrawSwooshes(pThis, ppDLP) ;
@@ -1567,12 +1433,6 @@ void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 }
 
 
-
-
-
-
-
-
 /*****************************************************************************
 *
 *
@@ -1582,7 +1442,6 @@ void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 *
 *
 *****************************************************************************/
-
 
 
 /*****************************************************************************
@@ -1659,7 +1518,6 @@ void AI_SEvent_SwooshLeftHand(CInstanceHdr *pThis, CVector3 vPos, float Value)
 		}
 	}
 }
-
 
 
 /*****************************************************************************
@@ -1750,7 +1608,6 @@ void AI_SEvent_SwooshAllFeet(CInstanceHdr *pThis, CVector3 vPos, float Value)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		AI_SEvent_SwooshLeftFoot()
@@ -1784,7 +1641,6 @@ void AI_SEvent_SwooshLeftFoot(CInstanceHdr *pThis, CVector3 vPos, float Value)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		AI_SEvent_SwooshRightFoot()
@@ -1816,7 +1672,6 @@ void AI_SEvent_SwooshRightFoot(CInstanceHdr *pThis, CVector3 vPos, float Value)
 		}
 	}
 }
-
 
 
 /*****************************************************************************
@@ -1881,7 +1736,6 @@ void AI_SEvent_SwooshWeapon2(CInstanceHdr *pThis, CVector3 vPos, float Value)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		AI_SEvent_SwooshTail()
@@ -1913,8 +1767,6 @@ void AI_SEvent_SwooshTail(CInstanceHdr *pThis, CVector3 vPos, float Value)
 		}
 	}
 }
-
-
 
 
 /*****************************************************************************
@@ -1950,7 +1802,6 @@ void AI_SEvent_SwooshLeftToes(CInstanceHdr *pThis, CVector3 vPos, float Value)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		AI_SEvent_SwooshRightToes()
@@ -1982,12 +1833,6 @@ void AI_SEvent_SwooshRightToes(CInstanceHdr *pThis, CVector3 vPos, float Value)
 		}
 	}
 }
-
-
-
-
-
-
 
 
 /*****************************************************************************
@@ -2046,7 +1891,6 @@ void CSpecialFx__StartScript(CSpecialFx *pThis, FLOAT *pScript)
 	pThis->m_Command = SPECIALFX_COMMAND_IDLE ;
 	pThis->m_pScript = pThis->m_pScriptStart = pScript ;
 }
-
 
 
 /*****************************************************************************
@@ -2231,7 +2075,6 @@ void CSpecialFx__Update(CSpecialFx *pThis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CSpecialFx__SetDrawFxVars()
@@ -2268,7 +2111,6 @@ void CSpecialFx__SetDrawFxVars(CSpecialFx *pThis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CSpecialFx__AddToDrawFxVars()
@@ -2297,7 +2139,6 @@ void CSpecialFx__AddToDrawFxVars(CSpecialFx *pThis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		RangeCheckFxVar()
@@ -2319,7 +2160,6 @@ void RangeCheckFxVar(FLOAT *pVar)
 	if (*pVar > 255)
 		*pVar = 255 ;
 }
-
 
 
 /*****************************************************************************
@@ -2365,9 +2205,6 @@ void PrepareDrawFxVars(void)
 	if ((Trans != MAX_OPAQ) && (Color != MIN_COL))
 		fx_mode = FXMODE_TOCOLORANDTRANSPARENT ;
 }
-
-
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2428,7 +2265,6 @@ CSwooshInfo	SwordSwooshInfo =
 } ;
 
 
-
 //////////////////////////////////////////////////////////////////////////////
 //	Silver mace weapon swoosh
 //////////////////////////////////////////////////////////////////////////////
@@ -2479,7 +2315,6 @@ CSwooshInfo	SceptreSwooshInfo =
 	2,										// No of edge vertices
 	SceptreSwooshVertices 			// Edge vertices
 } ;
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2534,7 +2369,6 @@ CSwooshInfo	Pole2aSwooshInfo =
 } ;
 
 
-
 //////////////////////////////////////////////////////////////////////////////
 //	Silver pole2b weapon swoosh
 //////////////////////////////////////////////////////////////////////////////
@@ -2559,7 +2393,6 @@ CSwooshInfo	Pole2bSwooshInfo =
 	2,										// No of edge vertices
 	Pole2bSwooshVertices				// Edge vertices
 } ;
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2588,7 +2421,6 @@ CSwooshInfo	ShotgunSwooshInfo =
 } ;
 
 
-
 //////////////////////////////////////////////////////////////////////////////
 //	Black rifle weapon swoosh
 //////////////////////////////////////////////////////////////////////////////
@@ -2615,7 +2447,6 @@ CSwooshInfo	RifleSwooshInfo =
 } ;
 
 
-
 //////////////////////////////////////////////////////////////////////////////
 //	Black pistol weapon swoosh
 //////////////////////////////////////////////////////////////////////////////
@@ -2640,7 +2471,6 @@ CSwooshInfo	PistolSwooshInfo =
 	2,										// No of edge vertices
 	PistolSwooshVertices				// Edge vertices
 } ;
-
 
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2818,9 +2648,6 @@ void AI_SEvent_HumanSwoosh(CGameObjectInstance *pThis)
 	if (Swoosh2 >= 0)
 		CFxSystem__AddObjectSwoosh(pFxSystem, pThis, pHumanSwooshTable[Swoosh2]) ;
 }
-
-
-
 
 
 /*****************************************************************************

@@ -15,18 +15,12 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -79,7 +73,6 @@
 // Position of menu selection 1!
 #define TITLEMENU_Y				4
 #define TITLEMENU_SPACING		15
-
 
 
 #define	MAX_PAUSE_VTXS		16
@@ -173,7 +166,6 @@ static char	text_areyousure[] = {"bist du sicher"} ;
 #endif
 
 
-
 #ifdef KANJI
 // ---------------------- Japanese text ---------------------------
 static char	text_resume[] = {0x2A, 0x41, 0x1D, 0x60, 0x6B, 0x7B, 0x70, -1};
@@ -263,14 +255,12 @@ char *trainingrequestor_text[]=
 } ;
 
 
-
 void CPause__ResetMenuItems(CPause *pThis);
 int CPause__GetPauseOptionAmt(CPause *pThis);
 int CPause__GetTitleOptionAmt(CPause *pThis);
 
 
 #define SFXTEST        1
-
 
 
 #if SFXTEST
@@ -940,7 +930,6 @@ char *test_sound_effects[]=
 //}
 
 
-
 void CPause__Construct(CPause *pThis)
 {
 	int		e, i ;
@@ -1006,7 +995,6 @@ void CPause__Construct(CPause *pThis)
 			pause_vtxs[e][i].v.cn[3] = 255;
 		}
 	}
-
 
 
 	//rmonPrintf("PAUSE\n");
@@ -1640,20 +1628,11 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	static Mtx	mPause ;
 	CMtxF	 		mfPause ;
 
-#if TUROK_GBI_DL
-	gDPPipeSync((*ppDLP)++) ;
-	gDPSetRenderMode((*ppDLP)++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
-	gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE) ;
-#endif
 	/* ★ DECISIONS, kept in both arms: CPause__DrawBar's native material copies this combine id, and
 	 * the direct gDPSetRenderMode above sets the XLU_SURF render mode the material names literally
 	 * (it never goes through CGeometry__SetRenderMode, so `current_render_mode` is NOT the bar's
 	 * mode — a native bar material must name XLU_SURF literally). */
 	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
-#if TUROK_GBI_DL
-  	gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG);
-	gSPSetGeometryMode((*ppDLP)++, G_SHADE | G_SHADING_SMOOTH);
-#endif
 
 	// create a model matrix, with proper 2d coordinates (0,0 topleft)
 	CMtxF__Scale(mfPause, 1, -1, 1);
@@ -1750,8 +1729,6 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 	b1b = BlendFLOAT(t2, b1, b2) ;
 
 
-
-
 	// top left
 	vtxs[polyvertex].v.ob[0] = x ;
 	vtxs[polyvertex].v.ob[1] = y ;
@@ -1827,7 +1804,6 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 	polyvertex++ ; 
 
 
-
 	// top3 left
 	vtxs[polyvertex].v.ob[0] = x ;
 	vtxs[polyvertex].v.ob[1] = y+h2 ;
@@ -1863,8 +1839,6 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 	vtxs[polyvertex].v.cn[2] = g1a ;
 	vtxs[polyvertex].v.cn[3] = 0 ;
 	polyvertex++ ; 
-
-
 
 
 	// bottom left
@@ -2022,40 +1996,15 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 		}
 		if (pidx != 0)
 		{
-			#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu)) ;
-			#endif
 		}
 		else
 #endif
 	{
-#if TUROK_GBI_DL
-	gSPVertex((*ppDLP)++,
-     			 RSP_ADDRESS(vtxs),
-     			 polyvertex, 0);
-
-	for (i=0; i<3; i++)
-	{
-		gSP2Triangles((*ppDLP)++,
-						  vertex+0, vertex+1, vertex+4, 0,
-						  vertex+1, vertex+5, vertex+4, 0);
-		gSP2Triangles((*ppDLP)++,
-						  vertex+1, vertex+2, vertex+5, 0,
-						  vertex+2, vertex+6, vertex+5, 0);
-		gSP2Triangles((*ppDLP)++,
-						  vertex+2, vertex+3, vertex+6, 0,
-						  vertex+3, vertex+7, vertex+6, 0);
-
-		vertex += 4;
-	}
-#endif /* TUROK_GBI_DL — P5: the bar's GBI body is gone once the staged marker carries it. */
 	}
 #ifdef PLATFORM_PORT
 	}
 #endif
 }
-
-
 
 
 void CPause__Draw(CPause *pThis, Gfx **ppDLP)
@@ -2124,7 +2073,6 @@ void CPause__Draw(CPause *pThis, Gfx **ppDLP)
 								TITLE_WIDTH-16, TITLEMENU_SPACING, pThis->m_Alpha) ;
 
 
-
 			switch (GetApp()->m_Difficulty)
 			{
 				case EASY:
@@ -2190,9 +2138,6 @@ void CPause__Draw(CPause *pThis, Gfx **ppDLP)
 			CPause__InitPolygon(ppDLP) ;
 			CPause__DrawBar(ppDLP, PAUSE_X+8, PAUSE_Y+PAUSEMENU_Y+(pThis->m_RealSelection*PAUSEMENU_SPACING),
 						PAUSE_WIDTH-16, PAUSEMENU_SPACING, pThis->m_Alpha) ;
-
-
-
 
 
 			// draw heading
@@ -2271,7 +2216,6 @@ void CPause__Draw(CPause *pThis, Gfx **ppDLP)
 
 
 }
-
 
 
 /*

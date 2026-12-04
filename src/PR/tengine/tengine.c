@@ -170,7 +170,6 @@ static char	text_areyousure[] = {0x6D, 0x72, 0x57, 0x4D, 0x7A, 0x57, 0x80, 0x4E,
 #endif
 
 
-
 // analog menu control defines
 #define	MENU_START_SPEED	249.0
 #define	MAX_MENU_SPEED		250.0
@@ -745,7 +744,6 @@ void CEngineApp__InitializeGameVars(CEngineApp *pThis)
 }
 
 
-
 void CEngineApp__SetupShadowVtxs()
 {
 	int	v;
@@ -914,20 +912,7 @@ void CEngineApp__Idle(CEngineApp *pThis, void *pArg)
 
 void CEngineApp__SetupSegments(CEngineApp *pThis)
 {
-#if TUROK_GBI_DL
-	/* ★ P5 (TUROK_GBI_DL=0): `gSPSegment(dlp, 0, 0x0)` is a provable NO-OP in this port, unlike
-	 * the frame-level emits below. It writes `segmentPointers[0] = 0` (`gfx_pc.cpp:2677`), which is
-	 * already the array's initial value (`static uintptr_t segmentPointers[16]` at
-	 * `gfx_pc.cpp:309` is zero-initialised and nothing else in the tree ever sets segment 0 —
-	 * `grep -rn gSPSegment src/PR/tengine` matches this line only; the other hits are the N64 SDK
-	 * sample trees). And `seg_addr`'s identity fall-through (`gfx_pc.cpp:3340`) means a zeroed
-	 * segment is also the RESOLUTION default: a display-list/vertex/texture word is passed through
-	 * verbatim. So on this port the emit neither loads nor clears anything. Kept for TUROK_GBI_DL=1
-	 * because it is the N64's physical-addressing declaration and a real RSP would need it. */
-	gSPSegment(pThis->m_pDLP++, 0, 0x0);
-#else
 	(void) pThis;	/* the entry point stays: it is where the frame's DL pointer is anchored */
-#endif
 }
 
 void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
@@ -966,19 +951,6 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
  * have no native reader and are gated out. Fill rectangles stay (their transports
  * are gated separately, per-function). */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_PIPE_SYNC(p)        gDPPipeSync((p)++)
-#define TUROK_CYCLE(p, c)         gDPSetCycleType((p)++, (c))
-#define TUROK_FOG_POS(p, a, b)    gSPFogPosition((p)++, (a), (b))
-#define TUROK_FOG_COLOR(p, r,g,b,a) gDPSetFogColor((p)++, (r), (g), (b), (a))
-#define TUROK_GEOM_SET(p, m)      gSPSetGeometryMode((p)++, (m))
-#define TUROK_DEPTH_SRC(p, v)     gDPSetDepthSource((p)++, (v))
-#define TUROK_TEXFILTER(p, v)     gDPSetTextureFilter((p)++, (v))
-#define TUROK_CDITHER(p, v)       gDPSetColorDither((p)++, (v))
-#define TUROK_ADITHER(p, v)       gDPSetAlphaDither((p)++, (v))
-#define TUROK_BLEND_COLOR(p, r,g,b,a) gDPSetBlendColor((p)++, (r), (g), (b), (a))
-#define TUROK_PRIM_DEPTH(p, z, dz)  gDPSetPrimDepth((p)++, (z), (dz))
-#else
 #define TUROK_PIPE_SYNC(p)        ((void)0)
 #define TUROK_CYCLE(p, c)         turok_native_walk_cycle_type((uint32_t)(c))
 #define TUROK_FOG_POS(p, a, b)    turok_native_walk_fog_position((int)(a), (int)(b))
@@ -990,7 +962,6 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
 #define TUROK_ADITHER(p, v)       ((void)0)
 #define TUROK_BLEND_COLOR(p, r,g,b,a) ((void)0)
 #define TUROK_PRIM_DEPTH(p, z, dz)  ((void)0)
-#endif
 #else
 #define TUROK_PIPE_SYNC(p)        gDPPipeSync((p)++)
 #define TUROK_CYCLE(p, c)         gDPSetCycleType((p)++, (c))
@@ -1005,15 +976,9 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
 #define TUROK_PRIM_DEPTH(p, z, dz)  gDPSetPrimDepth((p)++, (z), (dz))
 #endif
 
-#if TUROK_GBI_DL
-#define turokFrameClearFill(p, x0, y0, x1, y1)	gDPFillRectangle((p)++, x0, y0, x1, y1)
-#define turokClearColorImage(p, fmt, siz, w, addr)	gDPSetColorImage((p)++, fmt, siz, w, addr)
-#define turokClearFillColor(p, c)					gDPSetFillColor((p)++, c)
-#else
 #define turokFrameClearFill(p, x0, y0, x1, y1)	((void) 0)
 #define turokClearColorImage(p, fmt, siz, w, addr)	((void) 0)
 #define turokClearFillColor(p, c)					((void) 0)
-#endif
 
 void CEngineApp__ClearBuffers(CEngineApp *pThis)
 {
@@ -1140,17 +1105,13 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 	if (g_turok_native & TGFX_SEAM_S4)
 		tgfx_clear_depth_rect(sx, sy, ex, ey);
 
-	if (!TUROK_GBI_DL && (g_turok_native & TGFX_SEAM_S4))
+	if (g_turok_native & TGFX_SEAM_S4)
 	{
 		uint32_t idx = tgfx_native_stage_depth_clear();
 
 		if (idx != 0)
 		{
-#if TUROK_GBI_DL
-			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-#else
 			(void) idx;
-#endif
 		}
 
 	}
@@ -1174,9 +1135,6 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 	/* P5: the reset's EXECUTION is the staged op + marker above when the native path owns the frame;
 	 * this fill is Fast3D's execution of the same reset. The `gDPSetFillColor` load is gated with it
 	 * (both are read only by `gfx_dp_*`, compiled out at `TUROK_GBI_RASTER == 0`). */
-#if TUROK_GBI_DL
-	gDPFillRectangle(pThis->m_pDLP++, sx, sy, ex, ey);
-#endif
 //	TUROK_PIPE_SYNC(pThis->m_pDLP);
 
 	turokClearColorImage(pThis->m_pDLP, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
@@ -1245,19 +1203,8 @@ void CEngineApp__BuildDispList(CEngineApp *pThis)
 		TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 		CGeometry__SetCombineMode(&pThis->m_pDLP, G_CC_PRIMITIVE__G_CC_PRIMITIVE);
-	#if TUROK_GBI_DL
-	gDPSetPrimColor(pThis->m_pDLP++, 0, 0, 0, 0, 0, 0);
-#endif
 
-#if TUROK_GBI_DL
-		gDPFillRectangle(pThis->m_pDLP++, 0,			pCamera->m_LetterBoxTop,
-													 SCREEN_WD, pCamera->m_LetterBoxTop+1) ;
-#endif
 
-#if TUROK_GBI_DL
-		gDPFillRectangle(pThis->m_pDLP++, 0,			pCamera->m_LetterBoxBottom-1,
-													 SCREEN_WD, pCamera->m_LetterBoxBottom-1+1) ;
-#endif
 	}
 }
 
@@ -1558,18 +1505,6 @@ void CEngineApp__SetupDraw(CEngineApp *pThis)
 	// G_AD_PATTERN produces darker pixels on the cloud border
 	// G_AD_NOTPATTERN produces lighter pixels on the cloud border
 
-#if TUROK_GBI_DL
-	/* ★ P5 (TUROK_GBI_DL=0): both dithers are DEAD on every backend of this port. They write the
-	 * `other_mode_h` ALPHADITHER / COLORDITHER fields (`gbi.h:569` / `gbi.h:580`, the latter marked
-	 * "unsupported in HW 2.0"), and no reader exists: every `other_mode_h` consumer in `port/`
-	 * masks a DIFFERENT field — CYCLETYPE 20-21, TEXTFILT 12-13, TEXTLUT 14-15, TEXTDETAIL 16-17,
-	 * G_TP_PERSP, G_TL_LOD (`gfx_pc.cpp:1912,2068,2073,2174,2278,2283,2306,2410,2953-2956,3098,3234,
-	 * 3290-3292`) — and the only `dither` hit in the interpreter is G_AC_DITHER, an ALPHACOMPARE
-	 * value, not these fields. The native HAL has no dither input at all. */
-  	TUROK_CDITHER(pThis->m_pDLP, G_CD_MAGICSQ);
-	TUROK_ADITHER(pThis->m_pDLP, G_AD_NOTPATTERN);
-	//TUROK_ADITHER(pThis->m_pDLP, G_AD_PATTERN);
-#endif	// TUROK_GBI_DL
 #endif	// SCREEN_SHOT
 
 #ifdef USE_FOG
@@ -1624,7 +1559,6 @@ void CEngineApp__DrawLEGALSCREEN(CEngineApp *pThis)
 //	pThis->m_LastFogColor[3] = 0 ;
 
 //	pThis->m_Scene.m_pPlayer = NULL ;
-
 
 
 	CEngineApp__SetupDraw(pThis) ;
@@ -1772,9 +1706,6 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
-	#if TUROK_GBI_DL
-	gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
-#endif
 	}
 
 	// prepare to font textures
@@ -1793,7 +1724,6 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 
 	CEngineApp__DrawFade(pThis) ;
 }
-
 
 
 /*****************************************************************************
@@ -1854,9 +1784,6 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
-	#if TUROK_GBI_DL
-	gDPFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD-1, SCREEN_HT-1);
-#endif
 	}
 
 	CEngineApp__DrawWater(pThis);
@@ -2117,8 +2044,6 @@ void CEngineApp__DrawCREDITS(CEngineApp *pThis)
 }
 
 
-
-
 void CEngineApp__DoFlash(CEngineApp *pThis, u8 Flash, u8 FlashDec)
 {
 	CGameObjectInstance	*pPlayer;
@@ -2196,38 +2121,11 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 		uint32_t idx = tgfx_native_stage_tint(Color);
 		if (idx != 0)
 		{
-			#if TUROK_GBI_DL
-			gDPNoOpTag(pThis->m_pDLP++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-			#endif
 			return;
 		}
 	}
 #endif
 
-#if TUROK_GBI_DL
-	/* ★ P5 (TUROK_GBI_DL=0): this fallback is pure EMIT with no decision half — the native arm
-	 * above already returns whenever it stages the tint, and `tgfx_native_stage_tint` builds its
-	 * OWN material (`tgfx_common.c`: combine TGFX_CC_PRIMITIVE, render TGFX_RM_PASS_CLD_SURF_2D),
-	 * so neither the `CGeometry__Set*Mode` memo nor the interpreter's other-mode state is what the
-	 * native quad is shaded with. Nothing downstream reads a `current_*_mode` this block sets.
-	 * At TUROK_GBI_DL=0 the "fall through to the GBI fill when the stage pool is full" arm of the
-	 * X comment above no longer exists: a full stage pool DROPS the tint instead of drawing it. That
-	 * is the declared P5 endgame invariant — a TUROK_GBI_DL=0 frame is only correct under
-	 * `TUROK_NATIVE` with every seam carrying its transport, and the pool is sized for that frame. */
-	TUROK_PIPE_SYNC(pThis->m_pDLP);
-
-	TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
-	CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_CLD_SURF__G_RM_CLD_SURF2);
-
-	CGeometry__SetCombineMode(&pThis->m_pDLP, G_CC_PRIMITIVE__G_CC_PRIMITIVE);
-
-	gDPSetPrimColor(pThis->m_pDLP++,
-						 255, 255,											// LOD stuff
-						 Color[0], Color[1], Color[2],				// r g b
-						 Color[3]);											// a
-
-	gDPScisFillRectangle(pThis->m_pDLP++, 0, 0, SCREEN_WD, SCREEN_HT);
-#endif /* TUROK_GBI_DL */
 }
 
 // Checks camera mode before rendering tint
@@ -2239,7 +2137,6 @@ void CEngineApp__DrawTint(CEngineApp *pThis, BYTE Color[4])
 
 	CEngineApp__RenderTint(pThis, Color) ;
 }
-
 
 
 void CEngineApp__DrawFlash(CEngineApp *pThis)
@@ -2354,7 +2251,6 @@ void CEngineApp__SetupFadeTo(CEngineApp *pThis, DWORD Mode)
 //	if (Mode == MODE_LEGALSCREEN)
 //		CLegalScreen__Construct() ;
 }
-
 
 
 #define	PORTRAITNAME_APPEAR			1
@@ -2691,7 +2587,6 @@ void CEngineApp__WarpReturn(CEngineApp *pThis)
 }
 
 
-
 void CEngineApp__Warp(CEngineApp *pThis, int WarpID, int nType, BOOL StoreWarpReturn)
 {
 //	float Seconds[] = { 0.25, 0.5 };
@@ -2889,8 +2784,6 @@ void CEngineApp__DrawWater(CEngineApp *pThis)
 	if (pThis->m_UnderWater)
 		CEngineApp__RenderTint(pThis, pThis->m_FogColor);
 }
-
-
 
 
 // menu control left ?
@@ -3312,30 +3205,20 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	CEngineApp__SetupSegments(pThis);
 
 	// Initialize RSP state
-#if TUROK_GBI_DL
-	gSPDisplayList(pThis->m_pDLP++, RSP_ADDRESS(rspinit_dl));
-#else
 	/* rspinit_dl's state, fed natively: ClearGeometryMode(-1)+Set(G_ZBUFFER),
 	 * SetLights1(thelight); its viewport is mirrored by the camera's S4 path. */
 	turok_native_walk_geometry_mode(0xffffffffu, 0u);
 	turok_native_walk_geometry_mode(0u, (uint32_t) G_ZBUFFER);
 	turok_native_walk_lights1(&thelight);
-#endif
 	if (microcode_version == MICROCODE_LOW_PRECISION)
 		TUROK_GEOM_SET(pThis->m_pDLP, G_CLIPPING);
 
 	// Initialize RDP state
-#if TUROK_GBI_DL
-	gSPDisplayList(pThis->m_pDLP++, RDP_ADDRESS(rdpinit_dl));
-#else
 	/* rdpinit_dl's only native-consumed state: the 1-cycle type. Its scissor is
 	 * mirrored by the camera's S4 path; the texture/combinekey words have no
 	 * native reader. */
 	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
-#endif
 }
-
-
 
 
 void CEngineApp__UpdateSpiritMode(CEngineApp *pThis)
@@ -3387,8 +3270,6 @@ void CEngineApp__UpdateSpiritMode(CEngineApp *pThis)
 		pThis->m_LastFogColor[2] = pThis->m_FogColor[2] = (BYTE)((64 * sin(ANGLE_DTOR(speed * game_frame_number * 4 * 4))) + 128) & 0xf8 ;
 	}
 }
-
-
 
 
 #define REGIONSET_BLEND_LENGTH	(1*FRAME_FPS)
@@ -3571,12 +3452,6 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 	 * lives IN this list, so the list still has to terminate for `gfx_run` to walk it —
 	 * `gSPEndDisplayList` is what stops the walk (`gfx_pc.cpp` G_ENDDL -> cmd = NULL). They leave
 	 * only when the DL build itself leaves (the P5 acceptance step). */
-#if TUROK_GBI_DL
-	gDPFullSync(pThis->m_pDLP++);
-#endif
-#if TUROK_GBI_DL
-	gSPEndDisplayList(pThis->m_pDLP++);
-#endif
 
 	pFData->m_DisplayListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pDisplayList));
 
@@ -3609,12 +3484,6 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 
 		CEngineApp__DrawMap(pThis);
 
-	#if TUROK_GBI_DL
-	gDPFullSync(pThis->m_pDLP++);
-#endif	/* structural — see the note on the world list's terminator */
-	#if TUROK_GBI_DL
-	gSPEndDisplayList(pThis->m_pDLP++);
-#endif
 
 		pFData->m_LineListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pLineList));
 		ASSERT((pThis->m_pDLP - pFData->m_pLineList) < LINELIST_LEN);
@@ -4026,7 +3895,6 @@ void CEngineApp__Main(CEngineApp *pThis)
 	osViSetSpecialFeatures(OS_VI_DITHER_FILTER_ON);
 
 
-
 	// set the initial pause status to avoid flickering on fade up
 	pThis->m_Pause.m_Mode = PAUSE_NULL ;
 
@@ -4327,7 +4195,6 @@ void CEngineApp__Main(CEngineApp *pThis)
 						break;
 
 
-
 					// --------------------------- NEXT LEVEL ---------------------------
 					case MODE_RESETLEVEL:
 						ASSERT(nDisplayLists == MAX_DISPLAY_LISTS) ;
@@ -4507,7 +4374,6 @@ void CEngineApp__Main(CEngineApp *pThis)
 						pThis->m_Death = DEATH_NOT_DIEING;
 
 						pThis->m_nCurrentRegionSet = (DWORD) -1;
-
 
 
 						// auto checkpoint creation, incase die on new level,
@@ -4922,7 +4788,6 @@ void CEngineApp__UpdateLEGALSCREEN(CEngineApp *pThis)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CEngineApp__UpdateTITLE()
@@ -5034,13 +4899,6 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 		CEngineApp__SetupFadeTo(pThis, MODE_RESETLEVEL) ;
 	}
 }
-
-
-
-
-
-
-
 
 
 void CEngineApp__NewLife(CEngineApp *pThis)

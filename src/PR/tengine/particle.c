@@ -22,20 +22,12 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
-
-
-
 
 
 #define	USE_ORIGINAL_MATRIX	0
@@ -55,8 +47,6 @@
 #define SIN144	0.5877852
 #define SIN216	-0.5877852
 #define SIN288	-0.9510565
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -106,7 +96,6 @@ CSwooshInfo ExploArrowSwoosh2Info =
 	2,										// No of edge vertices
 	&ExploArrowSwooshVertices[2]	// Edge vertices
 } ;
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -477,7 +466,6 @@ CSwooshInfo Generic225SwooshInfo =
 } ;
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 // Rocket swoosh
 /////////////////////////////////////////////////////////////////////////////
@@ -504,8 +492,6 @@ CSwooshInfo RocketSwooshInfo =
 	2,										// No of edge vertices
 	RocketSwooshVertices				// Edge vertices
 } ;
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -573,14 +559,6 @@ CSwooshInfo TRexSwoosh2Info =
 	5,									// No of edge vertices
 	&TRexSwooshVertices[5]	// Edge vertices
 } ;
-
-
-
-
-
-
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -1310,7 +1288,6 @@ CParticle* CParticleSystem__FindMatchingSource(CParticleSystem *pThis,
 }
 
 
-
 void CParticle__CheckForStartingSwoosh(CParticle *pThis)
 {
 	// Add swooshes
@@ -1976,22 +1953,10 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 		 * dither/cycle-type/geometry-mode state. The two MATRIX builds below are NOT emits —
 		 * CParticle__CalculateOrientationMatrix uses mf_particle_facescreen(_yaxis) — so they stay
 		 * outside the gate. */
-#if TUROK_GBI_DL
-		gDPPipeSync((*ppDLP)++);
-
-		gDPSetAlphaDither((*ppDLP)++, G_AD_NOISE);
-  		gDPSetColorDither((*ppDLP)++, G_CD_ENABLE);
-#endif /* TUROK_GBI_DL */
 
 		CQuatern__ToMatrix(&GetApp()->m_qViewAlignNoZ, mf_particle_facescreen);
 		CMtxF__RotateY(mf_particle_facescreen_yaxis, GetApp()->m_RotY) ;
 
-#if TUROK_GBI_DL
-		gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
-
-  		gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
-		//gDPSetDepthSource((*ppDLP)++, G_ZS_PRIM);
-#endif /* TUROK_GBI_DL */
 
 		pParticle = pThis->m_pDrawHead;
 		while (pParticle)
@@ -2021,21 +1986,6 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 			pParticle = pParticle->m_pDrawNext;
 		}
 
-#if TUROK_GBI_DL
-		/* P5: the dither restore is the GBI arm's own state bookkeeping (it pairs with the prologue
-		 * above); the native arm never changed it. */
-		gDPPipeSync((*ppDLP)++);
-
-		//gDPSetDepthSource((*ppDLP)++, G_ZS_PIXEL);
-
-#ifdef SCREEN_SHOT
-  		gDPSetColorDither((*ppDLP)++, G_CD_ENABLE);
-		gDPSetAlphaDither((*ppDLP)++, G_AD_NOISE);
-#else
-  		gDPSetColorDither((*ppDLP)++, G_CD_MAGICSQ);
-		gDPSetAlphaDither((*ppDLP)++, G_AD_NOTPATTERN);
-#endif	// SCREEN_SHOT
-#endif /* TUROK_GBI_DL */
 
 		//if (cloud_sparkle)
 		//{
@@ -2828,15 +2778,6 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	{
 		CGeometry__SetRenderMode(ppDLP, G_RM_ZB_XLU_DECAL__G_RM_ZB_XLU_DECAL2);
 
-#if TUROK_GBI_DL
-		/* P5: emit-only — the native material carries the same multiplier as tex_scale_s/t
-		 * (computed below from this call's multU/multV), so the RSP tile scale is GBI-only. */
-		gSPTextureL((*ppDLP)++,
-						multU, multV,
-						0,
-						255,	// z compare range
-						0, G_ON);
-#endif /* TUROK_GBI_DL */
 	}
 	else if ((pThis->m_pEffect->m_dwFlags & PARTICLE_BEHAVIOR_INTERSECTION) && (pThis->m_pEffect->m_Alignment != PARTICLE_ALIGN_AUTO))
 	{
@@ -2919,14 +2860,6 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 
 	if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_CI4_IA)
 	{
-#if TUROK_GBI_DL
-		/* P5: emit-only — the native material fills env[] from the same m_BlackColor below. */
-		gDPSetEnvColor((*ppDLP)++,
-							 pThis->m_BlackColor[0],
-							 pThis->m_BlackColor[1],
-							 pThis->m_BlackColor[2],
-							 255);
-#endif /* TUROK_GBI_DL */
 	}
 
 	if (crossfade)
@@ -2982,15 +2915,6 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	}
 #endif
 
-#if TUROK_GBI_DL
-	/* Kept unconditionally in the GBI build (a wasted 4-vertex load on the native path, never a
-	 * correctness issue) so a failed stage can still emit the GBI quad below. P5: with the gate
-	 * off the quad compiles away too, so this load would be a pure no-op — drop it. The native
-	 * path builds its own TGfxVtxDyn from particle_vtxs, never from the RSP vertex buffer. */
-	gSPVertex((*ppDLP)++,
-				 RSP_ADDRESS(particle_vtxs),
-				 4, 0);
-#endif /* TUROK_GBI_DL */
 
 	for (i=0; i<nUseFrames; i++)
 	{
@@ -3004,25 +2928,9 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 
 			if (intersectWithGround)
 			{
-#if TUROK_GBI_DL
-				gSPTextureL((*ppDLP)++,
-								multU, multV,
-								0,
-								255,	// z compare range
-								0, G_ON);
-#endif /* TUROK_GBI_DL */
 			}
 		}
 
-#if TUROK_GBI_DL
-		/* P5: emit-only — the native material below copies the same white/faded alpha into prim[]. */
-		gDPSetPrimColor((*ppDLP)++,
-							 256, 256,				// LOD stuff
-							 pThis->m_WhiteColor[0],
-							 pThis->m_WhiteColor[1],
-							 pThis->m_WhiteColor[2],
-							 (alphaValues[i]*pThis->m_AlphaScaler) >> 8);
-#endif /* TUROK_GBI_DL */
 
 #ifdef PLATFORM_PORT
 		pidx = 0;
@@ -3082,20 +2990,10 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 		}
 		if (pidx != 0)
 		{
-			#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (pidx & 0xffffu));
-			#endif
 		}
 		else
 #endif
 		{
-#if TUROK_GBI_DL
-			/* P5: the GBI quad is the whole fallback body — with the gate off a particle the native
-			 * path declined draws NOTHING (a named P5 hole, same rule as fx.c's swoosh). */
-			gSP2Triangles((*ppDLP)++,
-							  0, 1, 2, 0,
-							  2, 3, 0, 0);
-#endif /* TUROK_GBI_DL */
 		}
 	}
 

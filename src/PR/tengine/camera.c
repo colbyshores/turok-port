@@ -31,36 +31,23 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_VIEWPORT(pp, vp)      gSPViewport((*(pp))++, (vp))
-#define TUROK_SCISSOR(pp, ...)      gDPSetScissor((*(pp))++, __VA_ARGS__)
-#define TUROK_LOOKAT(pp, la)        gSPLookAt((*(pp))++, RSP_ADDRESS(la))
-#else
 /* The viewport/scissor are already mirrored into the HAL below (S4); the lookat
  * feeds the native records directly. */
 #define TUROK_VIEWPORT(pp, vp)      ((void)0)
 #define TUROK_SCISSOR(pp, ...)      ((void)0)
 #define TUROK_LOOKAT(pp, la)        turok_native_walk_lookat_pair(la)
-#endif
 #else
 #define TUROK_VIEWPORT(pp, vp)      gSPViewport((*(pp))++, (vp))
 #define TUROK_SCISSOR(pp, ...)      gDPSetScissor((*(pp))++, __VA_ARGS__)
 #define TUROK_LOOKAT(pp, la)        gSPLookAt((*(pp))++, RSP_ADDRESS(la))
 #endif
-
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -98,13 +85,11 @@
 #define CAMERA_UNDER_WATER_WOBBLE_Y_FAST_SPEED		ANGLE_DTOR(5)
 
 
-
 /////////////////////////////////////////////////////////////////////////////
 // Game Functions
 /////////////////////////////////////////////////////////////////////////////
 
 void CCamera__Code_TUROK_EYE(CCamera *pThis) ;
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -166,15 +151,12 @@ CCameraModeInfo	CameraModeTable[] =
 } ;
 
 
-
-
 // Collision structure used to move turok away from walls
 //CCollisionInfo		ci_moveintoopen ;
 
 
 void CShake__Construct(CShake *pThis) ;
 FLOAT CShake__Update(CShake *pThis) ;
-
 
 
 /*****************************************************************************
@@ -257,11 +239,6 @@ FLOAT CShake__Update(CShake *pThis)
 
 	return Shake ;
 }
-
-
-
-
-
 
 
 /*****************************************************************************
@@ -424,9 +401,6 @@ void CCamera__Construct(CCamera *pThis)
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *
@@ -469,7 +443,6 @@ void CCamera__SetSoundHandle(CCamera *pThis, INT32 Index, INT32 Handle)
 {
 	pThis->m_UserSoundHandles[Index] = Handle ;
 }
-
 
 
 /*****************************************************************************
@@ -587,8 +560,6 @@ void CCamera__UpdateWarp(CCamera *pThis)
 				  ((CAMERA_WARP_Y_SCALE_RADIUS  ) * t) ;
 
 
-
-
 			// Blend
 			t = (pThis->m_WarpTime / CAMERA_WARP_IN_TIME) ;
 			t = 1.0 - t ;
@@ -667,7 +638,6 @@ void CCamera__WarpOut(CCamera *pThis)
 }
 
 
-
 /*****************************************************************************
 *
 *
@@ -677,7 +647,6 @@ void CCamera__WarpOut(CCamera *pThis)
 *
 *
 *****************************************************************************/
-
 
 
 /*****************************************************************************
@@ -879,7 +848,6 @@ void CCamera__Update(CCamera *pThis)
 	pThis->m_vRotation.x = RotXOffset ;
 	pThis->m_vRotation.y = RotY ;
 	pThis->m_vRotation.z = RotZOffset ;
-
 
 
 	// Eye heaight
@@ -1183,13 +1151,6 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	if (g_turok_native & TGFX_SEAM_S4)
 		tgfx_set_projection_n64mtx(&pFData->m_mProjection);
 #endif
-#if TUROK_GBI_DL
-	/* P5: `gSPPerspNormalize` expands to a bare `G_MOVEWORD(G_MW_PERSPNORM)` whose only consumer
-	 * was the N64 RSP's own near-clipping. Fast3D has no case for it at all (its G_MOVEWORD
-	 * handles only NUMLIGHT / FOG / SEGMENT, gfx_pc.cpp:2663/2669/2673), and the native arm
-	 * never had one — the definition of a pure emit: dropping it changes neither arm. */
-	gSPPerspNormalize((*ppDLP)++, pThis->m_PerspNorm);
-#endif
 
 	/* NOT gated: `CameraVp[even_odd]`.vp.vscale is the viewport SOURCE for the native mirror
 	 * below (`turok_gfx_viewport_rect`), so the assignment stays on both arms. */
@@ -1226,7 +1187,6 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CCamera__SetupMode()
@@ -1258,8 +1218,6 @@ void CCamera__SetupMode(CCamera *pThis, INT32 NewMode)
 		if (CameraModeTable[pThis->m_Mode].SetupFunction)
 			CameraModeTable[pThis->m_Mode].SetupFunction(pThis) ;
 }
-
-
 
 
 /*****************************************************************************
@@ -1331,8 +1289,6 @@ BOOL CCamera__PosIsCollisionFree(CCamera *pThis, CVector3 *pvPos, FLOAT Radius)
 }
 
 
-
-
 BOOL CGameObjectInstance__CylinderCollisionFree(CGameObjectInstance *pThis, FLOAT Radius)
 {
 	FLOAT		Rot ;
@@ -1357,7 +1313,6 @@ BOOL CGameObjectInstance__CylinderCollisionFree(CGameObjectInstance *pThis, FLOA
 
 	return TRUE ;
 }
-
 
 
 /*****************************************************************************
@@ -1440,8 +1395,6 @@ void CCamera__GetCollisionFreePos(CCamera *pThis, CVector3 *pvCurrentPos,
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		CCamera__SetTurokPosition()
@@ -1476,9 +1429,6 @@ void CCamera__SetTurokPosition(CCamera *pThis, CVector3 vDesired)
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *	Function:		CCameraView__Blend()
@@ -1501,8 +1451,6 @@ void CCameraView__Blend(CCameraView *pThis, FLOAT Time, CCameraView *pViewA, CCa
 	CVector3__Blend(&pThis->m_vFocus, Time, &pViewA->m_vFocus, &pViewB->m_vFocus) ;
 	CVector3__Blend(&pThis->m_vRotation, Time, &pViewA->m_vRotation, &pViewB->m_vRotation) ;
 }
-
-
 
 
 /*****************************************************************************
@@ -1535,8 +1483,6 @@ void CCameraView__TweenPosTrack(CCameraView *pThis, CCameraPosTrackInfo *pInfo, 
 	CVector3__Blend(&pThis->m_vFocus, Time, &pInfo->m_vStartFocus, &pInfo->m_vFinalFocus) ;
 	CVector3__Blend(&pThis->m_vRotation, Time, &pInfo->m_vStartRotation, &pInfo->m_vFinalRotation) ;
 }
-
-
 
 
 /*****************************************************************************
@@ -1588,8 +1534,6 @@ void CCameraView__TweenTrackAroundPos(CCameraView *pThis, CCameraTrackInfo *pInf
 }
 
 
-
-
 /*****************************************************************************
 *
 *	Function:		CCameraView__TweenTrackAroundObject()
@@ -1612,7 +1556,6 @@ void CCameraView__TweenTrackAroundObject(CCameraView *pThis, CCameraTrackInfo *p
 {
 	CCameraView__TweenTrackAroundPos(pThis, pInfo, Time, &pObject->ah.ih.m_vPos, pObject->m_RotY) ;
 }
-
 
 
 /*****************************************************************************
@@ -1638,9 +1581,6 @@ void CCameraView__TweenTrackAroundTurok(CCameraView *pThis, CCameraTrackInfo *pI
 }
 
 
-
-
-
 /*****************************************************************************
 *
 *	Function:		CCamera__ZoomEyeToPos()
@@ -1664,7 +1604,6 @@ void CCameraView__ZoomEyeToPos(CCameraView *pThis, CVector3 *pvPos, FLOAT Speed)
 }
 
 
-
 /*****************************************************************************
 *
 *	Function:		CCamera__ZoomFocusToPos()
@@ -1686,9 +1625,6 @@ void CCameraView__ZoomFocusToPos(CCameraView *pThis, CVector3 *pvPos, FLOAT Spee
 	ProportionalZoomVarFLOAT(&pThis->m_vFocus.y, pvPos->y, Speed) ;
 	ProportionalZoomVarFLOAT(&pThis->m_vFocus.z, pvPos->z, Speed) ;
 }
-
-
-
 
 
 void CCamera__KeepBelowCeiling(CCamera *pThis)
@@ -1723,7 +1659,6 @@ void CCamera__KeepBelowCeiling(CCamera *pThis)
 }
 
 
-
 BOOL CCamera__CeilingHighEnoughAboveTurok(CCamera *pThis)
 {
 	CGameObjectInstance	*pTurok = CEngineApp__GetPlayer(GetApp()) ;
@@ -1743,10 +1678,6 @@ BOOL CCamera__CeilingHighEnoughAboveTurok(CCamera *pThis)
 }
 
 
-
-
-
-
 /*****************************************************************************
 *
 *
@@ -1756,7 +1687,6 @@ BOOL CCamera__CeilingHighEnoughAboveTurok(CCamera *pThis)
 *
 *
 *****************************************************************************/
-
 
 
 /*****************************************************************************
@@ -1913,7 +1843,6 @@ BOOL CCamera__InCinemaMode(CCamera *pThis)
 }
 
 
-
 BOOL CCamera__UpdateTurokHead(CCamera *pThis)
 {
 	if (CCamera__InCinemaMode(pThis))
@@ -1929,7 +1858,6 @@ BOOL CCamera__UpdateTurokPosition(CCamera *pThis)
 }
 
 
-
 BOOL CCamera__InLetterBoxMode(CCamera *pThis)
 {
 #if TEST_LETTERBOX_VIEW
@@ -1938,10 +1866,6 @@ BOOL CCamera__InLetterBoxMode(CCamera *pThis)
 	return (pThis->m_LetterBoxScale != 0.0) ;
 #endif
 }
-
-
-
-
 
 
 /*****************************************************************************
@@ -1955,8 +1879,6 @@ BOOL CCamera__InLetterBoxMode(CCamera *pThis)
 *****************************************************************************/
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 //	Modes:	  	 CAMERA_TUROK_EYE_MODE
 //	Description: Camera being at turok's eye
@@ -1964,8 +1886,5 @@ BOOL CCamera__InLetterBoxMode(CCamera *pThis)
 void CCamera__Code_TUROK_EYE(CCamera *pThis)
 {
 }
-
-
-
 
 

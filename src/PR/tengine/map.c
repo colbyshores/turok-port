@@ -19,27 +19,20 @@
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
 
 #endif
-
 
 
 /////////////////////////////////////////////////////////////////////////////
 // Constants
 /////////////////////////////////////////////////////////////////////////////
 #define ENABLE_MAP			1		// Set to 1 for final game! (0 for recording demos)
-
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -53,7 +46,6 @@ void DoDrawMap(Gfx **ppDLP);
 
 #define	NOMAP_CLIPX		64
 #define	NOMAP_CLIPY		(NOMAP_CLIPX*SCREEN_HT/SCREEN_WD)
-
 
 
 #ifndef KANJI
@@ -87,13 +79,6 @@ static int			s_mapNativeOn;
 /* The four emit sites below each become ONE macro call, so the GBI emit and its native
  * accumulation can never drift apart: the native arm appends the same endpoints, the GBI arm
  * is the untouched gSPVertex/gSPLine3D. On an N64 build both macros are the plain emits. */
-#if TUROK_GBI_DL
-#define	MAP_VTX(ppDLP, pbase, n, v0) \
-	do { if (!s_mapNativeOn) { gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0)); } } while (0)
-#define	MAP_LINE(ppDLP, pbase, a, b) \
-	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } \
-	     else { gSPLine3D((*ppDLP)++, (a), (b), 0); } } while (0)
-#else
 /* ★ P5 (TUROK_GBI_DL=0): the gspL3DEX emits are gone, so the native accumulation is the ONLY
  * consumer. `s_mapNativeOn` is deliberately NOT forced on: with the native seam off there is no
  * map renderer at all in this build — a named hole, exactly like fx.c's declined ribbons, rather
@@ -101,7 +86,6 @@ static int			s_mapNativeOn;
 #define	MAP_VTX(ppDLP, pbase, n, v0) ((void)0)
 #define	MAP_LINE(ppDLP, pbase, a, b) \
 	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } } while (0)
-#endif
 #define	MAP_LINE_IDX(ppDLP, pbase, a, b) MAP_LINE(ppDLP, pbase, a, b)
 #else
 #define	MAP_VTX(ppDLP, pbase, n, v0)     gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0))
@@ -110,11 +94,9 @@ static int			s_mapNativeOn;
 #endif
 
 
-
 #define		REVEAL_DIST			(40*SCALING_FACTOR)
 
 #endif
-
 
 
 void DoRevealMap(CGameRegion *pRegion)
@@ -322,38 +304,12 @@ void SetupMapVertices()
 }
 
 
-
 void CEngineApp__DrawMap(CEngineApp *pThis)
 {
 #if ENABLE_MAP
 
 	CEngineApp__SetupSegments(pThis);
 
-#if TUROK_GBI_DL
-	/* ★ P5 (TUROK_GBI_DL=0): this prologue is pure EMIT with no decision half to preserve — the
-	 * native map's material is fixed in MapNativeFlush (it names G_CC_SHADE and G_RM_AA_XLU_LINE's
-	 * net effect itself, precisely because this DL is written by hand and says nothing to the
-	 * geometry.c mode cache), and the render target is the backend's own frame. The PROJECTION
-	 * load below is NOT part of the prologue: it is the map's MVP authority, which the native
-	 * batches replay under at their NOOP markers, so it must stay (the particle.c lesson — an
-	 * emit that is also an INPUT cannot be deleted). */
-	gSPDisplayList(pThis->m_pDLP++, RSP_ADDRESS(rspinit_dl));
-	gSPDisplayList(pThis->m_pDLP++, RDP_ADDRESS(rdpinit_dl));
-
-	gDPSetColorImage(pThis->m_pDLP++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
-		   			  RDP_ADDRESS(CEngineApp__GetFrameData(pThis)->m_pFrameBuffer));
-
-	gDPPipeSync(pThis->m_pDLP++);
-
-	gDPSetCycleType(pThis->m_pDLP++, G_CYC_1CYCLE);
-
-	gDPSetRenderMode(pThis->m_pDLP++, G_RM_AA_XLU_LINE, G_RM_AA_XLU_LINE2);
-	gDPSetCombineMode(pThis->m_pDLP++, G_CC_SHADE, G_CC_SHADE);
-	gSPClearGeometryMode(pThis->m_pDLP++, -1);
-	gSPSetGeometryMode(pThis->m_pDLP++, G_SHADE | G_SHADING_SMOOTH) ;
-	gSPTexture(pThis->m_pDLP++, 0, 0, 0, 0, G_OFF);
-	gSPClipRatio(pThis->m_pDLP++, FRUSTRATIO_6);
-#endif
 
 	TUROK_MATRIX(&pThis->m_pDLP, &mtx_map, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 
@@ -557,11 +513,7 @@ static void MapNativeFlush(Gfx **ppDLP)
 		idx = tgfx_native_stage_dyn(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES);
 		if (idx != 0)
 		{
-#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-#else
 			(void) idx;
-#endif
 		}
 	}
 	s_mapNativeN = 0;
@@ -1094,10 +1046,6 @@ map_finished_adding_vertices:
 	/* end of the mIdent (compass) scope */
 	MapNativeFlush(ppDLP);
 #endif
-
-
-
-
 
 
 	CUnindexedSet__Destruct(&usRegions);

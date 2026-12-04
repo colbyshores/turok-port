@@ -9,7 +9,6 @@
  */
 #include "turok_port.h"
 
-#if !TUROK_GBI_DL
 
 #include <stddef.h>
 #include <stdint.h>
@@ -198,4 +197,3 @@ void gfx_set_framebuffer(int fb, float noise_scale) { (void) fb; (void) noise_sc
 void gfx_copy_framebuffer(int fb_dst, int fb_src, int left, int top, int use_back)
 { (void) fb_dst; (void) fb_src; (void) left; (void) top; (void) use_back; }
 
-#endif /* !TUROK_GBI_DL */

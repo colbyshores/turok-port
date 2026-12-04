@@ -26,7 +26,7 @@
 
 #include "gfx_cc.h"
 #include "gfx_rendering_api.h"
-#include "gfx_pc.h"
+#include "gfx_texcache.h"
 
 using namespace std;
 

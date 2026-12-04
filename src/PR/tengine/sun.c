@@ -413,40 +413,6 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	 * measurement. On N64 (where TUROK_GBI_DL is 1) it is the only z-readback path and is left untouched.
 	 * `CTextureLoader__InvalidateTextureCache()` stays OUTSIDE the gate: it is a cache decision, not an
 	 * emit (same rule as textload.c / fx.c). */
-#if TUROK_GBI_DL
-	// read value from Z buffer
-	gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(pSource), G_IM_FMT_RGBA, G_IM_SIZ_16b,
-							  8, 1,		// width, height
-							  0,
-							  G_TX_NOMIRROR, G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-	gDPSetTextureLUT((*ppDLP)++, G_TT_NONE);
-
-	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
-	CGeometry__SetRenderMode(ppDLP, G_RM_NOOP__G_RM_NOOP2);
-	gDPSetColorImage((*ppDLP)++, G_IM_FMT_RGBA, G_IM_SIZ_16b,
-						  SCREEN_WD, RDP_ADDRESS(pDest));
-
-	gDPPipeSync((*ppDLP)++);
-	gDPSetCycleType((*ppDLP)++, G_CYC_COPY);
-
-
-	// write value to CSun
-	gSPTextureRectangle((*ppDLP)++,
-							  0, 0,					// dest left/top (10.2)
-							  7<<2, 0<<2,			// dest right/bottom (10.2)
-							  0, 0, 0,				// tile, src left/top (S10.5)
-							  4<<10, 1<<10);		// dsdx/dsdz (S5.10)
-
-
-	gDPSetColorImage((*ppDLP)++, G_IM_FMT_RGBA, G_IM_SIZ_16b, SCREEN_WD,
-		   			  RDP_ADDRESS(CEngineApp__GetFrameData(GetApp())->m_pFrameBuffer));
-	gDPPipeSync((*ppDLP)++);
-
-	gDPSetTexturePersp((*ppDLP)++, G_TP_PERSP);
-#endif /* TUROK_GBI_DL */
 
 	CTextureLoader__InvalidateTextureCache();
 

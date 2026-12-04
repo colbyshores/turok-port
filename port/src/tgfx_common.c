@@ -33,11 +33,7 @@
  * ALL there — otherwise a shipped native-only build draws nothing — while `=1` (the dev/A-B build,
  * and the reference arm's requirement) keeps 0 "Fast3D handles everything". Gated on the build flag
  * so the `=1` arm is byte-identical: this is a build-time default, not a runtime policy. */
-#if TUROK_GBI_DL
-uint32_t g_turok_native = 0u;                  /* 0 = Fast3D handles everything (Phase 0 default) */
-#else
 uint32_t g_turok_native = TGFX_SEAM_ALL;       /* native-only build: every seam must be native    */
-#endif
 
 static int s_init_done = 0;
 static int s_announced = 0;                    /* the live mask has been published at least once */
@@ -164,7 +160,6 @@ void tgfx_native_init(void)
     }
 
 out:
-#if !TUROK_GBI_DL
     /* A native-only build's mask is a BUILD default: nobody called set(), so without this the
      * device log carries no mask line at all and "the arm ran and drew nothing" and "the arm did
      * not run" stay the same observation. Announced once, and only when no lever already spoke. */
@@ -180,7 +175,6 @@ out:
         (void)b;
         tgfx_native_announce();
     }
-#endif
 }
 
 int tgfx_native_seam(uint32_t seam)
@@ -1083,7 +1077,6 @@ static void turok_native_capture_state(TGfxNativeDraw *d)
     d->st_zm = (uint8_t)((s_nat_other_l & TUROK_ZMODE_DEC) >> 10);
     d->st_ao = s_nat_aspect_ofs; d->st_asc = s_nat_aspect_scale;
     d->st_arat = s_nat_aspect_ratio; d->st_afb = s_nat_aspect_fb;
-#if !TUROK_GBI_DL
     /* Publish (advancing the coefficient cache exactly as the marker would) and
      * snapshot what was published, so replay draws with THIS draw's lights. */
     turok_native_publish_lights();
@@ -1092,7 +1085,6 @@ static void turok_native_capture_state(TGfxNativeDraw *d)
     memcpy(d->lit_col, s_nat_pub_col, sizeof d->lit_col);
     d->la_en = s_nat_pub_lookat_enabled;
     memcpy(d->la_coeff, s_nat_pub_lookat, sizeof d->la_coeff);
-#endif
 }
 
 /* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
@@ -1122,14 +1114,9 @@ static TGfxVtxDyn   *s_dynpool; static int s_dynn, s_dyncap;
 /* ================= S4: frame clear intent + executor contract =================
  * Storage + policy only; the GPU half is per-backend (`tgfx_frame_clear_apply`). Everything is
  * inert while `tgfx_frame_owned()` is 0, i.e. while Fast3D still executes the clear fill rects. */
-/* TUROK_GBI_DL is the P5 build flag (port/include/turok_port.h), force-included into the GAME TUs.
- * This file is a PORT TU and does not take that force-include, so the build systems pass the same
- * value explicitly (tools/build_port.sh, Makefile.3ds PORT_CFLAGS). The default below is the safe
- * one — "Fast3D still emits the fill rects, so it owns the clear" — so a build path that forgets the
- * flag keeps the interpreter's clear instead of silently dropping it. */
-#ifndef TUROK_GBI_DL
-#define TUROK_GBI_DL 1
-#endif
+/* TUROK_GBI_DL is pinned 0 by every build (tools/build_port.sh, Makefile.3ds);
+ * this TU takes no force-include, so it relies on the explicit define. There is
+ * no fallback: the =1 interpreter the old default protected no longer exists. */
 
 static TGfxFrameClear s_fc;
 static int            s_fc_valid = 0;
@@ -1375,9 +1362,7 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     turok_native_capture_state(&s_native_draws[s_native_count]);
-#if !TUROK_GBI_DL
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT WALK TIME, NOT AT STAGE TIME: the
      * native modelview stack is fed by the display-list walk, so the stack's top only becomes this
      * draw's modelview when the walk reaches the draw. (A build-time capture measured a frame
@@ -1408,9 +1393,7 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     turok_native_capture_state(&s_native_draws[s_native_count]);
-#if !TUROK_GBI_DL
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1519,9 +1502,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * over. Taking the native one is what makes the native renderer independent of the
      * interpreter for its TRANSFORM. */
     if (idx >= 1 && idx <= s_native_count) {
-#if TUROK_GBI_DL
-        turok_native_mtx_get_mp(s_native_draws[idx - 1].mp);
-#endif
         /* DL=0: the record's mp was captured at STAGE time from the build-fed stack. */
         mp = s_native_draws[idx - 1].mp;
     }
@@ -1569,7 +1549,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * so the `lit_n > 0` test read whatever was in the static array (zero, because the array is
      * zero-initialised and never written) and the block never ran. The vestigial fields and the
      * read are removed rather than left to rot. (Found by the adversarial review.) */
-#if !TUROK_GBI_DL
     /* DL=0: no walk publishes at the marker, so the draw is drawn with the state captured
      * into its record at stage time (game sites fed the native copies in stream order). */
     if (idx >= 1 && idx <= s_native_count) {
@@ -1583,7 +1562,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         tgfx_native_set_lights(rd->lit_n, &rd->lit_coeff[0][0], &rd->lit_col[0][0]);
         tgfx_native_set_lookat(rd->la_en, rd->la_en ? rd->la_coeff : NULL);
     }
-#endif
     /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The reference
      * side is emitted by the interpreter at the marker (gfx_pc.cpp); tools/state_trace_diff.py
      * compares the two field by field. */

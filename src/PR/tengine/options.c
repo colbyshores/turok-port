@@ -525,7 +525,6 @@ void COptions__Construct(COptions *pThis)
 }
 
 
-
 //------------------------------------------------------------------------
 // Update selection on options (+ load and save) screen
 //------------------------------------------------------------------------
@@ -1187,11 +1186,7 @@ static void options_pad_draw_bottom(COptions *pThis, Gfx **ppDLP)
 {
 	int a = (int)(255 * pThis->m_Alpha) ;
 
-#if TUROK_GBI_DL
-	gDPNoOpTag((*ppDLP)++, 0xB0770001u) ;
-#elif defined(PLATFORM_3DS)
-	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(1); }
-#endif	/* begin bottom-screen content */
+	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(1); }	/* begin bottom-screen content */
 
 	COnScreen__InitBoxDraw(ppDLP) ;
 	COnScreen__DrawHilightBox(ppDLP, PADBTM_LX0, PADBTM_Y0, PADBTM_LX1, PADBTM_Y1, 1, FALSE, 24, 40, 72, 220 * pThis->m_Alpha) ;
@@ -1204,11 +1199,7 @@ static void options_pad_draw_bottom(COptions *pThis, Gfx **ppDLP)
 	COnScreen__DrawText(ppDLP, text_btm_cancel, PADBTM_LX0 + 30, PADBTM_Y0 + 34, a, FALSE, TRUE) ;
 	COnScreen__DrawText(ppDLP, text_btm_clear,  PADBTM_RX0 + 34, PADBTM_Y0 + 34, a, FALSE, TRUE) ;
 
-#if TUROK_GBI_DL
-	gDPNoOpTag((*ppDLP)++, 0xB0770000u) ;
-#elif defined(PLATFORM_3DS)
-	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(0); }
-#endif	/* end bottom-screen content */
+	{ extern void gfx_citro3d_set_bottom_recording(int); gfx_citro3d_set_bottom_recording(0); }	/* end bottom-screen content */
 }
 #endif
 #endif	/* PLATFORM_PORT */
@@ -1410,7 +1401,6 @@ INT32 COptions__UpdateLIGHT(COptions *pThis)
 #endif
 
 
-
 //------------------------------------------------------------------------
 // Draw options screen information
 //------------------------------------------------------------------------
@@ -1562,7 +1552,6 @@ void COptions__Draw(COptions *pThis, Gfx **ppDLP)
 			}
 
 
-
 			//-----------------------------------------------
 			// draw sliders
 			//-----------------------------------------------
@@ -1644,8 +1633,6 @@ void COptions__Draw(COptions *pThis, Gfx **ppDLP)
 												x1+slidex+2, slidey-3) ;
 
 
-
-
 #ifdef PLATFORM_PORT
 			// DRAW DISTANCE (PC+3DS port slider) — hidden on OG 3DS (Spacing collapsed to 0)
 			if (options[OPTIONS_DRAWDIST].Spacing != 0)
@@ -1688,7 +1675,6 @@ void COptions__DrawFOG(COptions *pThis, Gfx **ppDLP)
 	CPause__InitPolygon(ppDLP) ;
 	CPause__DrawBar(ppDLP, OPTIONS_X+8, y-2,
 					OPTIONS_WIDTH-16, OPTIONSMENU_SPACING, pThis->m_Alpha) ;
-
 
 
 	//-----------------------------------------------
@@ -1937,14 +1923,6 @@ void COptions__DrawLIGHT(COptions *pThis, Gfx **ppDLP)
 #endif
 
 
-
-
-
-
-
-
-
-
 /////////////////////////////////////////////////////////////////////////////
 // Constants
 /////////////////////////////////////////////////////////////////////////////
@@ -1990,7 +1968,6 @@ void CKeys__Construct(CKeys *pThis)
 
 	pThis->b_Active = TRUE ;
 }
-
 
 
 //------------------------------------------------------------------------
@@ -2095,7 +2072,6 @@ t_LevelKey	Level8Keys[] =
 } ;
 
 
-
 void DrawLevelKeys(CKeys *pThis, Gfx **ppDLP, t_LevelKey *Array, int y)
 {
 	float		x ;
@@ -2122,17 +2098,6 @@ void DrawLevelKeys(CKeys *pThis, Gfx **ppDLP, t_LevelKey *Array, int y)
 		else
 			COnScreen__Set16BitEnv(55, 55, 255, (int) (200*pThis->m_Alpha)) ;
 #endif
-#if TUROK_GBI_DL
-		gDPPipeSync((*ppDLP)++);
-		if (*Array->Variable & (1<<Array->Bit))
-		{
-			gDPSetEnvColor((*ppDLP)++, 255, 255, 255, 255*pThis->m_Alpha) ;
-		}
-		else
-		{
-			gDPSetEnvColor((*ppDLP)++, 55, 55, 255, 200*pThis->m_Alpha) ;
-		}
-#endif /* TUROK_GBI_DL */
 
 		COnScreen__Draw16BitGraphic(ppDLP,
 											Array->Graphic,
@@ -2142,7 +2107,6 @@ void DrawLevelKeys(CKeys *pThis, Gfx **ppDLP, t_LevelKey *Array, int y)
 		Array++ ;
 	}
 }
-
 
 
 void CKeys__Draw(CKeys *pThis, Gfx **ppDLP)

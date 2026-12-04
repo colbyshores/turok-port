@@ -40,19 +40,12 @@ _Static_assert((int) TGFX_RM_PASS_CLD_SURF_2D == G_RM_PASS__G_RM_CLD_SURF2,
  * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
  * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
 #ifdef PLATFORM_PORT
-#if TUROK_GBI_DL
-#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
-#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
-#else
 #define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
 #define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
-#endif
 #else
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
-
-
 
 
 // globals
@@ -130,23 +123,15 @@ static void turokRecordEnvColor(float r, float g, float b, float a)
 static void turokEmitPrimColor(Gfx **ppDLP, int m, int l, float r, float g, float b, float a)
 {
 	turokRecordPrimColor(r, g, b, a);
-#if TUROK_GBI_DL
-	gDPSetPrimColor((*ppDLP)++, m, l, r, g, b, a);
-#else
 	/* P5: the RECORD above is the native material's input (turokMaterialFromSection reads
 	 * s_turokSecPrim); the DL word has no native consumer, so the emit goes. */
 	(void) ppDLP; (void) m; (void) l;
-#endif
 }
 static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
 {
 	turokRecordEnvColor(r, g, b, a);
-#if TUROK_GBI_DL
-	gDPSetEnvColor((*ppDLP)++, r, g, b, a);
-#else
 	/* P5: same rule — the record is the native ENV (the fx_mode "to colour"), the word is not. */
 	(void) ppDLP;
-#endif
 }
 #else
 /* N64 / first-party build: no capture, straight to the GBI (byte-identical emit). */
@@ -239,9 +224,6 @@ void CGeometry__ResetDrawModes(void)
  * macro layer (measured both ways: forwarding through `gDPSetCombineMode` from inside the wrapper
  * gives "passed 17 arguments, but takes just 3"; forwarding through `gDPSetCombineLERP` compiles
  * to the same word as before). */
-#if TUROK_GBI_DL
-#define turokEmitCombineMode(p, a, b)	gDPSetCombineLERP((p)++, a, b)
-#else
 /* ★ P5 (iter 305) — `TUROK_GBI_DL=0`: the emit is gone, the DECISION (`current_combine_mode =
  * mode`, below) stays. This is now legal because the last surviving raw-GBI consumer of the
  * interpreter's combine word — `COnScreen__DrawBarGraphic`'s texrect — was staged in iter 304
@@ -252,7 +234,6 @@ void CGeometry__ResetDrawModes(void)
  * gDPSetCombineLERP as separators — a fixed 3-parameter no-op would receive 17 arguments
  * ("passed 17 arguments, but takes just 3"). */
 #define turokEmitCombineMode(...)	((void)0)
-#endif
 
 /* ── P5: the rest of DrawSection's RDP-state emit population ──────────────────────────────────
  * Each of these writes a piece of interpreter state that the NATIVE arm does not read back, and
@@ -277,16 +258,6 @@ void CGeometry__ResetDrawModes(void)
  * handler READS on both arms — `G_FOG` publishes `tgfx_set_geom_fog` and `G_TEXTURE_GEN` drives
  * `rsp.lookat_enabled` → the lookat-axis publish. Deleting them needs a
  * direct geometry-mode publication into the marker path (a `gfx_pc.cpp` change), not a gate. */
-#if TUROK_GBI_DL
-#define turokEmitTexLod(p, v)				gDPSetTextureLOD((p)++, (v))
-#define turokEmitTextureOff(p)				gSPTexture((p)++, 0, 0, 0, 0, G_OFF)
-#define turokEmitPipeSync(p)				gDPPipeSync((p)++)
-#define turokEmitBlendColor(p, r, g, b, a)	gDPSetBlendColor((p)++, (r), (g), (b), (a))
-#define turokEmitAlphaCompare(p, f)			gDPSetAlphaCompare((p)++, (f))
-#define turokEmitRenderMode(pp, a, b)		gDPSetRenderMode((*(pp))++, (a), (b))
-#define turokEmitClearGeometryMode(pp, m)	gSPClearGeometryMode((*(pp))++, (m))
-#define turokEmitSetGeometryMode(pp, m)		gSPSetGeometryMode((*(pp))++, (m))
-#else
 #define turokEmitTexLod(p, v)				((void)0)
 #define turokEmitTextureOff(p)				((void)0)
 #define turokEmitPipeSync(p)				((void)0)
@@ -297,7 +268,6 @@ void CGeometry__ResetDrawModes(void)
 #define turokEmitRenderMode(pp, a, b)		turok_native_walk_render_mode((uint32_t)((a) | (b)))
 #define turokEmitClearGeometryMode(pp, m)	turok_native_walk_geometry_mode((uint32_t)(m), 0u)
 #define turokEmitSetGeometryMode(pp, m)		turok_native_walk_geometry_mode(0u, (uint32_t)(m))
-#endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 {
@@ -1072,8 +1042,6 @@ static void turokMatCensus(const TGfxMaterial *pMat)
 #endif /* PLATFORM_PORT */
 
 
-
-
 /////////////////////////////////////////////////////////////////////////////
 void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int nNode, int nPart, BOOL Inter, BOOL Better, int nFrame)
 {
@@ -1670,25 +1638,17 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				uint32_t	idx = tgfx_native_stage((TGfxMesh) pGameSect->m_tgfxMesh, &mat);
 				if (idx != 0)
 				{
-					#if TUROK_GBI_DL
-					gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-					#endif
 					tgfxNativeDraw = TRUE;
 					turokStageTally();
 				}
 			}
 		}
 
-#if TUROK_GBI_DL
-		if (!tgfxNativeDraw)
-			gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
-#else
 		/* ★ P5 (TUROK_GBI_DL=0): there is no section display list to submit — CGeometry__Decompress
 		 * no longer builds one — so a section the native path declines (morph node, or no S1/S2
 		 * mesh) draws NOTHING. That is a NAMED hole with a visible consequence, matching map.c /
 		 * fx.c, not a silent Fast3D fallback that P5 acceptance would have to keep alive. */
 		(void) tgfxNativeDraw;
-#endif
 	}
 #else
 	gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
@@ -1851,31 +1811,6 @@ static void turokShadowCensus(int native)
 
 void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 {
-#if TUROK_GBI_DL
-	/* ★ P5 (iter 320) — PURE EMIT, so it leaves with the rasteriser. The two words this pair sends
-	 * are read by exactly two consumers: Fast3D's texture import (`gfx_dp_set_texture_image` + the
-	 * `gDPLoadTextureBlock` expansion's tile/tilesize/loadblock sequence) and `gfx_dp_set_prim_color`,
-	 * and both bodies are compiled out under `TUROK_GBI_RASTER == 0` (port/fast3d/gfx_pc.cpp, the
-	 * iter-317 gate) — the walker's `gfx_dead_state_word()` alarm names this site (the `0xfd 0xf5
-	 * 0xe6 0xf3 0xe6 0xf5 0xf2 0xfa` run) in an `=0` frame. The shadow's NATIVE material carries the
-	 * same information by construction: `turokNativeStageShadow()` sets `mat.tex` (the `shadow_texture`
-	 * decode), `TGFX_MF_CLAMP_S|T|FOG` (the block's G_TX_CLAMP pair), `mat.prim[0..3] = 255,255,255,
-	 * Alpha` (this prim colour) and the 0x8000 texture scale (its two LOD words). Gating it cannot
-	 * change an arm: at `=1` the preprocessed text is unchanged, and at `=0` nothing would read it.
-	 * The `gSPMatrix` below stays — it is state AUTHORITY, not a copy: the S7 marker reads the
-	 * interpreter's live modelview matrix as the shadow's MP. */
-	gDPLoadTextureBlock(((*ppDLP)++),
-							  RDP_ADDRESS(shadow_texture), G_IM_FMT_I, G_IM_SIZ_8b,
-							  16, 16, 0,
-							  G_TX_CLAMP | G_TX_NOMIRROR, G_TX_CLAMP | G_TX_NOMIRROR,
-							  G_TX_NOMASK, G_TX_NOMASK,
-							  G_TX_NOLOD, G_TX_NOLOD);
-
-	gDPSetPrimColor((*ppDLP)++,
-						 256, 256,				// LOD stuff
-						 255, 255, 255,
-						 Alpha);
-#endif /* TUROK_GBI_DL */
 
   	TUROK_MATRIX(ppDLP, pmShadow, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
@@ -1893,15 +1828,6 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 			/* The DL's STATE half, then the marker that replays the static quad mesh with the
 			 * interpreter's live MP (= this shadow's matrix), then the DL's clip-ratio restore —
 			 * exactly the sequence shadow_geom_dl would have emitted, minus the vertex load. */
-#if TUROK_GBI_DL
-			gSPDisplayList((*ppDLP)++, RSP_ADDRESS(Decal ? decal_shadow_state_dl : shadow_state_dl));
-#endif
-			#if TUROK_GBI_DL
-			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
-			#endif
-#if TUROK_GBI_DL
-			gSPClipRatio((*ppDLP)++, FRUSTRATIO_5);
-#endif
 
 			CGeometry__ResetDrawModes();
 			CTextureLoader__InvalidateTextureCache();
@@ -1910,10 +1836,6 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 	}
 #endif
 
-#if TUROK_GBI_DL
-	gSPDisplayList((*ppDLP)++,
-						RSP_ADDRESS(Decal ? decal_shadow_dl : shadow_dl));
-#endif
 
 	CGeometry__ResetDrawModes();
 	CTextureLoader__InvalidateTextureCache();
@@ -2675,117 +2597,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						}
 					}
 
-#if TUROK_GBI_DL
-					// set up display list
-   				pDLP = (Gfx*) pbDispList;
-
-               if (boundsCheck)
-					{
-      				gSPVertex(pDLP++,
-      							 RSP_ADDRESS(boundsVertices),
-      							 8, 0);
-						gSPCullDisplayList(pDLP++, 0, 7);
-
-						minX = maxX = newVertices[0].v.ob[0];
-						minY = maxY = newVertices[0].v.ob[1];
-						minZ = maxZ = newVertices[0].v.ob[2];
-						for (cVertex=1; cVertex<nVertices; cVertex++)
-						{
-							pVert = &newVertices[cVertex];
-
-							minX = min(minX, pVert->v.ob[0]);
-							maxX = max(maxX, pVert->v.ob[0]);
-
-							minY = min(minY, pVert->v.ob[1]);
-							maxY = max(maxY, pVert->v.ob[1]);
-
-							minZ = min(minZ, pVert->v.ob[2]);
-							maxZ = max(maxZ, pVert->v.ob[2]);
-						}
-
-						memset(boundsVertices, 0, 8*sizeof(Vtx));
-
-						for (cVertex=0; cVertex<8; cVertex++)
-						{
-							pVert = &boundsVertices[cVertex];
-
-							pVert->v.ob[0] = (cVertex & 1) ? minX : maxX;
-							pVert->v.ob[1] = (cVertex & 2) ? minY : maxY;
-							pVert->v.ob[2] = (cVertex & 4) ? minZ : maxZ;
-						}
-					}
-
-					cVertex = 0;
-               cFacet = 0;
-               for (cVertexLoad=0; cVertexLoad<nVertexLoads; cVertexLoad++)
-               {
-                  // load a set of vertices
-                  if (cVertexLoad)
-                  {
-                     vertexCount = min(nVertices - cVertex, (VERTEX_CACHE_SIZE/2));
-
-      					gSPVertex(pDLP++,
-      								 RSP_ADDRESS(&newVertices[cVertex]),
-      								 vertexCount,
-      								 (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2));  // load at VERTEX_CACHE_SIZE/2 on evens, 0 on odds
-
-#ifdef PRINT_VTX_LOADS
-							TRACE2("Loading verts %d - %d.\r\n",
-									 (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2),
-									 (cVertexLoad & 1) ? (-1 + vertexCount) : (((VERTEX_CACHE_SIZE/2)-1) + vertexCount));
-#endif
-                  }
-                  else
-                  {
-                     vertexCount = min(nVertices, VERTEX_CACHE_SIZE);      // load up to 16 on first pass
-
-      					gSPVertex(pDLP++,
-      								 RSP_ADDRESS(&newVertices[cVertex]),
-      								 vertexCount, 0);             // load at 0
-
-#ifdef PRINT_VTX_LOADS
-							TRACE1("Loading verts 0 - %d.\r\n", vertexCount - 1);
-#endif
-                  }
-
-                  cVertex += vertexCount;
-
-                  // draw polygons
-                  do
-                  {
-                     poly = facets[cFacet++];
-
-							last = POLYSTREAM_ISLASTINRUN(poly);
-
-							if (last)
-							{
-								gSP1Triangle(pDLP++,
-												 POLYSTREAM_GETVA(poly),
-												 POLYSTREAM_GETVB(poly),
-												 POLYSTREAM_GETVC(poly),
-												 0);  // flag
-							}
-							else
-							{
-								nextPoly = facets[cFacet++];
-
-								last = POLYSTREAM_ISLASTINRUN(nextPoly);
-
-								gSP2Triangles(pDLP++,
-												  POLYSTREAM_GETVA(poly),
-												  POLYSTREAM_GETVB(poly),
-												  POLYSTREAM_GETVC(poly),
-												  0,	// flag
-												  POLYSTREAM_GETVA(nextPoly),
-												  POLYSTREAM_GETVB(nextPoly),
-												  POLYSTREAM_GETVC(nextPoly),
-												  0);	// flag
-							}
-                  } while (!last);
-               }
-               ASSERT(cFacet == nFacets);
-               ASSERT(cVertex == nVertices);
-#else
 				/* ★ P5 (TUROK_GBI_DL=0) — the Decompress DL BUILD is gone: no Gfx command list is
 				 * constructed for a section. The native S1 mesh (below) is the only consumer of
 				 * the decoded stream and the S2 marker is the only draw, so the vertex/facet walk
@@ -2799,7 +2610,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				(void) cVertexLoad;
 				(void) cFacet;
 				(void) vertexCount;
-#endif
 
 #ifdef PLATFORM_PORT
 				/* GBI-free S1: build the native HAL mesh from the same decoded stream.
@@ -2832,11 +2642,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				if (pbBakeIdx) { free(pbBakeIdx); pbBakeIdx = NULL; }
 #endif
 
-#if TUROK_GBI_DL
-   			 	gSPEndDisplayList(pDLP++);
-
-					ASSERT((pDLP == (Gfx*)(((BYTE*)pbDispList) + dispListSize)));
-#endif
 
 					sectionOffset += newSectionSize;
 					CIndexedSet__SetBlockCount(&isNewSection, 2);
