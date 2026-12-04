@@ -919,25 +919,13 @@ typedef struct {
     const TGfxVtxDyn *dyn;   /* per-frame pool copy; NULL = use `mesh` */
     int ndyn, prim;
     uint8_t kind;       /* TGFX_STAGE_DRAW, or TGFX_STAGE_DEPTH_CLEAR (S4 mid-frame z reset) */
-    /* ★ THE STATE THIS DRAW IS DRAWN WITH, captured at STAGE time.
-     *
-     * The draw is EXECUTED later (at the S2 marker, when the display list is walked), but the
-     * transform and the light that apply to it are the ones live AT THIS POINT in the build. The
-     * native modelview stack is a BUILD-time structure (mutated as the DL is built), so by replay
-     * time its top is NOT this draw's modelview — recomputing there uses the WRONG transform.
-     * That is exactly the bug the first attempt hit (a one-frame-stale modelview, invisible to a
-     * pixel diff until the A/B went 16/16 -> 0/16).
-     *
-     * `mp` is modelview * projection in the INTERPRETER's flat layout, so the bytes are identical
-     * to the `rsp.MP_matrix` the interpreter hands over (verified element-by-element).
-     * `lit_*` / `lookat` are the light state derived from THIS draw's modelview. */
+    /* The MP captured at WALK TIME: modelview * projection in the INTERPRETER's flat layout, so the
+     * bytes are identical to the `rsp.MP_matrix` the interpreter hands over (verified
+     * element-by-element). The native modelview stack is fed by the display-list WALK, so its top IS
+     * this draw's modelview at the marker — which is the only timing that agrees with the
+     * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation,
+     * so a per-draw recomputation would NOT agree with it). */
     float    mp[16];
-    int      lit_n;
-    float    lit_coeff[8][3];
-    uint8_t  lit_col[8][3];
-    uint8_t  lit_amb[3];
-    int      lookat_enabled;
-    float    lookat[2][3];
 } TGfxNativeDraw;
 
 /* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
@@ -1372,18 +1360,17 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         }
         s_nearcount.total++;
     }
-    /* ★ PUBLISH THE LIGHT STATE CAPTURED WITH THIS DRAW, so the native renderer no longer needs
-     * the interpreter's publication at the S2 marker (which is the last interpreter dependency for
-     * the native renderer's lighting). The values are the interpreter's own expression applied to
-     * THIS draw's modelview. */
-    if (s_native_draws[idx - 1].lit_n > 0) {
-        tgfx_native_set_lights(s_native_draws[idx - 1].lit_n,
-                                &s_native_draws[idx - 1].lit_coeff[0][0],
-                                &s_native_draws[idx - 1].lit_col[0][0]);
-        if (s_native_draws[idx - 1].lookat_enabled)
-            tgfx_native_set_lookat(s_native_draws[idx - 1].lookat_enabled,
-                                   s_native_draws[idx - 1].lookat);
-    }
+    /* ★ THE LIGHT STATE IS NOT PUBLISHED FROM THE RECORD. It is published by
+     * `turok_native_publish_lights()` at the S2 marker, from the native path's own light records
+     * and its own modelview — which is the RSP's timing, and the only timing that agrees with the
+     * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation,
+     * so a per-draw recomputation would NOT agree with it).
+     *
+     * An earlier version captured the light state INTO the staged record and published it here.
+     * That was dead code — and worse, an UNINITIALISED READ: the record's `lit_n` was never written,
+     * so the `lit_n > 0` test read whatever was in the static array (zero, because the array is
+     * zero-initialised and never written) and the block never ran. The vestigial fields and the
+     * read are removed rather than left to rot. (Found by the adversarial review.) */
     /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The reference
      * side is emitted by the interpreter at the marker (gfx_pc.cpp); tools/state_trace_diff.py
      * compares the two field by field. */
