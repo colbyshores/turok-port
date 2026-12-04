@@ -93,12 +93,17 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
     // addresses and the GPU's display transfer overwrites them with the screen
     // image — a hardware-only corruption (emulators don't model the overlap).
     // (Rosetta: the Forsaken 3DS port hit and fixed exactly this.)
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] gfxInit: enter"); }
     gfxInit(GSP_BGR8_OES, GSP_BGR8_OES, true);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] gfxInit: done"); }
     gfxSet3D(true); // enable the stereo display; per-frame we toggle via gfxSet3D
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: enter"); }
     C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: done"); }
 
     // Top screen GPU framebuffers are 240 wide x 400 tall (portrait). We render
     // rotated (see the vertex-shader transform). Depth+stencil per target.
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: enter"); }
     sTopLeft  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sBottom   = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);

@@ -70,7 +70,13 @@ void turokGfxInit(int w, int h)
     settings.window_settings.width = (uint32_t)s_w;
     settings.window_settings.height = (uint32_t)s_h;
 
+#ifdef PLATFORM_3DS
+    {   extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx] gfx_init: enter"); }
+#endif
     gfx_init(&settings);
+#ifdef PLATFORM_3DS
+    {   extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx] gfx_init: done"); }
+#endif
     /* ★ REFERENCE-ARM MIP LEVER (TUROK_GBI_NOMIP=1, diagnostic only). The GBI/Fast3D arm honours a
      * PER-DRAW texture-LOD enable bit (rdp.tex_lod = other_mode_h & G_TL_LOD, gfx_pc.cpp:3200) and
      * only samples the mip chain when it is set; with MIPMAP_DISABLED the min filter collapses to
