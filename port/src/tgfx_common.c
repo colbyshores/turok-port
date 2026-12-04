@@ -1045,6 +1045,13 @@ typedef struct {
     uint8_t  st_fog[4]; int16_t st_fmul, st_foff;
     uint8_t  st_gf, st_df, st_cy2, st_dt, st_du, st_dc, st_dsp, st_zm;
     float    st_ao, st_asc, st_arat; int st_afb;
+    /* Lights published at STAGE time (DL=0): the coefficient cache applied to the
+     * build-time modelview stack, snapshotted. Replay must not recompute from the
+     * final stack — per-object (glare) lights would shade with the wrong matrix. */
+    int      lit_n, la_en;
+    float    lit_coeff[TUROK_NATIVE_MAX_LIGHTS][3];
+    uint8_t  lit_col[TUROK_NATIVE_MAX_LIGHTS][3];
+    float    la_coeff[2][3];
 } TGfxNativeDraw;
 
 /* Snapshot the current native fog/combiner/depth/aspect state into a staged record,
@@ -1068,6 +1075,16 @@ static void turok_native_capture_state(TGfxNativeDraw *d)
     d->st_zm = (uint8_t)((s_nat_other_l & TUROK_ZMODE_DEC) >> 10);
     d->st_ao = s_nat_aspect_ofs; d->st_asc = s_nat_aspect_scale;
     d->st_arat = s_nat_aspect_ratio; d->st_afb = s_nat_aspect_fb;
+#if !TUROK_GBI_DL
+    /* Publish (advancing the coefficient cache exactly as the marker would) and
+     * snapshot what was published, so replay draws with THIS draw's lights. */
+    turok_native_publish_lights();
+    d->lit_n = s_nat_pub_n;
+    memcpy(d->lit_coeff, s_nat_pub_coeff, sizeof d->lit_coeff);
+    memcpy(d->lit_col, s_nat_pub_col, sizeof d->lit_col);
+    d->la_en = s_nat_pub_lookat_enabled;
+    memcpy(d->la_coeff, s_nat_pub_lookat, sizeof d->la_coeff);
+#endif
 }
 
 /* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
@@ -1467,7 +1484,10 @@ void tgfx_native_replay_all(void)
 {
     uint32_t i, n = s_native_count;
     for (i = s_replay_watermark + 1; i <= n; i++) {
-        turok_native_publish_lights();
+        /* No publish_lights() here: each record carries the lights published at
+         * its own stage time, and replay applies them (see the DL=0 block in
+         * tgfx_native_replay). Publishing here would recompute coefficients
+         * from the final modelview stack for every draw. */
         tgfx_native_replay(i, NULL);
     }
     s_replay_watermark = n;
@@ -1552,6 +1572,8 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         tgfx_set_cycle_2cyc(rd->st_cy2);
         tgfx_set_depth_state(rd->st_dt, rd->st_du, rd->st_dc, rd->st_dsp, (TGfxZMode)rd->st_zm);
         tgfx_native_set_aspect(rd->st_ao, rd->st_asc, rd->st_arat, rd->st_afb);
+        tgfx_native_set_lights(rd->lit_n, &rd->lit_coeff[0][0], &rd->lit_col[0][0]);
+        tgfx_native_set_lookat(rd->la_en, rd->la_en ? rd->la_coeff : NULL);
     }
 #endif
     /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The reference
