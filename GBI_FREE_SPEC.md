@@ -267,7 +267,7 @@ HUD, fonts, pause, options, weapon select, automap lines.
 Acceptance: menu/HUD/map golden parity; text pixel-exact on PC.
 
 ### Phase 5: Effects long tail, then delete Fast3D from the game path (S12, S13)
-Sun occlusion, tint, RT effects, partial Z clears. Then remove `Gfx **ppDLP` emits and the Decompress DL build. Fast3D stays in the tree only as a debug/reference backend behind a build flag.
+Sun occlusion, tint, RT effects, partial Z clears. Then remove `Gfx **ppDLP` emits and the Decompress DL build. Fast3D stays in the tree only as an explicit debug/reference backend behind `TUROK_GBI_DL=1`; PC and 3DS default to native-only.
 Acceptance: all golden captures pass with `TUROK_NATIVE=all`; Fast3D not linked into the 3DS release build.
 
 ### Phase 5b: Offline bake (Old 3DS lever, borrowed from KPFGen)

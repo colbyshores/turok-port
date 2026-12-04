@@ -62,7 +62,7 @@ ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 PORT_DEFINES := -DPLATFORM_PORT=1 -DPLATFORM_3DS=1 -D__3DS__ -D_3DS -DPD_BAKE_THREAD=1
 
 # Mirror tools/build_port.sh GAME_D exactly (minus host-only bits).
-GAME_DEFINES := -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
+GAME_DEFINES := -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),0)
 DEFINES      := $(PORT_DEFINES) $(GAME_DEFINES)
 
 # Game-tree includes (mirror GAME_I) + libctru/citro3d.
@@ -98,10 +98,10 @@ CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-excepti
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
-PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
+PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),0)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
 TSND_CFLAGS := $(CBASE) $(TSND_INC)
-F3D_CFLAGS  := $(CXXBASE) $(F3D_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),1)
+F3D_CFLAGS  := $(CXXBASE) $(F3D_INC) -DTUROK_GBI_DL=$(or $(TUROK_GBI_DL),0)
 
 # NOTE: NO --allow-multiple-definition. The only libultra/libctru symbol collision was osGetTime (now
 # gated out of os_shim.c on 3DS), and that flag silently let Turok's osGetTime override libctru's → the
@@ -245,10 +245,10 @@ RELEASE_3DSX := $(OUTPUT).3dsx
 .PHONY: release release-native release-3dsx archive-upload archive
 
 # ── native-only 3DS build (P5 "Fast3D only behind a build flag") ─────────────────────
-# `make -f Makefile.3ds native-only` builds the ELF/3DSX with TUROK_GBI_DL=0: the game's GBI emits
-# and Fast3D's rasteriser are compiled out, and port/src/tgfx_common.c starts the native mask at
-# ALL (with no interpreter there is nothing else to render). This is the artifact P5 acceptance
-# measures; `all`/`release` keep the =1 debug build so every A/B instrument still works.
+# `make -f Makefile.3ds native-only` is an explicit alias for the default native-only artifact:
+# the game's GBI emits and Fast3D's rasteriser are compiled out, and port/src/tgfx_common.c starts
+# the native mask at ALL (with no interpreter there is nothing else to render). `all` now uses the
+# same TUROK_GBI_DL=0 default; set `TUROK_GBI_DL=1` explicitly for the Fast3D A/B reference arm.
 # ★ The force-clean is REQUIRED, not hygiene: objects are keyed by source path only, so an
 # existing =1 object would otherwise be linked into a =0 tree (and vice versa) — see CLAUDE.md
 # "After any -D flag change, clean-build (objects are keyed by defines)".

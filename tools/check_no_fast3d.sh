@@ -4,7 +4,7 @@
 # P5 acceptance's second conjunct is "Fast3D not linked into the 3DS release build". Repeated turns
 # have re-measured it by hand (`arm-none-eabi-nm | grep`), which means the gate lived in prose. This
 # script is that census: give it a native-only ELF (`make -f Makefile.3ds BUILD=build_3ds_native
-# TUROK_GBI_DL=0 all`) and it asserts
+# all`, with the native-only TUROK_GBI_DL default) and it asserts
 #   (1) NO rasteriser symbol is linked   — the RSP/RDP emulation is what "Fast3D" names, and
 #   (2) the residue stays within the declared 12-function interface contract, so a NEW Fast3D
 #       dependency cannot be introduced silently. Report-only symbols are printed either way.
@@ -20,7 +20,7 @@ set -u
 ELF=${1:-build_3ds_native/turok.elf}
 NM=${NM:-arm-none-eabi-nm}
 
-[ -f "$ELF" ] || { echo "check_no_fast3d: no ELF at $ELF (build it: make -f Makefile.3ds BUILD=build_3ds_native TUROK_GBI_DL=0 all)" >&2; exit 2; }
+[ -f "$ELF" ] || { echo "check_no_fast3d: no ELF at $ELF (build it: make -f Makefile.3ds BUILD=build_3ds_native all)" >&2; exit 2; }
 command -v "$NM" >/dev/null 2>&1 || { echo "check_no_fast3d: $NM not on PATH (devkitARM?)" >&2; exit 2; }
 command -v "$(dirname "$NM")/arm-none-eabi-size" >/dev/null 2>&1 || true
 

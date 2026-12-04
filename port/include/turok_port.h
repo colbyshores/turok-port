@@ -36,15 +36,20 @@
  * lists (`gSP*`/`gDP*` emits) and keep Fast3D only as a debug build. That is a COMPILE-TIME
  * gate, not a runtime mask, and this is it:
  *
- *   TUROK_GBI_DL=1 (default) — the game keeps emitting display lists; Fast3D stays the fallback
+ *   TUROK_GBI_DL=1             — the game keeps emitting display lists; Fast3D stays the fallback
  *                              for any seam not yet native, and `TUROK_NATIVE=0` remains the A/B
- *                              reference arm. Default so every existing instrument still works.
- *   TUROK_GBI_DL=0           — the GBI emits in the converted files compile out (the native
+ *                              reference arm. The EXPLICIT opt-in for the reference/debug build.
+ *   TUROK_GBI_DL=0 (PC + 3DS) — the GBI emits in the converted files compile out (the native
  *                              staging calls are NOT gated, so the native path still draws).
  *
  * It is defined here, UNCONDITIONALLY, for two reasons: (a) the game source may test it in a
  * file that the N64 build also compiles, and an undefined macro reads as 0 in `#if` — which
  * would silently delete the N64's only renderer; (b) all three targets see the same default.
+ *
+ * ★ THE DEFAULT IS TARGET-AWARE: PC and 3DS are NATIVE-ONLY (the flag is 0), while the legacy N64
+ * tree keeps the display-list renderer (the flag is 1). The build scripts also pass
+ * `-DTUROK_GBI_DL=...` explicitly (tools/build_port.sh, Makefile.3ds), so the command line wins;
+ * this header's default is the backstop for any build path that does NOT pass one.
  *
  * ★ The MECHANISM's limit, measured, not assumed: the native markers (gDPNoOpTag) ride the same
  * DL and the marker's matrix is the interpreter's LIVE MP, so a file can only be converted once
@@ -59,9 +64,19 @@
  * back (geometry mode ~723, MP matrices 287+21 POPMTX, lookat 6) + ~110 rdp words with no consumer.
  * So "Fast3D behind a build flag" = replace `gfx_run_dl` with a state-only marker walker; the
  * rasteriser half is already unreachable. See
- * findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md. */
+ * findings/p5-the-gbi-dl-zero-frame-carries-no-geometry-only-state-and-markers.md.
+ *
+ * ★ THE PER-FILE FINISH LINE IS A COUNT, measured on the PREPROCESSED text:
+ * `tools/gbi_census.sh` counts the GBI commands each game TU still emits at a given flag, and
+ * `tools/gbi_sites.py` names the source lines whose GBI calls are not behind a `TUROK_GBI_DL`
+ * gate. At `=0` the census reports ZERO GBI DRAW commands anywhere in the game source; what
+ * survives is STATE plus the native markers. */
 #ifndef TUROK_GBI_DL
-#define TUROK_GBI_DL 1
+#  if defined(PLATFORM_PORT) || defined(PLATFORM_3DS)
+#    define TUROK_GBI_DL 0
+#  else
+#    define TUROK_GBI_DL 1
+#  endif
 #endif
 
 /* 3DS hang/crash trace: TUROK_TRACE("...") writes one line to sdmc:/3ds/turok/boot.log (when
