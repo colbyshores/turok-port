@@ -1,33 +1,31 @@
-# HANDOFF — 3DS-6 (3DS device parity): the parked residual
+# HANDOFF — 3DS-6 (3DS device parity): the standing residual
 
-**Status:** PARKED at ledger iteration 211 (2026-11-30T11:43Z). The loop was redirected to the
-unbuilt 3DS transports (Phase 3DS-7) on 2026-11-30T13:45Z.
-**Written for:** a stronger model that will finish this residual. Everything below is a measurement
-that exists in the tree — nothing here is a plan that was never run.
-**Rule of use:** this file is the **authority** for 3DS-6. Do not re-derive a retired family; do not
-start from the whole-frame `mae` (it is dominated by ~22 lattice probes). If a turn touches 3DS-6,
-**update this file in the same turn** — the next model reads it instead of the ledger.
+**Status:** PARKED since 2026-11-30 (the loop moved on to the since-completed 3DS-7
+transports). The autonomous-loop tooling this file was written for (ralph scripts,
+`docs/gbi-free/ab/`, ledger, playbook) has been retired now that the GBI removal
+is complete; the measurements below stand on their own. Everything here is a
+measurement that exists in the tree — nothing here is a plan that was never run.
+**Rule of use:** do not re-derive a retired family (§5); do not start from the
+whole-frame `mae` (it is dominated by ~22 lattice probes).
 
 ---
 
 ## 0. One-paragraph state
 
-The native 3DS arm renders the world. The frame is not yet at parity: the standing A/B row is
-**`mae 6.0923`, `bad_pct 27.6052 %`** against a gate of **`mae ≤ 2` and `bad_pct ≤ 0.5 %`**. Almost
-all of that number is a small number of lattice probes: **every `cc=12` world material is within
-2.1 levels per channel on the mean**, and the interior region is at **`mae 1.32` with 58.7 % of its
-pixels bit-identical**. The error that remains is concentrated in a bottom-of-screen **near band**
-(the first-person weapon and the near-field world behind it), and the current live hypothesis is
-the **shade lane**: the shade arithmetic is provably identical, but the native varying factor
-appears **under-modulated in the near band** (native compresses contrast to 0.76 of texture-only
-where the reference reaches 0.89). The named next probe (iter 211) is one boot that prints the
-factor columns per band owner.
+The native 3DS arm renders the world. The frame is not yet at parity: the last recorded A/B is
+**`mae 6.0923`, `bad_pct 27.6052 %`** against a gate of **`mae ≤ 2` and `bad_pct ≤ 0.5 %`**.
+Almost all of that number is a small number of lattice probes: **every `cc=12` world material is
+within 2.1 levels per channel on the mean**, and the interior region is at **`mae 1.32` with
+58.7 % of its pixels bit-identical**. The error that remains is concentrated in a
+bottom-of-screen **near band** (the first-person weapon and the near-field world behind it),
+and the current live hypothesis is the **shade lane**: the shade arithmetic is provably
+identical, but the native varying factor appears **under-modulated in the near band** (native
+compresses contrast to 0.76 of texture-only where the reference reaches 0.89). The named next
+probe (§6) is one boot that prints the factor columns per band owner.
 
 ---
 
 ## 1. What "done" means (the gate)
-
-From `docs/gbi-free/PROGRESS.md` (3DS-6 box) and `tools/ralph/PROMPT.md` §4 "Verify":
 
 - **Verdict metric: `mae`** (mean absolute error per channel, 0–255) **≤ 2** ("imperceptible";
   ≤ 1 is "correct within rounding").
@@ -36,15 +34,16 @@ From `docs/gbi-free/PROGRESS.md` (3DS-6 box) and `tools/ralph/PROMPT.md` §4 "Ve
 - `diff_pct` and `max_delta` are **diagnostics**. `diff_pct` marks a pixel different on any 1-bit
   channel change (a visually identical frame still reports ~50 %); `max_delta` is one worst pixel.
   Do not gate on either.
-- **Arm A = `native 0`** (the Fast3D/GBI reference) and **arm B = the native mask** — same 3dsx,
-  same frame, same cfg. Frame-locked at `warp 2000`, `capture_frame 300`, top screen 240×400.
+- Frame-locked at `warp 2000`, `capture_frame 300`, top screen 240×400. (The old
+  `native 0` vs `native <mask>` A/B arms are gone with the interpreter; new measurements
+  compare the native 3dsx against the last recorded A/B below, or PC-vs-device on the
+  same frame.)
 
 ## 2. Reproduce a measurement (the instruments)
 
 ```bash
-# one A/B pair + a stamped row in docs/gbi-free/ab/AB-3DS.md
-tools/ralph_3ds_ab.sh --mask s1,s2,s3,s4,s5,s7
-tools/ralph_3ds_ab.sh --mask s1,s2,s3,s4,s5,s7 --set nativefog=0 --region 0,280,400,344
+# device-frame capture in the emulator (the loop tool is retired; this is the primitive)
+tools/ralph_emu_check.sh --no-build --dsx build_3ds_native/turok.3dsx --capture-out A.ppm --secs 60
 
 # score two PPMs you already have (all switches at tools/ppm_ab.py:1032-1077)
 tools/ppm_ab.py A.ppm B.ppm --region 0,280,400,344          # worst region
@@ -56,9 +55,9 @@ tools/ppm_ab.py A.ppm B.ppm --owner-rgb 80,80,64            # per-material, per-
 tools/ppm_ab.py A.ppm B.ppm --cond-max 1 C.ppm              # population mask (|B-C| <= N)
 ```
 
-The A/B tool **refuses to report a metric when the two arms are byte-identical** (mask inert ≠
-residual zero) and records each arm's md5. **A filename does not identify an arm** — that mistake
-cost iterations (see §7).
+A byte-identical pair means the lever was inert, not that the residual is zero — always
+record each arm's md5. **A filename does not identify an arm** — that mistake cost
+iterations (see §7).
 
 Device instruments, all `debug 1`-only, all in `port/src/tgfx_c3d.c`:
 
@@ -74,7 +73,7 @@ Device instruments, all `debug 1`-only, all in `port/src/tgfx_c3d.c`:
 
 ## 3. Where it stands (numbers)
 
-Standing row, `docs/gbi-free/ab/AB-3DS.md` (2026-11-30T10:26Z):
+Last recorded A/B (2026-11-30; the per-arm history retired with the loop tooling):
 
 | arm A | arm B | frame | mae | bad_pct |
 |---|---|---|---|---|
@@ -128,12 +127,12 @@ Each row is a measurement with a finding file under `docs/gbi-free/findings/`.
 |---|---|---|
 | 123–125 | "native world invisible" as a fog/state-shadow effect | `3ds6-native-world-emits-no-visible-fragments.md`, `3ds6-frame-locked-device-capture.md` |
 | 126 | geometry/transform (clip census: `zNear 0.0 %`) | `3ds6-depth-remap-and-the-clip-census.md` |
-| 127 | the TEV chain as the eraser; end-of-frame probes as state answers | `3ds6-the-tev-chain-is-what-erases-the-world.md` |
-| 128 | **the eraser: write mask + inverted depth compare** (fixed) | `3ds6-the-write-mask-and-the-inverted-compare.md`, `3ds6-the-geometry-was-never-the-problem.md` |
+| 127 | the TEV chain as the eraser; end-of-frame probes as state answers | `3ds6-the-tev-chain-is-what-erases-the-world.md`, `3ds6-the-geometry-was-never-the-problem.md` |
+| 128 | **the eraser: write mask + inverted depth compare** (fixed) | `3ds6-the-write-mask-and-the-inverted-compare.md` |
 | 129–132 | flat fog, unbound second tile, clamp/wrap rule, viewport | `3ds6-the-world-was-behind-a-flat-fog-and-an-unbound-second-tile.md`, `3ds6-the-wrap-rule-landed-and-moved-nothing.md`, `3ds6-the-viewport-was-already-the-full-panel.md` |
 | 133 | back-face cull | `3ds6-the-cull-divergence-is-real-and-not-the-residual.md` |
 | 134 | the S7 shadow decal | `3ds6-the-edge-band-has-no-draw-owner.md` |
-| 135–136, 144 | the mip chain as the band's owner | `3ds6-the-mip-chain-drops-the-interior-and-leaves-the-band.md`, `3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md` |
+| 135–136, 144 | the mip chain as the band's owner | `3ds6-the-mip-chain-is-not-the-bands-owner-and-the-residual-is-a-value-difference.md` |
 | 138–139 | per-region photometric lift; displacement | `3ds6-the-residual-is-a-coherent-lift-and-the-near-leg-is-now-consumed.md`, `3ds6-the-scanline-refutes-the-displacement-and-the-error-mass-is-the-world.md` |
 | 140, 162–165 | fog **placement**, the uniform fog **scale family**, the behind-camera fog rule | `3ds6-the-fog-placement-is-not-the-residuals-owner.md`, `3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md`, `3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md` |
 | 141–145 | "the band is a mix to the ambient shade constant"; one owner material | `3ds6-the-viewmodel-residual-is-a-mix-to-the-shade-constant.md`, `3ds6-the-viewmodel-cells-belong-to-near-field-world-draws.md`, `3ds6-the-patch-is-a-coplanar-unlit-pair-and-the-residual-is-fog-shaped.md` |
@@ -149,10 +148,10 @@ Each row is a measurement with a finding file under `docs/gbi-free/findings/`.
 | 163 | per-pixel fog fit (overfit; family worth < 1 %) | `3ds6-the-fog-scalar-family-is-worth-one-percent-and-the-per-pixel-fit-is-overfit.md` |
 | 164 | "the two heavy-fog bands are one mechanism" | `3ds6-the-twin-bands-are-not-twin-mechanisms-the-bottom-is-a-fog-amount-deficit.md` |
 | 166 | "the band's untouched population is a sampling-quality difference" | `3ds6-the-untouched-band-population-is-scatter-not-a-filter.md` |
-| 188–191 | **texture identity**: the three substituted world textures are one source at two heights; the repair moves parity by ~0 | `3ds6-the-42-row-height-is-the-engine-mip-pyramid-loaded-as-rows.md`, `3ds6-the-reference-upload-height-is-the-tile-height-not-the-span.md`, `3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md` |
+| 188–191 | **texture identity**: the three substituted world textures are one source at two heights; the repair moves parity by ~0 | `3ds6-the-42-row-height-is-the-engine-mip-pyramid-loaded-as-rows.md`, `3ds6-iter191-the-mip-height-repair-collapses-the-substitution-and-parity-does-not-move.md` |
 | 193 | `nativefogscale` as a band instrument (factor clamp-pinned: 4× moves 0 of 16,000 px) | `3ds6-the-fog-factor-is-pinned-and-the-residual-has-three-owners.md` |
 
-## 6. The named next probe (iter 211 → one boot)
+## 6. The named next probe (one boot)
 
 Add **`fa`/`fc`** to the `patchc`/owner census for the **seven unlit band owners** — the native
 varying factor and the interpreter's factor expression evaluated on the **same `mp`** (both are
@@ -167,15 +166,14 @@ have already narrowed it to the shade *source* lane.
 - **Falsification:** factors agree ⇒ the residual is downstream of the shade input: re-open the
   vertex attribute packing (`uvx`/colour lanes) for those four lit viewmodel draws, with the
   s16-quantiser branch from iter 166 (`nativeuvbias`, teenths of a texel, never measured).
-- **Cost:** one boot (~1–3 min 3DS build + ~1 min emu) — well inside the loop's 20-minute cap.
+- **Cost:** one boot (~1–3 min 3DS build + ~1 min emu).
 
 ## 7. Traps that cost iterations
 
 1. **A probe appended at the end of the frame cannot answer a state question.** It loses depth to
    the frame's own already-drawn content (iter 127). Put the probe in stream order.
-2. **A filename does not identify an arm.** `/tmp/iter145_A.ppm` was byte-identical to the *native*
-   capture. Always carry the mask + overrides + md5 (`docs/gbi-free/ab/AB-3DS.md`).
-3. **A byte-identical pair means "the lever was inert", not "residual zero".** The A/B tool exits 8.
+2. **A filename does not identify an arm.** Always carry the mask + overrides + md5.
+3. **A byte-identical pair means "the lever was inert", not "residual zero".**
 4. **A `--by-grad` bucket ratio without a near-exact control is a metric artifact** (iter 166: the
    top bucket's 0.85 reproduces on a bit-identical interior).
 5. **A quality difference cannot ADD variance.** Check the sign of the `sd` ratio before naming a
@@ -193,25 +191,19 @@ have already narrowed it to the shade *source* lane.
 - **H1** alpha==0 fragments on blended draws must be discarded (PICA intermittently renders them
   opaque; the emulator always honours alpha 0).
 - **H2** identical register state must not be re-issued per draw (the quirk that freezes hardware).
-- **H3** no depth clamp — the weapon stays on top by a mid-frame z-clear; **the native arm has no
-  equivalent yet** (H3 is H, open).
+- **H3** no depth clamp — the weapon stays on top by a mid-frame z-clear; **the native arm's
+  equivalent is the staged clear op** (landed with the S4 transport; needs device proof).
 - **H4** no anisotropic filtering — mip chain + per-material LOD; 3DS-4 shipped level 0 only.
 
-## 9. What comes after 3DS-6 (the rest of the deliverable)
+## 9. Where this sits now
 
-3DS-6 is the *quality* gate. The native path still cannot *be* the 3DS renderer until the six
-transports exist — see **Phase 3DS-7** in `docs/gbi-free/PROGRESS.md`: S6 sky, S8/S9 particles+FX,
-S10 HUD/text, S11 automap, S13 tint, then the capability gate. After that: P5 cleanup + acceptance,
-`tools/bake_3ds.py` (Phase 5b), and the Phase 6 perf pass. The 3DS-4 mip/FCRAM budget gap is named
-open there too.
+The transports this doc once waited on (S6 sky, S8/S9 particles+FX, S10 HUD/text, S11 automap,
+S13 tint) all shipped natively, P5 deleted the interpreter, and the offline bake landed
+(Phase 5b). What remains of 3DS-6 is this residual itself, then the Phase 6 perf pass and the
+device proof — see `docs/gbi-free/HW_SOAK_HARNESS.md` for the soak loop that settles both.
 
 ## 10. Provenance
 
-- Ledger: `docs/gbi-free/LEDGER.md` (iterations 123–211 are the 3DS-6 record).
-- Findings: `docs/gbi-free/findings/3ds6-*.md` (46 files) — the vault copies live under
-  `10-projects/turok/findings/`.
-- A/B history: `docs/gbi-free/ab/AB-3DS.md`.
+- Findings: `docs/gbi-free/findings/3ds6-*.md` — the per-iteration record.
 - Hardware register: `docs/gbi-free/HW_ORACLE.md`.
-- Artifacts on this machine (may be wiped): reference `/tmp/iter130_A.ppm`, native
-  `/tmp/iter153_fs100.ppm`, owner lattice `/tmp/iter151_own.pgm`, material table
-  `/tmp/boot_iter146.log`. **Re-capture with `tools/ralph_3ds_ab.sh` rather than trusting /tmp.**
+- Soak loop: `docs/gbi-free/HW_SOAK_HARNESS.md`.

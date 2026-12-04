@@ -148,9 +148,8 @@ void tgfx_native_init(void)
     if (getenv("TUROK_NATIVE_FRAMETEST"))
         tgfx_frameclear_selftest();
 
-    /* Env var wins (the host A/B driver sets it per arm); otherwise the turok.cfg key, which is the
-     * ONLY transport on a device. Precedence matters: tools/golden_ab.sh swaps arms by setting the env
-     * var on one launch and not the other, so a cfg key must never override an explicit env arm. */
+    /* Env var wins (automation sets it per run); otherwise the turok.cfg key, which is the
+     * ONLY transport on a device — so a cfg key must never override an explicit env setting. */
     e = getenv("TUROK_NATIVE");
     if (e != NULL && e[0] != '\0') { mask_parse(e); goto out; }
 
@@ -1562,9 +1561,9 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         tgfx_native_set_lights(rd->lit_n, &rd->lit_coeff[0][0], &rd->lit_col[0][0]);
         tgfx_native_set_lookat(rd->la_en, rd->la_en ? rd->la_coeff : NULL);
     }
-    /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The reference
-     * side is emitted by the interpreter at the marker (gfx_pc.cpp); tools/state_trace_diff.py
-     * compares the two field by field. */
+    /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The
+     * reference arm (interpreter at the marker + tools/state_trace_diff.py) was retired
+     * with the GBI removal; the emitter stays as a per-draw trace instrument. */
     if (tgfx_statetrace_enabled()) {
         TGfxStateSnapshot snap;
         memset(&snap, 0, sizeof snap);

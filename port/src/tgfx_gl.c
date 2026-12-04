@@ -1667,8 +1667,8 @@ void tgfx_note_pipeline_lost(void) { s_native_prog_bound = 0; s_bound_valid = 0;
  * with GL_FALSE (column-major) so GLSL sees M[c][r] == MP[c][r] and out[r] = Σ_c MP[c][r]*v[c]
  * — bit-for-bit the same clip-space vertex Fast3D computes (see findings/game-fed-transform-seam). */
 int tgfx_native_draw_supported(void) { return 1; }
-/* One GL transport serves every seam here (the PC leg's acceptance is `tools/golden_ab.sh --mask all`
- * over all 11 scenes at `TUROK_NATIVE=all`), so the per-path query is the constant. Kept as a real
+/* One GL transport serves every seam here (PC acceptance is `tools/golden_capture.sh` over the
+ * golden scenes at `TUROK_NATIVE=all`), so the per-path query is the constant. Kept as a real
  * function so the Citro3D backend, where the transports are only partly built, can answer differently
  * without every game call site changing again. */
 int tgfx_native_seam_supported(uint32_t seam) { (void) seam; return 1; }

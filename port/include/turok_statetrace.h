@@ -12,9 +12,10 @@
  * A pixel diff says "wrong". This trace says WHICH FIELD is wrong, for WHICH draw — which is
  * the difference between a one-line fix and a day of bisection.
  *
- * ★ IT IS AN ORACLE, NOT A LOG: two runs (the interpreter's state and the native path's own)
- * emit the SAME field names in the SAME order, and `tools/state_trace_diff.py` compares them
- * field-by-field. The `src` tag says which arm wrote the line.
+ * ★ IT IS AN ORACLE, NOT A LOG: each run emits the SAME field names in the SAME order
+ * (the `src` tag says which run wrote the line), so two runs — e.g. before/after a change —
+ * diff field-by-field with plain text tools. The interpreter half of the original
+ * interpreter-vs-native comparison was retired with the GBI removal.
  *
  * The field set is exactly what the interpreter publishes at the S2 marker (gfx_pc.cpp):
  *   MP / modelview / projection, the light set, the lookat axes, fog, the three combiner facts

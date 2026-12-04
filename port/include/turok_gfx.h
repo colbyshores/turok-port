@@ -1,5 +1,5 @@
 /*
- * turok_gfx.h — the GBI-free renderer HAL (spec §3, docs/GBI_FREE_SPEC.md).
+ * turok_gfx.h — the GBI-free renderer HAL (as-built spec: GBI_FREE_SPEC.md).
  *
  * Backend-agnostic, plain C, NO N64 types in the API (except the explicit n64mtx
  * helpers, which take the raw N64 Mtx as void*). One implementation file per backend:

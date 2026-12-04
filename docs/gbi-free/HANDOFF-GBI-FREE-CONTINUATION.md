@@ -67,7 +67,7 @@ state at the same moment the walk does, or stop emitting the DL altogether (§3)
 bash tools/gbi_census.sh 0        # native build: MUST reach "0 file(s), 0 command(s)"
 bash tools/gbi_census.sh 0 --verbose
 bash tools/check_no_fast3d.sh build_3ds_native/turok.elf
-bash tools/golden_ab.sh           # pixel A/B vs golden (16/16 at last green)
+bash tools/golden_capture.sh --out /tmp/x   # captures; diff vs docs/gbi-free/golden/
 ```
 
 Measured 2026-12-04 at HEAD `7899d74`: **242 GBI commands still emitted at
@@ -111,8 +111,8 @@ deleted, or the native path loses its constants with the walker.
 - Adversarial review, when wanted: `litellm/deepseek-v4.1-flash` in an **advisory** role
   only — never drafter, never source of truth; flag → verify against KB/code first.
   Drafting model in the source session was `litellm/minimax-m3.1-flash-nvidia`.
-- Do not re-derive retired families; read `docs/gbi-free/findings/` and
-  `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` / `PROGRESS.md` before touching a seam.
+- Design rationale lives in `docs/gbi-free/findings/` (cited by code comments);
+  the migration process docs (playbook, ledger, reviews) were retired with it.
 - Update this file in the same turn as any todo 8–12 state change.
 
 ## 5. Exact continuation point
