@@ -397,6 +397,23 @@ void turok_native_walk_lookat(int index, const void *data);
 /* Publish the light state for the draw that is about to happen: the interpreter's own layout and
  * its own coefficient expression, applied to the native modelview stack. */
 void turok_native_publish_lights(void);
+/* Todo 8: fog/combiner/depth/aspect — the last interpreter-published state at the S2 marker.
+ * Same takeover pattern as the lights above: the walk feeds the native path its OWN copies
+ * (fog word from G_MW_FOG, fog colour from the SETFOGCOLOR handler, geometry/other modes
+ * from their mode handlers, aspect operands from gfx_update_aspect_mode), and
+ * turok_native_publish_state() applies the interpreter's OWN expressions to those copies
+ * and calls the same backend setters (tgfx_set_fog / set_geom_fog / set_draw_fog /
+ * set_cycle_2cyc / set_depth_state / tgfx_native_set_aspect). The interpreter then publishes
+ * nothing for the native path at the marker; its rsp/rdp values remain only as the state
+ * oracle's reference side. Values are the RSP's (see gbi.h), restated locally in
+ * tgfx_common.c so this header stays free of N64 headers. */
+void turok_native_walk_fog(int16_t mul, int16_t offset);
+void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
+void turok_native_walk_other_mode(uint32_t h, uint32_t l);
+void turok_native_walk_aspect(float ofs, float scale, float ratio);
+void turok_native_walk_aspect_fb(int fb_active);
+void turok_native_publish_state(void);
 /* The interpreter cleared its coefficient cache at this point; the native path's cache must be
  * cleared at the same points (gfx_pc.cpp's gfx_sp_vertex and the S2 marker). */
 void turok_native_lit_cache_cleared(void);

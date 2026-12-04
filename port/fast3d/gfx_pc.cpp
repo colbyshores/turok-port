@@ -1450,6 +1450,14 @@ extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_set_draw_fog(int on);
 extern "C" void tgfx_set_cycle_2cyc(int on);
+/* Todo 8: native walk feeds + publish for fog/combiner/depth/aspect (tgfx_common.c). */
+extern "C" void turok_native_walk_fog(int16_t mul, int16_t offset);
+extern "C" void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+extern "C" void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
+extern "C" void turok_native_walk_other_mode(uint32_t h, uint32_t l);
+extern "C" void turok_native_walk_aspect(float ofs, float scale, float ratio);
+extern "C" void turok_native_walk_aspect_fb(int fb_active);
+extern "C" void turok_native_publish_state(void);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 /* GBI-free S4 / P5: the frame-clear executor (port/src/tgfx_gl.c, port/src/tgfx_c3d.c). Called from
@@ -2682,6 +2690,9 @@ static void gfx_sp_line3d(uint8_t vtx1_idx, uint8_t vtx2_idx, uint8_t wd) {
 static void gfx_sp_geometry_mode(uint32_t clear, uint32_t set) {
     rsp.geometry_mode &= ~clear;
     rsp.geometry_mode |= set;
+#ifdef PLATFORM_PORT
+    turok_native_walk_geometry_mode(clear, set);
+#endif
 }
 
 static inline void gfx_update_aspect_mode(void) {
@@ -2703,6 +2714,9 @@ static inline void gfx_update_aspect_mode(void) {
             rsp.aspect_ofs *= c / gfx_current_dimensions.aspect_ratio;
         }
     }
+#ifdef PLATFORM_PORT
+    turok_native_walk_aspect(rsp.aspect_ofs, rsp.aspect_scale, gfx_current_dimensions.aspect_ratio);
+#endif
 }
 
 static void gfx_sp_extra_geometry_mode(uint32_t clear, uint32_t set) {
@@ -2842,6 +2856,9 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
         case G_MW_FOG:
             rsp.fog_mul = (int16_t)(data >> 16);
             rsp.fog_offset = (int16_t)data;
+#ifdef PLATFORM_PORT
+            turok_native_walk_fog(rsp.fog_mul, rsp.fog_offset);
+#endif
             break;
         case G_MW_SEGMENT:
 #ifdef BK_GFX_TRACE
@@ -3124,6 +3141,9 @@ static void gfx_dp_set_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     rdp.fog_color.g = g;
     rdp.fog_color.b = b;
     rdp.fog_color.a = a;
+#ifdef PLATFORM_PORT
+    turok_native_walk_fog_color(r, g, b, a);
+#endif
 }
 
 #if TUROK_GBI_RASTER
@@ -3503,6 +3523,9 @@ static void gfx_sp_set_other_mode(uint32_t shift, uint32_t num_bits, uint64_t mo
     rdp.palette_fmt = rdp.other_mode_h & (3U << G_MDSFT_TEXTLUT);
     rdp.tex_lod = (rdp.other_mode_h & G_TL_LOD) != 0;
     rdp.tex_detail = (rdp.other_mode_h & (2U << G_MDSFT_TEXTDETAIL)) == G_TD_DETAIL;
+#ifdef PLATFORM_PORT
+    turok_native_walk_other_mode(rdp.other_mode_h, rdp.other_mode_l);
+#endif
 }
 
 static void gfx_sp_set_vertex_colors(uint32_t count, const struct NormalColor *vcn) {
@@ -3518,6 +3541,9 @@ static void gfx_sp_set_vertex_colors(uint32_t count, const struct NormalColor *v
 static void gfx_dp_set_other_mode(uint32_t h, uint32_t l) {
     rdp.other_mode_h = h;
     rdp.other_mode_l = l;
+#ifdef PLATFORM_PORT
+    turok_native_walk_other_mode(h, l);
+#endif
 }
 
 static inline void *seg_addr(uintptr_t w1) {
@@ -3689,10 +3715,9 @@ static void gfx_run_dl(Gfx* cmd) {
                         tgfx_native_set_lookat(rsp.lookat_enabled ? 1 : 0,
                                                rsp.current_lookat_coeffs);
                     }
-                    {
-                        unsigned char fog[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, 255 };
-                        tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
-                    }
+                    /* Todo 8: fog is no longer published from the interpreter here. The native
+                     * path holds its own fog colour + fog word (fed by the walk at G_MW_FOG /
+                     * SETFOGCOLOR) and publishes them itself below (turok_native_publish_state). */
                     /* ★ The command stream is the ordering authority (PD `pdgfx.h:618`; vault
                      * 30-architecture/patterns/the-command-stream-is-the-ordering-authority.md +
                      * a-native-object-must-leave-the-state-its-display-list-left.md):
@@ -3710,42 +3735,19 @@ static void gfx_run_dl(Gfx* cmd) {
                      * wholesale for 2D/sky/UI passes (scene.c:3982, fx.c:1296, pause.c:1628), so the
                      * section's material flag is NOT the whole story - the live geometry_mode is.
                      * Publish it so the native path can gate its own fog on the same bit. */
-                    tgfx_set_geom_fog((rsp.geometry_mode & G_FOG) ? 1 : 0);
-                    /* The SECOND half of the same rule: G_FOG decides whether a fog FACTOR exists;
-                     * other_mode_l decides whether that factor is mixed into the colour. Fast3D folds
-                     * it in only when the cycle-0 P source or the blend alpha source is FOG
-                     * (`use_fog`, gfx_pc.cpp:1845) - Turok's `G_RM_PASS__...` render modes fold it
-                     * into neither (they exist to write the texel untouched), so the interpreter draws
-                     * them unfogged while the section's material flag still says "fog me". Publishing
-                     * the interpreter's OWN expression keeps the two paths from drifting. */
-                    tgfx_set_draw_fog((((rdp.other_mode_l >> 30) == G_BL_CLR_FOG) ||
-                                       ((rdp.other_mode_l >> 26) == G_BL_A_FOG)) ? 1 : 0);
-                    /* The THIRD state fact the combiner needs: the CYCLE TYPE. Fast3D generates the
-                     * cycle-2 combiner only for a 2-cycle draw (gfx_opengl.cpp:504), and Turok's
-                     * world display list is G_CYC_1CYCLE (dlists.c:42), so a native shader that always
-                     * evaluates both cycles applies a cycle the reference skips. Publish the
-                     * interpreter's own expression (gfx_pc.cpp:1858) so the two paths cannot drift. */
-                    tgfx_set_cycle_2cyc(((rdp.other_mode_h & (3U << G_MDSFT_CYCLETYPE)) == G_CYC_2CYCLE) ? 1 : 0);
-                    /* The FOURTH state fact: DEPTH. Fast3D never derives depth from the render-mode id --
-                     * it reads test/compare/update out of geometry_mode+other_mode_l and the GL DEPTH
-                     * FUNC out of ZMODE (`gfx_pc.cpp gfx_compute_depth_state`, `gfx_opengl.cpp:796-817`).
-                     * The native path cannot recover the `G_ZBUFFER` bit or ZMODE from the render id at
-                     * all, so without this the worst staged draw at warp 0 (`rm=9` =
-                     * G_RM_FOG_SHADE_A__G_RM_RA_ZB_OPA_INTER2, ZMODE_INTER => LEQUAL) ran with whatever
-                     * depth func the interpreter happened to leave bound. Published through the SAME
-                     * helper the interpreter's own set_depth_mode uses. ZMODE_* >> 10 == TGFX_ZMODE_*. */
-                    {
-                        bool dt, du, dc, dsp; uint16_t zm;
-                        gfx_compute_depth_state(&dt, &du, &dc, &dsp, &zm);
-                        tgfx_set_depth_state(dt ? 1 : 0, du ? 1 : 0, dc ? 1 : 0, dsp ? 1 : 0, (TGfxZMode)(zm >> 10));
-                    }
-                    /* P1 depth parity: the interpreter's own X aspect adjustment. Fast3D applies
-                     * `x = (aspect_ofs*w + x) * aspect_scale / aspect_ratio` (gfx_pc.cpp:1458-1461)
-                     * to every transformed vertex; the native CPU pre-projection must use the same
-                     * operands to land on the same float, or a depth tie with another draw resolves
-                     * differently on the two paths (findings/p1-depth-parity-preprojection). */
-                    tgfx_native_set_aspect(rsp.aspect_ofs, rsp.aspect_scale,
-                                           gfx_current_dimensions.aspect_ratio, fbActive ? 1 : 0);
+                    /* Todo 8: geom-fog / draw-fog / cycle / depth / aspect are no longer
+                     * published from the interpreter's rsp/rdp here. The native path holds its
+                     * own geometry/other-mode, fog and aspect copies (fed by the walk at the
+                     * mode, fog and aspect sites) and publishes them itself, applying the
+                     * interpreter's own expressions in tgfx_common.c (incl. a verbatim
+                     * gfx_compute_depth_state on the native copies). The interpreter's values
+                     * below remain only as the state oracle's reference side. Rationale for
+                     * each fact is unchanged from the pre-todo-8 marker block: G_FOG gates the
+                     * fog factor, other_mode_l gates fog mixing (G_BL_CLR_FOG/G_BL_A_FOG) and
+                     * depth (Z_CMP/Z_UPD/ZMODE_DEC vs the G_ZBUFFER bit), other_mode_h carries
+                     * the cycle type, and the aspect triple feeds the X pre-projection
+                     * (findings/p1-depth-parity-preprojection). */
+                    turok_native_publish_state();
                     /* ★ THE PER-DRAW STATE ORACLE. This is the interpreter's live state AT THIS
                      * DRAW — the values a native implementation must reproduce to shade this draw
                      * identically. It is captured HERE (at the marker, i.e. at the exact point in the
@@ -4160,6 +4162,9 @@ static void gfx_run_dl(Gfx* cmd) {
                     gfx_reset_framebuffer();
                     fbActive = false;
                 }
+#ifdef PLATFORM_PORT
+                turok_native_walk_aspect_fb(fbActive ? 1 : 0);
+#endif
                 break;
             case G_COPYFB_EXT:
                 gfx_copy_framebuffer(C0(11, 11), C0(0, 11), (int16_t)C1(16, 16), (int16_t)C1(0, 16), C0(22, 1));
@@ -4409,6 +4414,9 @@ extern "C" void gfx_start_frame(void) {
 #endif
 
     fbActive = 0;
+#ifdef PLATFORM_PORT
+    turok_native_walk_aspect_fb(0);
+#endif
 
     // update aspect scale and offset
     gfx_update_aspect_mode();

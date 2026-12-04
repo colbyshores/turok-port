@@ -1,0 +1,127 @@
+# HANDOFF — GBI-free continuation (from Kilo session ses_dc2058083ffeF0Blh0oSHciP8e)
+
+**Status:** ACTIVE. This is the handoff spec the Kilo session was writing when it timed out
+(last assistant text in `~/.local/share/kilo/kilo.db`: *"Now I have everything. Let me write
+the handoff spec."*). It supersedes no finding; it indexes them.
+**Source session:** Kilo `7.8.40`, agent `code`, model `minimax-m3.1-flash-nvidia` (litellm),
+2026-12-03 15:15 → 2026-12-04 10:09, 850 messages / 3,522 parts, branch `remove-gbi` on
+fork `origin = git@github.com:colbyshores/turok-3ds.git` (`upstream = colbyshores/turok-port`).
+**Objective (owner, verbatim intent):** completely remove the GBI; matrix transformations
+occur completely on the GPU / Pica200; free the game from the N64-isms so it performs better
+on the **Original 3DS** and allows better models and textures.
+
+---
+
+## 0. One-paragraph state
+
+Native-only is the **default** for PC + 3DS (`TUROK_GBI_DL=1` is now an explicit opt-in
+reference arm). The native renderer **owns its modelview stack, lights and lookat** — it no
+longer reads the interpreter's live `rsp.MP_matrix` at draw time for those — and the PICA
+vertex shader already does the transform: `tgfx_draw_mesh_mvp` composes
+`mvp = tf * mp` (`port/src/tgfx_c3d.c:2528 c3d_native_mvp`) and uploads it as a float
+uniform (`C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_nat_u.mvp, mvp)`, `tgfx_c3d.c:2599`), where
+the `.v.pica` shader does `dp4 mvp[i], inpos`. **What still costs CPU on O3DS is not the
+MVP — it is the per-frame state-only display-list walk that feeds the native path its
+per-draw `mp`:** the game still *emits* GBI, and `gfx_pc.cpp`'s walker (the "marker tee",
+`G_NOOP` handler at `port/fast3d/gfx_pc.cpp:3633`, replay call at `:3827`) walks it to call
+`turok_native_walk_matrix/pop` (`port/include/turok_gfx.h:389-391`) and
+`tgfx_native_replay(idx, rsp.MP_matrix)` (`tgfx_common.c:1316`). Killing that walk — not
+moving the MVP — is the remaining perf win, and it is also the definition of "GBI removed".
+
+## 1. What is already landed (do not redo)
+
+Kilo todos 0–7 are `completed` in the session DB; HEAD `7899d74` carries them:
+
+| commit | what |
+|---|---|
+| `d62a7ca` | native-only default (PC+3DS); Fast3D only via `TUROK_GBI_DL=1`; P5 census tools |
+| `69079f7` | per-draw GPU state oracle (field-level diff a pixel diff cannot give) |
+| `1ff9d6a` | native path owns its own modelview, lights and lookat, fed by the walk |
+| `b1d7575` | finding + correction of an earlier wrong finding |
+| `5c26008` `b1d22ba` `7899d74` | review fixes (light-coefficient cache invalidation; dead per-draw light publication removed) |
+
+Verified at that HEAD (session report, 2026-12-04 08:40): pixel A/B **16/16 PASS**;
+per-draw oracle **PASS on every aligned draw (45,107)**; clean 3DS native build passes
+`tools/check_no_fast3d.sh`; native-only capture matches golden.
+
+Dead end already proven — **do not retry a build-time/call-site mirror:** `gSPMatrix` is a
+MOVEWORD carrying the matrix *address*; the bytes are read by the RSP at walk time, and the
+matrix ops live in **nested** display lists pulled in by
+`CGeometry__DrawSection` via `gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8))`.
+A mirror at the emit site reads stale/not-yet-built matrices. Any replacement must capture
+state at the same moment the walk does, or stop emitting the DL altogether (§3).
+
+## 2. The remaining work (Kilo todos 8–12, still `pending`)
+
+| # | todo (verbatim) | finish line |
+|---|---|---|
+| 8 | Publish fog/combiner/depth/aspect state natively (needs the walk's own constants) | **DONE 2026-12-04** — native walk copies (fog word/colour, geometry/other modes, aspect) fed at the G_MW_FOG, SETFOGCOLOR, geometry/other-mode and `gfx_update_aspect_mode` sites; `turok_native_publish_state()` (tgfx_common.c) applies the interpreter's own expressions incl. verbatim `gfx_compute_depth_state`; interpreter publishes nothing for the native path at the marker. Verified: state oracle PASS 70,077/70,077 draws (w0, all fields) + 0 mismatches on the 15 todo-8 fields over 154,335 draws (w0+w2000); golden A/B PASS w0 mae 0.91, w2000 mae 0.95; PC + 3DS native builds green; `check_no_fast3d.sh` PASS |
+| 9 | Move the state-only display-list walker into the port | walker lives under `port/` (not `port/fast3d/gfx_pc.cpp`); `check_no_fast3d.sh` contract shrinks accordingly |
+| 10 | Unlink Fast3D entirely from native PC/3DS builds | `tools/check_no_fast3d.sh` PASS with **zero** residue outside a walker-only contract; rasteriser symbols = 0 (already true) |
+| 11 | Replace remaining libultra `os*/gu*` shims with PC/3DS native seams | no game TU includes libultra headers in the native build |
+| 12 | Delete or isolate N64-only source/SDK paths (`lib/ultralib`, `u64inc`) | native build compiles with those paths absent/isolated; reference arm still buildable via `TUROK_GBI_DL=1` |
+
+### The finish-line metric (already in tree)
+
+```bash
+bash tools/gbi_census.sh 0        # native build: MUST reach "0 file(s), 0 command(s)"
+bash tools/gbi_census.sh 0 --verbose
+bash tools/check_no_fast3d.sh build_3ds_native/turok.elf
+bash tools/golden_ab.sh           # pixel A/B vs golden (16/16 at last green)
+```
+
+Measured 2026-12-04 at HEAD `7899d74`: **242 GBI commands still emitted at
+`TUROK_GBI_DL=0`, across 12 game TUs** — `geometry 80, tengine 55, onscrn 17, scene 30,
+dlists 34 (all static), romstruc 10, map 4, camera 4, pause 3, fx 2, particle 2, mantis 1`.
+That count, driven to zero file-by-file, is the P5 delete's finish line
+(`tools/gbi_census.sh` header; vault pattern: a file is done when its flag-OFF
+preprocessed count is ZERO).
+
+## 3. The architecture that finishes it — native ordered command stream
+
+The insight the Kilo session looped on, stated once, cleanly: **the game's build phase IS
+the ordered command stream.** Today each draw does build → emit Gfx → walk Gfx → stage
+native draw → replay with live `mp`. The finish is build → stage native draw directly:
+
+1. At each site that today emits `gSPMatrix/gSPPopMatrix/gDP*` state or a `G_NOOP` marker,
+   call the port seam instead, in the same order: `turok_native_walk_matrix(flags, m)`,
+   `turok_native_walk_pop()`, and `tgfx_native_stage*()` with the material computed from
+   the same decision tree `CGeometry__DrawSection/SetCombineMode/SetRenderMode` already use.
+   The staged record already carries everything by value (`tgfx_common.c` staging list);
+   `tgfx_native_replay` then needs no interpreter matrix — `mp` comes from the native
+   modelview stack top at stage time.
+2. Do it **one TU at a time in census order** (geometry → tengine → scene → romstruc →
+   onscrn → the rest), keeping the `TUROK_GBI_DL=1` reference arm compiling at every step.
+   A TU is done when its census count at `=0` is 0 *and* the oracle + golden A/B still pass.
+3. When the last TU is clean, the walker has no input: delete the tee (todo 9/10 become a
+   deletion, not a move), then the libultra shims and SDK paths (todos 11/12).
+
+GPU-side, nothing about the transform changes: vertices stay in the native
+`TGfxVtxN64` layout, `mp` (modelview) × projection is composed once per draw into the
+`mvp` uniform, and the Pica200 vertex shader transforms every vertex. That is what frees
+O3DS CPU for better models/textures: per-vertex CPU transform and the DL walk both go to
+zero; remaining CPU is game sim + draw submission. Fog/combiner/depth/aspect (todo 8) are
+the last interpreter-published state and must be published natively *before* the walk is
+deleted, or the native path loses its constants with the walker.
+
+## 4. Rules of use
+
+- PC is the correctness oracle; O3DS hardware (netload harness) is the perf judge.
+  Emulator is not a hardware oracle (finding `3ds5c`).
+- Adversarial review, when wanted: `litellm/deepseek-v4.1-flash` in an **advisory** role
+  only — never drafter, never source of truth; flag → verify against KB/code first.
+  Drafting model in the source session was `litellm/minimax-m3.1-flash-nvidia`.
+- Do not re-derive retired families; read `docs/gbi-free/findings/` and
+  `docs/gbi-free/GBI_REMOVAL_PLAYBOOK.md` / `PROGRESS.md` before touching a seam.
+- Update this file in the same turn as any todo 8–12 state change.
+
+## 5. Exact continuation point
+
+Next action is **todo 9**: move the state-only display-list walker into the port (out of
+`port/fast3d/gfx_pc.cpp`), shrinking the `check_no_fast3d.sh` contract. Census is unchanged
+by todo 8 (242 commands / 12 TUs — todo 8 changed *who publishes state*, not *what the game
+emits*); driving that count to zero per §3 remains the endgame. Session child
+`ses_dc1d62dc6ffemKqTcP4BCzgSyv` (N64 API surface map) is the census companion for
+todos 11/12. Changes are uncommitted on `remove-gbi` (3 files: `gfx_pc.cpp`,
+`turok_gfx.h`, `tgfx_common.c`, + this doc) for owner review.
+

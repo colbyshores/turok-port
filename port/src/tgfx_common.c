@@ -900,6 +900,64 @@ void turok_native_publish_lights(void)
     }
 }
 
+/* ===================== todo 8: fog / combiner / depth / aspect =====================
+ * The native path's OWN copies of the last state the interpreter used to publish at the S2
+ * marker, fed by the same walk at the same moments (the lights pattern above). The RSP
+ * constants are restated locally (gbi.h values) so this TU needs no N64 header:
+ *   G_ZBUFFER 0x1, G_FOG 0x10000, G_ZS_PRIM (1<<2), Z_CMP 0x10, Z_UPD 0x20,
+ *   ZMODE_DEC 0xc00, cycle field shift 20 (1CYCLE=0, 2CYCLE=1), G_BL_CLR_FOG 3, G_BL_A_FOG 1. */
+#define TUROK_G_ZBUFFER   0x00000001u
+#define TUROK_G_FOG       0x00010000u
+#define TUROK_G_ZS_PRIM   (1u << 2)
+#define TUROK_Z_CMP       0x10u
+#define TUROK_Z_UPD       0x20u
+#define TUROK_ZMODE_DEC   0xc00u
+#define TUROK_CYCLE_SHIFT 20u
+#define TUROK_BL_CLR_FOG  3u
+#define TUROK_BL_A_FOG    1u
+
+static uint8_t  s_nat_fog_col[4] = { 0, 0, 0, 255 };
+static int16_t  s_nat_fog_mul = 0, s_nat_fog_off = 0;
+static uint32_t s_nat_geom_mode = 0;
+static uint32_t s_nat_other_h = 0, s_nat_other_l = 0;
+static float    s_nat_aspect_ofs = 0.0f, s_nat_aspect_scale = 1.0f, s_nat_aspect_ratio = 1.0f;
+static int      s_nat_aspect_fb = 0;
+
+void turok_native_walk_fog(int16_t mul, int16_t offset) { s_nat_fog_mul = mul; s_nat_fog_off = offset; }
+void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+{ s_nat_fog_col[0] = r; s_nat_fog_col[1] = g; s_nat_fog_col[2] = b; s_nat_fog_col[3] = a; }
+void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set)
+{ s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set; }
+void turok_native_walk_other_mode(uint32_t h, uint32_t l) { s_nat_other_h = h; s_nat_other_l = l; }
+void turok_native_walk_aspect(float ofs, float scale, float ratio)
+{ s_nat_aspect_ofs = ofs; s_nat_aspect_scale = scale; if (ratio != 0.0f) s_nat_aspect_ratio = ratio; }
+void turok_native_walk_aspect_fb(int fb_active) { s_nat_aspect_fb = fb_active ? 1 : 0; }
+
+/* Publish fog/combiner/depth/aspect for the draw about to happen: the interpreter's OWN
+ * expressions (gfx_pc.cpp marker block + gfx_compute_depth_state), applied to the native
+ * copies above, through the same backend setters the interpreter used. */
+void turok_native_publish_state(void)
+{
+    unsigned char fog[4] = { s_nat_fog_col[0], s_nat_fog_col[1], s_nat_fog_col[2], 255 };
+    uint32_t cycle = (s_nat_other_h >> TUROK_CYCLE_SHIFT) & 3u;
+    int dt, du, dc, dsp; uint32_t zm;
+    tgfx_set_fog(fog, s_nat_fog_mul, s_nat_fog_off);
+    tgfx_set_geom_fog((s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0);
+    tgfx_set_draw_fog((((s_nat_other_l >> 30) == TUROK_BL_CLR_FOG) ||
+                       ((s_nat_other_l >> 26) == TUROK_BL_A_FOG)) ? 1 : 0);
+    tgfx_set_cycle_2cyc((cycle == 1u) ? 1 : 0);
+    /* gfx_compute_depth_state, verbatim on the native copies. */
+    dt = (((s_nat_geom_mode & TUROK_G_ZBUFFER) == TUROK_G_ZBUFFER ||
+           (s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) &&
+          (cycle == 0u || cycle == 1u)) ? 1 : 0;
+    du = ((s_nat_other_l & TUROK_Z_UPD) == TUROK_Z_UPD) ? 1 : 0;
+    dc = ((s_nat_other_l & TUROK_Z_CMP) == TUROK_Z_CMP) ? 1 : 0;
+    dsp = ((s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) ? 1 : 0;
+    zm = s_nat_other_l & TUROK_ZMODE_DEC;
+    tgfx_set_depth_state(dt, du, dc, dsp, (TGfxZMode)(zm >> 10));
+    tgfx_native_set_aspect(s_nat_aspect_ofs, s_nat_aspect_scale, s_nat_aspect_ratio, s_nat_aspect_fb);
+}
+
 /* The interpreter cleared its coefficient cache here (gfx_sp_vertex), so the native path's cache
  * must be cleared at the same point — see the call site in gfx_pc.cpp. */
 void turok_native_lit_cache_cleared(void)
