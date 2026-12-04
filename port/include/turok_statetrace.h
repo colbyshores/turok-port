@@ -21,7 +21,7 @@
  *   (geom_fog, draw_fog, cycle_2cyc), the depth state, and the X-aspect triple.
  */
 #ifndef TUROK_STATETRACE_H
-#define TUROK_STATetrace_H
+#define TUROK_STATETRACE_H
 
 #include <stdint.h>
 
@@ -40,6 +40,10 @@ typedef struct {
     float mp[16];
     float mv[16];
     float proj[16];
+    /* The modelview stack DEPTH at this draw. The RSP's stack is level-indexed (the interpreter's
+     * `modelview_matrix_stack_size - 1`), so a depth mismatch means the two stacks are out of
+     * sync — which shows up as a completely different modelview even though every op matched. */
+    int      mv_depth;
     /* The light set. `lights_n` counts the ambient (the interpreter's `current_num_lights` does
      * too), so the directional lights are 0..lights_n-2 and the ambient is lights_n-1. */
     int      lights_n;

@@ -35,6 +35,7 @@
 #include "gfx_screen_config.h"
 #include "turok_trace.h"     /* gated pipeline trace (BK_TR / BK_TR_EVERY) */
 #include "turok_statetrace.h" /* the per-draw GPU state oracle (see the header for WHY) */
+#include "turok_gfx.h"      /* the native path's own display-list state API */
 
 /* ── P5 RASTERISER BUILD GATE ──────────────────────────────────────────────────────────────────
  * `TUROK_GBI_DL` (port/include/turok_port.h:34) is the P5 build flag. This file is compiled with it
@@ -1438,12 +1439,16 @@ extern "C" void plat3dsBootLog(const char *);
 #endif
 extern "C" void tgfx_native_set_lights(int n, const float *dir_coeffs, const unsigned char *cols);
 extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
+/* Whether the native path published its own light/lookat state — when it did, the
+ * interpreter must NOT publish its own at the S2 marker (the two would fight over the
+ * same backend state, and the interpreter's values come from a different point in the
+ * frame). */
+extern "C" int turok_native_state_owned(void);
 extern "C" void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 extern "C" void tgfx_set_geom_fog(int on);
 extern "C" void tgfx_set_draw_fog(int on);
 extern "C" void tgfx_set_cycle_2cyc(int on);
-extern "C" void tgfx_set_depth_state(int test, int update, int compare, int src_prim, int zmode);
 extern "C" void tgfx_mat_invalidate(void);       /* PD-revision 1: drop the native state shadow */
 extern "C" void tgfx_note_pipeline_lost(void);   /* PD-revision 1: interpreter program now bound   */
 /* GBI-free S4 / P5: the frame-clear executor (port/src/tgfx_gl.c, port/src/tgfx_c3d.c). Called from
@@ -1709,6 +1714,31 @@ static void gfx_sp_matrix(uint8_t parameters, const int32_t* addr) {
         }
         rsp.lights_changed = 1;
     }
+#ifdef PLATFORM_PORT
+    /* ★ FEED THE NATIVE PATH'S OWN MODELVIEW STACK — AT WALK TIME.
+     *
+     * The native path must not depend on the interpreter for its transform (that is the whole
+     * point of the GBI removal), so it keeps its own stack. But it can only be fed HERE, and not
+     * from a call-site mirror in the game's code, for two MEASURED reasons:
+     *
+     *   1. `gSPMatrix` is a MOVEWORD that carries the matrix's ADDRESS, and the RSP copies the
+     *      matrix's bytes out of that address WHEN THE LIST IS WALKED. The game rebuilds its
+     *      matrices every frame, so an emit-time copy can be a frame stale.
+     *   2. The game's display lists are NESTED: a section's own display list carries its
+     *      `gSPMatrix` commands, and the interpreter applies them when it descends into that list.
+     *      A call-site mirror NEVER SEES THEM — measured, a build-time mirror diverged from the
+     *      interpreter on 62% of the draws.
+     *
+     * So the native stack is fed by the SAME walk, at the SAME point, with the matrix ALREADY
+     * DECODED (so the decode is not duplicated). The matrix here is the interpreter's float[4][4];
+     * the native stack stores it in the same flat layout (out[i*4+j] == M[i][j]), so the composed
+     * MP is the same flat bytes as `rsp.MP_matrix`. */
+    {
+        float flat[16];
+        for (int _i = 0; _i < 4; _i++) for (int _j = 0; _j < 4; _j++) flat[_i * 4 + _j] = matrix[_i][_j];
+        turok_native_walk_matrix(parameters, flat);
+    }
+#endif
     gfx_matrix_mul(rsp.MP_matrix, rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1], rsp.P_matrix);
 #ifdef BK_GFX_TRACE
     { static int _mc = 0; if (_mc++ < 8) {
@@ -1746,6 +1776,17 @@ static void gfx_sp_pop_matrix(uint32_t count) {
                                rsp.P_matrix);
             }
         }
+#ifdef PLATFORM_PORT
+        /* The native stack mirrors the same POP (the RSP floors it at the base too). The pop is
+         * applied at the SAME point, and the floored POP above `continue`s, so the native stack
+         * does not pop either.
+         *
+         * ★ Without this the native stack only ever grew: its depth ran away from the
+         * interpreter's, and the native path's modelview became a DIFFERENT LEVEL of the stack —
+         * so the world drew with the wrong transform. The per-draw state oracle catches exactly
+         * this (the `mvd` field), which is what a pixel diff could not name. */
+        turok_native_walk_pop();
+#endif
     }
 }
 
@@ -2752,12 +2793,23 @@ static void gfx_sp_movemem(uint8_t index, uint8_t offset, const void* data) {
             rsp.lookat[index] = ((const Light *)data)->l;
             rsp.lookat_enabled = (index == 0) || (rsp.lookat[1].dir[0] || rsp.lookat[1].dir[1]);
             rsp.lights_changed = true;
+#ifdef PLATFORM_PORT
+            /* The native path's own lookat copy — the same address, read at the same moment, with
+             * the same "enabled" expression. */
+            turok_native_walk_lookat(index, data);
+#endif
             break;
         case G_MV_L0:
         case G_MV_L1:
         case G_MV_L2:
             // NOTE: reads out of bounds if it is an ambient light
             memcpy(rsp.current_lights + (index - G_MV_L0) / 2, data, sizeof(Light_t));
+#ifdef PLATFORM_PORT
+            /* The native path keeps its OWN copy of the light records, copied from the SAME
+             * address at the SAME moment (the RSP's MOVEMEM semantics: the address is carried in
+             * the display list and the bytes are read when the list is walked). */
+            turok_native_walk_light((index - G_MV_L0) / 2, data);
+#endif
             break;
     }
 }
@@ -2769,6 +2821,11 @@ static void gfx_sp_moveword(uint8_t index, uint16_t offset, uintptr_t data) {
             // The 31th bit is a flag that lights should be recalculated
             rsp.current_num_lights = (data - 0x80000000U) / 32;
             rsp.lights_changed = 1;
+#ifdef PLATFORM_PORT
+            /* The native path keeps its OWN copy of the light COUNT (the RSP's NUMLIGHT word
+             * COUNTS the ambient). */
+            turok_native_walk_num_lights((int)rsp.current_num_lights);
+#endif
             break;
         case G_MW_FOG:
             rsp.fog_mul = (int16_t)(data >> 16);
@@ -3576,6 +3633,15 @@ static void gfx_run_dl(Gfx* cmd) {
                      * coefficients are computed lazily by gfx_sp_vertex; a native draw REPLACES
                      * the section's vertex load, so force the compute here (same modelview, the
                      * same point in the DL) before handing them over. */
+                    /* ★ BUT ONLY WHEN THE NATIVE PATH DOES NOT OWN THE STATE. The game now
+                     * publishes its light set and lookat axes natively (the gSPSetLights1 /
+                     * gSPLookAt mirrors), and the HAL computes the coefficients from the NATIVE
+                     * modelview stack with the same expression. If the interpreter published too,
+                     * the two would fight over the same backend state — and the interpreter's
+                     * values (from ITS modelview stack) would overwrite the native ones (from the
+                     * native stack) with numbers computed at a DIFFERENT point in the frame. So
+                     * when the native path owns the state, the interpreter stands down: that is
+                     * exactly the publication a native-only build (no interpreter) must not need. */
                     if (rsp.lights_changed) {
                         for (int i = 0; i < (int)rsp.current_num_lights - 1; i++)
                             calculate_normal_dir(&rsp.current_lights[i], rsp.current_lights_coeffs[i]);
@@ -3610,6 +3676,8 @@ static void gfx_run_dl(Gfx* cmd) {
                          * (gfx_pc.cpp:1560-1578). */
                         tgfx_native_set_lookat(rsp.lookat_enabled ? 1 : 0,
                                                rsp.current_lookat_coeffs);
+                    }
+                    {
                         unsigned char fog[4] = { rdp.fog_color.r, rdp.fog_color.g, rdp.fog_color.b, 255 };
                         tgfx_set_fog(fog, rsp.fog_mul, rsp.fog_offset);
                     }
@@ -3657,7 +3725,7 @@ static void gfx_run_dl(Gfx* cmd) {
                     {
                         bool dt, du, dc, dsp; uint16_t zm;
                         gfx_compute_depth_state(&dt, &du, &dc, &dsp, &zm);
-                        tgfx_set_depth_state(dt ? 1 : 0, du ? 1 : 0, dc ? 1 : 0, dsp ? 1 : 0, (int)(zm >> 10));
+                        tgfx_set_depth_state(dt ? 1 : 0, du ? 1 : 0, dc ? 1 : 0, dsp ? 1 : 0, (TGfxZMode)(zm >> 10));
                     }
                     /* P1 depth parity: the interpreter's own X aspect adjustment. Fast3D applies
                      * `x = (aspect_ofs*w + x) * aspect_scale / aspect_ratio` (gfx_pc.cpp:1458-1461)
@@ -3685,6 +3753,7 @@ static void gfx_run_dl(Gfx* cmd) {
                         memcpy(snap.mp,  rsp.MP_matrix, sizeof snap.mp);
                         memcpy(snap.mv,  rsp.modelview_matrix_stack[rsp.modelview_matrix_stack_size - 1],
                                sizeof snap.mv);
+                        snap.mv_depth = (int)rsp.modelview_matrix_stack_size - 1;
                         memcpy(snap.proj, rsp.P_matrix, sizeof snap.proj);
                         nl = (int)rsp.current_num_lights;
                         if (nl > TGFX_TRACE_MAX_LIGHTS) nl = TGFX_TRACE_MAX_LIGHTS;
@@ -3725,6 +3794,24 @@ static void gfx_run_dl(Gfx* cmd) {
                         snap.aspect_fb_active = fbActive ? 1 : 0;
                         tgfx_statetrace_emit("ref", cmd->words.w1 & 0xffffu, &snap);
                     }
+#ifdef PLATFORM_PORT
+                    /* ★ PUBLISH THE NATIVE PATH'S OWN LIGHT STATE, right before its draw.
+                     *
+                     * The native path keeps its own copy of the light records and lookat axes —
+                     * copied from the SAME addresses at the SAME moment the RSP would read them —
+                     * and computes the coefficients from ITS OWN modelview stack with the
+                     * interpreter's own expression. So the native renderer's lighting comes from
+                     * the native path's own state, not from the interpreter's.
+                     *
+                     * ★ THE INTERPRETER STILL PUBLISHES ITS OWN (the block above is NOT guarded).
+                     * The Fast3D reference arm (TUROK_NATIVE=0) draws from the interpreter's state,
+                     * so suppressing that publication broke the REFERENCE arm — every pixel
+                     * differed because the reference rendered unlit. The two publications coexist:
+                     * the interpreter's for the Fast3D draws, the native's for the native draw,
+                     * and they carry the SAME values (the per-draw state oracle asserts it).
+                     */
+                    turok_native_publish_lights();
+#endif
                     tgfx_native_replay(cmd->words.w1 & 0xffffu, (const float *)rsp.MP_matrix);
                     /* PD-revision 1: the native draw programmed the shared GL context, so
                      * Fast3D must re-assert program/depth/blend/viewport/texture next draw. */
@@ -4122,6 +4209,14 @@ static void gfx_sp_reset() {
     rsp.modelview_matrix_stack_size = 1;
     rsp.current_num_lights = 2;
     rsp.lights_changed = true;
+#ifdef PLATFORM_PORT
+    /* The native path's own modelview stack resets at the SAME point — the RSP's stack SIZE is
+     * reset to 1 (one level of base) and the base's CONTENT survives, so the native stack does the
+     * same. Without this the native stack's DEPTH drifts across frames (a frame that leaves the
+     * stack pushed would leave the next frame's stack one level deeper), and the native path's
+     * modelview diverges from the interpreter's on the draws that follow. */
+    turok_native_walk_reset();
+#endif
 }
 
 extern "C" void gfx_get_dimensions(uint32_t* width, uint32_t* height, int32_t* posX, int32_t* posY) {

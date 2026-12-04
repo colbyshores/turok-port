@@ -56,11 +56,29 @@ def load(path):
 
 
 def num_eq(a, b, tol):
-    """Compare two values, numerically when both parse as floats."""
+    """Compare two values, numerically when both parse as floats.
+
+    The vector fields (mp, mv, proj, lc0.., lk0.., lax, lay, fog) are COMMA-SEPARATED LISTS, so
+    they are compared element-wise. A whole-field float parse would raise and silently fall back
+    to string equality — which would flag every vector field as different and hide the scalar
+    differences that matter.
+    """
+    if a is None or b is None:
+        return a == b
+    if "," in a or "," in b:
+        pa, pb = a.split(","), b.split(",")
+        if len(pa) != len(pb):
+            return False
+        return all(num_eq(x, y, tol) for x, y in zip(pa, pb))
     try:
         fa, fb = float(a), float(b)
     except (TypeError, ValueError):
         return a == b
+    # NaN == NaN is FALSE in IEEE, but for a STATE comparison two NaNs are the SAME value (the
+    # interpreter's own state can be NaN on a frame where the game has not set it up yet). Flagging
+    # those as differences would bury the real ones.
+    if fa != fa and fb != fb:
+        return True
     if tol <= 0:
         return fa == fb
     return abs(fa - fb) <= tol * max(1.0, abs(fa), abs(fb))
@@ -120,6 +138,18 @@ def main():
     ref_path, nat_path = args.traces
     ref, ref_counts = load(ref_path)
     nat, nat_counts = load(nat_path)
+    # ★ A SINGLE FILE MAY CONTAIN BOTH ARMS: the interpreter's reference lines and the native
+    # path's own lines are written to the same trace, tagged `src=ref` / `src=nat`. When that is
+    # the case, split the file by the tag and compare the two halves — that is the natural
+    # workflow (one run, one file, both arms).
+    if ref_path == nat_path and set(ref_counts) | set(nat_counts) >= {"ref", "nat"}:
+        # ★ THE SPLIT MUST BE BY THE `src` TAG. Building both sides from the SAME combined dict
+        # lets one side's entries overwrite the other's (they share the (frame, draw) key), and the
+        # comparison then reports a FALSE PASS — it compares the native lines against themselves.
+        by_src = {}
+        for (fr, dr, src), f in ref.items():
+            by_src.setdefault(src, {})[(fr, dr)] = f
+        ref, nat = by_src.get("ref", {}), by_src.get("nat", {})
     print(f"reference: {ref_path}  {len(ref)} record(s) {dict(ref_counts)}")
     print(f"native  : {nat_path}  {len(nat)} record(s) {dict(nat_counts)}")
 
@@ -129,10 +159,10 @@ def main():
         return (f.get("frame"), f.get("draw"))
 
     ref_by = {}
-    for (fr, dr, _src), f in ref.items():
+    for k, f in ref.items():
         ref_by.setdefault(keyof(f), f)
     nat_by = {}
-    for (fr, dr, _src), f in nat.items():
+    for k, f in nat.items():
         nat_by.setdefault(keyof(f), f)
 
     only_ref = sorted(set(ref_by) - set(nat_by))

@@ -101,6 +101,7 @@ void tgfx_statetrace_emit(const char *src, uint32_t draw_id, const TGfxStateSnap
     s_lines++;
 
     fprintf(f, "frame=%lu draw=%u src=%s", s_frame, (unsigned)draw_id, src ? src : "?");
+    fprintf(f, " mvd=%d", s->mv_depth);
     put_floats(f, "mp",  s->mp, 16);
     put_floats(f, "mv",  s->mv, 16);
     put_floats(f, "prj", s->proj, 16);

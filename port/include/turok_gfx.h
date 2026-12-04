@@ -18,6 +18,8 @@
 #ifndef TUROK_GFX_H
 #define TUROK_GFX_H
 
+#include "turok_statetrace.h"
+
 #include <stdint.h>
 #include <stddef.h>
 
@@ -367,6 +369,54 @@ void tgfx_pop_matrix(void);
 /* Helper for existing N64 Mtx (s15.16) values produced by the game: */
 void tgfx_load_n64mtx(const void *mtx);
 void tgfx_mul_n64mtx(const void *mtx);
+
+/* ---------- the native path's own display-list state (fed BY THE WALK) ----------
+ * ★ These are fed by the DISPLAY-LIST WALK, not by a call-site mirror in the game's code, for two
+ * MEASURED reasons:
+ *   1. `gSPMatrix` is a MOVEWORD that carries the matrix's ADDRESS, and the RSP copies the
+ *      matrix's bytes out of that address WHEN THE LIST IS WALKED. The game rebuilds its matrices
+ *      every frame, so an emit-time copy can be a frame stale.
+ *   2. The game's display lists are NESTED: a section's own display list carries its `gSPMatrix`
+ *      commands, and a call-site mirror never sees them — measured, a build-time mirror diverged
+ *      from the interpreter on 62% of the draws.
+ *
+ * So the native path keeps its own copy of the RSP's modelview stack, light records and lookat
+ * axes, fed by the same walk at the same moment, and the native draw uses ITS state instead of
+ * the interpreter's. That is what makes the native renderer independent of the GBI interpreter.
+ *
+ * `turok_native_walk_matrix` takes the ALREADY-DECODED matrix (the walker's float[4][4] flattened
+ * to out[i*4+j] == M[i][j]) so the decode is not duplicated. */
+void turok_native_walk_matrix(int flags, const float m[16]);
+void turok_native_walk_pop(void);
+void turok_native_walk_reset(void);
+/* The light count (the RSP's NUMLIGHT word — it COUNTS the ambient) and the light records (the
+ * RSP's MOVEMEM, which carries the record's address and is copied at walk time). */
+void turok_native_walk_num_lights(int n);
+void turok_native_walk_light(int index, const void *data);
+void turok_native_walk_lookat(int index, const void *data);
+/* Publish the light state for the draw that is about to happen: the interpreter's own layout and
+ * its own coefficient expression, applied to the native modelview stack. */
+void turok_native_publish_lights(void);
+/* WHAT THE DRAW IS ACTUALLY DRAWN WITH — the backend's own published state (the fog colour, the
+ * two combiner facts, the cycle type, the depth state, the X-aspect triple). The native path's
+ * state oracle reports this, because a draw is submitted against the BACKEND's state, not against
+ * the interpreter's live values. */
+void tgfx_get_published_state(TGfxStateSnapshot *snap);
+
+/* ---------- the N64 Mtx decode, SHARED ----------
+ * The N64 `Mtx` is a fixed-point matrix whose FIRST 8 words are the integer portion and whose
+ * LAST 8 are the fraction portion, two 16-bit elements per word (high half = left element, low
+ * half = right). Decoding it is not a detail: the RSP copies the DECODED bytes at walk time, so
+ * the decode is part of the transform contract.
+ *
+ * ★ It lives HERE, in the shared TU, and the backends use it — because three copies of a decode
+ * is three chances to drift, and a drift in the decode is a silent transform error (the vault's
+ * `a-deletable-emit-needs-a-published-state-half-not-just-a-reader` discipline: one state
+ * source, exported).
+ *
+ * `out[i*4+j]` is the element at row i, column j — the interpreter's `float[4][4]` layout,
+ * flattened. */
+void turok_n64mtx_to_float(const void *mtx, float out[16]);
 
 /* ---------- lighting / fog ---------- */
 typedef struct { int8_t dir[3]; uint8_t col[3]; } TGfxLight;
