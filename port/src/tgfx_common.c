@@ -711,6 +711,10 @@ void turok_native_walk_pop(void)
 void turok_native_walk_reset(void)
 {
     s_nmtx_depth = 0;
+    /* ★ A RESET INVALIDATES THE CACHED COEFFICIENTS. The interpreter's `gfx_sp_reset` sets
+     * `lights_changed = true` (gfx_pc.cpp:4211), so the coefficients are recomputed after a reset.
+     * The native stack must do the same, or it keeps coefficients keyed to the PREVIOUS run's
+     * modelview while the interpreter has recomputed them. */
     s_nat_mtx_dirty = 1;
 }
 
