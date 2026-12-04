@@ -123,9 +123,9 @@ LIBS    := -L$(LIBCTRU)/lib -L$(PORTLIBS)/lib -lcitro3d -lctru -lz -lm
 GAME_C := $(filter-out src/PR/tengine/coll.c, $(wildcard src/PR/tengine/*.c))
 # libaudio synth + CSP music (real al* — so the audio_lib_stub.c is excluded from PORT_C below).
 TSND_C := $(wildcard turoksnd/abi/*.c)
-# libultra gu matrix utils (the 5 the PC build compiles).
-GU_C   := lib/ultralib/src/gu/mtxutil.c lib/ultralib/src/gu/ortho.c lib/ultralib/src/gu/perspective.c \
-          lib/ultralib/src/gu/lookat.c lib/ultralib/src/gu/lookatref.c
+# gu matrix utils (the 5 the PC build compiles) — port-owned native seam (todo 11).
+GU_C   := port/src/gu/mtxutil.c port/src/gu/ortho.c port/src/gu/perspective.c \
+          port/src/gu/lookat.c port/src/gu/lookatref.c
 # Port layer: all port/src/*.c EXCEPT the PC-only SDL audio sink + the superseded libaudio stub.
 # input.c is KEPT (it's the platform-agnostic pad seam; input_3ds.c only adds the HID poll). The 3DS
 # TUs (audio_3ds/input_3ds/sys_3ds/stderr_3ds) are picked up by the wildcard (each #ifdef PLATFORM_3DS).
@@ -155,7 +155,7 @@ objects: $(ALL_O)
 $(OBJDIR)/turoksnd/abi/%.c.o: turoksnd/abi/%.c
 	@mkdir -p $(@D)
 	$(CC) $(TSND_CFLAGS) -c $< -o $@
-$(OBJDIR)/lib/ultralib/src/gu/%.c.o: lib/ultralib/src/gu/%.c
+$(OBJDIR)/port/src/gu/%.c.o: port/src/gu/%.c
 	@mkdir -p $(@D)
 	$(CC) $(GU_CFLAGS) -c $< -o $@
 $(OBJDIR)/src/PR/tengine/%.c.o: src/PR/tengine/%.c

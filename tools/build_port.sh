@@ -83,7 +83,7 @@ done
 echo "[build] libaudio TUs: $nta"
 # libultra gu (matrix utils).
 for f in mtxutil ortho perspective lookat lookatref; do
-  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG $GU_I $WARN -c lib/ultralib/src/gu/$f.c -o "$OBJ/gu_$f.o"
+  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG $GU_I $WARN -c port/src/gu/$f.c -o "$OBJ/gu_$f.o"
 done
 # Fast3D layer (C++20) — F3DEX interpreter + OpenGL backend + OSMesa headless WM.
 F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG -DTUROK_GBI_DL=$GBI_DL"

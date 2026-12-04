@@ -9,6 +9,22 @@
  */
 #include "turok_port.h"
 
+#if !TUROK_GBI_DL && defined(PLATFORM_3DS)
+/* 3DS: gfx_pc stays linked as frame/backend glue (its rasteriser is compiled
+ * out and its walker is never called with a game DL), so the frame-open is
+ * still its frame-open block, run over an empty terminated list. */
+#include <PR/mbi.h>
+#include <PR/gbi.h>
+#include "gfx_api.h"
+void tgfx_native_frame_open(void)
+{
+    static Gfx s_empty_dl[1];
+    static int s_empty_init;
+    if (!s_empty_init) { Gfx *p = s_empty_dl; gSPEndDisplayList(p++); s_empty_init = 1; }
+    gfx_run(s_empty_dl);
+}
+#endif
+
 #if !TUROK_GBI_DL && !defined(PLATFORM_3DS)
 
 #include <stddef.h>
