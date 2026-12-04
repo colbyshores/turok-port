@@ -307,6 +307,10 @@ int main(int argc, char **argv)
       FILE *cf = fopen("sdmc:/3ds/turok/turok.cfg", "r");
       if (cf) { fclose(cf); }
       else {
+#ifdef TUROK_HW_HARNESS
+        /* The soak pulls boot.log over HTTP, which needs `debug 1`. */
+        extern int g_cfg_debug; g_cfg_debug = 1;
+#endif
         turokConfigSave();
       } }
 #endif
