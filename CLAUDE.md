@@ -435,27 +435,23 @@ make -f Makefile.3ds archive           # release + archive-upload in one shot
 
 ---
 
-## 9b. BRANCH LAYOUT — the hardware soak harness lives on `hw-soak`, NOT here (2026-12-04)
+## 9b. BRANCH LAYOUT — THIS BRANCH IS THE HARDWARE SOAK HARNESS (2026-12-04)
 
-`master` is the shipping tree: the GBI removal, the native renderer, the pruned N64 SDK. It is
-**deliberately free of the soak harness**. The harness (autoquit + ATM chain-load + the unattended
-device loop) lives on the protected branch **`hw-soak`**, which is based on `master` and adds it.
+**This branch (`hw-soak`) exists for ONE purpose: proving the 3DS build on real hardware (an Old
+3DS on the netload appliance), unattended, for as many cycles as the evidence needs.** It is
+`master` (the shipping tree: GBI removal, native renderer, pruned N64 SDK) plus the harness.
+Nothing here is shipping code.
 
-- **Do NOT merge `hw-soak` into `master`.** The harness is a temporary instrument for proving the
-  3DS build on real hardware; it must be removable in one step when the device work is done. Keeping
-  it on its own branch is what makes that possible.
-- The harness code is `#ifdef TUROK_HARNESS`-style gated (`TUROK_HW_HARNESS`) and the `release`
-  target in `Makefile.3ds` **hard-errors** if `TUROK_HW_HARNESS=1` or `TUROK_AUTOQUIT` is set, so
-  it can never ship inside a release artifact. The gate is a second line of defence, not the
-  isolation: the isolation is the branch.
-- To run the soak, work on `hw-soak`: `git switch hw-soak && tools/hw_cycle.sh --soak 10`.
-  Details: `docs/gbi-free/HW_SOAK_HARNESS.md` (on that branch) and the vault runbook
-  `20-runbooks/3ds-autonomous-hardware-profiling-loop.md`.
-- `hw-soak` is **protected on the fork** (no force-push, no delete). If a harness change needs to
-  land, land it there; if `master` needs a harness fix, rebase `hw-soak` onto `master` rather than
-  merging backwards.
-- `master`'s `AGENTS.md` (this repo also ships one for cross-tool agents) carries the same rule in
-  a short form.
+- **Never merge `hw-soak` into `master`, and never copy the harness's files into `master`.** The
+  harness is a temporary instrument; it must be removable in ONE step when the device work is done —
+  which is only possible because it lives on its own branch.
+- `hw-soak` is **protected on the fork** (no force-push, no delete). A harness change lands here.
+  If `master` needs a harness fix, **rebase `hw-soak` onto `master`** — never merge backwards.
+- The harness code is *also* gated (`TUROK_HW_HARNESS`), and `Makefile.3ds`'s `release` target
+  **hard-errors** if `TUROK_HW_HARNESS=1` or `TUROK_AUTOQUIT` is set, so it can never ship inside a
+  release artifact. The gate is a second line of defence; the branch is the isolation.
+- `AGENTS.md` (this repo also ships one for cross-tool agents) carries the same rule in short form,
+  plus the harness contract and the verdict meanings.
 
 ---
 
