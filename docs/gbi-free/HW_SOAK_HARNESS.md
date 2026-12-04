@@ -21,9 +21,11 @@ that tells us how much CPU the DL-walk removal actually freed.
 1. Console autoboot into the stub: `atm cmd "config_autoboot netload"` (+ reboot).
    After a START-exit the stub relaunches itself — never reboot after it
    (runbook: a manual reboot obeys `config_autoboot` instead).
-2. `sdmc:/3ds/turok/` must hold `baserom.us.v12.z64` and a `turok.cfg` with
-   `debug 1` (boot.log) plus any `warp`/`capture_frame` arming the soak wants.
-   The runner preflights both and refuses with `PREP_MISSING` otherwise.
+2. Nothing on the SD: the `hw-3dsx` payload bundles the ROM in RomFS (proven in
+   Mandarine with the SD ROM hidden — `BOOT_OK`), and the game auto-creates
+   `sdmc:/3ds/turok/turok.cfg` on first boot (`turok_main.c`, debug 1 on for
+   harness builds). No PREP_MISSING preflight — the per-cycle boot.log
+   freshness proof is the backstop (a run that wrote nothing reads STALE).
 3. Runner host needs `3dslink` + `curl` and route to the console
    (default `TUROK_HW_IP=192.168.4.167`, MDK's `old3ds-lan167`; PD's loop
    used `192.168.4.30` — set per console).

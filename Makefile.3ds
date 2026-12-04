@@ -206,6 +206,23 @@ $(OUTPUT).3dsx: $(OUTPUT).elf
 	$(TDSXTOOL) $< $@
 	@echo "[3ds] built $@"
 
+# Hardware soak artifact: the harness ELF repacked with the retail ROM bundled
+# as RomFS (same mechanism as release-3dsx), so the console needs zero SD prep —
+# no SD ROM, and turok.cfg is auto-created on first boot (turok_main.c).
+# Usage: TUROK_HW_HARNESS=1 TUROK_AUTOQUIT=90 make -f Makefile.3ds BUILD=build_3ds_hw hw-3dsx
+HW_SMDH := $(BUILD)/hw-icon.smdh
+$(BUILD)/hw-icon.png: turok.jpg
+	@mkdir -p $(@D)
+	python3 -c "from PIL import Image; Image.open('$<').convert('RGB').resize((48,48)).save('$@')"
+$(HW_SMDH): $(BUILD)/hw-icon.png
+	$(TOOLS)/smdhtool --create "$(APP_TITLE)" "$(APP_DESC) (HW soak)" "$(APP_AUTHOR)" $< $@
+hw-3dsx: $(OUTPUT).elf $(HW_SMDH)
+	@mkdir -p $(BUILD)/romfs
+	cp -f baserom.us.v12.z64 $(BUILD)/romfs/
+	@rm -f $(OUTPUT).3dsx
+	$(TDSXTOOL) $(OUTPUT).elf $(OUTPUT).3dsx --smdh=$(HW_SMDH) --romfs=$(BUILD)/romfs
+	@echo "[hw] self-contained 3dsx (ROM bundled): $(OUTPUT).3dsx"
+
 # --- CIA (installable): resize turok.jpg -> 256x128 banner + 48x48 icon, pack banner (with turok.wav) + SMDH.
 cia: $(OUTPUT).cia
 $(CIA_DIR)/banner.png: $(CIA_IMAGE)

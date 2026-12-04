@@ -23,14 +23,15 @@
 #   TUROK_HW_IP=192.168.4.167 tools/hw_cycle.sh --soak 10
 #
 # Device prep (once, by a human): console in netload_stub autoboot
-# (`atm cmd "config_autoboot netload"`), sdmc:/3ds/turok/ with the ROM and a
-# turok.cfg carrying `debug 1` (boot.log) plus any warp/capture arming desired.
+# (`atm cmd "config_autoboot netload"`). No SD prep needed: the ROM rides in
+# the 3dsx's RomFS (hw-3dsx target, proven in Mandarine with the SD ROM hidden)
+# and turok.cfg is auto-created on first boot (turok_main.c, debug 1 on).
 # The stub itself is /mnt/nas/Development/Luma3DS/netload_stub (netload_stub.3dsx
 # already installed on the SD as /3ds/netload_stub.3dsx — that path is what the
 # game's chain-load registers).
 #
 # Exit codes: 0 = every cycle FRESH; 1 = stale log; 2 = setup/push failure;
-#             3 = timeout waiting for loop closure; 4 = device unreachable.
+#             3 = timeout waiting for loop closure; 4 = device unreachable / not ready.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -64,9 +65,11 @@ done
 
 if [ "$DO_BUILD" = 1 ]; then
   # `make clean` is mandatory on any -D flip (objects are keyed by path only).
-  echo "hw: clean-building harness 3dsx (AUTOQUIT=$SECS, BUILD=$BUILD)..."
+  # hw-3dsx (not all): the ELF repacked with the ROM in RomFS, so the console
+  # needs zero SD prep — cfg is auto-created on first boot (turok_main.c).
+  echo "hw: clean-building self-contained harness 3dsx (AUTOQUIT=$SECS, BUILD=$BUILD)..."
   make -f Makefile.3ds BUILD="$BUILD" clean >/dev/null 2>&1
-  TUROK_HW_HARNESS=1 TUROK_AUTOQUIT="$SECS" make -f Makefile.3ds BUILD="$BUILD" -j"$(nproc)" all \
+  TUROK_HW_HARNESS=1 TUROK_AUTOQUIT="$SECS" make -f Makefile.3ds BUILD="$BUILD" -j"$(nproc)" hw-3dsx \
     >/tmp/turok_hw_build.log 2>&1 || { echo "hw: BUILD FAILED (see /tmp/turok_hw_build.log)"; exit 2; }
   # Runbook: verify the emitted code, not the source.
   if ! arm-none-eabi-nm -u "$BUILD/obj/port/src/sys_3ds.c.o" 2>/dev/null | grep -q "U svcGetSystemTick"; then
@@ -84,16 +87,12 @@ if ! curl -s -o /dev/null --max-time 8 -w "%{http_code}" "http://$IP:8080/3ds/at
   echo "hw: device unreachable at $IP (:8080 no answer). Is the console on, in the netload stub, on this LAN?" >&2
   echo "VERDICT: UNREACHABLE"; exit 4
 fi
-# Device prep preflight: the game needs its ROM + cfg on the SD. The ATM server
-# answers a missing file with a 200 whose body is "file not found", so absence
-# is judged by body, never by status alone (measured on the live appliance).
-fetch_body() { curl -s --max-time 10 "$1" 2>/dev/null; }
-if [ "$(fetch_body "http://$IP:8080/3ds/turok/turok.cfg")" = "file not found" ] || \
-   [ -z "$(curl -s --max-time 10 -r 0-64 -o /dev/null -w "%{http_code}" "http://$IP:8080/3ds/turok/baserom.us.v12.z64" 2>/dev/null | grep -E '200|206')" ]; then
-  echo "hw: SD prep missing at $IP (need sdmc:/3ds/turok/{baserom.us.v12.z64,turok.cfg with 'debug 1'})." >&2
-  echo "VERDICT: PREP_MISSING"; exit 4
-fi
-echo "hw: device prep OK (cfg + ROM present)"
+# No SD-prep preflight: the payload is self-contained (ROM in the 3dsx's RomFS,
+# cfg auto-created on first boot). The ATM server's per-extension filtering makes
+# absence-by-body unreliable for these paths anyway (measured: cfg/ROM probe as
+# "forbidden" while the stub trace serves fine). The per-cycle boot.log freshness
+# proof below is the backstop — a run that wrote nothing reads STALE, not a pass.
+echo "hw: payload is self-contained (ROM in RomFS, cfg auto-created); no SD preflight"
 
 prev_md5=""
 pass=0; fail=0
