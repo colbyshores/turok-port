@@ -900,6 +900,13 @@ void turok_native_publish_lights(void)
     }
 }
 
+/* The interpreter cleared its coefficient cache here (gfx_sp_vertex), so the native path's cache
+ * must be cleared at the same point — see the call site in gfx_pc.cpp. */
+void turok_native_lit_cache_cleared(void)
+{
+    s_nat_mtx_dirty = 0;
+}
+
 /* Has the native path published its own light/lookat state? When it has, the interpreter must
  * stand down at the S2 marker (the two would fight over the same backend state, and the
  * interpreter's values come from a different point in the frame). */

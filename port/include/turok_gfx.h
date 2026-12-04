@@ -397,6 +397,9 @@ void turok_native_walk_lookat(int index, const void *data);
 /* Publish the light state for the draw that is about to happen: the interpreter's own layout and
  * its own coefficient expression, applied to the native modelview stack. */
 void turok_native_publish_lights(void);
+/* The interpreter cleared its coefficient cache at this point; the native path's cache must be
+ * cleared at the same points (gfx_pc.cpp's gfx_sp_vertex and the S2 marker). */
+void turok_native_lit_cache_cleared(void);
 /* WHAT THE DRAW IS ACTUALLY DRAWN WITH — the backend's own published state (the fog colour, the
  * two combiner facts, the cycle type, the depth state, the X-aspect triple). The native path's
  * state oracle reports this, because a draw is submitted against the BACKEND's state, not against

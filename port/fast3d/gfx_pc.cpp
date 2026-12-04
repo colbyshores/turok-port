@@ -1444,6 +1444,7 @@ extern "C" void tgfx_native_set_lookat(int enabled, const float coeffs[2][3]);
  * same backend state, and the interpreter's values come from a different point in the
  * frame). */
 extern "C" int turok_native_state_owned(void);
+extern "C" void turok_native_lit_cache_cleared(void);
 extern "C" void tgfx_native_set_aspect(float ofs, float scale, float ratio, int fb_active);
 extern "C" void tgfx_set_fog(const unsigned char rgba[4], int16_t fm, int16_t fo);
 extern "C" void tgfx_set_geom_fog(int on);
@@ -1875,6 +1876,17 @@ static void gfx_sp_vertex(size_t n_vertices, size_t dest_index, const Vtx* verti
                     calculate_normal_dir(&rsp.lookat[1], rsp.current_lookat_coeffs[1]);
                 }
                 rsp.lights_changed = false;
+#ifdef PLATFORM_PORT
+                /* ★ THE NATIVE PATH MUST CLEAR ITS CACHE HERE TOO. The interpreter's coefficients
+                 * are a CACHE, and `gfx_sp_vertex` clears `lights_changed` — so the interpreter's
+                 * coefficients can be computed at a VERTEX LOAD rather than at the S2 marker. The
+                 * native path's cache must be cleared at the same points, or it would recompute at
+                 * the marker (with the marker's modelview) while the interpreter holds coefficients
+                 * keyed to the vertex load's modelview — and the two would disagree.
+                 *
+                 * (Found by the adversarial review: litellm/deepseek-v4.1-flash.) */
+                turok_native_lit_cache_cleared();
+#endif
             }
 
             int r = rsp.current_lights[rsp.current_num_lights - 1].col[0];
