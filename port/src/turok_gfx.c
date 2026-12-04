@@ -121,13 +121,9 @@ void turokGfxRun(void *dl)
     gfx_run((Gfx *)dl);
 #else
     (void) dl;
-    /* The game's DL is never walked, but gfx_run's frame-open block (render-target
-     * bind, clear, native frame-clear wash) is still the frame's opening act, so
-     * run it over an empty, terminated list: all machinery, zero walk. (Todo 10
-     * moves this frame-open into the native backend and unlinks gfx_pc.) */
-    { static Gfx s_empty_dl[1]; static int s_empty_init;
-      if (!s_empty_init) { Gfx *p = s_empty_dl; gSPEndDisplayList(p++); s_empty_init = 1; }
-      gfx_run(s_empty_dl); }
+    /* The game's DL is never walked: the native frame glue (tgfx_frame.c) opens
+     * the frame (target bind, clear, native wash) and the staged list replays. */
+    tgfx_native_frame_open();
     tgfx_native_replay_all();
 #endif
 }

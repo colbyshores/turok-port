@@ -88,9 +88,19 @@ done
 # Fast3D layer (C++20) — F3DEX interpreter + OpenGL backend + OSMesa headless WM.
 F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG -DTUROK_GBI_DL=$GBI_DL"
 F3D_I="-Ilib/ultralib/include -Iport/fast3d -Iport/fast3d/shaders -Iport/include"
-for f in gfx_pc gfx_cc gfx_opengl $GFX_SRC; do
+if [ "$GBI_DL" = "0" ]; then
+  # Native-only: the interpreter (gfx_pc) and combiner compiler (gfx_cc) are NOT
+  # linked; port/src/tgfx_frame.c provides the frame lifecycle instead.
+  F3D_LIST="gfx_opengl $GFX_SRC"
+else
+  F3D_LIST="gfx_pc gfx_cc gfx_opengl $GFX_SRC"
+fi
+for f in $F3D_LIST; do
   g++ -m32 -std=gnu++20 $OPT -g $SAN $F3D_D $F3D_I -w -fno-pie -c port/fast3d/$f.cpp -o "$OBJ/f3d_$f.o"
 done
+if [ "$GBI_DL" = "0" ]; then
+  g++ -m32 -std=gnu++20 $OPT -g $SAN $F3D_D $F3D_I -w -fno-pie -c port/src/tgfx_cc_stub.cpp -o "$OBJ/f3d_tgfx_cc_stub.o"
+fi
 gcc -m32 $OPT -g $SAN -Iport/fast3d -w -fno-pie -c port/fast3d/glad/glad.c -o "$OBJ/f3d_glad.o"
 
 if [ "$MODE" = debug ] || [ "$MODE" = asan ]; then
