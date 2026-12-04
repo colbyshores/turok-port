@@ -56,6 +56,15 @@ extern float g_cfg_drawdist;   /* draw-distance slider (1..~3); defined in port/
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_LIGHTS1(pp, name)     gSPSetLights1((*(pp))++, name)
+#else
+#define TUROK_LIGHTS1(pp, name)     turok_native_walk_lights1(&(name))
+#endif
+#else
+#define TUROK_LIGHTS1(pp, name)     gSPSetLights1((*(pp))++, name)
+#endif
 
 #include "fx.h"
 #include "particle.h"
@@ -9206,7 +9215,7 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 		glareLight.l[0].l.dir [2] = (signed char) vPos.z;
 
 		//gDPPipeSync((*ppDLP)++);
-		gSPSetLights1((*ppDLP)++, glareLight);
+		TUROK_LIGHTS1(ppDLP, glareLight);
 
 		fx_mode = FXMODE_GLARE;
 
@@ -9272,7 +9281,7 @@ void CGameObjectInstance__PostDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 			&&	(CEngineApp__GetPlayer(GetApp()) == pThis) )
 	{
 		//gDPPipeSync((*ppDLP)++);
-		gSPSetLights1((*ppDLP)++, thelight);
+		TUROK_LIGHTS1(ppDLP, thelight);
 	}
 
 	// Boss function?

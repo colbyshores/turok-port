@@ -42,6 +42,23 @@
 #define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_VIEWPORT(pp, vp)      gSPViewport((*(pp))++, (vp))
+#define TUROK_SCISSOR(pp, ...)      gDPSetScissor((*(pp))++, __VA_ARGS__)
+#define TUROK_LOOKAT(pp, la)        gSPLookAt((*(pp))++, RSP_ADDRESS(la))
+#else
+/* The viewport/scissor are already mirrored into the HAL below (S4); the lookat
+ * feeds the native records directly. */
+#define TUROK_VIEWPORT(pp, vp)      ((void)0)
+#define TUROK_SCISSOR(pp, ...)      ((void)0)
+#define TUROK_LOOKAT(pp, la)        turok_native_walk_lookat_pair(la)
+#endif
+#else
+#define TUROK_VIEWPORT(pp, vp)      gSPViewport((*(pp))++, (vp))
+#define TUROK_SCISSOR(pp, ...)      gDPSetScissor((*(pp))++, __VA_ARGS__)
+#define TUROK_LOOKAT(pp, la)        gSPLookAt((*(pp))++, RSP_ADDRESS(la))
+#endif
 
 
 
@@ -1178,11 +1195,9 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	 * below (`turok_gfx_viewport_rect`), so the assignment stays on both arms. */
 	CameraVp[even_odd].vp.vscale[0] = ScaleX ;
 	CameraVp[even_odd].vp.vscale[1] = ScaleY ;
-  	gSPViewport((*ppDLP)++, &CameraVp[even_odd]) ;
+  	TUROK_VIEWPORT(ppDLP, &CameraVp[even_odd]);
 
-	gDPSetScissor((*ppDLP)++,
-					  G_SC_NON_INTERLACE, ScissorLeft, ScissorTop,
-					  ScissorRight, ScissorBottom) ;
+	TUROK_SCISSOR(ppDLP, G_SC_NON_INTERLACE, ScissorLeft, ScissorTop, ScissorRight, ScissorBottom);
 
 #ifdef PLATFORM_PORT
 	/* GBI-free (S4): mirror the game-computed viewport + scissor into the native HAL as the
@@ -1207,7 +1222,7 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	 * TEXGEN-mapped section after the camera setup keeps a stale (or absent) axis on the native
 	 * arm. Same class as `mantis.c`'s single gSPSetLights1. */
   	// should be off for specular highlights
-	gSPLookAt((*ppDLP)++, RSP_ADDRESS(&pFData->m_LookAt));
+	TUROK_LOOKAT(ppDLP, &pFData->m_LookAt);
 }
 
 

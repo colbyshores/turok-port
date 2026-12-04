@@ -12,6 +12,22 @@
 
 #include "gfx16bit.h"
 
+/* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
+ * carries filter/perspective per draw); gate at DL=0. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
+#define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
+#else
+#define TUROK_TEXFILTER(pp, v)  ((void)0)
+#define TUROK_TEXPERSP(pp, v)   ((void)0)
+#endif
+#else
+#define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
+#define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
+#endif
+
+
 
 //#undef DISPLAY_FRAMERATE
 //#undef DISPLAY_COORDINATES
@@ -1373,7 +1389,7 @@ void COnScreen__DrawParticleLensFlares(COnScreen *pThis, Gfx **ppDLP)
 	COnScreen__Init16BitDraw(ppDLP, 100) ;		// not neccessarily alpha
 
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_CLD_SURF2);
-	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
 
 	pParticle = GetApp()->m_Scene.m_ParticleSystem.m_pDrawHead;
 	while (pParticle)
@@ -1417,7 +1433,7 @@ void COnScreen__DrawSun(Gfx **ppDLP)
 	COnScreen__Init16BitDraw(ppDLP, 255*(1 - opacity));
 
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_CLD_SURF2);
-	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
 
 	scaler = 2;
 
@@ -1437,7 +1453,7 @@ void COnScreen__DrawSun(Gfx **ppDLP)
 
 	}
 
-	gDPSetTexturePersp((*ppDLP)++, G_TP_PERSP);
+	TUROK_TEXPERSP(ppDLP, G_TP_PERSP);
 }
 
 // draw a single lens flare
@@ -1469,7 +1485,7 @@ void COnScreen__DrawLensFlare(COnScreen *pThis, Gfx **ppDLP, float sx, float sy,
 	if (Opacity == 0)
 		return;
 
-	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
 
 	dx = SCREEN_WD/2 - sx;
 	dy = SCREEN_HT/2 - sy;
@@ -1599,7 +1615,7 @@ int	WeaponBuffer[TWEAPON_TOTAL] ;
 void InitWeaponSelectDraw(Gfx **ppDLP)
 {
 	COnScreen__Init16BitDraw(ppDLP, 0) ;
-	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
 	CGeometry__SetRenderMode(ppDLP, G_RM_CLD_SURF__G_RM_CLD_SURF2);
 }
 void DrawWeaponSelectItem(Gfx **ppDLP, int index, float x, float y, float xscale, float yscale, int alpha)
@@ -2129,7 +2145,7 @@ void COnScreen__InitTextureDraw(Gfx **ppDLP, int Opacity)
 						 Opacity);			// a
 
 
-	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
+	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
 }
 
 
@@ -2822,8 +2838,8 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
 				  0, 0, G_ON);
 	gDPSetTextureLUT((*ppDLP)++, G_TT_NONE);
 
-	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
-	gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
+	TUROK_TEXFILTER(ppDLP, G_TF_BILERP);
 #endif
 #ifdef PLATFORM_PORT
 	s_on16_tex_point = 0;          /* the font path samples bilinear (the line above) */
@@ -4009,8 +4025,8 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
 				  0, 0, G_ON);
 	gDPSetTextureLUT((*ppDLP)++, G_TT_NONE);
 
-	gDPSetTexturePersp((*ppDLP)++, G_TP_NONE);
-	gDPSetTextureFilter((*ppDLP)++, G_TF_POINT);
+	TUROK_TEXPERSP(ppDLP, G_TP_NONE);
+	TUROK_TEXFILTER(ppDLP, G_TF_POINT);
 #endif
 }
 

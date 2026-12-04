@@ -676,6 +676,13 @@ void turok_native_walk_matrix_n64(int flags, const void *mtx)
     turok_n64mtx_to_float(mtx, f);
     turok_native_walk_matrix(flags, f);
 }
+void turok_native_walk_lookat_pair(const void *la)
+{
+    /* gSPLookAt: X record at la+0 -> index 0, Y record at la+16 -> index 1
+     * (the interpreter's !((index-G_MV_LOOKATY)/2) mapping, G_MV_LOOKATY=0x82). */
+    turok_native_walk_lookat(0, la);
+    turok_native_walk_lookat(1, (const char *) la + 16);
+}
 void turok_native_walk_lights1(const void *lights1)
 {
     /* Lights1 = { Ambient a (8B); Light l[1] (12B) }: NUMLIGHT counts ambient+l = 2,
