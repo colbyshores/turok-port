@@ -8,7 +8,7 @@
 #
 # What is already offscreen without this:
 #   * tools/ralph_emu_check.sh  — always starts its own Xvfb (scans 320-400)
-#   * tools/golden_ab.sh / golden_capture.sh — run the PC binary with `env -u DISPLAY`
+#   * tools/golden_capture.sh — run the PC binary with `env -u DISPLAY`
 # This wrapper covers everything else, i.e. whatever the agent runs by hand.
 #
 # Usage:

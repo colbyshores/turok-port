@@ -250,22 +250,19 @@ RELEASE_3DSX := $(OUTPUT).3dsx
 
 .PHONY: release release-native release-3dsx archive-upload archive
 
-# ── native-only 3DS build (P5 "Fast3D only behind a build flag") ─────────────────────
-# `make -f Makefile.3ds native-only` is an explicit alias for the default native-only artifact:
-# the game's GBI emits and Fast3D's rasteriser are compiled out, and port/src/tgfx_common.c starts
-# the native mask at ALL (with no interpreter there is nothing else to render). `all` now uses the
-# same TUROK_GBI_DL=0 default; set `TUROK_GBI_DL=1` explicitly for the Fast3D A/B reference arm.
-# ★ The force-clean is REQUIRED, not hygiene: objects are keyed by source path only, so an
-# existing =1 object would otherwise be linked into a =0 tree (and vice versa) — see CLAUDE.md
-# "After any -D flag change, clean-build (objects are keyed by defines)".
+# ── native-only 3DS build (the only build; the Fast3D interpreter is deleted) ─────────
+# `make -f Makefile.3ds native-only` force-cleans and rebuilds `all` (TUROK_GBI_DL is
+# pinned 0 tree-wide), then runs the link gate below.
+# ★ The force-clean is REQUIRED, not hygiene: objects are keyed by source path only — see
+# CLAUDE.md "After any -D flag change, clean-build (objects are keyed by defines)".
 native-only:
-	@echo "[native] force-clean (TUROK_GBI_DL is part of the object ABI)..."
+	@echo "[native] force-clean..."
 	@$(MAKE) -f Makefile.3ds clean
-	@echo "[native] building Fast3D-rasteriser-free 3dsx (TUROK_GBI_DL=0)..."
-	@$(MAKE) -f Makefile.3ds TUROK_GBI_DL=0 all
-# P5 acceptance conjunct 2 is now SELF-CHECKING: the target that produces the acceptance
-# artifact also asserts it. `check_no_fast3d.sh` fails on any rasteriser symbol or on a new
-# undeclared `gfx_*` dependency, so the residue can no longer drift by hand-editing prose.
+	@echo "[native] building interpreter-free 3dsx..."
+	@$(MAKE) -f Makefile.3ds all
+# The acceptance artifact asserts itself: `check_no_fast3d.sh` fails on any rasteriser
+# symbol or on a new undeclared `gfx_*` dependency, so the residue can no longer drift
+# by hand-editing prose.
 # NM is passed explicitly because devkitARM is not on PATH here (the toolchain is prefixed).
 	@echo "[native] P5 acceptance conjunct 2 (mechanical gate):"
 	@NM=$(PREFIX)nm tools/check_no_fast3d.sh $(OUTPUT).elf

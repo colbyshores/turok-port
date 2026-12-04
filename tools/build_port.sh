@@ -44,12 +44,9 @@ case "$MODE" in
   ubsan) OPT="-O1 -fno-omit-frame-pointer"; SAN="-fsanitize=alignment" ;;  # ARM11 alignment pre-flight (recover-mode; lists all sites)
 esac
 
-# TUROK_GBI_DL — the P5 compile-time gate (see port/include/turok_port.h). Default 0 = native-only
-# PC build with the game's GBI emits compiled out. Set `TUROK_GBI_DL=1 tools/build_port.sh` for the
-# Fast3D reference/A/B arm.
-GBI_DL=0   # TUROK_GBI_DL retired: the Fast3D reference arm was deleted (see HANDOFF-GBI-FREE-CONTINUATION.md). Native-only.
-if [ "${TUROK_GBI_DL:-0}" = "1" ]; then echo "TUROK_GBI_DL=1 retired: Fast3D reference arm deleted; building native-only" >&2; fi
-GAME_D="-DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=$GBI_DL"
+# TUROK_GBI_DL is pinned 0 (see port/include/turok_port.h): the =1 interpreter was
+# deleted, so every build is the native renderer.
+GAME_D="-DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=0"
 GAME_I="-Isrc/PR/tengine -Ilib/ultralib/include -Ilib/ultralib/include/PR -Iport/include"
 PORT_I="-Ilib/ultralib/include -Ilib/ultralib/include/PRinternal -Iport/include"
 GU_I="$PORT_I -Ilib/ultralib/include/PR"
@@ -71,7 +68,7 @@ echo "[build] game TUs: $ng"
 for f in port/src/*.c; do
   b=$(basename "$f" .c)
   [ "$b" = audio_lib_stub ] && continue   # M4: the real libaudio (turoksnd/abi) below provides the al* symbols
-  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG -DTUROK_GBI_DL=$GBI_DL $GFX_DEF $PORT_I -Iport/fast3d -Iport/fast3d/shaders $WARN -c "$f" -o "$OBJ/port_$b.o"
+  $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG -DTUROK_GBI_DL=0 $GFX_DEF $PORT_I -Iport/fast3d -Iport/fast3d/shaders $WARN -c "$f" -o "$OBJ/port_$b.o"
 done
 # turok's OWN libaudio (turoksnd/abi) — the real synth + CSP music player (M4 audio). Compiled against
 # the GAME's libaudio.h (PR before buildss) so the game + lib share one ABI; buildss only supplies em.h
@@ -87,7 +84,7 @@ for f in mtxutil ortho perspective lookat lookatref; do
   $CC -DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -DF3DEX_GBI -DNDEBUG $GU_I $WARN -c port/src/gu/$f.c -o "$OBJ/gu_$f.o"
 done
 # Fast3D layer (C++20) — F3DEX interpreter + OpenGL backend + OSMesa headless WM.
-F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG -DTUROK_GBI_DL=$GBI_DL"
+F3D_D="-DPLATFORM_PORT=1 $GFX_DEF -D_LANGUAGE_C=1 -DF3DEX_GBI -DN_MICRO -DNDEBUG -DTUROK_GBI_DL=0"
 F3D_I="-Ilib/ultralib/include -Iport/fast3d -Iport/fast3d/shaders -Iport/include"
 # Native-only: the interpreter (gfx_pc) and combiner compiler (gfx_cc) were
 # deleted; port/src/tgfx_frame.c provides the frame lifecycle instead.

@@ -3,7 +3,7 @@
 
 Why this exists
 ---------------
-The colour A/B (`tools/golden_ab.sh`) answers "does the frame look the same". It cannot answer
+The colour capture (`tools/golden_capture.sh` vs docs/gbi-free/golden/) answers "does the frame look the same". It cannot answer
 "which surface owns this pixel, and at what depth", and a residual that is a *depth/visibility*
 defect therefore reads the same as a shading defect (iter 23/24 in PROGRESS.md burned iterations on
 that ambiguity). `TUROK_CAPTURE_DEPTH=<path>` (gfx_egl.cpp) dumps the shared FBO's depth buffer as

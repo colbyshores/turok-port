@@ -16,8 +16,8 @@
 #
 # Usage:
 #   tools/gbi_census.sh              # census at TUROK_GBI_DL=0 (the native build)
-#   tools/gbi_census.sh 1            # census at TUROK_GBI_DL=1 (the reference arm)
 #   tools/gbi_census.sh 0 --verbose  # also print the per-opcode breakdown
+# The flag is pinned 0 tree-wide; any other value preprocesses identically.
 set -u
 cd "$(dirname "$0")/.."
 

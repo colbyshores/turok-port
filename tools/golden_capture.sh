@@ -63,7 +63,7 @@ if [ -z "$BIN" ]; then
   BIN="$TUROK_OUT/turok"
   if [ "$DO_BUILD" = 1 ]; then
     echo "golden: building GFX=egl -> $TUROK_OUT ..."
-    TUROK_GBI_DL=1 GFX=egl TUROK_OUT="$TUROK_OUT" bash tools/build_port.sh release >/tmp/golden_build.log 2>&1 \
+    GFX=egl TUROK_OUT="$TUROK_OUT" bash tools/build_port.sh release >/tmp/golden_build.log 2>&1 \
       || { echo "golden: BUILD FAILED:"; tail -15 /tmp/golden_build.log; exit 1; }
   fi
 fi

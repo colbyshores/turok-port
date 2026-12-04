@@ -13,8 +13,7 @@ WHY it exists: iter 321 declared `onscrn.c` "GBI-free" from a seven-opcode table
 (regenerated from the constants, never inherited from a finding's markdown table), so a "zero
 remaining" claim cannot silently exclude a member.
 
-  python3 tools/gb_emit_census.py           # TUROK_GBI_DL=0 (the native-only build)
-  python3 tools/gb_emit_census.py 1         # TUROK_GBI_DL=1 (the reference arm)
+  python3 tools/gb_emit_census.py           # TUROK_GBI_DL=0 (the native build; the flag is pinned 0)
 
 ★ PRECISION CAVEAT: the preprocessor emits `# N "file"` markers only when the line number becomes
 discontinuous, so the "last marker" reported next to an emit is a LOWER BOUND on its source line,

@@ -12,8 +12,9 @@
 # REFUSES to report a metric when the two arms are byte-identical (that means the mask did nothing —
 # "the lever was inert", not "the residual is zero").
 #
-# Arrangement: arm A = `native 0` (the GBI/Fast3D reference, exactly what tools/golden_ab.sh calls
-# the GBI path on PC); arm B = `native <mask>` (the native path) plus any `--set` overrides. The
+# Arrangement: arm A = `native 0` (the legacy Fast3D reference arm; the interpreter is deleted,
+# so new work compares against the committed goldens via tools/golden_capture.sh instead); arm B =
+# `native <mask>` (the native path) plus any `--set` overrides. The
 # 3DS-only keys this family uses (`nativemip`, `nativeshade`, `nativefogpre`, …) are read ONLY by
 # the native path, so leaving them in the guest cfg cannot contaminate arm A.
 #

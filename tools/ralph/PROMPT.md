@@ -230,12 +230,9 @@ change one line of code.
      `NO_LOG`. A seam that compiles but crashes or hangs on the 3DS target is NOT done. Read the
      `--shot` frame to confirm the geometry actually renders (not a black screen).
    - **A/B against the GBI (the pattern perfect_dark follows)**: Fast3D/the GBI interpreter stays
-     live as the fallback for every unmigrated seam, and it is only removed in Phase 5 — so each
-     seam must be MEASURED against the path it replaces, not merely "it renders". Run
-     `tools/golden_ab.sh --mask <seam>` (e.g. `--mask s1,s2`, `--mask all`); it captures the same
-     scene twice from the same binary — `TUROK_NATIVE=0` (the GBI path) vs `TUROK_NATIVE=<mask>`
-     (the native path) — and reports `mae` (mean absolute error per channel, 0-255), `max_delta`,
-     and `diff_pct` per scene in `docs/gbi-free/ab/AB-REPORT.md`.
+     The migration is complete and the interpreter deleted — parity is now measured against the
+     committed goldens: run `tools/golden_capture.sh --out /tmp/x` and diff against
+     `docs/gbi-free/golden/` (mae per channel 0-255, bad_pct share >10/255).
      - **`mae` is the gate; the secondary gate is VISIBLE-DIFFERENCE COVERAGE, not `max_delta`.**
        `diff_pct` counts a pixel as "different" if *any* channel moved by 1, so a frame that is
        visually identical (`mae ≈ 1.0`, i.e. ~1/255 per channel — imperceptible) still reports
