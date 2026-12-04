@@ -27,6 +27,9 @@ Lights1 thelight = gdSPDefLights1(0x38,0x38,0x38,	// Ambient
 
 
 // initialize the RSP state:
+#if TUROK_GBI_DL
+/* Static GBI display lists: DL=1 reference data only. At DL=0 the submissions
+ * feed the native copies directly (tengine InitDisplayLists, geometry shadow). */
 Gfx rspinit_dl[] =
 {
   gsSPViewport(&vp),
@@ -235,4 +238,5 @@ Gfx decal_shadow_dl[] =
 
 	gsSPEndDisplayList(),
 };
+#endif /* TUROK_GBI_DL */
 

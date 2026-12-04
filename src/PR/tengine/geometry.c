@@ -1891,9 +1891,13 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 			/* The DL's STATE half, then the marker that replays the static quad mesh with the
 			 * interpreter's live MP (= this shadow's matrix), then the DL's clip-ratio restore —
 			 * exactly the sequence shadow_geom_dl would have emitted, minus the vertex load. */
+#if TUROK_GBI_DL
 			gSPDisplayList((*ppDLP)++, RSP_ADDRESS(Decal ? decal_shadow_state_dl : shadow_state_dl));
+#endif
 			gDPNoOpTag((*ppDLP)++, TGFX_NATIVE_TAG_MASK | (idx & 0xffffu));
+#if TUROK_GBI_DL
 			gSPClipRatio((*ppDLP)++, FRUSTRATIO_5);
+#endif
 
 			CGeometry__ResetDrawModes();
 			CTextureLoader__InvalidateTextureCache();
@@ -1902,8 +1906,10 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 	}
 #endif
 
+#if TUROK_GBI_DL
 	gSPDisplayList((*ppDLP)++,
 						RSP_ADDRESS(Decal ? decal_shadow_dl : shadow_dl));
+#endif
 
 	CGeometry__ResetDrawModes();
 	CTextureLoader__InvalidateTextureCache();

@@ -3293,12 +3293,27 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	CEngineApp__SetupSegments(pThis);
 
 	// Initialize RSP state
+#if TUROK_GBI_DL
 	gSPDisplayList(pThis->m_pDLP++, RSP_ADDRESS(rspinit_dl));
+#else
+	/* rspinit_dl's state, fed natively: ClearGeometryMode(-1)+Set(G_ZBUFFER),
+	 * SetLights1(thelight); its viewport is mirrored by the camera's S4 path. */
+	turok_native_walk_geometry_mode(0xffffffffu, 0u);
+	turok_native_walk_geometry_mode(0u, (uint32_t) G_ZBUFFER);
+	turok_native_walk_lights1(&thelight);
+#endif
 	if (microcode_version == MICROCODE_LOW_PRECISION)
 		TUROK_GEOM_SET(pThis->m_pDLP, G_CLIPPING);
 
 	// Initialize RDP state
+#if TUROK_GBI_DL
 	gSPDisplayList(pThis->m_pDLP++, RDP_ADDRESS(rdpinit_dl));
+#else
+	/* rdpinit_dl's only native-consumed state: the 1-cycle type. Its scissor is
+	 * mirrored by the camera's S4 path; the texture/combinekey words have no
+	 * native reader. */
+	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+#endif
 }
 
 
