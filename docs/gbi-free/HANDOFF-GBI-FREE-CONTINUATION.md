@@ -119,13 +119,25 @@ deleted, or the native path loses its constants with the walker.
 
 **All Kilo todos 0–12 are now closed** (commits `a21e709` todo 8, `0ea59d6`/`307b229`/
 `b413829`/`f67aa7e`/`c495e39`/`aadd59b` census 242→28, `cf9ed85` census CLEAN + replay-all,
-`68111fc` PC unlink, `60347e2` gu seam). Final verified state: census **CLEAN (0)**;
-DL=1 oracle PASS (w0+w2000, all fields) and golden A/B **16/16**; DL=0 (no interpreter
-linked on PC) vs DL=1 captures at the established parity envelope (w0 mae 0.913, w2000
-1.001; fx/glare scenes carry a pre-existing DL0 residual, improved vs the walk baseline:
-fxglare 15.6→3.5); 3DS native build + `check_no_fast3d` PASS. Remaining known gaps, in
-order: (1) fx6000/fxglare DL0 residual — investigate the glare light feed timing;
-(2) 3DS runtime parity is build-verified only (no device run this session);
-(3) O3DS perf profiling (PROF) of the now walk-free frame — the perf payoff measurement
-the whole removal exists for, still to be taken on hardware.
+`68111fc` PC unlink, `60347e2` gu seam). Follow-up items 1–4 (owner-directed 2026-12-04):
+
+1. **3DS runtime proof (emulator leg): DONE.** Mandarine: native build `BOOT_OK`;
+   DL=1-vs-native A/B `AB_OK` at mae 6.97 (the standing 3DS-6 residual, unchanged).
+   Post-unlink and post-deletion captures are byte-identical (md5 `969c4b67`).
+   **Hardware (H-class) leg: NOT done** — no device route exists on this machine
+   (no 3dslink target configured); O3DS PROF likewise needs the device. Human-in-loop.
+2. **fx residual: FIXED** (`c71807c`). Root cause: replay published light coefficients
+   from the final modelview stack; per-object (glare) lights now snapshot at stage
+   time. fxglare 3.548→0.320, fx6000 5.863→0.422, w6000 0.919→0.353 mae. Title keeps
+   a small top-band residual (mae 1.444).
+3. **3DS unlink: DONE** (`63cccb5`). `gfx_pc`/`gfx_cc` link only ever for the (now
+   deleted) reference arm; `g_turok_proj_is_2d` is fed by the native walk.
+4. **Reference arm retired: DONE** (`e5eb05f`). `gfx_pc.cpp` + `gfx_cc.cpp` deleted;
+   port builds pin `TUROK_GBI_DL=0`; committed goldens (map refreshed from the
+   reference binary — the old golden was stale) are the parity oracle. Verified
+   post-deletion on PC (15 scenes in envelope) + Mandarine + `check_no_fast3d`.
+
+Open, human-in-loop: O3DS device run + PROF (the perf payoff measurement), then
+spending the freed CPU on model/texture budgets (item 5) and the Phase 5b bake
+flash-size decision.
 
