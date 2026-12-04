@@ -38,6 +38,25 @@ extern float g_cfg_drawdist;   /* draw-distance slider (1..~3); defined in port/
 #include "dlists.h"
 #include "pickup.h"
 #include "hedtrack.h"
+
+/* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
+ * native stack); DL=0 feeds the native stack directly at build time and each staged
+ * draw snapshots its MP at stage time. Flags are the build's G_MTX_* == native flags
+ * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
+ * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#else
+#define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
+#define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
+#endif
+#else
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#endif
+
 #include "fx.h"
 #include "particle.h"
 #include "introcam.h"
@@ -1723,9 +1742,7 @@ void CGameSimpleInstance__Draw(CGameSimpleInstance *pThis, Gfx **ppDLP,
 							CGameSimpleInstance__DrawShadow(pThis, ppDLP);
 
 						// instance orientation
-  						gSPMatrix((*ppDLP)++,
-									 RSP_ADDRESS(&CGameSimpleInstance__GetOrientationMatrix(pThis)),
-	   							 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+  						TUROK_MATRIX(ppDLP, &CGameSimpleInstance__GetOrientationMatrix(pThis), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 						nObjType = CInstanceHdr__TypeFlag(&pThis->ah.ih);
 						if (AI_IsWarp(nObjType) || AI_IsMorph(nObjType))
@@ -2432,52 +2449,44 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][0]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][0]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][0], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MinX, 0, pThis->m_BoundsRect.m_MaxZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][1]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][1]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][1], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MaxX, 0, pThis->m_BoundsRect.m_MaxZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][2]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][2]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][2], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MaxX, 0, pThis->m_BoundsRect.m_MinZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][3]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][3]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][3], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //*/
 //////////////////////
 //////////////////////
@@ -2486,46 +2495,38 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][4]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][4]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][4], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
 			CMtxF__Translate(mfbTrans, view_tri_region.m_X[1], 0, view_tri_region.m_Z[1]);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][5]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][5]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][5], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
 			CMtxF__Translate(mfbTrans, view_tri_region.m_X[2], 0, view_tri_region.m_Z[2]);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][6]);
 
-  			gSPMatrix((*ppDLP)++,
-						RSP_ADDRESS(&mBound[even_odd][6]),
-	   				G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+  			TUROK_MATRIX(ppDLP, &mBound[even_odd][6], G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 
 			CGeometry__DrawPart(&pThis->m_Geometry, ppDLP, pCache, 0, 0, TRUE, FALSE, pThis->ih.m_pEA->m_nTexture);
 
-			gSPPopMatrix((*ppDLP)++, G_MTX_MODELVIEW);
+			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
 #endif
 
 			// instance orientation
-  			gSPMatrix((*ppDLP)++,
-						 RSP_ADDRESS(&pThis->m_mOrientation),
-	   				 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+  			TUROK_MATRIX(ppDLP, &pThis->m_mOrientation, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 #ifdef PLATFORM_PORT
 			/* GBI-free (S3): mirror the static/world instance's modelview base into the native HAL
 			 * so a native section draw transforms exactly like Fast3D would. The identity/local base
@@ -8913,9 +8914,7 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 									CGameObjectInstance__DrawShadow(pThis, ppDLP, &vShadowOffset);
 
 								// instance orientation
-  								gSPMatrix((*ppDLP)++,
-						 					RSP_ADDRESS(&CGameObjectInstance__GetOrientationMatrix(pThis)),
-	   				 					G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+  								TUROK_MATRIX(ppDLP, &CGameObjectInstance__GetOrientationMatrix(pThis), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 								// draw some stuff with better quality anti-aliasing
 								// || pThis->m_pBoss ?
@@ -10432,15 +10431,11 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 		if (OnlyChild)
 		{
 			// no need to push matrix on stack if only child
-			gSPMatrix((*pAnimDraw->ppDLP)++,
-				 		 RSP_ADDRESS(pmFinal),
-	   		 		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 		}
 		else
 		{
-			gSPMatrix((*pAnimDraw->ppDLP)++,
-				 		 RSP_ADDRESS(pmFinal),
-	   		 		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH);
+			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH);
 		}
 	}
 	else
@@ -10450,15 +10445,11 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 		if (OnlyChild)
 		{
 			// no need to push matrix on stack if only child
-			gSPMatrix((*pAnimDraw->ppDLP)++,
-				 		 RSP_ADDRESS(pmFinal),
-	   		 		 G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
 		}
 		else
 		{
-			gSPMatrix((*pAnimDraw->ppDLP)++,
-				 		 RSP_ADDRESS(pmFinal),
-	   		 		 G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
 		}
 	}
 
@@ -10494,7 +10485,7 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 	}
 
 	if (!OnlyChild)
-		gSPPopMatrix((*pAnimDraw->ppDLP)++, G_MTX_MODELVIEW);
+		TUROK_POP_MATRIX(pAnimDraw->ppDLP);
 
 	CIndexedSet__Destruct(&isNode);
 	CUnindexedSet__Destruct(&usChildIndices);

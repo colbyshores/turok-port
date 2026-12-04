@@ -12,6 +12,25 @@
 #include "cartdir.h"
 #ifdef PLATFORM_PORT
 #include "turok_gfx.h"       /* GBI-free HAL (S11: native automap lines) */
+
+/* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
+ * native stack); DL=0 feeds the native stack directly at build time and each staged
+ * draw snapshots its MP at stage time. Flags are the build's G_MTX_* == native flags
+ * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
+ * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#else
+#define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
+#define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
+#endif
+#else
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#endif
+
 #endif
 
 
@@ -336,8 +355,7 @@ void CEngineApp__DrawMap(CEngineApp *pThis)
 	gSPClipRatio(pThis->m_pDLP++, FRUSTRATIO_6);
 #endif
 
-	gSPMatrix(pThis->m_pDLP++, RSP_ADDRESS(&mtx_map),
-	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+	TUROK_MATRIX(&pThis->m_pDLP, &mtx_map, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 
 //  	gDPSetScissor(pThis->m_pDLP++, G_SC_NON_INTERLACE, NOMAP_CLIPX, NOMAP_CLIPY-1, SCREEN_WD-NOMAP_CLIPX+1, SCREEN_HT-NOMAP_CLIPY) ;
 
@@ -658,8 +676,7 @@ void DoDrawMap(Gfx **ppDLP)
 	}
 
 	CMtxF__ToMtx(mfMap, mMap[even_odd]);
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mMap[even_odd]),
-	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+	TUROK_MATRIX(ppDLP, &mMap[even_odd], G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 
 	// use CCacheEntry__GetDataPtr() if accessing cache in higher priority thread
@@ -1026,8 +1043,7 @@ map_finished_adding_vertices:
 	MapNativeFlush(ppDLP);
 #endif
 	CMtxF__ToMtx(mfNorth, mIdent[even_odd]);
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mIdent[even_odd]),
-	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+	TUROK_MATRIX(ppDLP, &mIdent[even_odd], G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 
 	// arrow head

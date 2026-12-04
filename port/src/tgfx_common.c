@@ -614,7 +614,7 @@ void turok_n64mtx_to_float(const void *mtx, float out[16])
              * UB in C, but it is what the original code does and what the numbers were composed
              * against), so it is reproduced here SIGNED. */
             int32_t v0 = (int32_t)((int_part & 0xffff0000) | (frac_part >> 16));
-            int32_t v1 = (int32_t)(((int_part << 16) | (int_part & 0xffff)));
+            int32_t v1 = (int32_t)(((int_part << 16) | (frac_part & 0xffff)));
             out[i * 4 + j]     = (float) v0 / 65536.0f;
             out[i * 4 + j + 1] = (float) v1 / 65536.0f;
         }
@@ -665,6 +665,27 @@ static void turok_nmtx_mul(float *out, const float *a, const float *b)
  *   - PROJECTION|LOAD replaces the projection matrix.
  * and the ARITHMETIC is the interpreter's, in the interpreter's flat layout (out[i*4+j] == M[i][j]),
  * so the composed MP is the same flat bytes as `rsp.MP_matrix`. */
+/* Build-time matrix feed for DL=0: decode the game's N64 Mtx NOW (a copy, at the emit
+ * moment) and feed the native stack. Paired with stage-time MP capture below, this is
+ * not the stale build-time mirror the findings retired: that mirror captured the MP at
+ * REPLAY time from a stack whose tops had moved on; here each staged draw snapshots its
+ * MP at stage time, in stream order. */
+void turok_native_walk_matrix_n64(int flags, const void *mtx)
+{
+    float f[16];
+    turok_n64mtx_to_float(mtx, f);
+    turok_native_walk_matrix(flags, f);
+}
+void turok_native_walk_lights1(const void *lights1)
+{
+    /* Lights1 = { Ambient a (8B); Light l[1] (12B) }: NUMLIGHT counts ambient+l = 2,
+     * directional at index 0, ambient record at index 1 (same layout the MOVEMEM feed
+     * produces; the 12-byte read of the ambient mirrors the interpreter's). */
+    const char *b = (const char *) lights1;
+    turok_native_walk_num_lights(2);
+    turok_native_walk_light(0, b + 8);
+    turok_native_walk_light(1, b);
+}
 void turok_native_walk_matrix(int flags, const float m[16])
 {
     if (flags & TUROK_G_MTX_PUSH) {
@@ -1320,6 +1341,9 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     turok_native_capture_state(&s_native_draws[s_native_count]);
+#if !TUROK_GBI_DL
+    turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+#endif
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT WALK TIME, NOT AT STAGE TIME: the
      * native modelview stack is fed by the display-list walk, so the stack's top only becomes this
      * draw's modelview when the walk reaches the draw. (A build-time capture measured a frame
@@ -1350,6 +1374,9 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
     turok_native_capture_state(&s_native_draws[s_native_count]);
+#if !TUROK_GBI_DL
+    turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+#endif
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1440,7 +1467,10 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * over. Taking the native one is what makes the native renderer independent of the
      * interpreter for its TRANSFORM. */
     if (idx >= 1 && idx <= s_native_count) {
+#if TUROK_GBI_DL
         turok_native_mtx_get_mp(s_native_draws[idx - 1].mp);
+#endif
+        /* DL=0: the record's mp was captured at STAGE time from the build-fed stack. */
         mp = s_native_draws[idx - 1].mp;
     }
     if (s_idxlog < 0) s_idxlog = getenv("TUROK_NATIVE_INDEXLOG") ? 1 : 0;

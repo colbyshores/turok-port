@@ -38,6 +38,25 @@
 #include "parttype.h"
 #include "textload.h"
 #include "aistruc.h"
+
+/* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
+ * native stack); DL=0 feeds the native stack directly at build time and each staged
+ * draw snapshots its MP at stage time. Flags are the build's G_MTX_* == native flags
+ * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
+ * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#else
+#define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
+#define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
+#endif
+#else
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#endif
+
 #include "graphu64.h"
 #include "debug.h"
 
@@ -925,8 +944,7 @@ static BOOL FxSwooshNative(CSwoosh *pSwoosh, Gfx **ppDLP,
 
 	/* One matrix scope for the whole ribbon. Identity modelview => the marker's live
 	 * MP == the projection P (gfx_pc.cpp: MP = MV * P), so world-space verts land correctly. */
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mtx_identity),
-			  G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
+	TUROK_MATRIX(ppDLP, &mtx_identity, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
 
 	/* The engine's own modes (set by CFxSystem__Draw right before the swooshes) — copied, never
 	 * re-decided, exactly like turokMaterialFromSection does for sections. flags 0 = untextured,
@@ -1063,9 +1081,7 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 		 * FX_SWOOSH_MAX_RUNG, or a stage overflow it flushed early) then draws NOTHING — a named
 		 * P5 hole rather than a silent Fast3D fallback, which is exactly the point of the gate. */
 		// Add 1st edge matrix to display list
-	  	gSPMatrix((*ppDLP)++,
-					 RSP_ADDRESS(&pEdge1->m_mMatrix),
-		   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
+	  	TUROK_MATRIX(ppDLP, &pEdge1->m_mMatrix, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
 
 		while((pEdge1) && (pEdge2) && (pEdge1->m_LifeTime > 0) && (pEdge2->m_LifeTime > 0))
 		{
@@ -1083,9 +1099,7 @@ void CFxSystem__DrawSwoosh(CFxSystem *pThis, CSwoosh *pSwoosh, Gfx **ppDLP)
 						 NoOfVertices, 0) ;					// Total, Start index
 
 			// Add edge2 matrix to display list
-		  	gSPMatrix((*ppDLP)++,
-						 RSP_ADDRESS(&pEdge2->m_mMatrix),
-			   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
+		  	TUROK_MATRIX(ppDLP, &pEdge2->m_mMatrix, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH) ;
 
 			// Allocate vertices for edge2
 			pVertexList = CFxSystem__AllocateVertexList(pThis, NoOfVertices) ;

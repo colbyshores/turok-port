@@ -9,6 +9,25 @@
 #include "tmove.h"
 #include "version.h"
 
+/* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
+ * native stack); DL=0 feeds the native stack directly at build time and each staged
+ * draw snapshots its MP at stage time. Flags are the build's G_MTX_* == native flags
+ * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
+ * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#else
+#define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
+#define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
+#endif
+#else
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#endif
+
+
 
 /////////////////////////////////////////////////////////////////////////////
 // Temporary pause screen storage
@@ -1646,10 +1665,8 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	 * gating these would put every bar under whatever projection the world left behind. Same
 	 * hazard as map.c's PROJECTION load and particle.c's orientation matrix
 	 * (findings/p5-the-gbi-delete-is-a-compile-time-gate-and-one-file-proves-the-method.md §7/§6). */
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mtx_pause),
-	   		 G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
-	gSPMatrix((*ppDLP)++, RSP_ADDRESS(&mPause),
-	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+	TUROK_MATRIX(ppDLP, &mtx_pause, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
+	TUROK_MATRIX(ppDLP, &mPause, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 	polyvertex = 0 ;
 }

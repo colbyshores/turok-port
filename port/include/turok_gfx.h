@@ -387,6 +387,8 @@ void tgfx_mul_n64mtx(const void *mtx);
  * `turok_native_walk_matrix` takes the ALREADY-DECODED matrix (the walker's float[4][4] flattened
  * to out[i*4+j] == M[i][j]) so the decode is not duplicated. */
 void turok_native_walk_matrix(int flags, const float m[16]);
+void turok_native_walk_matrix_n64(int flags, const void *mtx);  /* decode + feed, DL=0 build sites */
+void turok_native_walk_lights1(const void *lights1);            /* gSPSetLights1 feed, DL=0 */
 void turok_native_walk_pop(void);
 void turok_native_walk_reset(void);
 /* The light count (the RSP's NUMLIGHT word — it COUNTS the ambient) and the light records (the

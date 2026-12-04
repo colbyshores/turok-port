@@ -16,6 +16,25 @@
 
 #include "debug.h"
 
+/* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
+ * native stack); DL=0 feeds the native stack directly at build time and each staged
+ * draw snapshots its MP at stage time. Flags are the build's G_MTX_* == native flags
+ * (tools/check_gbi_flags.sh). The address argument is the RAW host pointer (the feed
+ * decodes the Mtx bytes now); the DL form re-wraps it in RSP_ADDRESS. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#else
+#define TUROK_MATRIX(pp, a, f)      turok_native_walk_matrix_n64((int)(f), (const void *)(a))
+#define TUROK_POP_MATRIX(pp)        turok_native_walk_pop()
+#endif
+#else
+#define TUROK_MATRIX(pp, a, f)      gSPMatrix((*(pp))++, RSP_ADDRESS(a), (f))
+#define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
+#endif
+
+
 
 
 
@@ -2948,9 +2967,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	 * the GBI quad. The S2 marker replays with the interpreter's LIVE MP (gfx_pc.cpp G_NOOP
 	 * handler), which this LOAD writes, so deleting it would leave every particle at the previous
 	 * object's matrix on both arms. The vertex/colour/tile emits around it are the GBI-only half. */
-  	gSPMatrix((*ppDLP)++,
-				 RSP_ADDRESS(&CParticle__GetOrientationMatrix(pThis)),
-	   		 G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+  	TUROK_MATRIX(ppDLP, &CParticle__GetOrientationMatrix(pThis), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 #ifdef PLATFORM_PORT
 	particleNative = ((g_turok_native & TGFX_SEAM_S8) && tgfx_native_seam_supported(TGFX_SEAM_S8)) ? TRUE : FALSE;
