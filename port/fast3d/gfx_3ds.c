@@ -158,6 +158,21 @@ static void gfx_3ds_get_centered_positions(int32_t w, int32_t h, int32_t *x, int
 
 static void gfx_3ds_handle_events(void) {
     extern int g_turok_quit_requested;   // pause-menu "quit game" → clean exit to HOME (same path as HOME-close)
+#if defined(TUROK_AUTOQUIT) && TUROK_AUTOQUIT > 0
+    /* Hardware soak harness (runbook: 3ds-autonomous-hardware-profiling-loop):
+     * arm the deadline on the first frame (svcGetSystemTick — an svc, so no
+     * symbol can collide with it the way osGetTime did in PD), then take the
+     * normal clean-exit path below, whose atexit chain-loads the netload stub.
+     * Build-flagged only; a release build never defines TUROK_AUTOQUIT. */
+    {   static u64 sQuitAtTick = 0;
+        u64 now = svcGetSystemTick();
+        if (sQuitAtTick == 0) {
+            sQuitAtTick = now + (u64)(TUROK_AUTOQUIT) * (u64)SYSCLOCK_ARM11;
+        } else if (now >= sQuitAtTick) {
+            g_turok_quit_requested = 1;
+        }
+    }
+#endif
     if (!aptMainLoop() || g_turok_quit_requested) {
         // HOME-menu close / power / pause-menu quit → return to the homebrew menu. videoShutdown() does NOT call
         // wmAPI->close, so C3D/gfx were never torn down on exit: the GSP event thread kept running and

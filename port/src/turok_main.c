@@ -289,6 +289,11 @@ int main(int argc, char **argv)
     /* Create sdmc:/3ds/turok before anything writes there (save/settings) — the CIA bundles the ROM in
      * RomFS so this folder may not exist on a fresh install, and fopen(w) won't create it. */
     { extern void plat3dsEnsureDataDir(void); plat3dsEnsureDataDir(); }
+#ifdef TUROK_HW_HARNESS
+    /* Hardware soak harness: autoquit deadline (gfx_3ds.c) + done-marker and
+     * netload-stub chain-load at exit (sys_3ds.c). Never in release builds. */
+    { extern void plat3dsHarnessArm(void); plat3dsHarnessArm(); }
+#endif
 #endif
     setvbuf(stderr, NULL, _IONBF, 0);
     BL("main: start");

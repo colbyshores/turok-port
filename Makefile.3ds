@@ -98,7 +98,13 @@ CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-excepti
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
-PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0
+# Hardware soak harness flags (never in release — guarded in the release target):
+#   TUROK_HW_HARNESS=1 TUROK_AUTOQUIT=<seconds> make -f Makefile.3ds BUILD=build_3ds_hw
+HW_DEFS :=
+ifeq ($(TUROK_HW_HARNESS),1)
+HW_DEFS := -DTUROK_HW_HARNESS -DTUROK_AUTOQUIT=$(or $(TUROK_AUTOQUIT),90)
+endif
+PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
 TSND_CFLAGS := $(CBASE) $(TSND_INC)
 F3D_CFLAGS  := $(CXXBASE) $(F3D_INC) -DTUROK_GBI_DL=0
@@ -277,6 +283,12 @@ release-3dsx: $(OUTPUT).elf $(CIA_DIR)/icon.smdh $(CIA_ROMFS)/baserom.us.v12.z64
 # Force a clean build so no stale diagnostic .o files (e.g. a TUROK_DIAG_APPINIT build)
 # survive into a shipped artifact — same guard rationale as forsaken's `release`.
 release:
+ifeq ($(TUROK_HW_HARNESS),1)
+	$(error TUROK_HW_HARNESS must never ship: a release build must not self-quit or chain-load)
+endif
+ifdef TUROK_AUTOQUIT
+	$(error TUROK_AUTOQUIT must never ship)
+endif
 	@echo "[release] clean build for a fresh, diagnostic-free tree..."
 	@$(MAKE) -f Makefile.3ds clean
 	@echo "[release] building self-contained CIA + 3dsx (retail ROM bundled)..."

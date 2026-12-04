@@ -162,6 +162,67 @@ void plat3dsBootLog(const char *msg)
     if (f) { fputs(msg, f); fputc('\n', f); fflush(f); fclose(f); started = 1; }  /* per-line: survives a crash */
 }
 
+#ifdef TUROK_HW_HARNESS
+/* ============ hardware soak harness (TUROK_HW_HARNESS builds only) ============
+ * Runbook: 20-runbooks/3ds-autonomous-hardware-profiling-loop.md (Obsidian vault).
+ * Two halves: TUROK_AUTOQUIT (in gfx_3ds.c) takes the normal clean-exit path at
+ * the deadline; the atexit handler below writes the run-complete marker and
+ * chain-loads the netload stub so the console returns to its listener with no
+ * human touching it. NEVER DoApplicationJump (wedged APT on Old 3DS, three
+ * hardware runs) — exit(0) IS the transfer. Observability + loop tooling only:
+ * nothing here changes what a run measures. Release builds never define
+ * TUROK_HW_HARNESS (Makefile release guard). */
+#define TUROK_HW_DONE_PATH "sdmc:/3ds/turok/hw_done.txt"
+
+static void plat3dsHarnessDone(void)
+{
+    /* Marker FIRST (the host polls it over :8080 as the positive loop-closure
+     * signal; 404-vs-200 is the discriminator), then chain-load the stub. */
+    {   FILE *f = fopen(TUROK_HW_DONE_PATH, "w");
+        if (f) {
+            fprintf(f, "done tick=%llu\n", (unsigned long long) svcGetSystemTick());
+            fflush(f); fclose(f);
+        }
+    }
+    svcOutputDebugString("[hw] done marker written, chain-loading stub", 45);
+    /* Game-side exit recipe (hbmenu pattern): SetTarget + FULL argv, then the
+     * exit(0) that follows this atexit handler. Best-effort throughout: without
+     * Luma's hb:ldr the process simply exits to the menu as usual. */
+    {   static char argvbuf[0x400];
+        const char *path = "/3ds/netload_stub.3dsx"; /* sdmc-relative, no prefix */
+        Handle hbldr;
+        u32 pathLen, *cmdbuf;
+        Result rc;
+        if (R_FAILED(svcConnectToPort(&hbldr, "hb:ldr"))) return;
+        pathLen = (u32) strlen(path) + 1;
+        cmdbuf = getThreadCommandBuffer();
+        cmdbuf[0] = IPC_MakeHeader(2, 0, 2);
+        cmdbuf[1] = IPC_Desc_StaticBuffer(pathLen, 0);
+        cmdbuf[2] = (u32) path;
+        rc = svcSendSyncRequest(hbldr);
+        if (R_SUCCEEDED(rc)) rc = (Result) cmdbuf[1];
+        if (R_FAILED(rc)) { svcCloseHandle(hbldr); return; }
+        ((u32 *) argvbuf)[0] = 1;
+        snprintf(argvbuf + 4, sizeof(argvbuf) - 4, "sdmc:%s", path);
+        cmdbuf[0] = IPC_MakeHeader(3, 0, 2);
+        cmdbuf[1] = IPC_Desc_StaticBuffer(sizeof(argvbuf), 1);
+        cmdbuf[2] = (u32) argvbuf;
+        rc = svcSendSyncRequest(hbldr);
+        if (R_SUCCEEDED(rc)) rc = (Result) cmdbuf[1];
+        svcCloseHandle(hbldr);
+    }
+}
+
+/* Arm the harness at boot: consume any stale marker (a marker from a previous
+ * run must not read as this run's completion) and register the exit handler. */
+void plat3dsHarnessArm(void)
+{
+    remove(TUROK_HW_DONE_PATH);
+    atexit(plat3dsHarnessDone);
+    svcOutputDebugString("[hw] harness armed (autoquit + chainload)", 42);
+}
+#endif /* TUROK_HW_HARNESS */
+
 /* Arm the UDP telemetry sink. Call from main() AFTER libctru init and after turokConfigLoad (so the
  * `debug` gate is known). MUST NOT be called earlier: socInit needs the heap and the soc:U service,
  * and on this platform creating anything before the C runtime is up is a documented crash class —
