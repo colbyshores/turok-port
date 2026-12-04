@@ -39,6 +39,37 @@
 #define TUROK_POP_MATRIX(pp)        gSPPopMatrix((*(pp))++, G_MTX_MODELVIEW)
 #endif
 
+/* Todo 9: scene state emits. ClipRatio words have no interpreter handler at all
+ * (no G_MW_CLIP case) and no native reader; PipeSync/TextureFilter/TexturePersp
+ * likewise. Cycle/geometry feed the native copies at DL=0. */
+#ifdef PLATFORM_PORT
+#if TUROK_GBI_DL
+#define TUROK_PIPE_SYNC(p)     gDPPipeSync((p)++)
+#define TUROK_CYCLE(p, c)      gDPSetCycleType((p)++, (c))
+#define TUROK_CLIP(p, r)       gSPClipRatio((p)++, r)
+#define TUROK_TEXFILTER(p, v)  gDPSetTextureFilter((p)++, (v))
+#define TUROK_TEXPERSP(p, v)   gDPSetTexturePersp((p)++, (v))
+#define TUROK_GEOM_SET(p, m)   gSPSetGeometryMode((p)++, (m))
+#define TUROK_GEOM_CLR(p, m)   gSPClearGeometryMode((p)++, (m))
+#else
+#define TUROK_PIPE_SYNC(p)     ((void)0)
+#define TUROK_CYCLE(p, c)      turok_native_walk_cycle_type((uint32_t)(c))
+#define TUROK_CLIP(p, r)       ((void)0)
+#define TUROK_TEXFILTER(p, v)  ((void)0)
+#define TUROK_TEXPERSP(p, v)   ((void)0)
+#define TUROK_GEOM_SET(p, m)   turok_native_walk_geometry_mode(0u, (uint32_t)(m))
+#define TUROK_GEOM_CLR(p, m)   turok_native_walk_geometry_mode((uint32_t)(m), 0u)
+#endif
+#else
+#define TUROK_PIPE_SYNC(p)     gDPPipeSync((p)++)
+#define TUROK_CYCLE(p, c)      gDPSetCycleType((p)++, (c))
+#define TUROK_CLIP(p, r)       gSPClipRatio((p)++, r)
+#define TUROK_TEXFILTER(p, v)  gDPSetTextureFilter((p)++, (v))
+#define TUROK_TEXPERSP(p, v)   gDPSetTexturePersp((p)++, (v))
+#define TUROK_GEOM_SET(p, m)   gSPSetGeometryMode((p)++, (m))
+#define TUROK_GEOM_CLR(p, m)   gSPClearGeometryMode((p)++, (m))
+#endif
+
 
 // globals
 
@@ -2689,11 +2720,11 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 				case CREDITS_WARP_ID:
 					DrawSelf = FALSE ;
 					CSun__ReadZDepth(&sun, ppDLP);
-					gDPPipeSync((*ppDLP)++);
+					TUROK_PIPE_SYNC(*ppDLP);
 				#ifdef USE_FOG
-					gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
+					TUROK_CYCLE(*ppDLP, G_CYC_2CYCLE);
 				#else		// !USE_FOG
-					gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
+					TUROK_CYCLE(*ppDLP, G_CYC_1CYCLE);
 				#endif
 					break ;
 			}
@@ -2921,7 +2952,7 @@ BOOL CScene__Idle(CScene *pThis)
 void CScene__DrawParticles(CScene *pThis, Gfx **ppDLP)
 {
 	// 1 makes ground aligned particles look better
-	gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
+	TUROK_CLIP(*ppDLP, FRUSTRATIO_1);
 
 	CParticleSystem__Draw(&pThis->m_ParticleSystem, ppDLP);
 }
@@ -2939,7 +2970,7 @@ void CScene__DrawInstances(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstanc
    instances = (CGameObjectInstance*) CUnindexedSet__GetBasePtr(pusInstances);
 
 	// performance tuned
-	gSPClipRatio((*ppDLP)++, FRUSTRATIO_5);
+	TUROK_CLIP(*ppDLP, FRUSTRATIO_5);
 	// repeated in CGameObjectInstance__DrawShadow()
 
 	// skip self
@@ -3052,9 +3083,9 @@ void CScene__DrawSelf(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstances)
 		COnScreen__DrawSunLensFlare(&GetApp()->m_OnScreen, ppDLP);
 
 		if (!(GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE))
-			gDPSetTextureFilter((*ppDLP)++, G_TF_BILERP);
+			TUROK_TEXFILTER(*ppDLP, G_TF_BILERP);
 
-		gDPSetTexturePersp((*ppDLP)++, G_TP_PERSP);
+		TUROK_TEXPERSP(*ppDLP, G_TP_PERSP);
 		CGeometry__ResetDrawModes();
 	}
 
@@ -3062,12 +3093,12 @@ void CScene__DrawSelf(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstances)
 // CARL
 //	if (GetApp()->m_Mode == MODE_INTRO || GetApp()->m_Mode == MODE_GALLERY)
 //	{
-//		gDPPipeSync((*ppDLP)++);
+//		TUROK_PIPE_SYNC(*ppDLP);
 //
 //#ifdef USE_FOG
-//		gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
+//		TUROK_CYCLE(*ppDLP, G_CYC_2CYCLE);
 //#else		// !USE_FOG
-//		gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
+//		TUROK_CYCLE(*ppDLP, G_CYC_1CYCLE);
 //#endif
 //		return ;
 //	}
@@ -3078,12 +3109,12 @@ void CScene__DrawSelf(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstances)
 	// Only clear z buffer if not in cinema mode
 	if (CCamera__InCinemaMode(&GetApp()->m_Camera))
 	{
-		gDPPipeSync((*ppDLP)++);
+		TUROK_PIPE_SYNC(*ppDLP);
 
 #ifdef USE_FOG
-		gDPSetCycleType((*ppDLP)++, G_CYC_2CYCLE);
+		TUROK_CYCLE(*ppDLP, G_CYC_2CYCLE);
 #else		// !USE_FOG
-		gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
+		TUROK_CYCLE(*ppDLP, G_CYC_1CYCLE);
 #endif
 	}
 	else
@@ -3212,7 +3243,7 @@ void CScene__DrawSelf(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstances)
 	}
 
 #ifdef USE_FOG
-	gSPSetGeometryMode((*ppDLP)++, G_FOG);
+	TUROK_GEOM_SET(*ppDLP, G_FOG);
 #endif
 
    nInstances = CUnindexedSet__GetBlockCount(pusInstances);
@@ -3224,12 +3255,12 @@ void CScene__DrawSelf(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstances)
 
 		if (CScene__BetterSelfClipping(pThis, pSelf))
 		{
-			gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
+			TUROK_CLIP(*ppDLP, FRUSTRATIO_1);
 		}
 		else
 		{
 			// performance tuned
-			gSPClipRatio((*ppDLP)++, FRUSTRATIO_2);
+			TUROK_CLIP(*ppDLP, FRUSTRATIO_2);
 		}
 
 		if (pSelf->m_pceObjectInfo)
@@ -3682,12 +3713,12 @@ void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
 
 	if (CTMove__IsClimbing(&CTurokMovement))
 	{
-		gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
+		TUROK_CLIP(*ppDLP, FRUSTRATIO_1);
 	}
 	else
 	{
 		// performance tuned
-		gSPClipRatio((*ppDLP)++, FRUSTRATIO_2);
+		TUROK_CLIP(*ppDLP, FRUSTRATIO_2);
 	}
 
 	// draw
@@ -3828,7 +3859,7 @@ void CScene__DrawTransparentInstances(CScene *pThis, Gfx **ppDLP)
 
 	ASSERT(pThis->m_pceTextureSetsIndex);
 
-	gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
+	TUROK_CLIP(*ppDLP, FRUSTRATIO_1);
 
 	pApp = GetApp();
 
@@ -4017,11 +4048,11 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 #endif
 
 	// makes sky look better (due to alpha values interpolation)
-	gSPClipRatio((*ppDLP)++, FRUSTRATIO_1);
+	TUROK_CLIP(*ppDLP, FRUSTRATIO_1);
 
 #ifdef USE_FOG
-	gSPClearGeometryMode((*ppDLP)++, G_FOG);
-   gDPSetCycleType((*ppDLP)++, G_CYC_1CYCLE);
+	TUROK_GEOM_CLR(*ppDLP, G_FOG);
+   TUROK_CYCLE(*ppDLP, G_CYC_1CYCLE);
 #endif
 
 #ifdef SCREEN_SHOT
@@ -4121,8 +4152,8 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 
 
 
-  	gSPClearGeometryMode((*ppDLP)++, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
-  	gSPSetGeometryMode((*ppDLP)++, G_SHADE | G_SHADING_SMOOTH);
+  	TUROK_GEOM_CLR(*ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
+  	TUROK_GEOM_SET(*ppDLP, G_SHADE | G_SHADING_SMOOTH);
 
 	underWater = FALSE;
 	if (pRegionSet)
