@@ -190,7 +190,9 @@ static int               s_nat_ai_ok;
 
 static void c3d_native_shader_init(void) {
     if (s_nat_ready) return;
+    plat3dsBootLog("[tgfx3ds] sh: enter");
     s_nat_dvlb = DVLB_ParseFile((u32 *) tgfx_native_shbin, tgfx_native_shbin_size);
+    plat3dsBootLog("[tgfx3ds] sh: DVLB_ParseFile returned");
     if (!s_nat_dvlb) {
         plat3dsBootLog("[tgfx3ds] native vshader: DVLB_ParseFile FAILED");
         return;
@@ -199,7 +201,9 @@ static void c3d_native_shader_init(void) {
         plat3dsBootLog("[tgfx3ds] native vshader: shaderProgramInit FAILED");
         return;
     }
+    plat3dsBootLog("[tgfx3ds] sh: shaderProgramInit ok");
     shaderProgramSetVsh(&s_nat_prog, &s_nat_dvlb->DVLE[0]);
+    plat3dsBootLog("[tgfx3ds] sh: shaderProgramSetVsh ok");
     s_nat_u.mvp       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "mvp");
     s_nat_u.uvx       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "uvx");
     s_nat_u.tgv       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "tgv");
