@@ -36,9 +36,13 @@
  * lists (`gSP*`/`gDP*` emits) and keep Fast3D only as a debug build. That is a COMPILE-TIME
  * gate, not a runtime mask, and this is it:
  *
- *   TUROK_GBI_DL=1             — the game keeps emitting display lists; Fast3D stays the fallback
- *                              for any seam not yet native, and `TUROK_NATIVE=0` remains the A/B
- *                              reference arm. The EXPLICIT opt-in for the reference/debug build.
+ *   TUROK_GBI_DL=1             — RETIRED on port targets (2026-12-04): the Fast3D interpreter
+ *                              (port/fast3d/gfx_pc.cpp + gfx_cc.cpp) was deleted after the
+ *                              census reached 0 and the native path was verified against it
+ *                              (oracle + 16/16 golden A/B + Mandarine A/B). Port builds pin
+ *                              the flag to 0; the =1 branches remain in source as the record
+ *                              of the reference semantics. The N64 first-party tree still
+ *                              builds its DL renderer (flag 1 there, below).
  *   TUROK_GBI_DL=0 (PC + 3DS) — the GBI emits in the converted files compile out (the native
  *                              staging calls are NOT gated, so the native path still draws).
  *
