@@ -444,6 +444,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	      goto txidc_done;
 	  }
 	  s_txidc_miss++;
+#ifdef PLATFORM_3DS
 	  { extern int turokGfxRenderFrame(void); extern void plat3dsBootLog(const char *msg);
 	    static int lastRf = -1; int rf = turokGfxRenderFrame();
 	    if (rf >= 0 && (rf % 100) == 0 && rf != lastRf) {
@@ -451,7 +452,8 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	        /* %u for uint32 counts (bounded: 1 line per 100 render frames) */
 	        snprintf(lb, sizeof lb, "[txidc] rf=%d hit=%u miss=%u", rf, s_txidc_hit, s_txidc_miss);
 	        plat3dsBootLog(lb);
-	    } } }
+	    } }
+#endif }
 	for (i = 0; i < n * 4; i++)
 		rgba[i] = 0;
 
@@ -743,7 +745,14 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * released when that block leaves the cart cache (not leaked for the session). */
 		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
 			tgfx_owner_begin(pThis->m_pceTextureSet);
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+			{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexDecodeAdd(unsigned long long);
+			  unsigned long long t0 = plat3dsTick();
+			  turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
+			  plat3dsHwTexDecodeAdd(plat3dsTick() - t0); }
+#else
 			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
+#endif
 			tgfx_owner_end();
 		}
 #endif
