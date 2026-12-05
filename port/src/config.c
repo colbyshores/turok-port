@@ -685,6 +685,12 @@ void turokConfigLoad(void)
 #  ifdef TUROK_HW_CAPTURE_FRAME
     g_cfg_capture_frame  = TUROK_HW_CAPTURE_FRAME;
 #  endif
+/* P0.2 PROF instrument (spec P0.2): the SD turok.cfg on the appliance is not
+ * writable over the network, so a soak that needs the game-sim floor bakes
+ * `renderstub 1` in. Unset = off (default), i.e. no behaviour change. */
+#  ifdef TUROK_HW_RENDERSTUB
+    g_cfg_renderstub     = TUROK_HW_RENDERSTUB ? 1 : 0;
+#  endif
 #endif
 }
 

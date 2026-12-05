@@ -112,6 +112,12 @@ endif
 ifdef TUROK_HW_CAPTURE_FRAME
 HW_DEFS += -DTUROK_HW_CAPTURE_FRAME=$(TUROK_HW_CAPTURE_FRAME)
 endif
+# P0.2 PROF instrument: bake `renderstub 1` (suppress ALL GPU rendering, game sim
+# keeps running) so a stubbed soak measures the game-sim floor. Compare against the
+# unstubbed soak: the difference is the rendering cost. Unset = off (default).
+ifdef TUROK_HW_RENDERSTUB
+HW_DEFS += -DTUROK_HW_RENDERSTUB=$(TUROK_HW_RENDERSTUB)
+endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)

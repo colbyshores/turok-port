@@ -296,6 +296,32 @@ void plat3dsHarnessArm(void)
     atexit(plat3dsHarnessDone);
     svcOutputDebugString("[hw] harness armed (autoquit + chainload)", 42);
 }
+
+/* Present-pace probe (spec P0.2): the present-to-present delta per frame, in ms.
+ * Called from osViSwapBuffer (os_shim.c) AFTER the heartbeat bump, so every
+ * present is timed even when the game never reaches 60 frames (the PD_DEBUG3DS
+ * PROF line needs 60). Volume is bounded: a slow frame (>=500ms) always logs,
+ * otherwise every 10th present. At Old-3DS pace (~6 frames/90s) that is a
+ * handful of lines; at full speed it is ~1 line per 10 frames. Harness only. */
+void plat3dsHwPresentTick(void)
+{
+    extern volatile const char *g_turok_phase;
+    static u64 s_last = 0;
+    static unsigned s_n = 0;
+    u64 now = svcGetSystemTick();
+    unsigned n = ++s_n;
+    if (s_last != 0) {
+        u64 dt = now - s_last;
+        unsigned ms = (unsigned)(dt / (SYSCLOCK_ARM11 / 1000ULL));
+        if (ms >= 500 || (n % 10) == 0) {
+            char b[96];
+            snprintf(b, sizeof b, "[hwtime] present #%u dt=%ums phase=%s", n, ms,
+                     g_turok_phase ? g_turok_phase : "?");
+            plat3dsBootLog(b);
+        }
+    }
+    s_last = now;
+}
 #endif /* TUROK_HW_HARNESS */
 
 /* Arm the UDP telemetry sink. Call from main() AFTER libctru init and after turokConfigLoad (so the
