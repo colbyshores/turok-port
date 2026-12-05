@@ -720,8 +720,10 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * the cumulative FNV so one mismatched token shifts every later line.
 		 * Volume is bounded (every event for i<64, then every 8th): boot.log is opened/closed
 		 * per line on the 3DS, so an unbounded per-event log would change the very timing the
-		 * capture depends on. TUROK_TRACE is a no-op off-3DS and gated on `debug 1` there. */
-		{
+		 * capture depends on. TUROK_TRACE is a no-op off-3DS and gated on `debug 1` there.
+	 * Gated on nocensus==0 (exp/game-split): the attribution work is banked in the
+	 * vault; per-event snprintf+log has no place in a pace run. */
+		{ extern int g_cfg_nocensus; if (!g_cfg_nocensus) {
 			static unsigned int	s_ev_n, s_ev_h = 2166136261u;
 			unsigned int		tok, w1 = 0;
 			int				i2;
@@ -746,7 +748,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 				TUROK_TRACE(line);
 			}
 			s_ev_n++;
-		}
+		} }
 
 		/* GBI-free S2: the engine's own cache just decided the bitmap/palette changed —
 		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
