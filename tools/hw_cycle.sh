@@ -104,6 +104,7 @@ if [ "$DO_BUILD" = 1 ]; then
   [ -n "${TUROK_HW_SDSELFTEST:-}" ] && _hw_args="$_hw_args TUROK_HW_SDSELFTEST=${TUROK_HW_SDSELFTEST}"
   [ -n "${TUROK_HW_NOCENSUS:-}" ] && _hw_args="$_hw_args TUROK_HW_NOCENSUS=${TUROK_HW_NOCENSUS}"
   [ -n "${TUROK_HW_NATIVEDRAWPROBE:-}" ] && _hw_args="$_hw_args TUROK_HW_NATIVEDRAWPROBE=${TUROK_HW_NATIVEDRAWPROBE}"
+  [ -n "${TUROK_HW_NODEDUP:-}" ] && _hw_args="$_hw_args TUROK_HW_NODEDUP=${TUROK_HW_NODEDUP}"
   [ -n "${TUROK_HW_TXIDC_OFF:-}" ] && _hw_args="$_hw_args TUROK_HW_TXIDC_OFF=${TUROK_HW_TXIDC_OFF}"
   # shellcheck disable=SC2086
   TUROK_HW_HARNESS=1 TUROK_AUTOQUIT="$SECS" \

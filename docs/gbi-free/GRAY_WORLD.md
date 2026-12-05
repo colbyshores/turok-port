@@ -93,6 +93,28 @@ Note: the capture reads portrait (240x400) while the game is landscape —
 content verified correct, orientation is a capture-path detail, not a
 render bug (June HW confirmation showed correct orientation on glass).
 
+## 2026-12-05 nodedup verdict (device AND emulator): stale pipe state is the bug
+
+Forcing full pipe-state re-emit every draw (`g_cfg_nodedup`, `s_st.valid = 0`
+at the top of `c3d_mat_apply`) restores the full world on real hardware:
+textured canyon, correct placement and depth, correctly graded fog, HUD,
+weapon (frame 120, warp 2000). Same result on Mandarine. Why this decides it:
+the forced path changes NO uniforms, NO matrices, NO textures, NO TEV stages
+(those use the separate `s_applied_*` shadow, untouched by this knob) — only
+depth test/func/mask, depth map, cull, alpha test, and blend are re-emitted.
+TEV-only forcing (bitmask experiments on the emulator) did NOT fix it, so the
+planned TEV chain was correct all along; the GPU was running with stale pipe
+state that the dedup shadow believed to be current. Honesty note for review:
+a per-block bitmask variant of the same forcing showed NO fix on the emulator
+(TEV-only and pipe-subset runs stayed gray), which contradicts the valid=0
+result unless the bitmask builds were stale or the emulator runs flaked —
+that discrepancy is UNRESOLVED and the bisect must be redone cleanly against
+this commit before anyone narrows the knob. Open follow-up: which pipe
+state's shadow diverges — prime suspects are the depth map (wrong space after
+a Fast3D/native switch) or a stale alpha-test from the HUD path. The knob is
+diagnostic, default off, and must NOT ship: find the divergent write, fix the
+shadow, delete the knob.
+
 ## Open question that only HW can answer
 
 Dec-4 emulator ownermap.pgm (warp 8000 era) shows real structure — world
