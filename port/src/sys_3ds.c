@@ -356,30 +356,38 @@ void plat3dsHarnessArm(void)
 #endif
 }
 
-/* Present-pace probe (spec P0.2): the present-to-present delta per frame, in ms.
- * Called from osViSwapBuffer (os_shim.c) AFTER the heartbeat bump, so every
- * present is timed even when the game never reaches 60 frames (the PD_DEBUG3DS
- * PROF line needs 60). Volume is bounded: a slow frame (>=500ms) always logs,
- * otherwise every 10th present. At Old-3DS pace (~6 frames/90s) that is a
- * handful of lines; at full speed it is ~1 line per 10 frames. Harness only. */
+/* Present-pace probe (spec P0.2): per-frame macro-phase split, in ms.
+ * Three marks: last present -> first gfx task (game sim + DL build), first gfx
+ * task -> present entry (the F3DEX interp + draw replay), present entry -> here
+ * (EndFrame present + vsync wait = idle). Called from os_shim.c (osSpTaskStartGo
+ * marks gfx, osViSwapBuffer marks present entry and reports here). Volume is
+ * bounded: a slow frame (>=500ms total) always logs, otherwise every 10th
+ * present. Harness only. (Shared os_shim.c must not include <3ds.h> — the
+ * libultra u32 clash — so the ticks live here and os_shim only externs the
+ * three record/report entries, per the sibling-port pattern.) */
+static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0;
+static unsigned s_hwN = 0;
+void plat3dsHwMarkGfx(void)
+{
+    if (s_hwGfx == 0 || s_hwGfx < s_hwLast) s_hwGfx = svcGetSystemTick();
+}
+void plat3dsHwMarkPresent(void) { s_hwPresent = svcGetSystemTick(); }
 void plat3dsHwPresentTick(void)
 {
-    extern volatile const char *g_turok_phase;
-    static u64 s_last = 0;
-    static unsigned s_n = 0;
     u64 now = svcGetSystemTick();
-    unsigned n = ++s_n;
-    if (s_last != 0) {
-        u64 dt = now - s_last;
-        unsigned ms = (unsigned)(dt / (SYSCLOCK_ARM11 / 1000ULL));
-        if (ms >= 500 || (n % 10) == 0) {
-            char b[96];
-            snprintf(b, sizeof b, "[hwtime] present #%u dt=%ums phase=%s", n, ms,
-                     g_turok_phase ? g_turok_phase : "?");
+    u64 hz = SYSCLOCK_ARM11 / 1000ULL;
+    unsigned n = ++s_hwN;
+    if (s_hwLast != 0 && s_hwGfx >= s_hwLast && s_hwPresent >= s_hwGfx) {
+        u64 game = s_hwGfx - s_hwLast, gfx = s_hwPresent - s_hwGfx, pres = now - s_hwPresent;
+        unsigned tot = (unsigned)((now - s_hwLast) / hz);
+        if (tot >= 500 || (n % 10) == 0) {
+            char b[128];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums gfx=%ums present=%ums", n, tot,
+                     (unsigned)(game / hz), (unsigned)(gfx / hz), (unsigned)(pres / hz));
             plat3dsBootLog(b);
         }
     }
-    s_last = now;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 

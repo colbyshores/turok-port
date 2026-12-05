@@ -201,6 +201,9 @@ void osSpTaskStartGo(OSTask *t)
 {
     if (t && t->t.type == M_GFXTASK) {
         g_turok_phase = "gfx_run";              /* watchdog: in the F3DEX interpreter */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+        { extern void plat3dsHwMarkGfx(void); plat3dsHwMarkGfx(); }
+#endif
         turokGfxRun(t->t.data_ptr);             /* interpret this frame's display list */
         g_turok_phase = "gfx_done";
     }
@@ -219,6 +222,9 @@ extern void turokGfxEndFrame(void);                  /* present the rendered fra
 extern void turokGfxStartFrame(void);                /* open the next frame */
 void osViSwapBuffer(void *frameBuf)
 {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
+#endif
 #ifdef PLATFORM_PORT
     /* PORT (headless audio testing): optional present-rate PACING. Headless (EGL) frames are driven
      * HERE (not the osRecvMesg pump), and run UNBOUNDED by default (fast bounded captures). The audio
