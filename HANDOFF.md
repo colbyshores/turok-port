@@ -164,7 +164,20 @@ the device — needs far more than the 1.6 MB that is left.
 
 ## TODO — in order
 
-1. **Fix the `turokGfxInit` device hang** (above) — the soak cannot pass until this does.
+1. ~~**Fix the `turokGfxInit` device hang**~~ DONE (e4a3775: unmapped linear heap
+   aliased .text; 53a5b25: heap-split cliffs + tripwire). Device draws native frames.
+   ★ P0.2 PACE VERDICT (2026-12-05, cycles A–G, Old 3DS appliance, warp 2000):
+   the game was never slow — the instruments were, twice over.
+   (a) boot.log cost 237ms/SD-line (20x fopen+fclose = 4750ms; the standing
+   ~1-4ms claim was off ~100x). Per-line open/write/close is now batched at the
+   frame boundary (one SD transaction/frame; crash loses at most the in-flight
+   frame). (b) the 3DS-6 census cost ~1.1s/frame of ARM11 CPU: muted
+   (`nocensus`, harness-only, lifecycle lines kept) the replay bucket falls
+   1100ms -> ~12ms for 32 draws. Steady state nocensus: game ~300-570ms,
+   replay ~6-18ms, end ~5-6ms (~2fps at warp 2000; the game bucket is sim+staging,
+   still open). Cycle F was a NULL experiment (stub sites missed the native path;
+   now wired into tgfx_native_replay). Instruments: TUROK_HW_RENDERSTUB /
+   TUROK_HW_NOCENSUS / TUROK_HW_SDSELFTEST + game/replay/end hwtime split.
 2. **Device soak** (needs a human once, then unattended). Console: Luma3DS+ATM
    stub autoboot (`atm cmd "config_autoboot netload"`). No SD prep needed (ROM in
    RomFS, cfg auto-created). On branch `hw-soak`, from a host that reaches the
