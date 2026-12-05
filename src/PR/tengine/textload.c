@@ -343,7 +343,46 @@ static void turokNativeBakeDump(const char *pDir,
 	        nNumBitmaps, nNumPalettes);
 }
 
-static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, int nPalette)
+/* Identity decode cache (exp/game-split step 2): the ROM content behind
+ * (textureSet, bitmap, palette) is static — animation cycles bitmap INDICES,
+ * never mutates bytes in place (the palette R/B version-swap runs once inside
+ * Decompress, before the first decode). So the RGBA this function produces is
+ * a pure function of its inputs, and re-decoding it ~200x/frame is pure waste.
+ * The cache is keyed by ROM identity (survives cart-cache evict+reload, since
+ * the bytes are the same); a miss re-decodes and stores. Eviction only costs
+ * a re-decode — never correctness. 256-entry ring (~2-4MB live; the full
+ * population does not need to fit). Byte-identical output by construction. */
+#define TUROK_TXIDC_N 256
+typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned nbytes; } TurokTxidcEntry;
+static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
+static unsigned s_txidc_next = 0;
+/* hit rate probe (dev only): logged once per mapping run. */
+static unsigned s_txidc_hit, s_txidc_miss;
+static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int w, int h, int fmt)
+{
+    unsigned i;
+    for (i = 0; i < TUROK_TXIDC_N; i++)
+        if (s_txidc[i].rgba && s_txidc[i].set == set && s_txidc[i].bmp == bmp &&
+            s_txidc[i].pal == pal && s_txidc[i].w == w && s_txidc[i].h == h &&
+            s_txidc[i].fmt == fmt)
+            return &s_txidc[i];
+    return 0;
+}
+static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes)
+{
+    unsigned i = s_txidc_next % TUROK_TXIDC_N;
+    s_txidc_next++;
+    if (s_txidc[i].rgba) free(s_txidc[i].rgba);
+    s_txidc[i].rgba = 0;
+    s_txidc[i].set = set; s_txidc[i].bmp = bmp; s_txidc[i].pal = pal;
+    s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt;
+    s_txidc[i].rgba = (BYTE *)malloc(nbytes ? nbytes : 1);
+    if (!s_txidc[i].rgba) return;
+    { unsigned k; for (k = 0; k < nbytes; k++) s_txidc[i].rgba[k] = rgba[k]; }
+    s_txidc[i].nbytes = nbytes;
+}
+
+static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, int nPalette, const void *setId)
 {
 	CIndexedSet			isBitmaps, isPalettes;
 	CROMTextureFormat	*pFormat;
@@ -395,6 +434,15 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		CIndexedSet__Destruct(&isBitmaps);
 		return;
 	}
+	/* Identity fast path (see the block comment above): the ROM bytes behind
+	 * this key never change, so a hit reproduces the decode bit-for-bit. */
+	{ TurokTxidcEntry *e = turokTxidcLookup(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format);
+	  if (e && e->nbytes == (unsigned)(n * 4)) {
+	      s_txidc_hit++;
+	      for (i = 0; i < n * 4; i++) rgba[i] = e->rgba[i];
+	      goto txidc_done;
+	  }
+	  s_txidc_miss++; }
 	for (i = 0; i < n * 4; i++)
 		rgba[i] = 0;
 
@@ -521,6 +569,10 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	}
 	}
 
+	/* Store the fresh decode (bake or C path — same bytes by the gate). */
+	turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, rgba, (unsigned)(n * 4));
+
+txidc_done:
 	{
 		static const char *sBakeDumpDir = NULL;
 		static int sBakeDumpInit = 0;
@@ -682,7 +734,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * released when that block leaves the cart cache (not leaked for the session). */
 		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
 			tgfx_owner_begin(pThis->m_pceTextureSet);
-			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette);
+			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
 			tgfx_owner_end();
 		}
 #endif
