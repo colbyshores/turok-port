@@ -672,6 +672,20 @@ void turokConfigLoad(void)
     fprintf(stderr, "[input] %d binds active, fire=%s forward=%s jump=%s\n",
             (int)BIND_MAX, g_cfg_bind[BIND_FIRE][0], g_cfg_bind[BIND_FORWARD][0], g_cfg_bind[BIND_JUMP][0]);
 #endif
+
+#ifdef TUROK_HW_HARNESS
+    /* Harness only (hw-soak). Applied AFTER the file parse on purpose: the turok.cfg already on the SD
+     * card was auto-created with `capture_frame -1` by an earlier boot, and the appliance offers no write
+     * path to it, so a build-time knob has to win over the stale on-card value. No-ops unless the build
+     * passed the knob (Makefile.3ds only emits these under TUROK_HW_HARNESS, which the release target
+     * hard-errors on). */
+#  ifdef TUROK_HW_WARP
+    g_cfg_warp           = TUROK_HW_WARP;
+#  endif
+#  ifdef TUROK_HW_CAPTURE_FRAME
+    g_cfg_capture_frame  = TUROK_HW_CAPTURE_FRAME;
+#  endif
+#endif
 }
 
 /* Write the current settings back to disk (called by the options menu when a setting changes).

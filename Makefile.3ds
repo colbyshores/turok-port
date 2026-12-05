@@ -103,6 +103,15 @@ GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
 HW_DEFS :=
 ifeq ($(TUROK_HW_HARNESS),1)
 HW_DEFS := -DTUROK_HW_HARNESS -DTUROK_AUTOQUIT=$(or $(TUROK_AUTOQUIT),90)
+# Capture knobs. The SD turok.cfg is already on the card from an earlier boot and the appliance has no
+# write path to it (GET /3ds/turok/turok.cfg answers `forbidden`), so a soak that needs a frame-locked
+# capture bakes the knob in instead. Unset = compiled default, i.e. no behaviour change.
+ifdef TUROK_HW_WARP
+HW_DEFS += -DTUROK_HW_WARP=$(TUROK_HW_WARP)
+endif
+ifdef TUROK_HW_CAPTURE_FRAME
+HW_DEFS += -DTUROK_HW_CAPTURE_FRAME=$(TUROK_HW_CAPTURE_FRAME)
+endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
