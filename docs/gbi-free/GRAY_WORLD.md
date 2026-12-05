@@ -53,6 +53,24 @@ emptiness, viewport/scissor. The fog unit is exonerated; the TEV fog work
   between gfx/done, present=0) is a separate Mandarine-side stall at ~2 min
   game time; HW never reaches that frame count per cycle. Noted, not chased.
 
+## 2026-12-05 mode-9 probe verdict (device, warp 2000 frame 120)
+
+`nativedrawprobe 9` (flat-red TEV on the first 64 world draws, real plan/
+transform/depth) renders a red field with a flat fog-gray canyon-shaped window
+(exactly 2 colors frame-wide). Why this matters: the probe only swaps the TEV
+chain — transform, cull, depth, viewport are untouched — so red pixels prove
+world draws RASTERIZE at the right place. The 64-copy cap explains the window:
+draws 65+ render with their normal TEV. Both regions implicate the SHADING
+path, not rasterization: red = probe constant, gray window = draws 65+
+rendering (something fully fog-colored?). Leading candidate is now a railed
+fog factor (factor=255 on every vertex: shade-alpha leak if `fog_en` never
+lands, or garbage fm/fo from the G_MOVEMEM decode), NOT the transform (the
+[mvpchk] compose verified bit-exact against tf*g on hardware data, including
+a live stereo shear term). Decisive follow-up queued: mode 10 (TEV =
+REPLACE(TEXTURE0), ignores the fog factor) — a textured canyon there convicts
+the fog factor; continued gray acquits it. (Mandarine wedges on any probe mode,
+so this A/B is device-only.)
+
 ## Open question that only HW can answer
 
 Dec-4 emulator ownermap.pgm (warp 8000 era) shows real structure — world
