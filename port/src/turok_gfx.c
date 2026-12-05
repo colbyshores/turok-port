@@ -135,6 +135,9 @@ static int s_cap_render = -2;          /* TUROK_CAPTURE_FRAME = which RENDER fra
 void turokGfxEndFrame(void)
 {
     if (!s_inited) return;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern void plat3dsHwMarkEnd(void); plat3dsHwMarkEnd(); }  /* P0.2: end-frame entry */
+#endif
     if (s_frame_open) { gfx_end_frame(); s_frame_open = 0; }   /* buffer now holds this render frame */
     /* GBI-free S2 / PD-revision-2: rewind the per-frame native-draw staging list AFTER the
      * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7. Doing

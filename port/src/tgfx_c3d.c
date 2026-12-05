@@ -2966,14 +2966,14 @@ void tgfx_c3d_native_frame_reset(void)
      * census prints for exactly frame N — the frame `turokGfxEndFrame` writes to `frame_capture.ppm` — so
      * the population and the pixels describe the same image. Without a capture_frame the old ~1 s cadence
      * is kept as a diagnostic, but now per frame. `debug 1` only; a play build logs nothing. */
-    { extern int g_cfg_capture_frame; extern int g_cfg_debug;
+    { extern int g_cfg_capture_frame; extern int g_cfg_debug; extern int g_cfg_nocensus;
       int rf = turokGfxRenderFrame();
       int locked = g_cfg_capture_frame >= 0;
       int want = locked ? (rf == g_cfg_capture_frame) : 1;
       /* iter 172: the reference's census is NOT native-only — it is read before `c3d_census_report`'s
        * `!s_cen.draws` guard so an all-Fast3D arm (arm A) still prints it. See its own declaration. */
-      if (g_cfg_debug && want) { c3d_fogref_report(); c3d_census_report(); }
-      if (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) c3d_owner_dump();
+      if (g_cfg_debug && !g_cfg_nocensus && want) { c3d_fogref_report(); c3d_census_report(); }
+      if (g_cfg_debug && !g_cfg_nocensus && (locked ? want : (s_own_frames % 300 == 0))) c3d_owner_dump();
       /* iter 185: re-arm the native binding census for THIS frame (see s_natcen_want's declaration). */
       s_natcen_want = (g_cfg_debug && (locked ? want : (s_own_frames % 300 == 0))) ? 1 : 0;
       s_natcen_plog = s_natcen_plog12 = s_natcen_plog13 = 0;
@@ -3249,7 +3249,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * blend src/dst, depth test/write, cull, alpha-test ref, zero-coverage, fog mode) and whether its
      * texture resolved to a GPU image (`tex`). A plan that is unsupported, over-budget, or alpha-tested
      * to nothing is then a named cause instead of an inference. */
-    { extern int g_cfg_debug;
+    { extern int g_cfg_debug, g_cfg_nocensus;
       /* ★★★ 3DS-6 (iter 156) — THE `cc=13` OWNERS' OWN PLAN. The first-three-draws sample never contains
        * one of them (iter 155 §5), and the four largest residuals in the owner table are exactly the four
        * draws whose combiner reads SHADE (`cc=13` = `TUROK_CC(G_CC_ROB_LIGHTED_TEXTURE, G_CC_FXMODE_NONE)`,
@@ -3265,7 +3265,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
        * not a per-draw verdict. The `natdraw` binding line now prints for EVERY draw of the captured
        * frame (`matIdx` is 1-based; ≤64 covers a full scene), while the noisy per-stage TEV dump and
        * its three counters stay on the small sample (gated by `det` below). */
-      if (g_cfg_debug && s_natcen_want && matIdx <= 64) {
+      if (g_cfg_debug && !g_cfg_nocensus && s_natcen_want && matIdx <= 64) {
           char lb[400];
           int det = (s_natcen_plog < 3 ||
                      (nm->mat.key.combine == 12 && s_natcen_plog12 < 6) ||
@@ -4654,8 +4654,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     /* ★ 3DS-6 (iter 141): the shade census — see c3d_census_shade's block comment for why the residual's
      * shape (a mix to a constant, ceiling 124 vs 146) makes the SHADE INPUT the thing to count, not the
      * shading formula (that was checked term-for-term in iter 138 and is faithful). */
-    { extern int g_cfg_debug;
-      if (g_cfg_debug && mi > 0 && mi <= s_nat_mat_count)
+    { extern int g_cfg_debug, g_cfg_nocensus;
+      if (g_cfg_debug && !g_cfg_nocensus && mi > 0 && mi <= s_nat_mat_count)
           c3d_census_shade(s_exp, ni, s_nat_mats[mi - 1].mat.key.flags, s_light_n - 1, 0);
     }
     /* ★ 3DS-6 (iter 134) — name the band's owners. The census projects every vertex with the same
@@ -4664,8 +4664,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
      * draws are a single material class (→ its realization is the residual) or the whole frame's draws
      * (→ the band is a projection/clip property and no material change can move it). The first 8 are
      * logged with the tallies so a null capture cannot be read as "the probe never ran". */
-    { extern int g_cfg_debug;
-      if (g_cfg_debug) {
+    { extern int g_cfg_debug, g_cfg_nocensus;
+      if (g_cfg_debug && !g_cfg_nocensus) {
           float bb[4] = { 0, 0, 0, 0 }, pbb[4] = { 0, 0, 0, 0 };
           int flags = c3d_census_draw(s_exp, ni, mp, bb, pbb);
           /* ★★★ 3DS-6 (iter 187) — THE COVERAGE-PARTITIONED BINDING CENSUS (`natcov`), one line per draw.

@@ -102,6 +102,7 @@ if [ "$DO_BUILD" = 1 ]; then
   [ -n "${TUROK_HW_CAPTURE_FRAME:-}" ] && _hw_args="$_hw_args TUROK_HW_CAPTURE_FRAME=${TUROK_HW_CAPTURE_FRAME}"
   [ -n "${TUROK_HW_RENDERSTUB:-}" ] && _hw_args="$_hw_args TUROK_HW_RENDERSTUB=${TUROK_HW_RENDERSTUB}"
   [ -n "${TUROK_HW_SDSELFTEST:-}" ] && _hw_args="$_hw_args TUROK_HW_SDSELFTEST=${TUROK_HW_SDSELFTEST}"
+  [ -n "${TUROK_HW_NOCENSUS:-}" ] && _hw_args="$_hw_args TUROK_HW_NOCENSUS=${TUROK_HW_NOCENSUS}"
   # shellcheck disable=SC2086
   TUROK_HW_HARNESS=1 TUROK_AUTOQUIT="$SECS" \
     make -f Makefile.3ds BUILD="$BUILD" -j"$(nproc)" $_hw_args hw-3dsx \

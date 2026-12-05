@@ -1519,6 +1519,11 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
     if (idx == 0 || idx > s_native_count) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
+    /* ★ P0.2 RENDER STUB, NATIVE PATH. The three Fast3D-backend stub sites do not
+     * cover this path (cycle F: stub on/off gave identical gfx — a null experiment).
+     * Suppress ALL GPU-side work here — state apply, texture bind/upload, VBO fill,
+     * C3D draws — while staging, state records and the game sim keep running. */
+    { extern int g_cfg_renderstub; if (g_cfg_renderstub) return; }
     {
         static int s_dbg = -1; static int s_n = 0;
         if (s_dbg < 0) s_dbg = getenv("TUROK_NATIVE_DBG") ? 1 : 0;

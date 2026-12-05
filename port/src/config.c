@@ -60,6 +60,12 @@ int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU re
                                          GBI/Fast3D world walk — i.e. the game-sim floor that the
                                          Old 3DS feasibility verdict is judged against. 0 = OFF
                                          (default). turok.cfg key: `renderstub 1`. */
+int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
+                                         (bbox/owner/shade walks, binding census) while keeping the
+                                         lifecycle boot.log. The census already banked its findings;
+                                         this is the pace instrument for the soak (the census costs
+                                         ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
+                                         turok.cfg key: `nocensus 1`. */
 int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE known magenta triangle through the
                                         native Citro3D program/BufInfo/AttrInfo path at the end of every frame;
                                         2 = draw a full-screen TEXTURED quad instead (REPLACE(TEXTURE0) over an
@@ -617,6 +623,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "bake_mesh"))         g_cfg_bake_mesh    = (int)val ? 1 : 0;
         else if (!strcmp(key, "bake_swz"))          g_cfg_bake_swz     = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
+        else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
@@ -691,6 +698,11 @@ void turokConfigLoad(void)
 #  ifdef TUROK_HW_RENDERSTUB
     g_cfg_renderstub     = TUROK_HW_RENDERSTUB ? 1 : 0;
 #  endif
+/* Pace instrument: mute the 3DS-6 census compute+logs (keeps lifecycle lines).
+ * Same no-SD-write-path rationale as above. */
+#  ifdef TUROK_HW_NOCENSUS
+    g_cfg_nocensus       = TUROK_HW_NOCENSUS ? 1 : 0;
+#  endif
 #endif
 }
 
@@ -727,6 +739,7 @@ void turokConfigSave(void)
     fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
     fprintf(f, "bake_swz %d\n",            g_cfg_bake_swz);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
+    fprintf(f, "nocensus %d\n",            g_cfg_nocensus);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);

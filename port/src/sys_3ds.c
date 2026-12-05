@@ -357,37 +357,41 @@ void plat3dsHarnessArm(void)
 }
 
 /* Present-pace probe (spec P0.2): per-frame macro-phase split, in ms.
- * Three marks: last present -> first gfx task (game sim + DL build), first gfx
- * task -> present entry (the F3DEX interp + draw replay), present entry -> here
- * (EndFrame present + vsync wait = idle). Called from os_shim.c (osSpTaskStartGo
- * marks gfx, osViSwapBuffer marks present entry and reports here). Volume is
- * bounded: a slow frame (>=500ms total) always logs, otherwise every 10th
- * present. Harness only. (Shared os_shim.c must not include <3ds.h> — the
- * libultra u32 clash — so the ticks live here and os_shim only externs the
- * three record/report entries, per the sibling-port pattern.) */
-static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0;
+ * Marks: last present -> first gfx task (game sim + staging), task -> SwapBuffer
+ * entry (frame_open + replay_all: interp + per-draw plan/census/upload/draw),
+ * EndFrame entry -> here (buffer submit + staging rewind + census reports +
+ * capture check + next-frame open). Called from os_shim.c (task marks gfx,
+ * SwapBuffer marks present entry and reports) and turok_gfx.c (EndFrame marks
+ * end). Volume is bounded: a slow frame (>=500ms total) always logs, otherwise
+ * every 10th present. Harness only. (Shared os_shim.c / turok_gfx.c must not
+ * include <3ds.h> — the libultra u32 clash — so the ticks live here and callers
+ * only extern the record/report entries, per the sibling-port pattern.) */
+static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0, s_hwEnd = 0;
 static unsigned s_hwN = 0;
 void plat3dsHwMarkGfx(void)
 {
     if (s_hwGfx == 0 || s_hwGfx < s_hwLast) s_hwGfx = svcGetSystemTick();
 }
 void plat3dsHwMarkPresent(void) { s_hwPresent = svcGetSystemTick(); }
+void plat3dsHwMarkEnd(void) { s_hwEnd = svcGetSystemTick(); }
 void plat3dsHwPresentTick(void)
 {
     u64 now = svcGetSystemTick();
     u64 hz = SYSCLOCK_ARM11 / 1000ULL;
     unsigned n = ++s_hwN;
-    if (s_hwLast != 0 && s_hwGfx >= s_hwLast && s_hwPresent >= s_hwGfx) {
-        u64 game = s_hwGfx - s_hwLast, gfx = s_hwPresent - s_hwGfx, pres = now - s_hwPresent;
+    /* Chronology per frame: task(turokGfxRun: open+replay_all) ... SwapBuffer entry
+     * [MarkPresent] -> EndFrame entry [MarkEnd] -> VideoSwap/StartFrame -> here. */
+    if (s_hwLast != 0 && s_hwGfx >= s_hwLast && s_hwPresent >= s_hwGfx && s_hwEnd >= s_hwPresent) {
+        u64 game = s_hwGfx - s_hwLast, replay = s_hwPresent - s_hwGfx, end = now - s_hwEnd;
         unsigned tot = (unsigned)((now - s_hwLast) / hz);
         if (tot >= 500 || (n % 10) == 0) {
-            char b[128];
-            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums gfx=%ums present=%ums", n, tot,
-                     (unsigned)(game / hz), (unsigned)(gfx / hz), (unsigned)(pres / hz));
+            char b[160];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums", n, tot,
+                     (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz));
             plat3dsBootLog(b);
         }
     }
-    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 

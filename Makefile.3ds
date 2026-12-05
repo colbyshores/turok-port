@@ -122,6 +122,10 @@ endif
 ifdef TUROK_HW_SDSELFTEST
 HW_DEFS += -DTUROK_HW_SDSELFTEST=$(TUROK_HW_SDSELFTEST)
 endif
+# Pace instrument: mute the 3DS-6 census compute+logs (lifecycle lines kept).
+ifdef TUROK_HW_NOCENSUS
+HW_DEFS += -DTUROK_HW_NOCENSUS=$(TUROK_HW_NOCENSUS)
+endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
