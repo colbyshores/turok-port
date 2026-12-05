@@ -178,6 +178,9 @@ the device — needs far more than the 1.6 MB that is left.
    still open). Cycle F was a NULL experiment (stub sites missed the native path;
    now wired into tgfx_native_replay). Instruments: TUROK_HW_RENDERSTUB /
    TUROK_HW_NOCENSUS / TUROK_HW_SDSELFTEST + game/replay/end hwtime split.
+   ★ FIRST DEVICE ACCURACY VERDICT (2026-12-05, warp 2000 frame 300, nocensus):
+   device PPM pulls through the `.log` name (403 on `.ppm`; MDK precedent);
+   emu vs Old-3DS silicon = mae 0.702, bad 3.63% (240x400). Residual shape open.
 2. **Device soak** (needs a human once, then unattended). Console: Luma3DS+ATM
    stub autoboot (`atm cmd "config_autoboot netload"`). No SD prep needed (ROM in
    RomFS, cfg auto-created). On branch `hw-soak`, from a host that reaches the
