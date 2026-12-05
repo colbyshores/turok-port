@@ -81,26 +81,41 @@ The hang is in **`C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8)`** — the 8x8 white 
 - **NOT the shader**: both the native PICA program (`c3d_native_shader_init`) and the Citro3D
   program (`gfx_citro3d_init`'s DVLB/shaderProgramInit/SetVsh) complete on the device.
 
-**The leading hypothesis now is the GPU-side texture-object path**: `C3D_TexInit` allocates a
-texture object AND its texture environment from the GPU's pools and flushes to the GPU
-(`GSPGPU_FlushDataCache` is the very next line and it WAITS for the GPU to acknowledge). With the
-linear heap nearly exhausted and the GPU pools under the same pressure, the GPU-side work may never
-complete.
+**★ THE HANG IS **NOT** A MEMORY PROBLEM — MEASURED.** `linFree` is **1,646,592 bytes at BOTH
+points**: before the three render targets and again at the `C3D_TexInit` call. The render targets do
+NOT come out of the linear heap (picasso takes them from the GPU's VRAM), so the texture has 1.6 MB
+to work with. Exhaustion is ruled out.
 
-**Next experiments, in order (each is one device cycle):**
-1. **Allocate the 8x8 white texture BEFORE the three render targets** (it is 256 bytes). If the hang
-   moves or disappears, the blocker is ordering/allocation, not the GPU.
-2. **Create the white texture with `C3D_TexInit` but WITHOUT the `GSPGPU_FlushDataCache`** (or
-   flush it later) — if the hang moves to the flush, the GPU acknowledgement is the blocker.
-3. **Log `linearSpaceFree()` and the GPU free pools again at the TexInit point** — the heap state
-   after the three RTs is the number that matters now (expected ~264 KB).
-4. **Shrink the render targets' footprint** (drop the depth+stencil attachment, or the unused
-   bottom target's depth) to leave the heap room the bake needs. The bake ("[gbitex] i=...") has not
-   even STARTED on the device — it is the next thing after gfx init, and it needs far more than
-   264 KB.
+**★ THE LIKELY CAUSE — THE CONSOLE'S CLOSED-LID DISPLAY POLICY.** The console reports
+`lid=closed_blanked` and `devmode_armed=yes`. Per the vault
+(`10-projects/netload_stub/atm/developer-mode.md`, "Closed-lid policy"): Developer Mode, when armed
+and the shell is closed, **saves each screen's luminance and sets both raw brightness values to 0**
+(scanout untouched). A BLANKED top screen on real silicon stalls the GPU's display pipeline, and
+`C3D_TexInit` — which allocates the texture object and its texture environment and flushes to the
+GPU — blocks in that flush. The emulator cannot reproduce it (it does not model the display pipeline's
+back-pressure), which is exactly why Mandarine boots fine and the device does not. The vault's own
+troubleshooting row says the remedy: *"Screens dark, console responsive over network | lid blanking |
+expected when armed + lid closed (lid=closed_blanked); **open the lid** or disarm to restore saved
+brightness"*.
 
-**Note on the console:** it reports `lid: closed_blanked`, but that is NORMAL for this console (the
-sibling PD port ran on it closed), so it is not the blocker.
+**Next experiment (ONE human action, no code): OPEN THE LID on the console and re-run the cycle.**
+That is the cheapest possible test of the hypothesis and the vault's stated remedy. If the game
+boots with the lid open, the cause is confirmed and the soak needs the lid open (or Developer Mode
+disarmed, which restores the saved brightness).
+
+**If the lid is NOT the cause, the next experiments are (each one device cycle):**
+1. **Create the white texture with `C3D_TexInit` but WITHOUT the `GSPGPU_FlushDataCache`** (flush
+   it later) — if the hang moves to the flush, the GPU acknowledgement is the blocker.
+2. **Skip the 8x8 white texture entirely** (it is only the unit-2 literal source) and see whether
+   the next GPU-side step also blocks — that would say "the GPU never accepts work", i.e. the
+   display pipeline, not this one texture.
+3. **Render to the BOTTOM screen only** (no stereo top) — the bottom is always powered, so it
+   isolates the display pipeline from the render path.
+
+**Either way the next port-level thing to fix is the MEMORY BUDGET:** the game had already used
+6.4 MB of the linear heap before graphics init (`romdataInit` copies the 8 MB ROM there; the
+harness's RomFS payload does not avoid that), and the texture bake — which has not even started on
+the device — needs far more than the 1.6 MB that is left.
 
 ## TODO — in order
 
