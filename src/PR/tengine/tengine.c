@@ -5272,8 +5272,17 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 #endif
 
+	/* 3DS harness: simC (camera: follow + collision update). */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimCamAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  CEngineApp__SetCameraToTurok(pThis);
+	  CCamera__Update(&pThis->m_Camera) ;
+	  plat3dsHwSimCamAdd(plat3dsTick() - t0); }
+#else
 	CEngineApp__SetCameraToTurok(pThis);
 	CCamera__Update(&pThis->m_Camera) ;
+#endif
 #ifdef PLATFORM_PORT
 	/* PORT (death fall-through fix, corrected): the death/resurrect cinematic respawns the player but leaves
 	 * m_pCurrentRegion pointing at a VALID-but-WRONG region — one whose pointer passes PORT_REGION_BAD yet
@@ -5310,9 +5319,18 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 
 	// Start tasks
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimGfxAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  pFrameData = CEngineApp__CreateGraphicsTask(pThis);
+	  pFrameData->m_nPredictFields = nNextFields;
+	  CEngineApp__SendGraphicsTask(pThis, pFrameData);
+	  plat3dsHwSimGfxAdd(plat3dsTick() - t0); }
+#else
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;
 	CEngineApp__SendGraphicsTask(pThis, pFrameData);
+#endif
 
 #ifdef PLATFORM_PORT
 	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render */
