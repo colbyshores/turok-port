@@ -629,7 +629,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
-        else if (!strcmp(key, "nodedup")) g_cfg_nodedup = (int)val ? 1 : 0;
+        else if (!strcmp(key, "nodedup")) g_cfg_nodedup = (int)val;
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
@@ -712,7 +712,7 @@ void turokConfigLoad(void)
     g_cfg_nativedrawprobe = TUROK_HW_NATIVEDRAWPROBE;
 #  endif
 #  ifdef TUROK_HW_NODEDUP
-    g_cfg_nodedup = TUROK_HW_NODEDUP ? 1 : 0;
+    g_cfg_nodedup = TUROK_HW_NODEDUP;
 #  endif
 #endif
 }

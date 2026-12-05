@@ -103,6 +103,11 @@ fi
 # ---- stage the 3dsx into the guest sdmc (ROM already lives there) -------------------------------
 mkdir -p "$SD"
 cp -f "$DSX" "$SD/turok.3dsx" || die "cannot stage 3dsx to $SD" "LAUNCH_FAIL" 2
+# Knob pre-flight (2026-12-05 lesson): a --no-build run on a stale 3dsx silently voids any
+# TUROK_HW_* verdict. When a knob is requested, prove the staged guest contains it.
+if [ -n "${TUROK_HW_NODEDUP:-}" ]; then
+  strings "$SD/turok.3dsx" | grep -q nodedup || die "staged 3dsx lacks nodedup (stale build? drop --no-build)" "LAUNCH_FAIL" 2
+fi
 if [ ! -f "$SD/baserom.us.v12.z64" ]; then
   echo "emu: WARNING no baserom at $SD/baserom.us.v12.z64 — game will fail romdataInit" >&2
 fi

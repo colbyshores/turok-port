@@ -2157,7 +2157,13 @@ static uint32_t c3d_stage_const(const C3dMatPlan *p, int idx, const TGfxMaterial
 static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
 {
     int i, any_stage = 0;
-    { extern int g_cfg_nodedup; if (g_cfg_nodedup) s_st.valid = 0; } /* TEMP gray-world diag: force full pipe-state re-emit every draw (depth/cull/alpha/blend/depthmap; TEV stages use their own s_applied_* shadow and are NOT touched here). REVERT AFTER DIAGNOSIS. */
+    { extern int g_cfg_nodedup; /* TEMP gray-world bisect: bit forces one pipe block to re-emit. REVERT. */
+      if (g_cfg_nodedup & 1) s_st.valid = 0;
+      else { if (g_cfg_nodedup & 2) s_st.blend = p->blend ^ 1;
+             if (g_cfg_nodedup & 4) s_st.dtest = p->depth_test ^ 1;
+             if (g_cfg_nodedup & 8) s_st.dzoff = p->depth_zoff + 1.0f;
+             if (g_cfg_nodedup & 16) s_st.cull = p->cull ^ 1;
+             if (g_cfg_nodedup & 32) s_st.aten = p->at_en ^ 1; } }
     /* ★ 3DS-6 (iter 143) — STAGE ABLATION. `nativestagepass n` (1..6) replaces the (n-1)-th stage of the
      * chain with its own input (REPLACE(PREVIOUS) on both pipes — the SAME neutralisation the tail
      * pass-through below uses), so "which stage owns this residual" becomes one boot per stage instead of
