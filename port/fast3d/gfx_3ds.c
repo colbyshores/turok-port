@@ -103,18 +103,21 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
 
     // Top screen GPU framebuffers are 240 wide x 400 tall (portrait). We render
     // rotated (see the vertex-shader transform). Depth+stencil per target.
+    /* DIAGNOSTIC ORDER: the BOTTOM target is created FIRST. The bottom screen is not the stereo
+     * top and is always powered, so if the bottom target succeeds and the TOP one hangs, the
+     * blocker is the top-screen path (the display being blanked / the stereo top), not the
+     * allocation itself. The heap has room (linFree > want), so exhaustion is already ruled out. */
     { extern void plat3dsBootLog(const char *); char b[160];
-      unsigned sz = 0, fr = 0;
-      /* The linear heap is what picasso allocates the render targets from; if it is already
-       * exhausted (the harness bundles the 8 MB ROM in RomFS and the game allocates from the same
-       * heap), C3D_RenderTargetCreate has nowhere to put the 240x400 depth+stencil buffer. */
-      fr = (unsigned) linearSpaceFree();   /* 3ds.h -> linear.h is already included here */
       snprintf(b, sizeof b, "[tgfx3ds] RT create: enter linFree=%u want=%u",
-               fr, (unsigned)(240*400*4 + 240*400*4 + 240*320*4 + 240*320*4));
+               (unsigned) linearSpaceFree(),
+               (unsigned)(240*400*4 + 240*400*4 + 240*320*4 + 240*320*4));
       plat3dsBootLog(b); }
-    sTopLeft  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     sBottom   = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: bottom done"); }
+    sTopLeft  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: topL done"); }
+    sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: topR done"); }
 
     C3D_RenderTargetSetOutput(sTopLeft,  GFX_TOP,    GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
     C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
