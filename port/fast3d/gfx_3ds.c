@@ -119,9 +119,20 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
     sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: topR done"); }
 
-    C3D_RenderTargetSetOutput(sTopLeft,  GFX_TOP,    GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
-    C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
+    /* DIAGNOSTIC: the display-transfer setup is bracketed. C3D_RenderTargetSetOutput drives the
+     * GPU's display transfer for a screen; on a console whose top screen is BLANKED (the ATM
+     * reports lid closed_blanked) the top screen's transfer may never signal completion. The
+     * bottom screen is always powered, so it is set first: if the bottom completes and a top one
+     * hangs, the blocker is the blanked top screen's display transfer, not the allocation. */
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: bottom enter"); }
     C3D_RenderTargetSetOutput(sBottom,   GFX_BOTTOM, GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: bottom done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topL enter"); }
+    C3D_RenderTargetSetOutput(sTopLeft,  GFX_TOP,    GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topL done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topR enter"); }
+    C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topR done"); }
 
     BK_TR(BK_TR_TARGET, "RTs created topL=%p topR=%p bottom=%p%s",
           (void *)sTopLeft, (void *)sTopRight, (void *)sBottom,
