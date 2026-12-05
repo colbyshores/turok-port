@@ -166,7 +166,10 @@ burst is the PICA opaque-alpha quirk the stage dedup exists to avoid, and the
 clear touches no TEV state. Measured on device with the diagnostic knob REMOVED
 entirely: frame 120 is pixel-identical to the knob-on reference (`0044fbd0c4…`),
 i.e. no per-draw re-emit, only one depth-block re-apply per eye per frame after
-the clear. All `g_cfg_nodedup` plumbing (`TUROK_HW_NODEDUP`, the `nodedup` cfg
+the clear. A 3-boot soak at frame 120 reproduced the textured world every cycle
+(cycles 1–2 byte-identical to the reference; cycle 3 differed only by median
+|Δ|=1 in a bounded region, 18 px >32, same palette/entropy — dither, not a
+shading/alpha-blend collapse). No PICA opaque-alpha regression from the re-apply. All `g_cfg_nodedup` plumbing (`TUROK_HW_NODEDUP`, the `nodedup` cfg
 key, the emu staleness guard) is deleted; the built binary contains zero
 `nodedup` strings.
 
