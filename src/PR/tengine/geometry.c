@@ -1108,7 +1108,14 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 				pbSection = CIndexedSet__GetBlock(&isPart, cSection);
 				CIndexedSet__ConstructFromRawData(&isSection, pbSection, FALSE);
 
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+				{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+				  unsigned long long t0 = plat3dsTick();
+				  CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
+				  plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
 				CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
+#endif
 
 				CIndexedSet__Destruct(&isSection);
 			}
