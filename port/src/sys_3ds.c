@@ -198,10 +198,15 @@ void plat3dsEnsureDataDir(void)
     mkdir(TUROK_BOOTLOG_DIR, 0777);
 }
 
+/* Batched-SD-handle state (file scope so both the writer and the frame-boundary
+ * commit below share one lock and one handle). */
+static FILE *s_logf = NULL;
+static LightLock s_loglock;
+static int s_loginit = 0;
+static int s_logstarted = 0;
+
 void plat3dsBootLog(const char *msg)
 {
-    static int started = 0;
-    FILE *f;
     /* Diagnostics OFF by default — a clean play build writes no boot.log / debug spam. Re-enable the
      * boot + trace logging with turok.cfg `debug 1`. (g_cfg_debug defaults 0; the few BL() lines before
      * turokConfigLoad runs are simply skipped, which is fine.) */
@@ -232,9 +237,41 @@ void plat3dsBootLog(const char *msg)
     }
 
     svcOutputDebugString(msg, (int)strlen(msg));   /* Luma3DS / Mandarine debug console */
-    if (!started) mkdir(TUROK_BOOTLOG_DIR, 0777);  /* best-effort (the ROM lives there too) */
-    f = fopen(TUROK_BOOTLOG_PATH, started ? "a" : "w");
-    if (f) { fputs(msg, f); fputc('\n', f); fflush(f); fclose(f); started = 1; }  /* per-line: survives a crash */
+    /* ★ BATCHED SD HANDLE (hw-soak cycle C: 20x fopen+fclose = 4745ms, i.e. ~237ms
+     * per line — the standing "~1-4ms" claim was off ~100x, and per-line
+     * open/write/close turned the 3DS-6 census (~200 lines/frame) into ~47s of
+     * pure logging per frame. The game was never slow; the instrument was.
+     * Keep ONE handle open across the frame and flush per line: the bytes still
+     * leave libc every line (fflush), and the frame-boundary commit below
+     * closes the handle, so a crash loses at most the in-flight frame. The
+     * independent audio-thread watchdog only ever holds the lock across a µs
+     * fputs, so a hung main thread can still be reported. UDP-sink semantics
+     * unchanged (when armed it still takes the SD entirely off this path). */
+    if (!s_loginit) { LightLock_Init(&s_loglock); s_loginit = 1; }
+    LightLock_Lock(&s_loglock);
+    if (!s_logf) {
+        if (!s_logstarted) mkdir(TUROK_BOOTLOG_DIR, 0777);  /* best-effort */
+        s_logf = fopen(TUROK_BOOTLOG_PATH, s_logstarted ? "a" : "w");
+        if (s_logf) s_logstarted = 1;
+    }
+    if (s_logf) { fputs(msg, s_logf); fputc('\n', s_logf); fflush(s_logf); }
+    LightLock_Unlock(&s_loglock);
+}
+
+/* Frame-boundary commit for the batched SD handle above: close the handle so
+ * every completed frame is fully committed to the card; the next line reopens
+ * in append mode (one SD transaction per frame instead of one per line).
+ * Called from osViSwapBuffer (os_shim.c) after the present, 3DS only.
+ * A main-thread hang between presents leaves the handle open — the watchdog
+ * (audio thread) still logs through plat3dsBootLog above, which reuses it. */
+void plat3dsBootLogFrame(void)
+{
+    extern int g_cfg_debug;
+    if (!g_cfg_debug) return;
+    if (!s_loginit) return;
+    LightLock_Lock(&s_loglock);
+    if (s_logf) { fflush(s_logf); fclose(s_logf); s_logf = NULL; }
+    LightLock_Unlock(&s_loglock);
 }
 
 #ifdef TUROK_HW_HARNESS

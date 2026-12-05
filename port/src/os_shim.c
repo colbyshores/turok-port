@@ -303,6 +303,9 @@ void osViSwapBuffer(void *frameBuf)
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
     { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
 #endif
+#ifdef PLATFORM_3DS
+    { extern void plat3dsBootLogFrame(void); plat3dsBootLogFrame(); }  /* commit batched SD handle */
+#endif
 }
 s32  osDpSetNextBuffer(void *p, u64 sz)              { (void)p;(void)sz; return 0; }
 
