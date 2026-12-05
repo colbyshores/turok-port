@@ -118,6 +118,10 @@ endif
 ifdef TUROK_HW_RENDERSTUB
 HW_DEFS += -DTUROK_HW_RENDERSTUB=$(TUROK_HW_RENDERSTUB)
 endif
+# SD-cost self-test: time 20x fopen+fclose on boot.log, report one line. Harness only.
+ifdef TUROK_HW_SDSELFTEST
+HW_DEFS += -DTUROK_HW_SDSELFTEST=$(TUROK_HW_SDSELFTEST)
+endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)

@@ -295,6 +295,28 @@ void plat3dsHarnessArm(void)
     remove(TUROK_HW_DONE_PATH);
     atexit(plat3dsHarnessDone);
     svcOutputDebugString("[hw] harness armed (autoquit + chainload)", 42);
+#ifdef TUROK_HW_SDSELFTEST
+    /* ★ SD-COST SELF-TEST (one line, harness only). Cycle B showed ~276ms per
+     * boot.log line interval while the code comment claims ~1-4ms per SD line —
+     * a 70-270x disagreement about the prime suspect for the ~15s/frame pace.
+     * Time 20x (fopen-append + fclose, the exact plat3dsBootLog file pattern)
+     * and report the total in ONE line, so the measurement itself costs one line. */
+    {   u64 t0 = svcGetSystemTick();
+        int i;
+        for (i = 0; i < 20; i++) {
+            FILE *f = fopen(TUROK_BOOTLOG_PATH, "a");
+            if (f) fclose(f);
+        }
+        {   u64 dt = svcGetSystemTick() - t0;
+            char b[96];
+            extern int g_cfg_debug; g_cfg_debug = 1;  /* the result must land even if cfg says 0 */
+            snprintf(b, sizeof b, "[hwtime] sdselftest 20x fopen(a)+fclose = %llums (%lluticks)",
+                     (unsigned long long)(dt / (SYSCLOCK_ARM11 / 1000ULL)),
+                     (unsigned long long)dt);
+            plat3dsBootLog(b);
+        }
+    }
+#endif
 }
 
 /* Present-pace probe (spec P0.2): the present-to-present delta per frame, in ms.
