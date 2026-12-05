@@ -184,6 +184,7 @@ static void audioWatchdogTick(void)
     if (!fired && lastHb != 0xFFFFFFFFu && (now - lastChangeTick) > (u64)SYSCLOCK_ARM11 * 3ULL) {
         plat3dsLogv("WATCHDOG STALL: main thread hung in phase=%s after frame hb=%u (~3s no progress)",
                     g_turok_phase ? g_turok_phase : "?", hb);
+        { extern void plat3dsBootLogCommit(void); plat3dsBootLogCommit(); }
         fired = 1;
     }
 #ifdef TUROK_HW_HARNESS

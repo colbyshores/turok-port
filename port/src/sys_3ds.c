@@ -241,11 +241,13 @@ void plat3dsBootLog(const char *msg)
      * per line — the standing "~1-4ms" claim was off ~100x, and per-line
      * open/write/close turned the 3DS-6 census (~200 lines/frame) into ~47s of
      * pure logging per frame. The game was never slow; the instrument was.
-     * Keep ONE handle open across the frame and flush per line: the bytes still
-     * leave libc every line (fflush), and the frame-boundary commit below
-     * closes the handle, so a crash loses at most the in-flight frame. The
-     * independent audio-thread watchdog only ever holds the lock across a µs
-     * fputs, so a hung main thread can still be reported. UDP-sink semantics
+     * Keep ONE handle open across frames and flush per line: the bytes still
+     * leave libc every line (fflush). The CLOSE stays expensive (~237ms SD
+     * transaction), so it runs every 30th present, at exit, and on watchdog
+     * STALL — closing every frame hid a ~250ms/frame tax in the next frame's
+     * game bucket (found via the game-split phase histogram, not the timers).
+     * The independent audio-thread watchdog only ever holds the lock across a
+     * µs fputs, so a hung main thread can still be reported. UDP-sink semantics
      * unchanged (when armed it still takes the SD entirely off this path). */
     if (!s_loginit) { LightLock_Init(&s_loglock); s_loginit = 1; }
     LightLock_Lock(&s_loglock);
@@ -258,20 +260,37 @@ void plat3dsBootLog(const char *msg)
     LightLock_Unlock(&s_loglock);
 }
 
-/* Frame-boundary commit for the batched SD handle above: close the handle so
- * every completed frame is fully committed to the card; the next line reopens
- * in append mode (one SD transaction per frame instead of one per line).
- * Called from osViSwapBuffer (os_shim.c) after the present, 3DS only.
- * A main-thread hang between presents leaves the handle open — the watchdog
- * (audio thread) still logs through plat3dsBootLog above, which reuses it. */
-void plat3dsBootLogFrame(void)
+/* Commit the batched SD handle: flush + close so bytes reach the card, and the
+ * next line reopens in append mode. Idempotent; safe from any thread. */
+void plat3dsBootLogCommit(void)
 {
-    extern int g_cfg_debug;
-    if (!g_cfg_debug) return;
     if (!s_loginit) return;
     LightLock_Lock(&s_loglock);
     if (s_logf) { fflush(s_logf); fclose(s_logf); s_logf = NULL; }
     LightLock_Unlock(&s_loglock);
+}
+
+/* Frame-boundary flush for the batched SD handle above. Flush (cheap: libc ->
+ * FS) runs every frame; the CLOSE (one ~237ms SD transaction on this card)
+ * runs every 30th present plus at exit (atexit, registered once) — closing
+ * every frame turned the close into a ~250ms/frame tax hiding in the next
+ * frame's game bucket. A main-thread hang between presents leaves the handle
+ * open; the watchdog (audio thread) forces a commit with its STALL line, so
+ * a hang is always on the card. Crash window: at most the uncommitted tail
+ * (the fault itself is captured separately in turok_crash.log).
+ * Called from osViSwapBuffer (os_shim.c) after the present, 3DS only. */
+void plat3dsBootLogFrame(void)
+{
+    extern int g_cfg_debug;
+    static unsigned n = 0;
+    static int atexit_done = 0;
+    if (!g_cfg_debug) return;
+    if (!s_loginit) return;
+    if (!atexit_done) { atexit(plat3dsBootLogCommit); atexit_done = 1; }
+    LightLock_Lock(&s_loglock);
+    if (s_logf) fflush(s_logf);
+    LightLock_Unlock(&s_loglock);
+    if ((++n % 30) == 0) plat3dsBootLogCommit();
 }
 
 #ifdef TUROK_HW_HARNESS
