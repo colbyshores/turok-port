@@ -4949,6 +4949,9 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 
 void CEngineApp__UpdateGAME(CEngineApp *pThis)
 {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern void plat3dsHwMarkUpdate(void); plat3dsHwMarkUpdate(); }
+#endif
 #ifdef PLATFORM_PORT
 	/* render-interpolation state: the player's true pos+yaw at the last two logic ticks. The render draws
 	 * the player (and thus the camera that follows it + the 1st-person weapon) at lerp(prev,cur,alpha) so
@@ -4972,9 +4975,19 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * player's collision. (The Collision3 entry guard still covers the same-frame window before this.) */
 	{ CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
 	  if (_pl && PORT_REGION_BAD(_pl->ah.ih.m_pCurrentRegion)) {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimRegAdd(unsigned long long);
+	      unsigned long long t0 = plat3dsTick();
+	      TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
+	      _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
+	      TUROK_TRACE("A: per-frame re-acquire done");
+	      plat3dsHwSimRegAdd(plat3dsTick() - t0); }
+#else
 	    TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
 	    _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
-	    TUROK_TRACE("A: per-frame re-acquire done"); } }
+	    TUROK_TRACE("A: per-frame re-acquire done");
+#endif
+	  } }
 #endif
 
 #ifdef PLATFORM_PORT
@@ -5359,7 +5372,14 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * N64/3DS 30Hz (the 3DS locks fps=tick=30, which is exactly why it's clean). Hold the synthLock across the
 	 * alCSP* / event-queue mutations vs the audio thread. On render-only frames (FPS>TICK) skip entirely. */
 	{ extern void audioSynthLock(void); extern void audioSynthUnlock(void); extern void DoSeqFades(void); extern int g_turok_logic_tick;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	  if (g_turok_logic_tick) { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimMusAdd(unsigned long long);
+	    unsigned long long t0 = plat3dsTick();
+	    audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock();
+	    plat3dsHwSimMusAdd(plat3dsTick() - t0); } }
+#else
 	  if (g_turok_logic_tick) { audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock(); } }
+#endif
 #else
 	UpdateSeq();
 #endif

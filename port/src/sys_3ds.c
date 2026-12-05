@@ -386,7 +386,8 @@ void plat3dsHarnessArm(void)
  * include <3ds.h> — the libultra u32 clash — so the ticks live here and callers
  * only extern the record/report entries, per the sibling-port pattern.) */
 static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0, s_hwEnd = 0;
-static u64 s_hwStage = 0, s_hwDrawP = 0, s_hwDrawS = 0, s_hwTexR = 0, s_hwTexD = 0, s_hwTexDec = 0, s_hwSim = 0, s_hwSimB = 0, s_hwSimT = 0, s_hwSimC = 0, s_hwSimG = 0;
+static u64 s_hwStage = 0, s_hwDrawP = 0, s_hwDrawS = 0, s_hwTexR = 0, s_hwTexD = 0, s_hwTexDec = 0, s_hwSim = 0, s_hwSimB = 0, s_hwSimT = 0, s_hwSimC = 0, s_hwSimG = 0, s_hwSimR = 0, s_hwSimM = 0;
+static u64 s_hwUpd = 0;
 static unsigned s_hwN = 0;
 u64 plat3dsTick(void) { return svcGetSystemTick(); }
 void plat3dsHwStageAdd(u64 dt) { s_hwStage += dt; }
@@ -400,6 +401,13 @@ void plat3dsHwSimTurokAdd(u64 dt) { s_hwSimT += dt; }
 void plat3dsHwSimBAdd(u64 dt) { s_hwSimB += dt; }
 void plat3dsHwSimCamAdd(u64 dt) { s_hwSimC += dt; }
 void plat3dsHwSimGfxAdd(u64 dt) { s_hwSimG += dt; }
+void plat3dsHwSimRegAdd(u64 dt) { s_hwSimR += dt; }
+void plat3dsHwSimMusAdd(u64 dt) { s_hwSimM += dt; }
+void plat3dsHwMarkUpdate(void)
+{
+    u64 now = svcGetSystemTick();
+    if (s_hwUpd == 0 || s_hwUpd < s_hwLast) s_hwUpd = now;
+}
 void plat3dsHwMarkGfx(void)
 {
     if (s_hwGfx == 0 || s_hwGfx < s_hwLast) s_hwGfx = svcGetSystemTick();
@@ -419,18 +427,24 @@ void plat3dsHwPresentTick(void)
     if (s_hwLast != 0 && s_hwGfx >= s_hwLast && s_hwPresent >= s_hwGfx && s_hwEnd >= s_hwPresent) {
         u64 game = s_hwGfx - s_hwLast, replay = s_hwPresent - s_hwGfx, end = now - s_hwEnd;
         unsigned tot = (unsigned)((now - s_hwLast) / hz);
+        /* pump = PresentTick->UpdateGAME-entry (frame pump + dispatch + UpdateFrameData);
+         * upd = UpdateGAME-entry->render-start (UpdateGAME head before SendGraphicsTask). */
+        u64 pump = (s_hwUpd >= s_hwLast) ? s_hwUpd - s_hwLast : 0;
+        u64 upd = (s_hwGfx >= s_hwUpd && s_hwUpd >= s_hwLast) ? s_hwGfx - s_hwUpd : 0;
         if (tot >= 500 || (n % 10) == 0) {
-            char b[384];
-            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums draws=%ums texr=%ums texd=%ums texdec=%ums sim=%ums simB=%ums simT=%ums simC=%ums simG=%ums", n, tot,
+            char b[448];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums draws=%ums texr=%ums texd=%ums texdec=%ums sim=%ums simB=%ums simT=%ums simC=%ums simG=%ums pump=%ums upd=%ums simR=%ums simM=%ums", n, tot,
                      (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz),
                      (unsigned)(s_hwStage / hz), (unsigned)(s_hwDrawP / hz), (unsigned)(s_hwDrawS / hz),
                      (unsigned)(s_hwTexR / hz), (unsigned)(s_hwTexD / hz), (unsigned)(s_hwTexDec / hz),
                      (unsigned)(s_hwSim / hz), (unsigned)(s_hwSimB / hz), (unsigned)(s_hwSimT / hz),
-                     (unsigned)(s_hwSimC / hz), (unsigned)(s_hwSimG / hz));
+                     (unsigned)(s_hwSimC / hz), (unsigned)(s_hwSimG / hz),
+                     (unsigned)(pump / hz), (unsigned)(upd / hz),
+                     (unsigned)(s_hwSimR / hz), (unsigned)(s_hwSimM / hz));
             plat3dsBootLog(b);
         }
     }
-    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0; s_hwDrawS = 0; s_hwTexR = 0; s_hwTexD = 0; s_hwTexDec = 0; s_hwSim = 0; s_hwSimB = 0; s_hwSimT = 0; s_hwSimC = 0; s_hwSimG = 0;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0; s_hwDrawS = 0; s_hwTexR = 0; s_hwTexD = 0; s_hwTexDec = 0; s_hwSim = 0; s_hwSimB = 0; s_hwSimT = 0; s_hwSimC = 0; s_hwSimG = 0; s_hwSimR = 0; s_hwSimM = 0; s_hwUpd = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 
