@@ -71,6 +71,28 @@ REPLACE(TEXTURE0), ignores the fog factor) — a textured canyon there convicts
 the fog factor; continued gray acquits it. (Mandarine wedges on any probe mode,
 so this A/B is device-only.)
 
+## 2026-12-05 mode-10 verdict (device): TRANSFORM/Raster/TEXTURE/DEPTH ALL GOOD
+
+Mode 10 renders the full textured canyon (16,679 colors; rock walls, floor,
+distant haze, HUD, weapon) with correct placement and depth order. Why this
+settles the transform debate: mode 10 keeps the composed mvp, viewport,
+cull, and depth state and swaps only the TEV chain to raw texel — so every
+stage upstream of the combiner is exonerated in one frame, including the
+shadow-stack MP composition, the tf fold, the panel rotation, and the VBO
+path. The defect is strictly inside the TEV chain: lighting/shade and/or fog.
+Since mode-10 output equals texel with NO fog applied, the remaining
+suspects are (a) a railed fog factor (factor=255 everywhere forces the fog
+stage to output fog color over any shade — consistent with the flat-gray
+normal frame), or (b) a broken shade (black) combined with a working fog
+stage (fog color over black is still fog color at factor=1, but near geometry
+at factor~0 would show black, not gray — and no black is observed, so (a) is
+strongly favored). Discriminator queued: `nativeshade 1` (force shade to 1.0,
+keep the real fog stage) — a correctly fog-graded textured world convicts
+the shade/lighting; continued full gray convicts the fog factor outright.
+Note: the capture reads portrait (240x400) while the game is landscape —
+content verified correct, orientation is a capture-path detail, not a
+render bug (June HW confirmation showed correct orientation on glass).
+
 ## Open question that only HW can answer
 
 Dec-4 emulator ownermap.pgm (warp 8000 era) shows real structure — world
