@@ -542,6 +542,11 @@ void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak 
  * step with the definition (perfect_dark §43.8). A missing call is a wrong pixel; a spare
  * one merely costs a re-bind. */
 void     tgfx_mat_invalidate(void);
+/* Narrower drop for a path that programmed ONLY depth state directly (e.g. the mid-frame viewmodel
+ * depth clear): forces the next native draw to re-emit the depth compare/write-mask and map, but
+ * leaves the TEV stage shadow intact, so it does NOT re-issue C3D_SetTexEnv (that identical-write
+ * burst is the documented PICA opaque-alpha quirk the stage dedup exists to avoid). */
+void     tgfx_mat_invalidate_depth(void);
 void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------

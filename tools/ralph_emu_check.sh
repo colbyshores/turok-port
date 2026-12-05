@@ -114,9 +114,6 @@ mkdir -p "$SD"
 cp -f "$DSX" "$SD/turok.3dsx" || die "cannot stage 3dsx to $SD" "LAUNCH_FAIL" 2
 # Knob pre-flight (2026-12-05 lesson): a --no-build run on a stale 3dsx silently voids any
 # TUROK_HW_* verdict. When a knob is requested, prove the staged guest contains it.
-if [ -n "${TUROK_HW_NODEDUP:-}" ]; then
-  strings "$SD/turok.3dsx" | grep -q nodedup || die "staged 3dsx lacks nodedup (stale build? drop --no-build)" "LAUNCH_FAIL" 2
-fi
 # Same staleness class for the frame knob: a baked-in default only exists in a fresh build.
 if [ -n "${TUROK_HW_CAPTURE_FRAME:-}" ]; then
   strings "$SD/turok.3dsx" | grep -q capture_frame || die "staged 3dsx lacks capture_frame (stale build? drop --no-build)" "LAUNCH_FAIL" 2

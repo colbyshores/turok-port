@@ -318,8 +318,6 @@ int   g_cfg_nativeshade = 0;         /* turok.cfg `nativeshade <0|1>` — 3DS-6 
                                         the lighting/shade computation; if it stays ~0.85 at an unchanged
                                         `mae` profile the owner sits downstream of the shade (combiner
                                         constant or fetch), and the next lever is `nativestagepass`. */
-int   g_cfg_nodedup   = 0;         /* TEMP gray-world diag: force full TEV+pipe re-emit every draw. REVERT. */
-
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
  * Storage of the raw TOKENS (the source of truth, persisted in turok.cfg). config.c is SDL-free, so it only
@@ -629,7 +627,6 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
-        else if (!strcmp(key, "nodedup")) g_cfg_nodedup = (int)val;
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
@@ -710,9 +707,6 @@ void turokConfigLoad(void)
 /* Probe instrument: force the native draw probe (see Makefile.3ds). */
 #  ifdef TUROK_HW_NATIVEDRAWPROBE
     g_cfg_nativedrawprobe = TUROK_HW_NATIVEDRAWPROBE;
-#  endif
-#  ifdef TUROK_HW_NODEDUP
-    g_cfg_nodedup = TUROK_HW_NODEDUP;
 #  endif
 #endif
 }

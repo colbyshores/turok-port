@@ -130,10 +130,6 @@ endif
 ifdef TUROK_HW_NATIVEDRAWPROBE
 HW_DEFS += -DTUROK_HW_NATIVEDRAWPROBE=$(TUROK_HW_NATIVEDRAWPROBE)
 endif
-# TEMP gray-world diag: force full TEV+pipe re-emit every draw (device A/B).
-ifdef TUROK_HW_NODEDUP
-HW_DEFS += -DTUROK_HW_NODEDUP=$(TUROK_HW_NODEDUP)
-endif
 # Identity texture-decode cache (exp/game-split step 2): off = decode every time.
 ifdef TUROK_HW_TXIDC_OFF
 HW_DEFS += -DTUROK_HW_TXIDC_OFF=$(TUROK_HW_TXIDC_OFF)

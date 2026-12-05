@@ -1,8 +1,9 @@
 # Gray world: 3DS builds rasterize clear-color + HUD, no world pixels
 
-Date: 2026-12-05 (overnight). Branch: exp/fog-lut (diagnostics only, no render
-changes). Console DOWN all night (192.168.4.167 ARP-dead) — everything below
-is Mandarine emulator-side. PC (osmesa) renders fine at matched cadence.
+Date: 2026-12-05 (overnight). Branch: exp/fog-lut (diagnostics; RESOLVED below
+with one render-state fix). Console was DOWN (ARP-dead) for the emulator-only
+investigation that starts below; the gray world was later reproduced and fixed
+on the real device (see RESOLVED). PC (osmesa) renders fine at matched cadence.
 
 ## Symptom
 
@@ -108,6 +109,8 @@ follow-up: which pipe state's shadow diverges — prime suspects are the depth
 map (wrong space after a Fast3D/native switch) or a stale alpha-test from
 the HUD path. The knob is diagnostic, default off, and must NOT ship: find
 the divergent write, fix the shadow, delete the knob.
+**(RESOLVED 2026-12-05: the depth map; the mid-frame depth clear. See the
+RESOLVED section.)**
 
 CORRECTION (same day, pre-registration of error): the commit that added this
 section claimed "AND Mandarine". That half is RETRACTED. Every emulator run
@@ -132,6 +135,70 @@ write-back, so always pass the knob explicitly — an absent env is NOT a
 clean control. A device-side control (same binary, knob off, expect gray) is
 still owed to lock the A/B — device timing is deterministic, so the bisect
 moves there.
+
+## 2026-12-05 RESOLVED (device): the mid-frame depth clear desynced the native shadow
+
+The owed device control reproduced the gray world (knob off: 95.8 % of pixels
+the clear colour, entropy 0.69), locking the A/B. A single-bit bisect on
+hardware (same binary, warp 2000, frame-120 capture) then located the divergent
+shadow field: forcing ONLY the depth map to re-emit (`g_cfg_nodedup & 8`)
+produced a frame **pixel-identical** to full nodedup (md5 `0044fbd0c4…`, 7466
+colours); the blend / depth-test / cull / alpha-test bits were not needed.
+
+Cause, in `gfx_citro3d.cpp`'s mid-frame viewmodel depth reset: that path writes
+`C3D_DepthMap(true, 0.0f, 1.0f)` and `C3D_DepthTest(…)` **directly**, then
+invalidated only the Fast3D shadow (`cmdStateInvalidate`). The NATIVE material
+shadow (`s_st`, `tgfx_c3d.c`) was left believing its `(1.0, zoff)` map and
+compare were still on the GPU, so the next native world draw dedup-skipped
+`C3D_DepthMap` (code comment at `gfx_citro3d.cpp:3088`) and compared in the
+clear quad's `(0.0, 1.0)` space. Every world fragment failed and the frame fell
+back to fog/clear colour. On device the native draws occupy the world span and
+the clear sits at the frame tail (`natfogref … of 0 fast3d cmds`), so nothing
+between them re-invalidates the native shadow: the stale map survives the frame
+boundary into the **next** frame's first native draw (`tgfx_c3d_native_frame_reset`
+does not reset `s_st`).
+
+Fix: the depth-clear branch now calls `cmdStateInvalidate()` (Fast3D shadow) and
+the new `tgfx_mat_invalidate_depth()` (native DEPTH block only: forces the next
+native draw to re-emit the depth compare/write-mask and map). It deliberately
+does **not** reset the TEV-stage shadow — re-issuing an identical `C3D_SetTexEnv`
+burst is the PICA opaque-alpha quirk the stage dedup exists to avoid, and the
+clear touches no TEV state. Measured on device with the diagnostic knob REMOVED
+entirely: frame 120 is pixel-identical to the knob-on reference (`0044fbd0c4…`),
+i.e. no per-draw re-emit, only one depth-block re-apply per eye per frame after
+the clear. All `g_cfg_nodedup` plumbing (`TUROK_HW_NODEDUP`, the `nodedup` cfg
+key, the emu staleness guard) is deleted; the built binary contains zero
+`nodedup` strings.
+
+This is a device-only proof: Mandarine never reproduced the gray world, so the
+emulator A/B retraction above stands.
+
+Evidence (device PPM captures, md5 is of the PPM **payload** after the 15-byte
+`P6\n240 400\n255\n` header; files were ephemeral under `/tmp`):
+
+- control, knob off: `a19980002d30b39e56224fe5b2b2034f` — `golden/grayworld_control.png`
+- knob-on / bit-8 / post-fix (all byte-identical): `0044fbd0c4712fb314e107128260af17`
+  — `golden/grayworld_fixed.png`
+
+### Known latent desyncs (same class, NOT this bug; unchanged)
+
+The audit that found this also found other direct C3D writers that drop neither
+shadow. They are latent — not implicated in the gray world and not exercised by
+the world-120 capture — and are recorded here rather than fixed unvalidated:
+
+- `nativeProbeState()` / `nativeProbeTexState()` (`gfx_citro3d.cpp:~3164/~3190`):
+  write blend/alpha/depth/cull and all six TEV stages with no invalidation. Only
+  reachable via `nativedrawprobe` (diagnostic, off).
+- `fbBlit()` (`gfx_citro3d.cpp:~3475`): writes six TEV stages + depth/blend/
+  alpha-test; touches only the fog shadow. Reached from `renderEyeIndirect`
+  when an effect/blur frame sets `useIndirect`. A native draw after such a frame
+  can inherit the blit chain.
+- `setupPipeline()` (`gfx_citro3d.cpp:~3504`): `C3D_CullFace(GPU_CULL_NONE)`
+  every frame, no invalidation. Benign at default `cull` (also `NONE`); bites
+  only under `natcull 1/2`.
+
+All three are candidates for a follow-up `tgfx_mat_invalidate*` call, each to be
+device-validated on its own path.
 
 ## Open question that only HW can answer
 

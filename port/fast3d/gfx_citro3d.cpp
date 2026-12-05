@@ -79,6 +79,7 @@ extern "C" void tgfx_c3d_depth_always(void);       // port/src/tgfx_c3d.c — 3D
 extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 12: the GEQUAL counterfactual.
                                                    // its blend/depth/cull/alpha-test and vertex uniforms intact.
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
+extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
 // keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
 // write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
@@ -3244,7 +3245,17 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             C3D_DepthMap(true, 0.0f, 1.0f);
             C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
-            cmdStateInvalidate(); // this path wrote depth state directly → next applyCmdState must re-apply
+            /* ★ gray-world root cause (exp/fog-lut, device-measured): this path programs the depth
+             * MAP and TEST directly, bypassing BOTH dedup shadows. Dropping only the Fast3D shadow
+             * left the native shadow believing its (1.0, zoff) map/compare were still on the GPU;
+             * the next native world draw dedup-skipped C3D_DepthMap and compared in this quad's
+             * (0.0, 1.0) space, so every world fragment failed -> flat fog frame. Device bisect:
+             * re-emitting ONLY the depth map (bit 8) restored the frame pixel-identically. Drop the
+             * native DEPTH BLOCK only — NOT the TEV stages: re-issuing an identical C3D_SetTexEnv is
+             * the PICA opaque-alpha quirk the stage dedup exists to avoid, and this clear touches no
+             * TEV state. */
+            cmdStateInvalidate();          // Fast3D shadow: next applyCmdState must re-apply
+            tgfx_mat_invalidate_depth();   // native shadow: re-emit depth test + map next draw
             continue;
         }
         if (cmd->natIdx) {

@@ -2100,6 +2100,14 @@ static uint32_t s_applied_env[6][5];        /* last TEV stage state, for the sta
 
 void tgfx_mat_invalidate(void) { s_st.valid = 0; s_applied_nstages = -1; }
 
+/* Depth-only invalidation. Used where the other backend programmed ONLY depth (the mid-frame
+ * viewmodel depth clear: C3D_DepthMap + C3D_DepthTest). `s_st.valid = 0` would also drop blend /
+ * cull / alpha AND (via s_applied_nstages) re-issue every TEV stage — the identical-write burst is
+ * the PICA opaque-alpha quirk this dedup exists to prevent, and the clear touched no TEV state. So
+ * sentinel only the depth blocker: dtest forces the compare/write-mask branch, dzoff the map. Both
+ * sentinels are overwritten with the real plan values on the next c3d_mat_apply. */
+void tgfx_mat_invalidate_depth(void) { s_st.dtest = -1; s_st.dzoff = -1.0f; }
+
 /* ★ 3DS-3c — THE STAGE CONSTANT IS A COMBINER OPERAND, NOT A PLACEHOLDER. PICA has ONE constant
  * register per TEV stage, and the N64 combiners Turok actually ships name TWO different ones in the
  * same cycle all the time — `(PRIM-ENV)*TEXEL0+ENV` is G_CC_ROB_SELFILLUM_PSEUDO, used by half the
@@ -2157,13 +2165,6 @@ static uint32_t c3d_stage_const(const C3dMatPlan *p, int idx, const TGfxMaterial
 static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m)
 {
     int i, any_stage = 0;
-    { extern int g_cfg_nodedup; /* TEMP gray-world bisect: bit forces one pipe block to re-emit. REVERT. */
-      if (g_cfg_nodedup & 1) s_st.valid = 0;
-      else { if (g_cfg_nodedup & 2) s_st.blend = p->blend ^ 1;
-             if (g_cfg_nodedup & 4) s_st.dtest = p->depth_test ^ 1;
-             if (g_cfg_nodedup & 8) s_st.dzoff = p->depth_zoff + 1.0f;
-             if (g_cfg_nodedup & 16) s_st.cull = p->cull ^ 1;
-             if (g_cfg_nodedup & 32) s_st.aten = p->at_en ^ 1; } }
     /* ★ 3DS-6 (iter 143) — STAGE ABLATION. `nativestagepass n` (1..6) replaces the (n-1)-th stage of the
      * chain with its own input (REPLACE(PREVIOUS) on both pipes — the SAME neutralisation the tail
      * pass-through below uses), so "which stage owns this residual" becomes one boot per stage instead of
