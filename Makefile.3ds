@@ -128,6 +128,9 @@ HW_DEFS += -DTUROK_HW_NOCENSUS=$(TUROK_HW_NOCENSUS)
 endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
+# Game-tree TUs need the harness defines too (DrawPart staging probes etc.);
+# without this, TUROK_HW_* gates in src/ are silently dead code.
+GAME_CFLAGS += $(HW_DEFS)
 GU_CFLAGS   := $(CBASE) $(GU_INC)
 TSND_CFLAGS := $(CBASE) $(TSND_INC)
 F3D_CFLAGS  := $(CXXBASE) $(F3D_INC) -DTUROK_GBI_DL=0
