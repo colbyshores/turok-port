@@ -55,11 +55,52 @@ The first soak cycle **TIMED OUT**, and it is a REAL bug, not a harness problem:
 - The device never reaches the emulator's NEXT line, the **vshader creation** — so the hang is in
   the Citro3D shader path (`C3DS_ShaderCompile` / the PICA shader program), between the native
   mask line and `main: turokGfxInit done`.
-- Next step: instrument the shader path (`port/src/tgfx_c3d.c`, `port/fast3d/gfx_citro3d.cpp`)
-  with a log line before/after the shader compile, rebuild the harness, re-push and re-poll. The
-  prime suspects are a shader that real hardware rejects (the plan says `combines=36`,
-  `maxstages=2`) and a wait loop that never completes on rejection, or an unchecked allocation
-  failure in the GPU-memory reservation.
+### ★★ FULLY LOCALISED (boot.log bracketing, one device cycle per step)
+
+The hang is in **`C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8)`** — the 8x8 white texture in
+`gfx_citro3d_init` (`port/fast3d/gfx_citro3d.cpp`). Everything before it COMPLETES on the device:
+
+```
+[tgfx] gfx_init: enter
+[tgfx3ds] gfxInit: enter / done
+[tgfx3ds] C3D_Init: enter / done
+[tgfx3ds] RT create: enter linFree=1646592 want=1382400
+[tgfx3ds] RT create: bottom done / topL done / topR done
+[tgfx3ds] setoutput: bottom done / topL done / topR done
+[tgfx3ds] init: backlight done / aptHook done
+[tgfx3ds] c3d_init: enter / DVLB ok / programInit ok / SetVsh ok
+[tgfx3ds] c3d_init: TexInit enter        <-- HANGS HERE
+```
+
+**Two things this already rules out:**
+- **NOT memory exhaustion at the RT step**: the linear heap had 1,646,592 bytes free and the three
+  render targets need 1,382,400 — it fits. But note what that LEAVES: ~264 KB. The three RTs
+  (240x400x2 top + 240x320 bottom, each colour + depth24/stencil8) eat 1.32 MB of a 1.57 MB heap
+  that the game had already used 6.4 MB of before graphics init — `romdataInit` copies the 8 MB ROM
+  into the linear heap, and the harness's "ROM in RomFS" does NOT avoid that.
+- **NOT the shader**: both the native PICA program (`c3d_native_shader_init`) and the Citro3D
+  program (`gfx_citro3d_init`'s DVLB/shaderProgramInit/SetVsh) complete on the device.
+
+**The leading hypothesis now is the GPU-side texture-object path**: `C3D_TexInit` allocates a
+texture object AND its texture environment from the GPU's pools and flushes to the GPU
+(`GSPGPU_FlushDataCache` is the very next line and it WAITS for the GPU to acknowledge). With the
+linear heap nearly exhausted and the GPU pools under the same pressure, the GPU-side work may never
+complete.
+
+**Next experiments, in order (each is one device cycle):**
+1. **Allocate the 8x8 white texture BEFORE the three render targets** (it is 256 bytes). If the hang
+   moves or disappears, the blocker is ordering/allocation, not the GPU.
+2. **Create the white texture with `C3D_TexInit` but WITHOUT the `GSPGPU_FlushDataCache`** (or
+   flush it later) — if the hang moves to the flush, the GPU acknowledgement is the blocker.
+3. **Log `linearSpaceFree()` and the GPU free pools again at the TexInit point** — the heap state
+   after the three RTs is the number that matters now (expected ~264 KB).
+4. **Shrink the render targets' footprint** (drop the depth+stencil attachment, or the unused
+   bottom target's depth) to leave the heap room the bake needs. The bake ("[gbitex] i=...") has not
+   even STARTED on the device — it is the next thing after gfx init, and it needs far more than
+   264 KB.
+
+**Note on the console:** it reports `lid: closed_blanked`, but that is NORMAL for this console (the
+sibling PD port ran on it closed), so it is not the blocker.
 
 ## TODO — in order
 
