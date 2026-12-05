@@ -5108,7 +5108,14 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 	// Update turok
 	if ((pThis->m_bPause==FALSE) && (pThis->m_Warp == WARP_NOT_WARPING) && (pThis->m_Death == DEATH_NOT_DIEING) &&(pThis->m_bTraining ==FALSE))
-		CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+	#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimTurokAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+	  plat3dsHwSimTurokAdd(plat3dsTick() - t0); }
+#else
+	CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+#endif
 
 #ifdef PLATFORM_PORT
 	/* PC/3DS mouse-look (HELD, not spring): the SDL2/hid backend feeds per-frame look deltas in radians

@@ -386,7 +386,7 @@ void plat3dsHarnessArm(void)
  * include <3ds.h> — the libultra u32 clash — so the ticks live here and callers
  * only extern the record/report entries, per the sibling-port pattern.) */
 static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0, s_hwEnd = 0;
-static u64 s_hwStage = 0, s_hwDrawP = 0, s_hwDrawS = 0, s_hwTexR = 0, s_hwTexD = 0, s_hwTexDec = 0, s_hwSim = 0, s_hwSimB = 0;
+static u64 s_hwStage = 0, s_hwDrawP = 0, s_hwDrawS = 0, s_hwTexR = 0, s_hwTexD = 0, s_hwTexDec = 0, s_hwSim = 0, s_hwSimB = 0, s_hwSimT = 0;
 static unsigned s_hwN = 0;
 u64 plat3dsTick(void) { return svcGetSystemTick(); }
 void plat3dsHwStageAdd(u64 dt) { s_hwStage += dt; }
@@ -396,6 +396,7 @@ void plat3dsHwTexReqAdd(u64 dt) { s_hwTexR += dt; }
 void plat3dsHwTexDecAdd(u64 dt) { s_hwTexD += dt; }
 void plat3dsHwTexDecodeAdd(u64 dt) { s_hwTexDec += dt; }
 void plat3dsHwSimAdd(u64 dt) { s_hwSim += dt; }
+void plat3dsHwSimTurokAdd(u64 dt) { s_hwSimT += dt; }
 void plat3dsHwSimBAdd(u64 dt) { s_hwSimB += dt; }
 void plat3dsHwMarkGfx(void)
 {
@@ -417,16 +418,16 @@ void plat3dsHwPresentTick(void)
         u64 game = s_hwGfx - s_hwLast, replay = s_hwPresent - s_hwGfx, end = now - s_hwEnd;
         unsigned tot = (unsigned)((now - s_hwLast) / hz);
         if (tot >= 500 || (n % 10) == 0) {
-            char b[288];
-            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums draws=%ums texr=%ums texd=%ums texdec=%ums sim=%ums simB=%ums", n, tot,
+            char b[320];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums draws=%ums texr=%ums texd=%ums texdec=%ums sim=%ums simB=%ums simT=%ums", n, tot,
                      (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz),
                      (unsigned)(s_hwStage / hz), (unsigned)(s_hwDrawP / hz), (unsigned)(s_hwDrawS / hz),
                      (unsigned)(s_hwTexR / hz), (unsigned)(s_hwTexD / hz), (unsigned)(s_hwTexDec / hz),
-                     (unsigned)(s_hwSim / hz), (unsigned)(s_hwSimB / hz));
+                     (unsigned)(s_hwSim / hz), (unsigned)(s_hwSimB / hz), (unsigned)(s_hwSimT / hz));
             plat3dsBootLog(b);
         }
     }
-    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0; s_hwDrawS = 0; s_hwTexR = 0; s_hwTexD = 0; s_hwTexDec = 0; s_hwSim = 0; s_hwSimB = 0;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0; s_hwDrawS = 0; s_hwTexR = 0; s_hwTexD = 0; s_hwTexDec = 0; s_hwSim = 0; s_hwSimB = 0; s_hwSimT = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 
