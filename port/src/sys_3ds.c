@@ -367,11 +367,14 @@ void plat3dsHarnessArm(void)
  * include <3ds.h> — the libultra u32 clash — so the ticks live here and callers
  * only extern the record/report entries, per the sibling-port pattern.) */
 static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0, s_hwEnd = 0;
-static u64 s_hwStage = 0, s_hwDrawP = 0;
+static u64 s_hwStage = 0, s_hwDrawP = 0, s_hwDrawS = 0, s_hwTexR = 0, s_hwTexD = 0;
 static unsigned s_hwN = 0;
 u64 plat3dsTick(void) { return svcGetSystemTick(); }
 void plat3dsHwStageAdd(u64 dt) { s_hwStage += dt; }
 void plat3dsHwDrawPartAdd(u64 dt) { s_hwDrawP += dt; }
+void plat3dsHwDrawSectAdd(u64 dt) { s_hwDrawS += dt; }
+void plat3dsHwTexReqAdd(u64 dt) { s_hwTexR += dt; }
+void plat3dsHwTexDecAdd(u64 dt) { s_hwTexD += dt; }
 void plat3dsHwMarkGfx(void)
 {
     if (s_hwGfx == 0 || s_hwGfx < s_hwLast) s_hwGfx = svcGetSystemTick();
@@ -392,14 +395,15 @@ void plat3dsHwPresentTick(void)
         u64 game = s_hwGfx - s_hwLast, replay = s_hwPresent - s_hwGfx, end = now - s_hwEnd;
         unsigned tot = (unsigned)((now - s_hwLast) / hz);
         if (tot >= 500 || (n % 10) == 0) {
-            char b[224];
-            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums", n, tot,
+            char b[256];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums drawp=%ums draws=%ums texr=%ums texd=%ums", n, tot,
                      (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz),
-                     (unsigned)(s_hwStage / hz), (unsigned)(s_hwDrawP / hz));
+                     (unsigned)(s_hwStage / hz), (unsigned)(s_hwDrawP / hz), (unsigned)(s_hwDrawS / hz),
+                     (unsigned)(s_hwTexR / hz), (unsigned)(s_hwTexD / hz));
             plat3dsBootLog(b);
         }
     }
-    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0; s_hwDrawP = 0; s_hwDrawS = 0; s_hwTexR = 0; s_hwTexD = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 

@@ -1116,10 +1116,10 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 				CIndexedSet__ConstructFromRawData(&isSection, pbSection, FALSE);
 
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-				{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+				{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwDrawSectAdd(unsigned long long);
 				  unsigned long long t0 = plat3dsTick();
 				  CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
-				  plat3dsHwStageAdd(plat3dsTick() - t0); }
+				  plat3dsHwDrawSectAdd(plat3dsTick() - t0); }
 #else
 				CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
 #endif
@@ -1188,8 +1188,16 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	if (pGameSect->m_TextureLoader.m_rpTextureSet)
 	{
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+		{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexReqAdd(unsigned long long);
+		  unsigned long long t0 = plat3dsTick();
+		  if (!CTextureLoader__RequestTextureSet(&pGameSect->m_TextureLoader, pCache, "Geometry Texture"))
+			{ plat3dsHwTexReqAdd(plat3dsTick() - t0); return; }
+		  plat3dsHwTexReqAdd(plat3dsTick() - t0); }
+#else
 		if (!CTextureLoader__RequestTextureSet(&pGameSect->m_TextureLoader, pCache, "Geometry Texture"))
 			return;
+#endif
 
 		CTextureLoader__GetTextureInfo(&pGameSect->m_TextureLoader, &textureInfo);
 
@@ -1244,11 +1252,24 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 		}
 
 
+		/* Identity-decode + RNC-inflate split (exp/game-split): which half of the
+		 * texture path owns the DrawSection bucket. */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+		{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexDecAdd(unsigned long long);
+		  unsigned long long t0 = plat3dsTick();
+		  CTextureLoader__LoadTexture(&pGameSect->m_TextureLoader, ppDLP,
+											 nBitmap, nPalette,
+											 multU, multV,
+											 tileU, tileV,
+											 G_TX_NOLOD);
+		  plat3dsHwTexDecAdd(plat3dsTick() - t0); }
+#else
 		CTextureLoader__LoadTexture(&pGameSect->m_TextureLoader, ppDLP,
 											 nBitmap, nPalette,
 											 multU, multV,
 											 tileU, tileV,
 											 G_TX_NOLOD);
+#endif
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
 		{
 			turokEmitTexLod(*ppDLP, G_TL_LOD);
