@@ -4632,10 +4632,10 @@ void CEngineApp__Main(CEngineApp *pThis)
 #endif
 						//nDisplayLists++;
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-						{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimAdd(unsigned long long);
+						{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimBAdd(unsigned long long);
 						  unsigned long long t0 = plat3dsTick();
 						  CEngineApp__UpdateGAME(pThis) ;
-						  plat3dsHwSimAdd(plat3dsTick() - t0); }
+						  plat3dsHwSimBAdd(plat3dsTick() - t0); }
 #else
 						CEngineApp__UpdateGAME(pThis) ;
 #endif
