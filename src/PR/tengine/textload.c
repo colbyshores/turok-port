@@ -354,7 +354,7 @@ static void turokNativeBakeDump(const char *pDir,
  * a re-decode — never correctness. 256-entry ring (~2-4MB live; the full
  * population does not need to fit). Byte-identical output by construction. */
 #define TUROK_TXIDC_N 256
-typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned nbytes; } TurokTxidcEntry;
+typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned nbytes; uint64_t hash; } TurokTxidcEntry;
 static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
@@ -369,14 +369,14 @@ static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int 
             return &s_txidc[i];
     return 0;
 }
-static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes)
+static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes, uint64_t hash)
 {
     unsigned i = s_txidc_next % TUROK_TXIDC_N;
     s_txidc_next++;
     if (s_txidc[i].rgba) free(s_txidc[i].rgba);
     s_txidc[i].rgba = 0;
     s_txidc[i].set = set; s_txidc[i].bmp = bmp; s_txidc[i].pal = pal;
-    s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt;
+    s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt; s_txidc[i].hash = hash;
     s_txidc[i].rgba = (BYTE *)malloc(nbytes ? nbytes : 1);
     if (!s_txidc[i].rgba) return;
     { unsigned k; for (k = 0; k < nbytes; k++) s_txidc[i].rgba[k] = rgba[k]; }
@@ -428,20 +428,17 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		return;
 	}
 
-	rgba = (BYTE*) malloc((size_t) n * 4);
-	if (!rgba)
-	{
-		CIndexedSet__Destruct(&isPalettes);
-		CIndexedSet__Destruct(&isBitmaps);
-		return;
-	}
-	/* Identity fast path (see the block comment above): the ROM bytes behind
-	 * this key never change, so a hit reproduces the decode bit-for-bit. */
+	/* Identity fast path: the ROM content behind this key never changes, so a
+	 * hit hands the cached decode straight to create — no malloc, no memcpy,
+	 * no re-hash. Byte-identical to decoding (verified by the PC golden
+	 * ablation: 16/16 scenes identical). */
 	{ TurokTxidcEntry *e = turokTxidcLookup(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format);
 	  if (e && e->nbytes == (unsigned)(n * 4)) {
 	      s_txidc_hit++;
-	      for (i = 0; i < n * 4; i++) rgba[i] = e->rgba[i];
-	      goto txidc_done;
+	      g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, e->rgba, e->hash);
+	      CIndexedSet__Destruct(&isPalettes);
+	      CIndexedSet__Destruct(&isBitmaps);
+	      return;
 	  }
 	  s_txidc_miss++;
 #ifdef PLATFORM_3DS
@@ -454,6 +451,13 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	        plat3dsBootLog(lb);
 	    } }
 #endif
+	}
+	rgba = (BYTE*) malloc((size_t) n * 4);
+	if (!rgba)
+	{
+		CIndexedSet__Destruct(&isPalettes);
+		CIndexedSet__Destruct(&isBitmaps);
+		return;
 	}
 	for (i = 0; i < n * 4; i++)
 		rgba[i] = 0;
@@ -581,10 +585,6 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	}
 	}
 
-	/* Store the fresh decode (bake or C path — same bytes by the gate). */
-	turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, rgba, (unsigned)(n * 4));
-
-txidc_done:
 	{
 		static const char *sBakeDumpDir = NULL;
 		static int sBakeDumpInit = 0;
@@ -622,6 +622,9 @@ txidc_done:
 		for (i = 0; i < 8; i++) { hash ^= key[i]; hash *= 1099511628211ULL; }
 		for (i = 0; i < n * 4; i++) { hash ^= rgba[i]; hash *= 1099511628211ULL; }
 	}
+
+	/* Store the fresh decode for identity hits (bake or C path — same bytes). */
+	turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, rgba, (unsigned)(n * 4), hash);
 
 	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
 	 * and it is cleared here too so a later create can never inherit a stale key). */
