@@ -107,7 +107,15 @@ extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
 static void linheap_tripwire(void *p)
 {
     if (!p) return;
-    if ((uintptr_t)p < (uintptr_t)__ctru_linear_heap ||
+    /* size 0 means the split has not run yet (crt0 / libc-init callers). There is no declared extent
+     * to be inside then and nothing can be broken by it, so there is nothing to catch. */
+    if (__ctru_linear_heap_size == 0u) return;
+    /* ★ A zero BASE with a non-zero size is the exact shape of the boot bug this guard exists for
+     * (lin was never mapped -> pool at VA 0 -> the first texture landed on .text at 0x00100000).
+     * Range membership alone CANNOT catch that: 0x100000 is genuinely inside [0, 0x292000). The base
+     * has to be rejected on its own, or the guard misses the one bug it was written for. */
+    if (__ctru_linear_heap == 0u ||
+        (uintptr_t)p < (uintptr_t)__ctru_linear_heap ||
         (uintptr_t)p >= (uintptr_t)__ctru_linear_heap + __ctru_linear_heap_size)
         svcBreak(USERBREAK_PANIC);
 }

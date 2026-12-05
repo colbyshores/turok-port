@@ -54,15 +54,23 @@ void __system_allocateHeaps(void)   /* strong -> overrides libctru's weak defaul
     /* FCRAM left UNMAPPED for kernel thread-TLS + shared-mem maps. It used to be a FLAT 16 MB, which
      * is fine on a New 3DS (~124 MB) and ruinous on an Old 3DS: measured on the appliance, `avail`
      * there is ~25 MB after this ~40 MB image, and a flat 16 MB margin tripped the `avail/2` branch
-     * below and starved the GPU heap. Scale it with the region instead. */
-    u32 SAFETY = (avail >= (48u << 20)) ? (16u * 1024u * 1024u) : (avail / 8u);
+     * below and starved the GPU heap.
+     * ★ Clamped, not stepped. An earlier revision used `avail >= 48MB ? 16MB : avail/8`, which is
+     * NON-MONOTONIC: at avail=47 MB the margin was ~5.9 MB and at 48 MB it jumped to 16 MB, so the
+     * linear heap LOST ~9 MB as the region grew. A tier cliff is the same class of bug as the flat
+     * constant that caused this hang, so the margin now rises smoothly and saturates. */
+    u32 SAFETY = (avail / 8u) & ~0xFFFu;
     if (SAFETY < (2u << 20)) SAFETY = (2u << 20);
-    SAFETY &= ~0xFFFu;
+    if (SAFETY > (16u << 20)) SAFETY = (16u << 20);
     /* ★ OG-3DS (regular 64MB) has a much smaller `avail` than a New 3DS (124MB), so its GPU/linear heap is
      * tight even with the lomem 16-bit textures. Trim the main-heap reserve on OG to hand the linear heap
      * more room; main only holds audio banks + misc malloc (~5MB; the big game pools are static BSS), so
-     * 10MB is plenty. On a New 3DS the linear heap hits LIN_CAP first, so the larger reserve is unchanged. */
-    const u32 MAIN_RSV = (avail < (80u << 20)) ? (10u * 1024u * 1024u) : (16u * 1024u * 1024u);
+     * 10MB is plenty. On a New 3DS the linear heap hits LIN_CAP first, so the larger reserve is unchanged.
+     * ★ Ramped, not stepped. The old `avail < 80MB ? 10MB : 16MB` made the linear heap SHRINK as the region
+     * grew (avail 79MB -> lin 56MB capped; 80MB -> lin 54MB). Same cliff class as the SAFETY bug below. */
+    u32 MAIN_RSV = (avail / 8u) & ~0xFFFu;
+    if (MAIN_RSV < (10u * 1024u * 1024u)) MAIN_RSV = (10u * 1024u * 1024u);
+    if (MAIN_RSV > (16u * 1024u * 1024u)) MAIN_RSV = (16u * 1024u * 1024u);
     const u32 LIN_CAP  = 56u * 1024u * 1024u;  /* ★ GPU/LINEAR heap = where Citro3D textures live (gfx_citro3d's "scratch ram").
                                                 * Was 24 MB (a conservative cap from the boot investigation — but the ACTUAL boot
                                                 * fix was the memset override, not heap headroom). 24 MB is too small for a
@@ -70,33 +78,60 @@ void __system_allocateHeaps(void)   /* strong -> overrides libctru's weak defaul
                                                 * slots = the "texture corruption after a while". Give it the lion's share. */
 
     u32 usable = (avail > SAFETY + (2u << 20)) ? (avail - SAFETY) : (avail / 2u);
-    /* Hand the GPU/linear heap everything past a small main-heap reserve, capped at LIN_CAP. */
-    u32 lin = (usable > MAIN_RSV) ? (usable - MAIN_RSV) : (usable / 2u);
+    /* Hand the GPU/linear heap everything past a small main-heap reserve, capped at LIN_CAP.
+     * ★ The reserve is clamped to half of `usable`, which is what makes this continuous. The old
+     * `usable > MAIN_RSV ? usable - MAIN_RSV : usable/2` had a cliff: at usable = 10MB with a 10MB
+     * reserve it took the `usable/2` branch and gave lin 5MB, but at usable = 10MB + 4KB it took the
+     * other branch and gave lin 4KB — a 1280x drop for one extra page. Reserving at most half keeps
+     * the two branches meeting, so `lin` never steps. */
+    u32 main_rsv = (MAIN_RSV < usable / 2u) ? MAIN_RSV : (usable / 2u);
+    u32 lin = usable - main_rsv;
     if (lin > LIN_CAP) lin = LIN_CAP;
     lin &= ~0xFFFu;
+    /* Fail closed on a zero-size linear heap. Without this, a degenerate `avail` could hand
+     * svcControlMemory a size of 0, and if that "succeeds" the port boots with a 0-byte GPU heap —
+     * the same silent, unexplainable failure this function is now written to refuse. */
+    if (lin == 0u) svcBreak(USERBREAK_PANIC);
 
     /* ★★ THE 3DS BOOT HANG (measured on the Old 3DS appliance, 2026-12-05).
-     * This used to be `while (lin >= 4MB && R_FAILED(svcControlMemory(...)))`. When the computed
-     * `lin` came out BELOW 4 MB the body never ran at all: svcControlMemory was never called,
+     * The old shape was `while (lin >= 4MB && R_FAILED(svcControlMemory(...)))`. When the computed
+     * `lin` came out BELOW 4 MB the body never ran: svcControlMemory was never called,
      * __ctru_linear_heap stayed 0, and libctru initialised the linear pool at VA 0x00000000 with
-     * that (small) size. Every linearAlloc then handed back an address inside the program's OWN
-     * .text — measured: the first 8x8 white texture landed at 0x00100000, the image entry point —
-     * and the memset that filled it overwrote the start of the code segment. The symptom was a
-     * hang with no dump that boot.log bracketing placed just after C3D_TexInit, and it looked like
-     * a GPU/display problem, not a missing mapping.
-     * The mapping is therefore ALWAYS attempted now, and a linear heap that cannot be mapped is
-     * FATAL (svcBreak), exactly like the main heap below: a heap that does not exist is not a
-     * small heap. libctru's own default allocator panics here for the same reason. */
+     * that size. Every linearAlloc then handed back an address inside the program's own image.
+     * ★ The arithmetic confirms itself twice, which is what makes this a diagnosis and not a story:
+     * citro3d's first allocation is its command buffer, C3D_DEFAULT_CMDBUF_SIZE*4 = 0x40000*4 =
+     * 0x100000. From a pool based at 0 that single allocation (a) leaves the next free address at
+     * EXACTLY 0x00100000 — which is what the probe returned and what C3D_TexInit was handed — and
+     * (b) leaves linearSpaceFree() at 2,695,168 - 1,048,576 = EXACTLY the 1,646,592 the log shows.
+     * Two independent numbers predicted, both exact.
+     * ★ What is NOT established: that overwriting those 256 bytes hung the CPU specifically. There
+     * is no fault handler on this target, so a data abort and a spin are equally silent, and the
+     * page at 0x100000 also holds live ABI words and the head of __udivsi3. The write is bracketed
+     * to the stop; the mechanism inside it is not pinned.
+     * ★ Attribution, stated precisely. TWO changes here each independently remove the base-0 condition,
+     * and the logs cannot separate them: raising `lin` above the old 4MB floor (adaptive SAFETY) makes
+     * the OLD loop call svcControlMemory on its first pass, and always-attempting the mapping makes the
+     * new code call it even at the old 2.69MB size. The after-run log shows tries=0, i.e. the first
+     * attempt succeeded, so it proves nothing about which one mattered. What is NOT causal is the
+     * tripwire: it catches, it does not fix. What SAFETY alone buys beyond the mapping is a heap big
+     * enough to use — 12MB instead of the 2.69MB that always-attempt alone would have mapped. */
     g_heapUsable = usable;
     g_heapLinWant = lin;
     Result linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
+    /* Halve on retry. This guarantees termination (strictly decreasing, with an explicit no-progress
+     * break) and guarantees 1 MiB is reached whenever `lin` starts above 1 MiB. It does NOT guarantee
+     * the largest workable size is found: halving assumes success is monotonic in size, so a size
+     * between two halvings (e.g. 40MB between 56 and 28) is never tried. That is accepted — the retry
+     * is a safety net, not a search. */
     while (R_FAILED(linRes) && lin > (1u << 20)) {
+        u32 next = (lin / 2u) & ~0xFFFu;
+        if (next < (1u << 20)) next = (1u << 20);
+        if (next == lin) break;                       /* no progress possible — do not spin */
         g_heapLinTries++;
-        lin = (lin >= (2u << 20)) ? ((lin - (2u << 20)) & ~0xFFFu) : 0u;
-        if (lin == 0u) break;
+        lin = next;
         linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
     }
-    if (lin == 0u || R_FAILED(linRes)) svcBreak(USERBREAK_PANIC);   /* no linear heap => no GPU, do not continue */
+    if (R_FAILED(linRes)) svcBreak(USERBREAK_PANIC);   /* no linear heap => no GPU, do not continue */
     __ctru_linear_heap_size = lin;
     g_heapLin = lin;
     g_heapLinBase = (u32)__ctru_linear_heap;
