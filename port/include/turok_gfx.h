@@ -542,11 +542,15 @@ void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak 
  * step with the definition (perfect_dark §43.8). A missing call is a wrong pixel; a spare
  * one merely costs a re-bind. */
 void     tgfx_mat_invalidate(void);
-/* Narrower drops for paths that programmed only part of the PICA material directly:
- *   tgfx_mat_invalidate_depth() — depth compare/write-mask + map only (mid-frame depth clear);
- *                                 leaves the TEV stage shadow so C3D_SetTexEnv is NOT re-issued
- *                                 (the identical-write PICA opaque-alpha quirk).
- *   tgfx_mat_invalidate_cull()  — cull only (setupPipeline's per-frame C3D_CullFace(NONE)). */
+/* SHADOW CONTRACT (3DS native arm). c3d_mat_apply() dedups PICA writes against a shadow;
+ * a path that programs PICA directly MUST invalidate the matching slice, or the next native
+ * draw dedup-skips a write it needs (this was the gray-world bug). Choose the NARROWEST drop:
+ * re-issuing an unchanged C3D_SetTexEnv is the documented PICA opaque-alpha quirk the TEV
+ * dedup exists to avoid.
+ *   tgfx_mat_invalidate_depth() — depth compare/write-mask + map only (mid-frame viewmodel
+ *                                 clear); leaves the TEV stage shadow untouched.
+ *   tgfx_mat_invalidate_cull()  — cull only (setupPipeline's per-frame C3D_CullFace(NONE));
+ *                                 no-op at the default cull, matters under `natcull`. */
 void     tgfx_mat_invalidate_depth(void);
 void     tgfx_mat_invalidate_cull(void);
 void     tgfx_note_pipeline_lost(void);

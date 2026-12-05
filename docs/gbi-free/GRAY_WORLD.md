@@ -183,35 +183,33 @@ Evidence (device PPM captures, md5 is of the PPM **payload** after the 15-byte
 - knob-on / bit-8 / post-fix (all byte-identical): `0044fbd0c4712fb314e107128260af17`
   — `golden/grayworld_fixed.png`
 
-### Known latent desyncs (same class, NOT this bug; unchanged)
+### Direct writers and the shadow contract (all fixed in `4501be4`)
 
-The audit that found this also found other direct C3D writers that drop neither
-shadow. They are latent — not implicated in the gray world and not exercised by
-the world-120 capture — and are recorded here rather than fixed unvalidated:
+The same audit found three more paths that program PICA state directly and would
+desync a dedup shadow. They are latent — not implicated in the gray world and not
+exercised by the world-120 capture — but `4501be4` fixed all three under the same
+rule: **after any direct PICA write, drop the shadow slice it touched so the next
+draw re-emits it.** Pick the narrowest drop; re-issuing unchanged
+`C3D_SetTexEnv` is the PICA opaque-alpha hazard the TEV dedup avoids.
 
-- `nativeProbeState()` / `nativeProbeTexState()` (`gfx_citro3d.cpp:~3164/~3190`):
-  write blend/alpha/depth/cull and all six TEV stages with no invalidation. Only
-  reachable via `nativedrawprobe` (diagnostic, off).
-- `fbBlit()` (`gfx_citro3d.cpp:~3475`): writes six TEV stages + depth/blend/
-  alpha-test; touches only the fog shadow. Reached from `renderEyeIndirect`
-  when an effect/blur frame sets `useIndirect`. A native draw after such a frame
-  can inherit the blit chain.
-- `setupPipeline()` (`gfx_citro3d.cpp:~3504`): `C3D_CullFace(GPU_CULL_NONE)`
-  every frame, no invalidation. Benign at default `cull` (also `NONE`); bites
-  only under `natcull 1/2`.
+| writer | direct writes | invalidation (as shipped) | device status |
+|---|---|---|---|
+| `nativeProbeState()` / `nativeProbeTexState()` (`gfx_citro3d.cpp:~3165/~3191`) | blend/alpha/depth/cull + all six TEV stages | `tgfx_mat_invalidate()` in the probe dispatch (`:3360`) | diagnostic only (`nativedrawprobe`, off) |
+| `fbBlit()` (`gfx_citro3d.cpp:~3448`) | six TEV stages + depth/blend/alpha-test/fog | `cmdStateInvalidate()` + `tgfx_mat_invalidate()` after the draw (`:3487`) | **not separately captured** — the `renderEyeIndirect` effect/blur (`useIndirect`) frame is still owed a device capture |
+| `setupPipeline()` (`gfx_citro3d.cpp:~3499`) | cull only (`C3D_CullFace(GPU_CULL_NONE)`) | `tgfx_mat_invalidate_cull()` (`:3505`) | benign at default cull; matters only under `natcull 1/2` |
 
-All three are candidates for a follow-up `tgfx_mat_invalidate*` call, each to be
-device-validated on its own path.
+The only one still unproven on hardware is `fbBlit()` reached from an effect/blur
+frame: the code drops both shadows, but no capture has put a native draw
+immediately after such a frame. That is the next device capture.
 
-## Open question that only HW can answer
+## Emulator-vs-hardware question: resolved
 
-Dec-4 emulator ownermap.pgm (warp 8000 era) shows real structure — world
-pixels rasterized 2 days ago on this emulator. Either a Dec-4→6 regression,
-or warp-8000-specific working vs warp-2000/6000-broken (spawn/camera). The
-console being down blocks the tiebreaker: if HW shows the world, this is a
-Mandarine-only raster/transform issue; if HW is also gray, it is a real
-renderer regression gating everything (including the sim work — fps of a
-blank screen is meaningless).
+The Dec-4 emulator ownermap (real structure, warp 8000) versus the gray runs was
+not a renderer regression. The device renders the textured world at frame 120
+pixel-identically to the reference, and the 3-boot soak holds, so the renderer is
+not broken. The emulator variance was the camera/scene state at the capture warp
+(the three clusters independent of the knob, above), which is why the emulator is
+unfit for this A/B. Hardware is the ground truth, and it is green.
 
 ## Diagnostics kept in tree (cheap, gated, useful on HW too)
 
