@@ -5318,7 +5318,8 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	CEngineApp__UpdateCameraAttributes(pThis);
 
 
-	// Start tasks
+	// Start tasks (harness simG: NOTE scSendCommand runs turokGfxRun synchronously,
+	// so this nests replay+end; true pre-render logic = simB - replay - end)
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
 	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimGfxAdd(unsigned long long);
 	  unsigned long long t0 = plat3dsTick();
