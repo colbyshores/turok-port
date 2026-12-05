@@ -2096,6 +2096,17 @@ static uint32_t s_applied_env[6][5];        /* last TEV stage state, for the sta
 
 void tgfx_mat_invalidate(void) { s_st.valid = 0; s_applied_nstages = -1; }
 
+/* Depth-block-only drop for a path that programmed depth state directly (the mid-frame viewmodel
+ * depth clear): forces the next native draw to re-emit the compare/write-mask and map, but leaves the
+ * TEV stage shadow intact so it does NOT re-issue C3D_SetTexEnv (that identical-write burst is the
+ * documented PICA opaque-alpha quirk the stage dedup exists to avoid). */
+void tgfx_mat_invalidate_depth(void) { s_st.dtest = -1; s_st.dzoff = -1.0f; }
+
+/* Cull-only drop for setupPipeline's per-frame C3D_CullFace(GPU_CULL_NONE). At the default native
+ * plan cull (also NONE) the shadow already matches and this is a no-op in practice, but it keeps a
+ * `natcull 1/2` build from inheriting NONE while the shadow still says back-face. */
+void tgfx_mat_invalidate_cull(void) { s_st.cull = -1; }
+
 /* ★ 3DS-3c — THE STAGE CONSTANT IS A COMBINER OPERAND, NOT A PLACEHOLDER. PICA has ONE constant
  * register per TEV stage, and the N64 combiners Turok actually ships name TWO different ones in the
  * same cycle all the time — `(PRIM-ENV)*TEXEL0+ENV` is G_CC_ROB_SELFILLUM_PSEUDO, used by half the

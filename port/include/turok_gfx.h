@@ -542,6 +542,13 @@ void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak 
  * step with the definition (perfect_dark §43.8). A missing call is a wrong pixel; a spare
  * one merely costs a re-bind. */
 void     tgfx_mat_invalidate(void);
+/* Narrower drops for paths that programmed only part of the PICA material directly:
+ *   tgfx_mat_invalidate_depth() — depth compare/write-mask + map only (mid-frame depth clear);
+ *                                 leaves the TEV stage shadow so C3D_SetTexEnv is NOT re-issued
+ *                                 (the identical-write PICA opaque-alpha quirk).
+ *   tgfx_mat_invalidate_cull()  — cull only (setupPipeline's per-frame C3D_CullFace(NONE)). */
+void     tgfx_mat_invalidate_depth(void);
+void     tgfx_mat_invalidate_cull(void);
 void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------

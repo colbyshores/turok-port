@@ -79,6 +79,8 @@ extern "C" void tgfx_c3d_depth_always(void);       // port/src/tgfx_c3d.c — 3D
 extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 12: the GEQUAL counterfactual.
                                                    // its blend/depth/cull/alpha-test and vertex uniforms intact.
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
+extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
+extern "C" void tgfx_mat_invalidate_cull(void);     // ... cull only (setupPipeline's per-frame CullFace(NONE))
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
 // keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
 // write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
@@ -3243,7 +3245,16 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             C3D_DepthMap(true, 0.0f, 1.0f);
             C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
-            cmdStateInvalidate(); // this path wrote depth state directly → next applyCmdState must re-apply
+            /* ★ gray-world root cause (device-measured): this path programs the depth MAP and TEST
+             * directly, bypassing BOTH dedup shadows. Dropping only the Fast3D shadow left the native
+             * shadow believing its (1.0, zoff) map/compare were still on the GPU; the next native world
+             * draw dedup-skipped C3D_DepthMap and compared in this quad's (0.0, 1.0) space, so every
+             * world fragment failed -> flat fog frame. Device bisect: re-emitting ONLY the depth map
+             * (bit 8) restored the frame pixel-identically. Drop the native DEPTH BLOCK only — NOT the
+             * TEV stages: re-issuing an identical C3D_SetTexEnv is the PICA opaque-alpha quirk the stage
+             * dedup exists to avoid, and this clear touches no TEV state. */
+            cmdStateInvalidate();          // Fast3D shadow: next applyCmdState must re-apply
+            tgfx_mat_invalidate_depth();   // native shadow: re-emit depth test + map next draw
             continue;
         }
         if (cmd->natIdx) {
@@ -3346,8 +3357,11 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                         plat3dsBootLog("[c3d] planflat-in-stream probe armed (mode 9) \u2014 world's own draws, real plan, flat red TEV"); }
                 }
             } else {
-                if (nd->flags & NATF_PROBE_TEXTURE) nativeProbeTexState((const C3D_Tex *) nd->tex);
-                else if (nd->flags & NATF_PROBE_REPLACE) nativeProbeState(nd->color);
+                if (nd->flags & NATF_PROBE_TEXTURE) { nativeProbeTexState((const C3D_Tex *) nd->tex);
+                    /* Probes write TEV/blend/depth/cull/alpha directly, bypassing the native shadow;
+                     * drop it so the next native draw re-applies. (Fast3D shadow is dropped per cmd.) */
+                    tgfx_mat_invalidate(); }
+                else if (nd->flags & NATF_PROBE_REPLACE) { nativeProbeState(nd->color); tgfx_mat_invalidate(); }
                 tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
             }
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
@@ -3467,6 +3481,10 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
     C3D_SetViewport(0, 0, vpW, vpH);   // eye = TOP_W×TOP_H; the verbatim scene capture = the full 256×512 tex
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_DrawArrays(GPU_TRIANGLES, base, 6);
+    /* This blit programmed TEV/depth/blend/alpha directly; the lens draw and the next Fast3D draw must
+     * re-apply both shadows, or they inherit the blit's REPLACE(TEXTURE0) chain and depth-off state. */
+    cmdStateInvalidate();
+    tgfx_mat_invalidate();
 }
 
 // ---------------------------------------------------------------------------
@@ -3484,6 +3502,7 @@ static void setupPipeline(void) {
     BufInfo_Init(bi);
     BufInfo_Add(bi, sVbo, VBO_FLOATS_PER_VTX * sizeof(float), 3, 0x210);
     C3D_CullFace(GPU_CULL_NONE); // Fast3D handles winding
+    tgfx_mat_invalidate_cull();  // we just wrote cull directly; the native shadow must re-assert it next draw
     // Literal-source white texture on the always-free unit 2 (see sWhiteTex).
     if (sWhiteTexOk)
         C3D_TexBind(2, &sWhiteTex);
