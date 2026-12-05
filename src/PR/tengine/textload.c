@@ -220,6 +220,7 @@ static BYTE     turokScale5to8(int v)   { return (BYTE)((v * 255) / 31); }
  * is explicit externs rather than an include. */
 extern char *getenv(const char*) ;
 extern int sprintf(char*, const char*, ...) ;
+extern int snprintf(char*, unsigned, const char*, ...) ;
 extern void *fopen(const char*, const char*) ;
 extern int fclose(void*) ;
 extern unsigned int fwrite(const void*, unsigned int, unsigned int, void*) ;
@@ -442,7 +443,15 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	      for (i = 0; i < n * 4; i++) rgba[i] = e->rgba[i];
 	      goto txidc_done;
 	  }
-	  s_txidc_miss++; }
+	  s_txidc_miss++;
+	  { extern int turokGfxRenderFrame(void); extern void plat3dsBootLog(const char *msg);
+	    static int lastRf = -1; int rf = turokGfxRenderFrame();
+	    if (rf >= 0 && (rf % 100) == 0 && rf != lastRf) {
+	        char lb[128]; lastRf = rf;
+	        /* %u for uint32 counts (bounded: 1 line per 100 render frames) */
+	        snprintf(lb, sizeof lb, "[txidc] rf=%d hit=%u miss=%u", rf, s_txidc_hit, s_txidc_miss);
+	        plat3dsBootLog(lb);
+	    } } }
 	for (i = 0; i < n * 4; i++)
 		rgba[i] = 0;
 
