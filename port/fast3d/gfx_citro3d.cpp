@@ -3490,9 +3490,13 @@ static void setupPipeline(void) {
 }
 
 static void gfx_citro3d_init(void) {
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: enter"); }
     sShaderDVLB = DVLB_ParseFile((u32 *)gfx_citro3d_shbin, gfx_citro3d_shbin_size);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: DVLB ok"); }
     shaderProgramInit(&sShaderProg);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: programInit ok"); }
     shaderProgramSetVsh(&sShaderProg, &sShaderDVLB->DVLE[0]);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: SetVsh ok"); }
     sUniTransform = shaderInstanceGetUniformLocation(sShaderProg.vertexShader, "transform");
 
     // ★ OG-3DS LOMEM: an Old 3DS runs the CIA in the regular 64MB Application slice (no HIMEM — the 96MB
@@ -3529,14 +3533,18 @@ static void gfx_citro3d_init(void) {
 
     // 8x8 all-white RGBA8 (PICA minimum size) for the unit-2 literal source.
     // Linear-heap data → plain CPU memset is safe (NOT VRAM), then flush.
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: TexInit enter"); }
     if (C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8) && sWhiteTex.data) {
         memset(sWhiteTex.data, 0xFF, 8 * 8 * 4);
+        { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: FlushDataCache enter"); }
         GSPGPU_FlushDataCache(sWhiteTex.data, 8 * 8 * 4);
+        { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: FlushDataCache done"); }
         C3D_TexSetFilter(&sWhiteTex, GPU_NEAREST, GPU_NEAREST);
         C3D_TexSetWrap(&sWhiteTex, GPU_REPEAT, GPU_REPEAT);
         sWhiteTexOk = true;
     }
 
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: VBO alloc"); }
     sVbo = (float *)linearAlloc(VBO_BYTES);
     sTexScratch = (uint32_t *)linearAlloc(TEX_SCRATCH_TEXELS * sizeof(uint32_t));
     sMipLin0 = (uint32_t *)linearAlloc(MIP_LIN_TEXELS * sizeof(uint32_t)); // bake tiling + mip box-filter
