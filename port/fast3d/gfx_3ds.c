@@ -108,7 +108,7 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
       /* The linear heap is what picasso allocates the render targets from; if it is already
        * exhausted (the harness bundles the 8 MB ROM in RomFS and the game allocates from the same
        * heap), C3D_RenderTargetCreate has nowhere to put the 240x400 depth+stencil buffer. */
-      { extern unsigned linearSpaceFree(void); fr = linearSpaceFree(); }
+      fr = (unsigned) linearSpaceFree();   /* 3ds.h -> linear.h is already included here */
       snprintf(b, sizeof b, "[tgfx3ds] RT create: enter linFree=%u want=%u",
                fr, (unsigned)(240*400*4 + 240*400*4 + 240*320*4 + 240*320*4));
       plat3dsBootLog(b); }
