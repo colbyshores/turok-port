@@ -186,6 +186,29 @@ static void audioWatchdogTick(void)
                     g_turok_phase ? g_turok_phase : "?", hb);
         fired = 1;
     }
+#ifdef TUROK_HW_HARNESS
+    /* P0.2 phase histogram (exp/game-split): sample the main-thread phase every
+     * audio tick (~2ms) and report the distribution every ~30s. Splits the
+     * game bucket (present->task) into sim ("game") vs staging ("stage",
+     * DrawPart subtrees) vs the rest — the interleave the tick brackets
+     * cannot separate. Volume: ~3 lines per 90s run. */
+    {   static unsigned long n_game, n_stage, n_gfx, n_done, n_present, n_other, n_tot;
+        const char *ph = g_turok_phase ? g_turok_phase : "?";
+        if (ph[0] == 'g' && ph[1] == 'a') n_game++;
+        else if (ph[0] == 's' && ph[1] == 't') n_stage++;
+        else if (ph[0] == 'g' && ph[1] == 'f' && ph[4] == 'r') n_gfx++;
+        else if (ph[0] == 'g' && ph[1] == 'f') n_done++;
+        else if (ph[0] == 'p') n_present++;
+        else n_other++;
+        if (++n_tot >= 15000) {
+            char b[160];
+            snprintf(b, sizeof b, "[hwphase] ticks=%lu game=%lu stage=%lu gfx=%lu done=%lu present=%lu other=%lu",
+                     n_tot, n_game, n_stage, n_gfx, n_done, n_present, n_other);
+            plat3dsLogv("%s", b);
+            n_game = n_stage = n_gfx = n_done = n_present = n_other = n_tot = 0;
+        }
+    }
+#endif
 }
 
 static void audioThreadMain(void *arg)
