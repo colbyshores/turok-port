@@ -3536,6 +3536,14 @@ static void gfx_citro3d_init(void) {
     { extern void plat3dsBootLog(const char *); char b[128];
       snprintf(b, sizeof b, "[tgfx3ds] c3d_init: TexInit enter linFree=%u", (unsigned) linearSpaceFree());
       plat3dsBootLog(b); }
+    /* DECISIVE PROBE: the two halves of C3D_TexInit, bracketed separately. A texture is
+     * linearAlloc + a GPU texture-environment object; if the alloc logs and the TexInit does
+     * not, the hang is the GPU side, not the heap. */
+    { extern void plat3dsBootLog(const char *); char b[96];
+      void *probe = linearAlloc(8 * 8 * 4);
+      snprintf(b, sizeof b, "[tgfx3ds] c3d_init: probe linearAlloc -> %p", probe);
+      plat3dsBootLog(b);
+      if (probe) linearFree(probe); }
     if (C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8) && sWhiteTex.data) {
         memset(sWhiteTex.data, 0xFF, 8 * 8 * 4);
         { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: FlushDataCache enter"); }
