@@ -134,13 +134,15 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
     C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topR done"); }
 
-    BK_TR(BK_TR_TARGET, "RTs created topL=%p topR=%p bottom=%p%s",
-          (void *)sTopLeft, (void *)sTopRight, (void *)sBottom,
-          (!sTopLeft || !sTopRight || !sBottom) ? " NULL!" : "");
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: RTs created"); }
 
     // Power off the unused bottom-screen backlight (battery), and keep it off across sleep/wake.
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: backlight enter"); }
     lcd_backlight_apply();
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: backlight done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: aptHook enter"); }
     aptHook(&s_lcd_hook, lcd_apt_hook, NULL);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: aptHook done"); }
 }
 
 static void gfx_3ds_close(void) {
