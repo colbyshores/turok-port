@@ -453,7 +453,8 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	        snprintf(lb, sizeof lb, "[txidc] rf=%d hit=%u miss=%u", rf, s_txidc_hit, s_txidc_miss);
 	        plat3dsBootLog(lb);
 	    } }
-#endif }
+#endif
+	}
 	for (i = 0; i < n * 4; i++)
 		rgba[i] = 0;
 
