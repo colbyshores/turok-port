@@ -1063,11 +1063,18 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 
 
 	dlistRemain = GLIST_LEN - (((DWORD)*ppDLP) - ((DWORD)CEngineApp__GetFrameData(GetApp())->m_pDisplayList))/sizeof(Gfx);
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	extern unsigned long long plat3dsTick(void); extern void plat3dsHwDrawPartAdd(unsigned long long);
+	unsigned long long t0dp = plat3dsTick();
+#define HWDP_DONE plat3dsHwDrawPartAdd(plat3dsTick() - t0dp)
+#else
+#define HWDP_DONE do {} while (0)
+#endif
 	if (dlistRemain < DISPLAY_LIST_RESERVE_FRONTEND)
-		return;
+		{ HWDP_DONE; return; }
 
 	if (nPart < 0)
-		return;
+		{ HWDP_DONE; return; }
 
 	CIndexedSet__ConstructFromRawData(&isGeometry,
 												 CCacheEntry__GetData(pThis->m_pceGeometry),
@@ -1130,6 +1137,8 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 
 	CIndexedSet__Destruct(&isGeometry);
 	CIndexedSet__Destruct(&isNodes);
+	HWDP_DONE;
+#undef HWDP_DONE
 }
 
 void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
