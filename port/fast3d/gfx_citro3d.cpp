@@ -3533,7 +3533,9 @@ static void gfx_citro3d_init(void) {
 
     // 8x8 all-white RGBA8 (PICA minimum size) for the unit-2 literal source.
     // Linear-heap data → plain CPU memset is safe (NOT VRAM), then flush.
-    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: TexInit enter"); }
+    { extern void plat3dsBootLog(const char *); char b[128];
+      snprintf(b, sizeof b, "[tgfx3ds] c3d_init: TexInit enter linFree=%u", (unsigned) linearSpaceFree());
+      plat3dsBootLog(b); }
     if (C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8) && sWhiteTex.data) {
         memset(sWhiteTex.data, 0xFF, 8 * 8 * 4);
         { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: FlushDataCache enter"); }
