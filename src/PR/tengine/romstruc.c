@@ -10463,6 +10463,7 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 							  pAnimDraw->Better,
 #endif
 							  CInstanceHdr__GetTextureIndex(&pThis->ah.ih, pThis->m_nTypeFlag, nNode));
+							  { extern volatile const char *g_turok_phase; g_turok_phase = "game"; }
 
    // recurse on children
    pbChildIndices = CIndexedSet__GetBlock(&isNode, CART_NODE_usChildNodeIndices);
