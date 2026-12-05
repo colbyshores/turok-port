@@ -113,7 +113,19 @@ important correction:
   polls) and announces STALL vs NEVER STARTED — *"a run that never started reads exactly like a run
   that finished unless this says which."* The agent's runner had no such discriminator.
 
-**⇒ THE NEXT STEP IS TO REWRITE `tools/hw_cycle.sh` AGAINST MDK's PROVEN LOOP** (retry + one
+**✔ DONE — `tools/hw_cycle.sh` now IS MDK's loop shape** (guard, directed-discover-before-every-read,
+push proof via `transfers.log`, retry + one reboot, budgets, positive completion marker), and
+`run-data/HARDWARE_ALLOWED` exists (Cole authorised it). **With the trustworthy read path the hang
+REPRODUCES EXACTLY**: the timeout log still ends at
+`[tgfx3ds] c3d_init: TexInit enter linFree=1646592`, so the earlier localisation was NOT a
+stale-read artifact — `C3D_TexInit` is genuinely where the device stops.
+
+**⇒ THE NEXT STEP IS THE FIX ITSELF** (unchanged): `C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8)` in
+`gfx_citro3d_init`. Prime candidates, cheapest first: (a) create the white texture BEFORE the three
+render targets (the RTs are the only GPU objects made before it); (b) skip the depth/stencil
+attachment on the render targets; (c) render to the bottom screen only. Each is one cycle.
+
+**Old note (kept for the record):** the rewrite instruction was (retry + one
 reboot-if-stub-relaunching, `transfers.log` push proof, directed discover before every read, sized
 read budget, log rotation, fresh+settled wait with a STALL/NEVER-STARTED announcement) and to add
 PD's `tools/hw_guard.sh` so the loop refuses to run without Cole's `run-data/HARDWARE_ALLOWED`.
