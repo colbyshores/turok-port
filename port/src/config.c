@@ -135,6 +135,7 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
+int   g_cfg_mpflip       = 0;        /* TEMPORARY gray-world A/B: 1 = compose MP as proj*modelview instead of modelview*proj. turok.cfg `mpflip`. */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
  * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
@@ -656,6 +657,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nearclip"))          g_cfg_nearclip     = (float)val;
         else if (!strcmp(key, "memlog"))            g_cfg_memlog       = (int)val ? 1 : 0;
         else if (!strcmp(key, "fogclamp"))          g_cfg_fogclamp     = (int)val;
+        else if (!strcmp(key, "mpflip"))            g_cfg_mpflip       = (int)val ? 1 : 0;
     }
     fclose(f);
 
@@ -702,6 +704,10 @@ void turokConfigLoad(void)
  * Same no-SD-write-path rationale as above. */
 #  ifdef TUROK_HW_NOCENSUS
     g_cfg_nocensus       = TUROK_HW_NOCENSUS ? 1 : 0;
+#  endif
+/* Probe instrument: force the native draw probe (see Makefile.3ds). */
+#  ifdef TUROK_HW_NATIVEDRAWPROBE
+    g_cfg_nativedrawprobe = TUROK_HW_NATIVEDRAWPROBE;
 #  endif
 #endif
 }
@@ -768,6 +774,7 @@ void turokConfigSave(void)
     fprintf(f, "nearclip %.4f\n",          g_cfg_nearclip);
     fprintf(f, "memlog %d\n",              g_cfg_memlog);
     fprintf(f, "fogclamp %d\n",            g_cfg_fogclamp);
+    fprintf(f, "mpflip %d\n",                g_cfg_mpflip);
     fprintf(f, "native %s\n",              g_cfg_native);
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     {   int i;

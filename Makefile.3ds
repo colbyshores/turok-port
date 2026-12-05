@@ -126,6 +126,10 @@ endif
 ifdef TUROK_HW_NOCENSUS
 HW_DEFS += -DTUROK_HW_NOCENSUS=$(TUROK_HW_NOCENSUS)
 endif
+# Probe instrument: force turok.cfg `nativedrawprobe` (flat-red world=9, texel=10, depthon=11).
+ifdef TUROK_HW_NATIVEDRAWPROBE
+HW_DEFS += -DTUROK_HW_NATIVEDRAWPROBE=$(TUROK_HW_NATIVEDRAWPROBE)
+endif
 # Identity texture-decode cache (exp/game-split step 2): off = decode every time.
 ifdef TUROK_HW_TXIDC_OFF
 HW_DEFS += -DTUROK_HW_TXIDC_OFF=$(TUROK_HW_TXIDC_OFF)
