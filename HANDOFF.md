@@ -86,7 +86,40 @@ points**: before the three render targets and again at the `C3D_TexInit` call. T
 NOT come out of the linear heap (picasso takes them from the GPU's VRAM), so the texture has 1.6 MB
 to work with. Exhaustion is ruled out.
 
-**★ THE LIKELY CAUSE — THE CONSOLE'S CLOSED-LID DISPLAY POLICY.** The console reports
+**★★ CORRECTION (Cole, 2026-12-04): THE CLOSED-LID HYPOTHESIS IS WRONG.** The lid is not the
+blocker — this console runs soaks for Perfect Dark, MDK and Forsaken with the lid closed, and
+Cole uses it exactly that way. **AND the agent was using the appliance WRONG**, which is the more
+important correction:
+
+- **PD's owner directive (2026-11-24)**: `tools/hw_guard.sh` FAILS CLOSED unless
+  `run-data/HARDWARE_ALLOWED` exists in the MAIN checkout — **only Cole creates it**, and *"an
+  agent must never create it, bypass this guard, or run 3dslink / atmctl by hand instead."* That file
+  is **ABSENT in this repo**, and the agent ran `3dslink`/`atmctl` by hand. The sanctioned path is
+  the repo's own guarded loop.
+- **MDK's proven loop** (`mdk_3ds/tools/hw_cycle.sh`, vault
+  `10-projects/mdk-sdl/hardware-loop-old3ds.md`) does four things this harness did NOT:
+  1. **RETRIES `3dslink`** (PUSH_TRIES) and, if the stub is still relaunching, **reboots the console
+     once so it autoboots the stub** (UDP `cmd reboot`, then REBOOT_WAIT).
+  2. **Verifies the push with the device's `transfers.log`** — *"3dslink's exit code is 0 even for a
+     stalled transfer. transfers.log is the proof."* (This run: `status=ok bytes_out=9557520` on every
+     cycle, so the push itself was fine.)
+  3. **Does a DIRECTED `atmctl --ip <ip> discover` before EVERY HTTP read** — the ":8080 wedge" cure
+     (HTTP accepts then sends nothing; a reboot does NOT fix it, a directed discover does). The
+     agent's plain `curl` reads may have been reading a WEDGED listener, not the app's log.
+  4. **Budgets the reads** — the console serves ~28 KB/s with up to 40 s to the first byte; reads use
+     `--fail` and a long timeout, and the game ROTATES its log past 128 KiB (a 725 KB log cannot be
+     pulled in one go).
+- **PD's loop** additionally waits for the boot.log to go FRESH *and SETTLED* (size stable across
+  polls) and announces STALL vs NEVER STARTED — *"a run that never started reads exactly like a run
+  that finished unless this says which."* The agent's runner had no such discriminator.
+
+**⇒ THE NEXT STEP IS TO REWRITE `tools/hw_cycle.sh` AGAINST MDK's PROVEN LOOP** (retry + one
+reboot-if-stub-relaunching, `transfers.log` push proof, directed discover before every read, sized
+read budget, log rotation, fresh+settled wait with a STALL/NEVER-STARTED announcement) and to add
+PD's `tools/hw_guard.sh` so the loop refuses to run without Cole's `run-data/HARDWARE_ALLOWED`.
+
+**★ THE OLD HYPOTHESIS (kept only so it is not re-derived): THE CONSOLE'S CLOSED-LID DISPLAY
+POLICY.** The console reports
 `lid=closed_blanked` and `devmode_armed=yes`. Per the vault
 (`10-projects/netload_stub/atm/developer-mode.md`, "Closed-lid policy"): Developer Mode, when armed
 and the shell is closed, **saves each screen's luminance and sets both raw brightness values to 0**
