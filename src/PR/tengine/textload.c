@@ -432,7 +432,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	 * hit hands the cached decode straight to create — no malloc, no memcpy,
 	 * no re-hash. Byte-identical to decoding (verified by the PC golden
 	 * ablation: 16/16 scenes identical). */
-	{ TurokTxidcEntry *e;
+	{ TurokTxidcEntry *e = NULL;
 	  s_txidc_calls++;
 #ifdef PLATFORM_3DS
 	  { extern int turokGfxRenderFrame(void); extern void plat3dsBootLog(const char *msg);
@@ -444,7 +444,9 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	        plat3dsBootLog(lb);
 	    } }
 #endif
+#ifndef TUROK_HW_TXIDC_OFF
 	  e = turokTxidcLookup(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format);
+#endif
 	  if (e && e->nbytes == (unsigned)(n * 4)) {
 	      s_txidc_hit++;
 	      g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, e->rgba, e->hash);

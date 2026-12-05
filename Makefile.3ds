@@ -126,6 +126,10 @@ endif
 ifdef TUROK_HW_NOCENSUS
 HW_DEFS += -DTUROK_HW_NOCENSUS=$(TUROK_HW_NOCENSUS)
 endif
+# Identity texture-decode cache (exp/game-split step 2): off = decode every time.
+ifdef TUROK_HW_TXIDC_OFF
+HW_DEFS += -DTUROK_HW_TXIDC_OFF=$(TUROK_HW_TXIDC_OFF)
+endif
 endif
 PORT_CFLAGS := $(CBASE) $(PORT_INC) -DTUROK_GBI_DL=0 $(HW_DEFS)
 # Game-tree TUs need the harness defines too (DrawPart staging probes etc.);
