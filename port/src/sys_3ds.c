@@ -367,7 +367,10 @@ void plat3dsHarnessArm(void)
  * include <3ds.h> — the libultra u32 clash — so the ticks live here and callers
  * only extern the record/report entries, per the sibling-port pattern.) */
 static u64 s_hwLast = 0, s_hwGfx = 0, s_hwPresent = 0, s_hwEnd = 0;
+static u64 s_hwStage = 0;
 static unsigned s_hwN = 0;
+u64 plat3dsTick(void) { return svcGetSystemTick(); }
+void plat3dsHwStageAdd(u64 dt) { s_hwStage += dt; }
 void plat3dsHwMarkGfx(void)
 {
     if (s_hwGfx == 0 || s_hwGfx < s_hwLast) s_hwGfx = svcGetSystemTick();
@@ -380,18 +383,22 @@ void plat3dsHwPresentTick(void)
     u64 hz = SYSCLOCK_ARM11 / 1000ULL;
     unsigned n = ++s_hwN;
     /* Chronology per frame: task(turokGfxRun: open+replay_all) ... SwapBuffer entry
-     * [MarkPresent] -> EndFrame entry [MarkEnd] -> VideoSwap/StartFrame -> here. */
+     * [MarkPresent] -> EndFrame entry [MarkEnd] -> VideoSwap/StartFrame -> here.
+     * stage = CPU time inside the staging/replay choke points (record fill,
+     * plan build, fog sample, expansion, VBO fill, draw submit); game-stage =
+     * sim + record fill + texture decode + driver (everything else). */
     if (s_hwLast != 0 && s_hwGfx >= s_hwLast && s_hwPresent >= s_hwGfx && s_hwEnd >= s_hwPresent) {
         u64 game = s_hwGfx - s_hwLast, replay = s_hwPresent - s_hwGfx, end = now - s_hwEnd;
         unsigned tot = (unsigned)((now - s_hwLast) / hz);
         if (tot >= 500 || (n % 10) == 0) {
-            char b[160];
-            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums", n, tot,
-                     (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz));
+            char b[192];
+            snprintf(b, sizeof b, "[hwtime] present #%u tot=%ums game=%ums replay=%ums end=%ums stage=%ums", n, tot,
+                     (unsigned)(game / hz), (unsigned)(replay / hz), (unsigned)(end / hz),
+                     (unsigned)(s_hwStage / hz));
             plat3dsBootLog(b);
         }
     }
-    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0;
+    s_hwLast = now; s_hwGfx = 0; s_hwPresent = 0; s_hwEnd = 0; s_hwStage = 0;
 }
 #endif /* TUROK_HW_HARNESS */
 

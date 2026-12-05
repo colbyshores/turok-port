@@ -1360,8 +1360,16 @@ uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      turok_native_capture_state(&s_native_draws[s_native_count]);
+      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
     turok_native_capture_state(&s_native_draws[s_native_count]);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+#endif
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT WALK TIME, NOT AT STAGE TIME: the
      * native modelview stack is fed by the display-list walk, so the stack's top only becomes this
      * draw's modelview when the walk reaches the draw. (A build-time capture measured a frame
@@ -1391,8 +1399,16 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      turok_native_capture_state(&s_native_draws[s_native_count]);
+      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
     turok_native_capture_state(&s_native_draws[s_native_count]);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+#endif
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1598,9 +1614,24 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         return;
     }
     if (s_native_draws[idx - 1].dyn != NULL) {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+        { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+          unsigned long long t0 = plat3dsTick();
+          tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
+                            &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
+          plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
         tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
                           &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
+#endif
         return;
     }
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
     tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
+#endif
 }
