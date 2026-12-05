@@ -96,6 +96,15 @@ if [ "$DO_BUILD" -eq 1 ]; then
     echo "emu: 3DS build FAILED (see /tmp/ralph_emu_build.log)"; tail -5 /tmp/ralph_emu_build.log >&2
     die "3DS build failed" "LAUNCH_FAIL" 2
   fi
+  env | grep '^TUROK_HW_' | sort > "$DSX.knobs" 2>/dev/null || true
+else
+  # --no-build staleness guard (2026-12-05 lesson): the staged guest must have been built with
+  # the SAME TUROK_HW_* values as this run, or knob verdicts are void. Symbol-presence checks
+  # cannot prove the baked value, so compare the manifest written at build time.
+  if [ -f "$DSX.knobs" ]; then
+    env | grep '^TUROK_HW_' | sort > /tmp/ralph_want.knobs 2>/dev/null || true
+    cmp -s "$DSX.knobs" /tmp/ralph_want.knobs || die "stale 3dsx: built with [$(tr '\n' ' ' < "$DSX.knobs")] but run wants [$(tr '\n' ' ' < /tmp/ralph_want.knobs)] (drop --no-build)" "LAUNCH_FAIL" 2
+  fi
 fi
 [ -f "$DSX" ] || die "no 3dsx at $DSX" "LAUNCH_FAIL" 2
 [ -f "$APPIMAGE" ] || die "no Mandarine at $APPIMAGE (set MANDARINE=)" "LAUNCH_FAIL" 2
@@ -107,6 +116,10 @@ cp -f "$DSX" "$SD/turok.3dsx" || die "cannot stage 3dsx to $SD" "LAUNCH_FAIL" 2
 # TUROK_HW_* verdict. When a knob is requested, prove the staged guest contains it.
 if [ -n "${TUROK_HW_NODEDUP:-}" ]; then
   strings "$SD/turok.3dsx" | grep -q nodedup || die "staged 3dsx lacks nodedup (stale build? drop --no-build)" "LAUNCH_FAIL" 2
+fi
+# Same staleness class for the frame knob: a baked-in default only exists in a fresh build.
+if [ -n "${TUROK_HW_CAPTURE_FRAME:-}" ]; then
+  strings "$SD/turok.3dsx" | grep -q capture_frame || die "staged 3dsx lacks capture_frame (stale build? drop --no-build)" "LAUNCH_FAIL" 2
 fi
 if [ ! -f "$SD/baserom.us.v12.z64" ]; then
   echo "emu: WARNING no baserom at $SD/baserom.us.v12.z64 — game will fail romdataInit" >&2

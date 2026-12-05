@@ -116,9 +116,22 @@ zero `nodedup` strings in it — the knob was inert and the canyon-vs-gray
 difference across those runs came from the identical knobless binary, i.e.
 emulator run-to-run nondeterminism (or frame-timing drift), NOT the knob.
 The per-block bitmask "bisect" on the emulator is likewise VOID for the same
-reason. Lesson: `strings $DSX | grep knob` is now a required pre-flight
-before any knob verdict (added to the runbook below). A device-side control
-(same binary, knob off, expect gray) is still owed to lock the A/B.
+reason. Follow-up with fresh knobbed builds confirmed it: frame-120 captures
+fall into THREE clusters (canyon vista / textured wall close-up / uniform
+gray) independent of the knob, and a frame-600 knob-off capture is
+pixel-identical to a frame-120 wall capture — so the scene is static
+post-load and the variance is in which game state frame 120 lands in (enemy
+RNG shoving the camera is the prime suspect), not in rendering. The emulator
+renders textured world correctly; there is NO emulator-side gray-world bug to
+chase, and the emulator is unfit for knob A/B at this warp until captures
+are camera-locked. Lessons (both now enforced in `tools/ralph_emu_check.sh`):
+(1) never `--no-build` when a knob is under test — a `.knobs` manifest
+records the baked TUROK_HW_* values and a stale guest is a hard error;
+(2) knobbed runs persist `nodedup` into the SD turok.cfg via settings
+write-back, so always pass the knob explicitly — an absent env is NOT a
+clean control. A device-side control (same binary, knob off, expect gray) is
+still owed to lock the A/B — device timing is deterministic, so the bisect
+moves there.
 
 ## Open question that only HW can answer
 
