@@ -358,7 +358,7 @@ typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned 
 static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
-static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls;
+static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls, s_texCalls;
 static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int w, int h, int fmt)
 {
     unsigned i;
@@ -440,7 +440,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	    if (rf >= 0 && (rf % 100) == 0 && rf != lastRf) {
 	        char lb[128]; lastRf = rf;
 	        /* %u for uint32 counts (bounded: 1 line per 100 render frames) */
-	        snprintf(lb, sizeof lb, "[txidc] rf=%d calls=%u hit=%u miss=%u", rf, s_txidc_calls, s_txidc_hit, s_txidc_miss);
+	        snprintf(lb, sizeof lb, "[txidc] rf=%d calls=%u hit=%u miss=%u totalLT=%u", rf, s_txidc_calls, s_txidc_hit, s_txidc_miss, s_texCalls);
 	        plat3dsBootLog(lb);
 	    } }
 #endif
@@ -646,6 +646,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 											unsigned int TileFlagsU, unsigned int TileFlagsV,
 											unsigned int Shift)
 {
+	{ extern unsigned s_texCalls; s_texCalls++; }
 	CIndexedSet				isTextureSet,
 								isBitmaps,
 								isPalettes;
