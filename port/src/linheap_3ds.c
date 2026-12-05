@@ -97,12 +97,28 @@ extern void *__real_linearAlloc(size_t size);
 extern void *__real_linearMemAlign(size_t size, size_t alignment);
 extern void  __real_linearFree(void *p);
 
+extern u32 __ctru_linear_heap, __ctru_linear_heap_size;
+
+/* ★ TRIPWIRE. libctru's linear pool covers EXACTLY [__ctru_linear_heap, +__ctru_linear_heap_size),
+ * so a pointer outside that range is not a small allocation — it is a heap that does not exist.
+ * This port shipped exactly that bug: the boot split skipped svcControlMemory, __ctru_linear_heap
+ * was 0, and the first texture landed on the program's own .text (0x00100000). Catch it here, at
+ * the source, instead of three instructions later as a hang with no dump. */
+static void linheap_tripwire(void *p)
+{
+    if (!p) return;
+    if ((uintptr_t)p < (uintptr_t)__ctru_linear_heap ||
+        (uintptr_t)p >= (uintptr_t)__ctru_linear_heap + __ctru_linear_heap_size)
+        svcBreak(USERBREAK_PANIC);
+}
+
 void *__wrap_linearAlloc(size_t size)
 {
     void *p;
     tgfx_linheap_lock();
     p = __real_linearAlloc(size);
     tgfx_linheap_unlock();
+    linheap_tripwire(p);
     return p;
 }
 
@@ -112,6 +128,7 @@ void *__wrap_linearMemAlign(size_t size, size_t alignment)
     tgfx_linheap_lock();
     p = __real_linearMemAlign(size, alignment);
     tgfx_linheap_unlock();
+    linheap_tripwire(p);
     return p;
 }
 

@@ -35,11 +35,29 @@ extern char* fake_heap_start;
 extern char* fake_heap_end;
 extern u32 __ctru_heap, __ctru_heap_size, __ctru_linear_heap, __ctru_linear_heap_size;
 
+/* ★ BOOT-TIME HEAP-SPLIT TELEMETRY. __system_allocateHeaps runs before any filesystem or socket
+ * exists, so it cannot log. It records the split here and gfx_citro3d_init prints it as `[heap] ...`
+ * once the log channel is up. This is what found the 3DS boot hang: it printed linBase=0x00000000,
+ * i.e. the linear heap had never been mapped at all. Keep it — a wrong split is otherwise invisible
+ * until the GPU writes over the code segment. */
+u32 g_heapAvail, g_heapUsable, g_heapLinWant, g_heapLin, g_heapLinTries;
+u32 g_heapLinBase, g_heapMain, g_heapMainSize, g_heapAppBase;
+
 void __system_allocateHeaps(void)   /* strong -> overrides libctru's weak default */
 {
     u32 avail = osGetMemRegionFree(MEMREGION_APPLICATION) & ~0xFFFu;
+    /* No osGetMemRegionAddress in this libctru; the address of this very function is the honest
+     * proxy for "where the image's .text actually landed". */
+    g_heapAppBase = (u32)(uintptr_t)&__system_allocateHeaps;
+    g_heapAvail = avail;
 
-    const u32 SAFETY   = 16u * 1024u * 1024u;  /* FCRAM left UNMAPPED for kernel thread-TLS + shared-mem maps */
+    /* FCRAM left UNMAPPED for kernel thread-TLS + shared-mem maps. It used to be a FLAT 16 MB, which
+     * is fine on a New 3DS (~124 MB) and ruinous on an Old 3DS: measured on the appliance, `avail`
+     * there is ~25 MB after this ~40 MB image, and a flat 16 MB margin tripped the `avail/2` branch
+     * below and starved the GPU heap. Scale it with the region instead. */
+    u32 SAFETY = (avail >= (48u << 20)) ? (16u * 1024u * 1024u) : (avail / 8u);
+    if (SAFETY < (2u << 20)) SAFETY = (2u << 20);
+    SAFETY &= ~0xFFFu;
     /* ★ OG-3DS (regular 64MB) has a much smaller `avail` than a New 3DS (124MB), so its GPU/linear heap is
      * tight even with the lomem 16-bit textures. Trim the main-heap reserve on OG to hand the linear heap
      * more room; main only holds audio banks + misc malloc (~5MB; the big game pools are static BSS), so
@@ -51,21 +69,43 @@ void __system_allocateHeaps(void)   /* strong -> overrides libctru's weak defaul
                                                 * texture-heavy area's working set -> C3D_TexInit OOMs -> stale/garbage texture
                                                 * slots = the "texture corruption after a while". Give it the lion's share. */
 
-    u32 usable = (avail > SAFETY + (16u << 20)) ? (avail - SAFETY) : (avail / 2u);
+    u32 usable = (avail > SAFETY + (2u << 20)) ? (avail - SAFETY) : (avail / 2u);
     /* Hand the GPU/linear heap everything past a small main-heap reserve, capped at LIN_CAP. */
     u32 lin = (usable > MAIN_RSV) ? (usable - MAIN_RSV) : (usable / 2u);
     if (lin > LIN_CAP) lin = LIN_CAP;
     lin &= ~0xFFFu;
 
-    /* allocate the LINEAR (GPU) heap first; shrink-and-retry so it's robust on any memory tier */
-    while (lin >= (4u << 20) &&
-           R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE)))
-        lin = (lin - (2u << 20)) & ~0xFFFu;
+    /* ★★ THE 3DS BOOT HANG (measured on the Old 3DS appliance, 2026-12-05).
+     * This used to be `while (lin >= 4MB && R_FAILED(svcControlMemory(...)))`. When the computed
+     * `lin` came out BELOW 4 MB the body never ran at all: svcControlMemory was never called,
+     * __ctru_linear_heap stayed 0, and libctru initialised the linear pool at VA 0x00000000 with
+     * that (small) size. Every linearAlloc then handed back an address inside the program's OWN
+     * .text — measured: the first 8x8 white texture landed at 0x00100000, the image entry point —
+     * and the memset that filled it overwrote the start of the code segment. The symptom was a
+     * hang with no dump that boot.log bracketing placed just after C3D_TexInit, and it looked like
+     * a GPU/display problem, not a missing mapping.
+     * The mapping is therefore ALWAYS attempted now, and a linear heap that cannot be mapped is
+     * FATAL (svcBreak), exactly like the main heap below: a heap that does not exist is not a
+     * small heap. libctru's own default allocator panics here for the same reason. */
+    g_heapUsable = usable;
+    g_heapLinWant = lin;
+    Result linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
+    while (R_FAILED(linRes) && lin > (1u << 20)) {
+        g_heapLinTries++;
+        lin = (lin >= (2u << 20)) ? ((lin - (2u << 20)) & ~0xFFFu) : 0u;
+        if (lin == 0u) break;
+        linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
+    }
+    if (lin == 0u || R_FAILED(linRes)) svcBreak(USERBREAK_PANIC);   /* no linear heap => no GPU, do not continue */
     __ctru_linear_heap_size = lin;
+    g_heapLin = lin;
+    g_heapLinBase = (u32)__ctru_linear_heap;
 
     /* main (malloc) heap = the rest of `usable` (NOT all of `avail` — that's the whole point) */
     __ctru_heap = OS_HEAP_AREA_BEGIN;
     __ctru_heap_size = (usable - lin) & ~0xFFFu;
+    g_heapMain = (u32)__ctru_heap;
+    g_heapMainSize = (u32)__ctru_heap_size;
     u32 tmp = 0;
     if (R_FAILED(svcControlMemory(&tmp, __ctru_heap, 0, __ctru_heap_size, MEMOP_ALLOC, MEMPERM_READWRITE)))
         svcBreak(USERBREAK_PANIC);   /* can't run without a main heap */

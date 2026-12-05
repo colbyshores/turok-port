@@ -3536,14 +3536,17 @@ static void gfx_citro3d_init(void) {
     { extern void plat3dsBootLog(const char *); char b[128];
       snprintf(b, sizeof b, "[tgfx3ds] c3d_init: TexInit enter linFree=%u", (unsigned) linearSpaceFree());
       plat3dsBootLog(b); }
-    /* DECISIVE PROBE: the two halves of C3D_TexInit, bracketed separately. A texture is
-     * linearAlloc + a GPU texture-environment object; if the alloc logs and the TexInit does
-     * not, the hang is the GPU side, not the heap. */
-    { extern void plat3dsBootLog(const char *); char b[96];
-      void *probe = linearAlloc(8 * 8 * 4);
-      snprintf(b, sizeof b, "[tgfx3ds] c3d_init: probe linearAlloc -> %p", probe);
-      plat3dsBootLog(b);
-      if (probe) linearFree(probe); }
+    /* The boot-time heap split, printed once the log channel exists (__system_allocateHeaps runs
+     * before it does). This is what localised the 3DS boot hang: `linBase=0x00000000` meant the
+     * linear heap had never been mapped and linearAlloc was handing back addresses inside .text. */
+    { extern void plat3dsBootLog(const char *); extern u32 g_heapAvail, g_heapUsable,
+        g_heapLinWant, g_heapLin, g_heapLinTries, g_heapLinBase, g_heapMain, g_heapMainSize,
+        g_heapAppBase; char b[192];
+      snprintf(b, sizeof b, "[heap] avail=%u usable=%u linWant=%u lin=%u tries=%u linBase=0x%08X main=0x%08X+%u appBase=0x%08X",
+               (unsigned)g_heapAvail, (unsigned)g_heapUsable, (unsigned)g_heapLinWant, (unsigned)g_heapLin,
+               (unsigned)g_heapLinTries, (unsigned)g_heapLinBase, (unsigned)g_heapMain,
+               (unsigned)g_heapMainSize, (unsigned)g_heapAppBase);
+      plat3dsBootLog(b); }
     if (C3D_TexInit(&sWhiteTex, 8, 8, GPU_RGBA8) && sWhiteTex.data) {
         memset(sWhiteTex.data, 0xFF, 8 * 8 * 4);
         { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: FlushDataCache enter"); }
