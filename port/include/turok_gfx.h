@@ -547,6 +547,9 @@ void     tgfx_mat_invalidate(void);
  * leaves the TEV stage shadow intact, so it does NOT re-issue C3D_SetTexEnv (that identical-write
  * burst is the documented PICA opaque-alpha quirk the stage dedup exists to avoid). */
 void     tgfx_mat_invalidate_depth(void);
+/* Cull-only drop for a per-frame direct C3D_CullFace (setupPipeline). Forces the next native draw to
+ * re-emit cull without touching the TEV/depth/blend shadows. */
+void     tgfx_mat_invalidate_cull(void);
 void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------
