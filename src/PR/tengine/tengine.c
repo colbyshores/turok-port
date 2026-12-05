@@ -5112,7 +5112,15 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimTurokAdd(unsigned long long);
 	  unsigned long long t0 = plat3dsTick();
 	  CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
-	  plat3dsHwSimTurokAdd(plat3dsTick() - t0); }
+	  plat3dsHwSimTurokAdd(plat3dsTick() - t0);
+	  { extern void plat3dsBootLog(const char *);
+	    CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
+	    if (_pl && (game_frame_number % 120) == 0) { char cb[192];
+	      snprintf(cb, sizeof cb, "[campos] f=%d ppos=(%.1f,%.1f,%.1f) cam=(%.1f,%.1f,%.1f) mode=%d rotY=%.3f",
+		(int)game_frame_number, _pl->ah.ih.m_vPos.x, _pl->ah.ih.m_vPos.y, _pl->ah.ih.m_vPos.z,
+		pThis->m_Camera.m_vPos.x, pThis->m_Camera.m_vPos.y, pThis->m_Camera.m_vPos.z,
+		(int)pThis->m_Camera.m_Mode, (double)_pl->m_RotY);
+	      plat3dsBootLog(cb); } } }
 #else
 	CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
 #endif

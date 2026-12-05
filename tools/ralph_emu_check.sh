@@ -20,7 +20,7 @@
 #   CRASH     (6)  mandarine_log.txt shows an unmapped access / unhandled exception at a PC
 #   HANG      (5)  booted partway then stalled; last boot.log line is where it stopped
 #   NO_LOG    (4)  emulator produced no boot.log (launch failed / wedged)
-#   CAPTURE_FAIL (7) --capture-out was requested but the guest never wrote frame_capture.ppm
+#   CAPTURE_FAIL (7) --capture-out was requested but the guest never wrote frame_capture.ppm(.log)
 #   LAUNCH_FAIL (2) could not start Xvfb or the emulator
 #
 # Usage:
@@ -110,12 +110,13 @@ fi
 # ---- fresh boot.log (append-mode trap) ----------------------------------------------------------
 rm -f "$SD/boot.log"
 [ -f "$SD/boot.log" ] && die "could not remove boot.log (stale log)" "NO_LOG" 3
-# The guest writes this fixed path when turok.cfg has `capture_frame <n>` (GBI-free 3DS-6). Delete it
-# before launching and PROVE it is gone: a stale frame would be copied as if it were this arm's output.
+# The guest writes frame_capture.ppm.log when turok.cfg has `capture_frame <n>` (GBI-free 3DS-6;
+# older notes say frame_capture.ppm — accept either). Delete both before launching and PROVE them
+# gone: a stale frame would be copied as if it were this arm's output.
 if [ -n "$CAPTURE_OUT" ]; then
-  rm -f "$SD/frame_capture.ppm" "$SD/frame_capture.ppm.tmp"
-  { [ -e "$SD/frame_capture.ppm" ] || [ -e "$SD/frame_capture.ppm.tmp" ]; } && \
-    die "could not remove stale frame_capture.ppm(.tmp)" "CAPTURE_FAIL" 7
+  rm -f "$SD/frame_capture.ppm" "$SD/frame_capture.ppm.tmp" "$SD/frame_capture.ppm.log"
+  { [ -e "$SD/frame_capture.ppm" ] || [ -e "$SD/frame_capture.ppm.tmp" ] || [ -e "$SD/frame_capture.ppm.log" ]; } && \
+    die "could not remove stale frame_capture.ppm(.tmp/.log)" "CAPTURE_FAIL" 7
 fi
 ML="$HOME/.local/share/mandarine-emu/log/mandarine_log.txt"
 ML_BEFORE="$( [ -f "$ML" ] && wc -l < "$ML" || echo 0 )"
@@ -210,15 +211,21 @@ while : ; do
 done
 
 # ---- optional frame-locked guest capture: wait for the file (frame index comes from turok.cfg) ---
+# The guest actually writes frame_capture.ppm.log (not .ppm); accept either name.
+capfile() {
+  if [ -s "$SD/frame_capture.ppm" ]; then printf '%s' "$SD/frame_capture.ppm"; return 0; fi
+  if [ -s "$SD/frame_capture.ppm.log" ]; then printf '%s' "$SD/frame_capture.ppm.log"; return 0; fi
+  return 1
+}
 CAP_OK=1
 if [ -n "$CAPTURE_OUT" ]; then
   for _ in $(seq 1 "$SECS"); do
-    [ -s "$SD/frame_capture.ppm" ] && break
+    capfile >/dev/null && break
     kill -0 "$EMUPID" 2>/dev/null || break
     sleep 1
   done
-  if [ -s "$SD/frame_capture.ppm" ]; then
-    cp -f "$SD/frame_capture.ppm" "$CAPTURE_OUT" && echo "emu: frame-locked capture -> $CAPTURE_OUT" || CAP_OK=0
+  if CAPF="$(capfile)"; then
+    cp -f "$CAPF" "$CAPTURE_OUT" && echo "emu: frame-locked capture -> $CAPTURE_OUT" || CAP_OK=0
   else
     CAP_OK=0
   fi

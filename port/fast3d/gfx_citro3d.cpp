@@ -2713,6 +2713,7 @@ static C3D_FogLut *fogLutGet(int16_t mul, int16_t offset) {
 // Track the last-applied fog so we skip redundant LUT re-uploads / register writes across the (many) draws
 // that share a level's single fog setting. Reset each frame so the first draw always (re)binds.
 static bool sCurFogOn = false; static int16_t sCurFogMul = 0, sCurFogOff = 0; static uint32_t sCurFogCol = 0xffffffff;
+static unsigned sDbgRepSubmit = 0, sDbgRepSkipTex = 0, sDbgRepVerts = 0; static int sDbgRepLastF = -1; /* Turok gray-world diag */
 
 // ★★ THE BILLBOARD / TRANSLUCENT-PARTICLE OPACITY FIX (per-draw GPU-state DEDUP).
 // On REAL PICA200 silicon, RE-ISSUING the same depth/blend/alpha register writes on EVERY draw (which the N64
@@ -3351,6 +3352,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                 tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
             }
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+            sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
             /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
              * native cmd must put it back or every later Fast3D draw in the stream would run the
              * native vertex stage. Harmless today (the probe is recorded last), load-bearing as soon
@@ -3369,11 +3371,20 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         // no-show). (commit 9a9bf34. The valid-but-stale content-validate b7f014e was a disproven torch-yellow
         // theory — it never fired (TEXSTALE=0) and only added a regression-prone skip — so it was reverted.)
         if (cmd->tex0 > 0 && !cmd->fbBind && !sTexValid[cmd->tex0]) {
+            sDbgRepSkipTex++;
             continue;
         }
         applyViewport(cmd);
         applyCmdState(cmd);
+        sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
         C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+    }
+    if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
+        sDbgRepLastF = sFrameCounter;
+        char rb[128];
+        snprintf(rb, sizeof rb, "[c3d] replay f=%d submit=%u skiptex=%u verts=%u of cmds=%d", sFrameCounter, sDbgRepSubmit, sDbgRepSkipTex, sDbgRepVerts, sCmdCount);
+        plat3dsBootLog(rb);
+        sDbgRepSubmit = 0; sDbgRepSkipTex = 0; sDbgRepVerts = 0;
     }
 }
 

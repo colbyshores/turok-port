@@ -1,0 +1,76 @@
+# Gray world: 3DS builds rasterize clear-color + HUD, no world pixels
+
+Date: 2026-12-05 (overnight). Branch: exp/fog-lut (diagnostics only, no render
+changes). Console DOWN all night (192.168.4.167 ARP-dead) — everything below
+is Mandarine emulator-side. PC (osmesa) renders fine at matched cadence.
+
+## Symptom
+
+3DS harness build (and plain build) at warp 2000 AND warp 6000, ticks 120/300/
+3000: frame is flat fog/clear color (82,82,66) + a HUD sliver at the left edge.
+183 distinct colors, center pixel = clear. PC at identical tick (FPS=30/TICK=30,
+frame 120) shows the foggy canyon correctly (weapon, HUD, rock walls, haze).
+
+## What is ruled OUT (measured)
+
+- Fog system: `fog 0` (master off) gives the identical gray frame. Not TEV fog,
+  not FogLut fog. Fog transfer itself sane (`factor(zw=0)=0.000 (0.5)=0.392`).
+- Staging: fog plan covers 2016 draws (1680 per-vertex + 336 per-draw), PASS.
+- Submission: replay submits ~78 draws / ~7542 verts per frame (new `[c3d]
+  replay f= submit= skiptex= verts= of cmds=` counters in
+  port/fast3d/gfx_citro3d.cpp), skiptex=0 — nothing skipped for bad textures.
+- Textures: uploads succeed (`[nattx]`, `[tgfx3ds] tex: 1 uploaded`), texOOM=0.
+- Camera/game state: `[campos]` (new, harness-gated, in CEngineApp__UpdateGAME)
+  shows player (0,0,-13548) camera (0,55,-13548) mode 7 rotY=3.141 — BYTE
+  IDENTICAL to the PC twin run at the same tick. Not a spawn/sim divergence.
+- Renderstub: off by default and unset (g_cfg_renderstub=0); not the cause.
+- Culling: natcull=0 default (off); not the cause.
+- Harness-vs-plain: plain build (no harness flags) stages draws with the same
+  left-shifted NDC extents (see below). Not a harness regression.
+
+## The actual lead: everything projects left-down off-screen
+
+Census vmd NDC extents (plain build, 28k samples, 4 unique draws repeating):
+x in [-1.92,-0.57] (left half + off-screen left), y in [-0.98,-0.21]
+(bottom + below). Nothing at x > -0.5 or y > 0. Screen sliver matches the
+visible fringe (x in [-1,-0.6]). Native draw mp[0] translation
+(-834,-125,69)/w=76.6 = object-minus-eye — i.e. the composed matrix DOES
+contain the view translation, and the world sits beside/behind the frustum
+edge, not in front of it.
+
+Prime suspects (unproven, in order): eye/panel transform composition
+(buildTransform / c3d_native_mvp CPU fold), depth setup, VBO upload
+emptiness, viewport/scissor. The fog unit is exonerated; the TEV fog work
+(June, user-confirmed on HW) is untouched.
+
+## Consequences for existing verdicts
+
+- The warp-2000 frame-300 device-vs-emulator accuracy verdict (mae 0.70, bad
+  3.63%) is VACUOUS if both sides rendered the same gray fade: matching blank
+  screens, not matching scenes. Re-run against a verified-nonblank frame once
+  the world renders (or on HW if HW differs — see below).
+- The ~3560-present emulator wedge (guest stops presenting, main thread stuck
+  between gfx/done, present=0) is a separate Mandarine-side stall at ~2 min
+  game time; HW never reaches that frame count per cycle. Noted, not chased.
+
+## Open question that only HW can answer
+
+Dec-4 emulator ownermap.pgm (warp 8000 era) shows real structure — world
+pixels rasterized 2 days ago on this emulator. Either a Dec-4→6 regression,
+or warp-8000-specific working vs warp-2000/6000-broken (spawn/camera). The
+console being down blocks the tiebreaker: if HW shows the world, this is a
+Mandarine-only raster/transform issue; if HW is also gray, it is a real
+renderer regression gating everything (including the sim work — fps of a
+blank screen is meaningless).
+
+## Diagnostics kept in tree (cheap, gated, useful on HW too)
+
+- `[c3d] replay f= submit= skiptex= verts= of cmds=` every 120 frames
+  (port/fast3d/gfx_citro3d.cpp).
+- `[campos] f= ppos= cam= mode= rotY=` every 120 ticks
+  (src/PR/tengine/tengine.c, PLATFORM_3DS harness gate only).
+- PC twin of campos was used for the comparison and REVERTED (no PC residue).
+- tools/ralph_emu_check.sh: fixed the frame_capture.ppm vs .ppm.log filename
+  mismatch that made every --capture-out run report CAPTURE_FAIL.
+- nativedrawprobe (any mode) WEDGES Mandarine deterministically (guest stops
+  after the probe draw, no further presents). Default off; do not use on emu.
