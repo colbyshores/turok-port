@@ -226,6 +226,21 @@ for c in $(seq 1 "$CYCLES"); do
   prev_md5="$md5"
   printf '%-7s %-9s %-10s %s\n' "$c" FRESH "$elapsed" "$md5"
   grep -E '\[turok\] frame|PROF|cpu_busy|WATCHDOG|CRASH|data abort' "$out" | tail -3 | sed 's/^/    /' || true
+  # Frame-locked capture pull (TUROK_HW_CAPTURE_FRAME): the harness build writes
+  # sdmc:/3ds/turok/frame_capture.ppm.log (`.log` suffix = ATM-servable; MDK
+  # hwcap.bmp.log precedent). Judge by body: P6 magic + size, never status alone.
+  if [ -n "${TUROK_HW_CAPTURE_FRAME:-}" ]; then
+    capout="$LOGDIR/frame_capture.c$c.ppm"
+    rm -f "$capout"
+    wake
+    if curl -s --fail --max-time "$HTTP_T" -o "$capout" "http://$IP:8080/3ds/turok/frame_capture.ppm.log" 2>/dev/null \
+       && [ -s "$capout" ] && [ "$(head -c 2 "$capout")" = "P6" ]; then
+      echo "    capture frame $TUROK_HW_CAPTURE_FRAME -> $capout ($(stat -c%s "$capout") bytes)"
+    else
+      echo "    capture frame $TUROK_HW_CAPTURE_FRAME NOT pulled (absent or body check failed)" >&2
+      rm -f "$capout"
+    fi
+  fi
   pass=$((pass+1))
 done
 
