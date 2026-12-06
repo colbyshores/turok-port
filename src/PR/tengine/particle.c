@@ -1959,11 +1959,10 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 
 
 		/* ★ STATE HALF: e718ccc removed CParticleSystem__Draw's ClearGeometryMode(
-		 * LIGHTING|CULL_BACK|TEXTURE_GEN) with the =1 branches and left no DL=0 feed.
-		 * Render mode is still fed per particle (CParticle__Draw's SetRenderMode), but
-		 * the geometry copies held the world's lit/culled state. FOG is intentionally
-		 * NOT cleared here — the reference inherited it (S7 pattern, 36b1d65). */
-		turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+		 * LIGHTING|CULL_BACK|TEXTURE_GEN) with the =1 branches. Each particle's explicit
+		 * state is built from these ops; this walk call keeps the inherited geometry
+		 * funnel mirror exact. FOG is intentionally NOT cleared here — the reference
+		 * inherited it (S7 pattern, 36b1d65). */
 		turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN), 0u);
 
 		pParticle = pThis->m_pDrawHead;
@@ -2995,10 +2994,11 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 			pmat.tex_q_t     = (float) multV / 65536.0f;
 
 			/* T4: the billboard owns its draw state. The state that reaches this stage is the
-			 * prologue in CParticleSystem__Draw (particle.c:1966-1967: 1-cycle + the geometry
-			 * clear) plus this particle's own CGeometry__SetRenderMode decision above; nothing
-			 * between them feeds render/geometry/cycle state (CTextureLoader__LoadTexture feeds
-			 * none), so each field is derived from those ops. */
+			 * prologue in CParticleSystem__Draw (particle.c:1966: the geometry clear; its
+			 * cycle-type walk feed was removed in T6 — the REFERENCE op there was G_CYC_1CYCLE,
+			 * which cy2 below encodes) plus this particle's own CGeometry__SetRenderMode decision
+			 * above; nothing between them feeds render/geometry state (CTextureLoader__LoadTexture
+			 * feeds none), so each field is derived from those ops. */
 			{
 				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 

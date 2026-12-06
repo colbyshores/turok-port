@@ -18,7 +18,7 @@
 #define TUROK_TEXFILTER(pp, v)  ((void)0)
 #define TUROK_TEXPERSP(pp, v)   ((void)0)
 #define TUROK_PIPE_SYNC(pp)     ((void)0)
-#define TUROK_CYCLE(pp, c)      turok_native_walk_cycle_type((uint32_t)(c))
+#define TUROK_CYCLE(pp, c)      ((void)0)
 #else
 #define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
 #define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
@@ -2663,7 +2663,6 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
  * which the staged 2-D quads copy), the `s_on16_tex_point` latch (the native twin of
  * `G_TF_BILERP`), `FontType` and the default colour/scale. */
 
-	turok_native_walk_cycle_type((uint32_t) G_CYC_2CYCLE);
 	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 
@@ -3540,8 +3539,7 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 
 	/* T5: this quad OWNS its draw state. The frame base supplies only the fields tengine
 	 * mirrors (fog colour/mul/offset, aspect triple, depth source); the rest is derived from
-	 * the 2-D prologue that fed this draw, which stays until T6 so the st==NULL A/B arm
-	 * remains computable. */
+	 * the 2-D prologue's own ops. */
 	{
 		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 
@@ -3556,9 +3554,9 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 		 * construction the word the walk holds. Every word reachable here decodes to
 		 * df=du=dc=zm=0 (no fog blend, no Z compare/update, ZMODE_OPA). */
 		tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
-		/* cy2: every path that stages here last fed G_CYC_2CYCLE (InitFontDraw :2666 /
-		 * Init16BitDraw :3712; the intervening-emitting draws feed no cycle of their own)
-		 * -> cy2=1. */
+		/* cy2: the reference op on every path that stages here was G_CYC_2CYCLE (InitFontDraw
+		 * :2666 / Init16BitDraw :3712; those walk feeds were removed in T6 and the
+		 * intervening-emitting draws feed no cycle of their own) -> cy2=1. */
 		ds.cy2 = 1;
 		/* dt: gfx_compute_depth_state at the site's own cycle (raw index 1 -> the cycle gate
 		 * passes) with the live G_ZBUFFER bit and the frame's depth source — no 2-D op emits
@@ -3670,7 +3668,8 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
 
 	/* T5: this fill OWNS its draw state (same frame-base rule as on16_stage_uv: the frame
-	 * supplies fog colour/mul/offset, aspect and depth source only; the feeds stay until T6). */
+	 * supplies fog colour/mul/offset, aspect and depth source only; the rest is decoded from
+	 * the prologue's own ops). */
 	{
 		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 
@@ -3680,8 +3679,9 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 		 * mirror so the decode follows whichever prologue actually ran (XLU_SURF: no fog
 		 * blend, no Z compare, no Z update, ZMODE_OPA). */
 		tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
-		/* cy2: InitBoxDraw's OWN cycle feed (:2208, TUROK_CYCLE) is G_CYC_1CYCLE (raw index
-		 * 0) -> cy2=0, not the frame base's (the 2-cycle font/16-bit feeds are unmirrored). */
+		/* cy2: InitBoxDraw's reference cycle op (:2208, TUROK_CYCLE — the walk feed itself was
+		 * removed in T6) is G_CYC_1CYCLE (raw index 0) -> cy2=0, not the frame base's (the
+		 * 2-cycle font/16-bit feeds are unmirrored). */
 		ds.cy2 = 0;
 		/* dt: gfx_compute_depth_state at the site's own cycle (0 -> gate passes) with the live
 		 * G_ZBUFFER bit and the frame's depth source — the box emits neither. */
@@ -3715,7 +3715,6 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
  * every staged 2-D quad copies into its `TGfxMaterial`), and so do the two latches above
  * (`on16_env`, `s_on16_tex_point`) which mirror the opacity + `G_TF_POINT` into the native arm. */
 
-	turok_native_walk_cycle_type((uint32_t) G_CYC_2CYCLE);
 	CGeometry__SetCombineMode(ppDLP, G_CC_16RGBA_4A__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_XLU_SURF2);
 

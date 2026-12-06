@@ -946,17 +946,18 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
  * `CEngineApp__ClearZBuffer`'s fill is a DIFFERENT seam — the mid-frame z reset the first-person
  * weapon depends on. It is gated too, but by its own transport (a staged clear op replayed at its
  * marker; see the comment over that function) rather than by the frame owner. */
-/* Todo 9: frame-setup state emits feed the native copies at DL=0 (stream order is
- * build order here); PipeSync/FullSync and the dither/filter/blend/prim-depth words
- * have no native reader and are gated out. Fill rectangles stay (their transports
- * are gated separately, per-function). */
+/* Todo 9: frame-setup state emits. The native path now updates the frame-owned explicit state
+ * directly (tgfx_drawstate_frame_*), so cycle/fog-position/fog-colour/depth-source emits are
+ * gated out here; geometry still feeds the native funnel mirrors (G_FOG/G_ZBUFFER), and
+ * PipeSync/FullSync and the dither/filter/blend/prim-depth words have no native reader. Fill
+ * rectangles stay (their transports are gated separately, per-function). */
 #ifdef PLATFORM_PORT
 #define TUROK_PIPE_SYNC(p)        ((void)0)
-#define TUROK_CYCLE(p, c)         turok_native_walk_cycle_type((uint32_t)(c))
-#define TUROK_FOG_POS(p, a, b)    turok_native_walk_fog_position((int)(a), (int)(b))
-#define TUROK_FOG_COLOR(p, r,g,b,a) turok_native_walk_fog_color((uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a))
+#define TUROK_CYCLE(p, c)         ((void)0)
+#define TUROK_FOG_POS(p, a, b)    ((void)0)
+#define TUROK_FOG_COLOR(p, r,g,b,a) ((void)0)
 #define TUROK_GEOM_SET(p, m)      turok_native_walk_geometry_mode(0u, (uint32_t)(m))
-#define TUROK_DEPTH_SRC(p, v)     turok_native_walk_depth_source((v) == G_ZS_PRIM ? 1 : 0)
+#define TUROK_DEPTH_SRC(p, v)     ((void)0)
 #define TUROK_TEXFILTER(p, v)     ((void)0)
 #define TUROK_CDITHER(p, v)       ((void)0)
 #define TUROK_ADITHER(p, v)       ((void)0)
@@ -1701,7 +1702,7 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		/* ★ P5 classification — the one OPEN P5 item in this file. A 7-emit full-screen 2D fill
 		 * (blend colour white, prim depth max, G_ZS_PRIM, G_RM_VISCVG) under
 		 * CHEATFLAG_PENANDINKMODE; same family as S13's tint (CEngineApp__RenderTint) but with NO
-		 * native transport — `tgfx_native_stage_tint` stages a CLD_SURF alpha blend, this pass is a
+		 * native transport — `tgfx_native_stage_tint_state` stages a CLD_SURF alpha blend, this pass is a
 		 * VISCVG fill with its own prim depth and depth source, so it cannot ride that stage without
 		 * a new TGfxRender preset. Today the INTERPRETER is its transport at every TUROK_NATIVE
 		 * mask. Do not gate it until that preset exists (gating would silently delete the cheat
@@ -2130,18 +2131,17 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	{
 		/* ★ S13 STATE HALF: e718ccc removed RenderTint's CGeometry__SetRenderMode(
 		 * G_RM_CLD_SURF) with the =1 branches (the combine/prim live on in the staged
-		 * material) and left no DL=0 feed. Capture was snapshotting the world's render
-		 * mode, so the full-screen fade inherited the wrong depth/cycle. Feed the
-		 * reference render mode before staging (S7 pattern, 36b1d65). Geometry is left
-		 * alone: the reference tint changed none, so it keeps the inherited G_FOG. */
-		turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+		 * material). The full-screen fade gets its cycle from the frame mirror below and
+		 * its render-mode fields from the CLD_SURF word this site owns; the walk call keeps
+		 * the inherited render-mode funnel mirror exact. Geometry is left alone: the
+		 * reference tint changed none, so it keeps the inherited G_FOG. */
 		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 		turok_native_walk_render_mode((uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
 
 		/* T5: the tint OWNS its draw state. The frame base supplies only what tengine mirrors
-		 * — fog colour/mul/offset (:1522-1527), the aspect triple and the depth source; every
-		 * other field comes from the three feeds above, which STAY until T6 so the st==NULL
-		 * A/B arm remains computable. */
+		 * — fog colour/mul/offset (:1522-1527), the aspect triple and the depth source; the
+		 * cycle is the site's own 1-cycle feed above and the render-mode fields come from the
+		 * CLD_SURF word below. */
 		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 		uint32_t		idx;
 
@@ -2154,9 +2154,10 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 		 * with the live G_ZBUFFER bit and the frame's depth source — the tint emits neither. */
 		ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
 		/* gf: VERIFIED inherited — the S13 state half above emits no geometry-mode op (only
-		 * cycle + render mode, and the reference tint changed none either), so the draw keeps
-		 * the G_FOG the world left behind; read the walk's live bit through the funnel mirror
-		 * instead of the frame base (whose gf is the frame fog-gate, not the live mode). */
+		 * the frame cycle mirror + render mode, and the reference tint changed none either),
+		 * so the draw keeps the G_FOG the world left behind; read the live bit through the
+		 * funnel mirror instead of the frame base (whose gf is the frame fog-gate, not the
+		 * live mode). */
 		ds.gf = (uint8_t) tgfx_drawstate_last_geomfog();
 
 		idx = tgfx_native_stage_tint_state(Color, &ds);
@@ -3259,7 +3260,6 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	/* rdpinit_dl's only native-consumed state: the 1-cycle type. Its scissor is
 	 * mirrored by the camera's S4 path; the texture/combinekey words have no
 	 * native reader. */
-	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
 	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 }
 

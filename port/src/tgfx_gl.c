@@ -2725,7 +2725,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     pixwatch_draw('M', i, mat, mp);
 }
 
-/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn() and replayed by
+/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn_state() and replayed by
  * the interpreter at its NOOP marker, so it lands at its DL position with the LIVE MVP (same
  * contract as tgfx_draw_mesh_mvp — see the ordering note in turok_gfx.h). The sky fan is the
  * first user: 12 world-space triangles, modelview identity, per-vertex shade carrying the

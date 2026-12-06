@@ -849,8 +849,10 @@ static void FxSwooshFlush(Gfx **ppDLP, TGfxMaterial *pmat)
 		/* gf: the prologue's ClearGeometryMode clears G_FOG (fx.c:1455) and its SetGeometryMode
 		 * re-asserts only SHADE|SHADING_SMOOTH (fx.c:1456), so the ribbon draws UNFOGGED. */
 		ds.gf = 0;
-		/* cy2: the prologue feeds G_CYC_1CYCLE (fx.c:1453) → 1-cycle, cy2 = 0. The frame base
-		 * cannot supply this: under USE_FOG tengine leaves it at 2CYCLE (tengine.c:1081/1151). */
+		/* cy2: the reference prologue op was G_CYC_1CYCLE (its native walk feed was removed in
+		 * T6; fx.c:1453 is the geometry clear that followed it) → 1-cycle, cy2 = 0. The frame
+		 * base cannot supply this: under USE_FOG tengine leaves it at 2CYCLE
+		 * (tengine.c:1081/1151). */
 		ds.cy2 = 0;
 		/* dt: the walk's depth-test expression with this site's own cycle —
 		 * (zbuf || zs_prim) && cycle∈{0,1}; the trailing && 1 IS that cycle guard, true because
@@ -1446,11 +1448,9 @@ void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 	current_combine_mode = G_CC_SHADE__G_CC_SHADE ;
 	CTextureLoader__InvalidateTextureCache();
 	/* ★ S9 STATE HALF: e718ccc removed the swoosh prologue's RenderMode + geometry
-	 * emit with the =1 branches; the two assignments above keep the MATERIAL right but
-	 * never fed the native copies, so the staged ribbon captured the world's state
-	 * (fog on, lit, one-sided, depth-write on) instead of "fog+lighting cleared, two
-	 * sided, ZB_XLU_SURF". Feed the copies before staging (S7 pattern, 36b1d65). */
-	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+	 * emit with the =1 branches; the two assignments above keep the MATERIAL right. The
+	 * staged ribbon's explicit state is built from these same ops at the stage site, and
+	 * the walk calls below keep the inherited funnel mirrors exact (S7 pattern, 36b1d65). */
 	turok_native_walk_render_mode((uint32_t) (G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2));
 	turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG), 0u);
 	turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));

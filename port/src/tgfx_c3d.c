@@ -2719,7 +2719,7 @@ int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_S
  *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — per-rung matrices baked CPU-side, world-space)
  *   S10 HUD/text   -> tgfx_draw_dyn_mvp, QUADS_NDC (3DS-7c — screen-space, 4 verts -> 6, MONO transform)
  *   S11 automap    -> tgfx_draw_dyn_mvp, LINES (3DS-7d — CPU NDC expansion to quads, then the 2-D submit)
- *   S13 tint       -> tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e — the tint rides the
+ *   S13 tint       -> tgfx_native_stage_tint_state -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e — the tint rides the
  *                     S10 transport; the seam adds only its own material (PRIMITIVE + PASS_CLD_SURF_2D)
  *                     and the requirement that it replay at its DL marker, under the HUD)
  *   S4  frame setup -> no GPU transport of its own: it RECORDS (projection/viewport/scissor/frame clear/
@@ -2751,7 +2751,7 @@ int  tgfx_native_seam_supported(uint32_t seam)
         case TGFX_SEAM_S10:  /* HUD/text/menus — tgfx_draw_dyn_mvp (QUADS_NDC, 3DS-7c) */
         case TGFX_SEAM_S11:  /* automap lines  — tgfx_draw_dyn_mvp (LINES -> NDC quads, 3DS-7d) */
         case TGFX_SEAM_S12:  /* sun / lens flare — CPU ray (Sun__NativeOpacity), no GPU transport (3DS-7f) */
-        case TGFX_SEAM_S13:  /* screen tint    — tgfx_native_stage_tint -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e) */
+        case TGFX_SEAM_S13:  /* screen tint    — tgfx_native_stage_tint_state -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e) */
         case TGFX_SEAM_S14:  /* title/attract  — S4 + S10 + S6, no transport of its own (3DS-7f) */
             return 1;
         default:
@@ -5532,7 +5532,7 @@ void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
 
 /* ============================ dynamic geometry ============================ */
 /* A retained vertex pool is not needed by this backend: every dynamic consumer stages through
- * `tgfx_native_stage_dyn` (which COPIES into the frame pool) and replays through `tgfx_draw_dyn_mvp`.
+ * `tgfx_native_stage_dyn_state` (which COPIES into the frame pool) and replays through `tgfx_draw_dyn_mvp`.
  * These stay as the documented no-ops the HAL allows (a caller that allocates and then draws through
  * `tgfx_dyn_alloc` is using the PC-only immediate path, which has no C3D arm). */
 TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
@@ -5633,7 +5633,7 @@ static int c3d_expand_lines(const TGfxVtxDyn *v, int nv, const float *mp, float 
 void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px)
 {
     /* HAL immediate entry. No game caller uses it (the automap stages through
-     * tgfx_native_stage_dyn so its lines replay at their DL marker, in order); it exists for the HAL
+     * tgfx_native_stage_dyn_state so its lines replay at their DL marker, in order); it exists for the HAL
      * contract, so the vertices are taken as already CLIP-SPACE (identity MVP), which is the only space
      * an un-staged caller could be in without a matrix. Colour comes from the per-vertex shade, so the
      * material is the same untextured PRIMITIVE one the map stages — with blend on and depth off, the
@@ -5814,7 +5814,7 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
 /* ★ 3DS-7c — the HAL's immediate 2-D path, mirroring tgfx_gl.c's `tgfx_2d_begin`/`emit_quad`: the caller
  * supplies N64 SCREEN PIXELS under the ortho that `tgfx_2d_begin(w,h)` declares, and the backend turns
  * each rect into the same screen-space quad the staged S10 consumer stages. (The game's HUD does NOT use
- * this path — it stages through `tgfx_native_stage_dyn` so its draws replay at their DL marker; these
+ * this path — it stages through `tgfx_native_stage_dyn_state` so its draws replay at their DL marker; these
  * exist for the HAL contract and for `tgfx_fullscreen_tint`.) */
 static int s_2d_w = 320, s_2d_h = 240;
 void tgfx_2d_begin(int w, int h) { if (w > 0) s_2d_w = w; if (h > 0) s_2d_h = h; }

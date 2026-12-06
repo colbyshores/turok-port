@@ -1635,10 +1635,9 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
 	/* ★ STATE HALF: e718ccc removed the bar's direct gDPSetRenderMode(XLU_SURF) and its
 	 * ClearGeometryMode(LIGHTING|CULL_BACK|TEXTURE_GEN|FOG)+Set(SHADE|SMOOTH) with the =1
-	 * branches and left no DL=0 feed. The material still names XLU_SURF literally, but
-	 * turok_native_capture_state() was snapshotting the world's fog/depth; feed the copies
-	 * before DrawBar stages (S7 pattern, 36b1d65). */
-	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+	 * branches. The material still names XLU_SURF literally; the bar's explicit draw state
+	 * is built from these same ops, and the walk calls keep the inherited funnel mirrors
+	 * exact (S7 pattern, 36b1d65). */
 	turok_native_walk_render_mode((uint32_t) (G_RM_XLU_SURF | G_RM_XLU_SURF2));
 	turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG), 0u);
 	turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));
@@ -1993,8 +1992,7 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 
 			/* T5: the bar OWNS its draw state. The frame base supplies only the mirrored
 			 * fields (fog colour/mul/offset, aspect triple, depth source); everything else
-			 * comes from CPause__InitPolygon's own state feeds (:1641-1644), which stay until
-			 * T6 so the st==NULL A/B arm remains computable. */
+			 * comes from CPause__InitPolygon's own state ops (:1641-1644), decoded here. */
 			TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 
 			/* df/du/dc/zm: the render mode InitPolygon emitted at :1642 — a RAW walk feed of

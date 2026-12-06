@@ -264,11 +264,11 @@ void CGeometry__ResetDrawModes(void)
 #define turokEmitPipeSync(p)				((void)0)
 #define turokEmitBlendColor(p, r, g, b, a)	((void)0)
 #define turokEmitAlphaCompare(p, f)			((void)0)
-/* DL=0: render/geometry modes feed the native copies directly (todo 8/9); the staged
- * record captures them at stage time. Render-mode semantics probed verbatim.
+/* DL=0: render/geometry mode emits maintain the native funnel mirrors; the staged record gets
+ * its own explicit state from the call site. Render-mode semantics probed verbatim.
  * T2: also remember the resolved word this function last emitted, so a migrated stage site can
- * decode its own draw's depth/combiner fields without reading the walk copy (SetRenderMode may
- * translate a request before emitting, so `newRenderMode` is not always the walk word). */
+ * decode its own draw's depth/combiner fields without reading the inherited mirror (SetRenderMode
+ * may translate a request before emitting, so `newRenderMode` is not always the emitted word). */
 static uint32_t s_native_staged_rm;
 #define turokEmitRenderMode(pp, a, b) \
 		(s_native_staged_rm = (uint32_t)((a) | (b)), \
@@ -1883,14 +1883,14 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 		{
 			/* ★ S7 STATE HALF (dlists.c shadow_state_dl / decal_shadow_state_dl). At
 			 * TUROK_GBI_DL=1 this function emitted the state block as a display list, so
-			 * the interpreter walk fed the native state copies and the staged record
-			 * carried the shadow's OWN depth state (DECAL -> ZMODE_DEC, no depth write).
-			 * e718ccc stripped that emit along with the =1 branches and left no feed for
-			 * the DL=0 path: the record captured the PREVIOUS draw's state (ZMODE_INTER,
-			 * depth writes ON), so the decal z-fought the ground it lies on and all but
-			 * vanished (measured: 9 px / max delta 8 LSB for the whole shadow pass).
-			 * Feed the same ops here, BEFORE staging so turok_native_capture_state()
-			 * snapshots them. The native material still carries combine/texture/PRIM. */
+			 * the walk fed the native state copies and the staged record carried the
+			 * shadow's OWN depth state (DECAL -> ZMODE_DEC, no depth write). e718ccc
+			 * stripped that emit along with the =1 branches, so the shadow's explicit
+			 * state is built below from the SAME ops: earlier captures took the PREVIOUS
+			 * draw's state (ZMODE_INTER, depth writes ON), and the decal z-fought the
+			 * ground it lies on (measured: 9 px / max delta 8 LSB for the whole shadow
+			 * pass). The walk emits below also keep the inherited funnel mirrors exact.
+			 * The native material still carries combine/texture/PRIM. */
 			turokEmitClearGeometryMode(ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
 			turokEmitSetGeometryMode(ppDLP, G_SHADE | G_SHADING_SMOOTH | G_FOG);
 			turokEmitRenderMode(ppDLP, G_RM_FOG_SHADE_A,
@@ -1915,7 +1915,8 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 		if (idx != 0)
 		{
 			/* The marker replays the static quad mesh with the interpreter's live MP
-			 * (= this shadow's matrix); the state half above already fed the copies. */
+			 * (= this shadow's matrix); the state half above already built this shadow's
+			 * explicit state. */
 
 			CGeometry__ResetDrawModes();
 			CTextureLoader__InvalidateTextureCache();
