@@ -1819,7 +1819,8 @@ static uint32_t turokNativeStageShadow(BOOL Decal, BYTE Alpha)
 }
 
 /* Census (TUROK_NATIVE_SHADOWLOG=1): count native vs GBI shadows per frame, so "S7 is on" is
- * measured rather than assumed (the same instrument shape as S6's SKYLOG / S1's MORPHLOG). */
+ * measured rather than assumed (the same instrument shape as S6's SKYLOG / S1's MULTIPARTLOG;
+ * the old S1 MORPHLOG census was folded into MULTIPARTLOG in iter 35). */
 static void turokShadowCensus(int native)
 {
 	extern char *getenv(const char *);
@@ -1916,7 +1917,9 @@ void CGeometry__RequestBlock(CGeometry *pThis, CCartCache *pCache,
  *
  * Only called under `g_turok_native & TGFX_SEAM_S1`; the caller still builds the
  * Gfx display list (Phase 5 removes it), so Fast3D fallback stays live. Content-
- * hash dedup makes a cart-cache re-decompress reuse the already-created mesh.
+ * hash dedup makes a cart-cache re-decompress reuse the already-created mesh — EXCEPT
+ * multi-part nodes, whose hash is salted per section (see the iter-35 note at the
+ * build site): those are private/dynamic and are rebuilt on a cache relocation.
  * -------------------------------------------------------------------------- */
 static uint64_t turokNativeHash(const void *a, size_t na, const void *b, size_t nb)
 {
@@ -1931,8 +1934,34 @@ static uint64_t turokNativeHash(const void *a, size_t na, const void *b, size_t 
 	return h;
 }
 
+/* Multi-part-node fix A/B lever (default ON). TUROK_NATIVE_MORPHFIX=0 restores the pre-fix
+ * behavior — every nParts>=3 node left unmapped and no morph re-upload — so the exact geometry
+ * the fix adds can be measured against an otherwise identical native frame. */
+static int turokNativeMorphFixEnabled(void)
+{
+	static int s = -1;
+	if (s < 0) {
+		extern char *getenv(const char*);
+		const char *v = getenv("TUROK_NATIVE_MORPHFIX");
+		s = (v && v[0] == '0' && v[1] == '\0') ? 0 : 1;
+	}
+	return s;
+}
+
+static int turokNativeMultiPartLog(void)
+{
+	static int s = -1;
+	if (s < 0) {
+		extern char *getenv(const char*);
+		const char *v = getenv("TUROK_NATIVE_MULTIPARTLOG");
+		/* Same convention as TUROK_NATIVE_MORPHFIX: "0" disables, unset is off. */
+		s = (v && !(v[0] == '0' && v[1] == '\0')) ? 1 : 0;
+	}
+	return s;
+}
+
 static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newVertices, int nVertices,
-							 uint16_t *prebuiltIdx, int prebuiltNI, uint64_t bakeKey)
+							 uint16_t *prebuiltIdx, int prebuiltNI, uint64_t bakeKey, uint64_t hashSalt)
 {
 	int			slot[VERTEX_CACHE_SIZE];
 	int			nVertexLoads, cVertexLoad, cVertex, cFacet, i, k;
@@ -2024,6 +2053,9 @@ static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newV
 
 	hash = turokNativeHash(newVertices, (size_t) nVertices * sizeof(Vtx),
 	                       idx, (size_t) k * sizeof(uint16_t));
+	/* Multi-part nodes get a per-section salt: a morph destination must never dedup onto a
+	 * frame-source part's mesh, because CGeometry__Morph updates the destination in place. */
+	if (hashSalt) { hash ^= hashSalt; if (!hash) hash = 1; }
 	mesh = tgfx_mesh_create((const TGfxVtxN64*) newVertices, nVertices, idx, k, hash);
 
 	if (bBuilt)
@@ -2031,27 +2063,6 @@ static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newV
 	return mesh;
 }
 
-/* GBI-free S1 capability census: sections belonging to a MORPH node (nParts >= 3) keep their
- * Gfx display list instead of a static VBO — see the build site in CGeometry__Decompress. Count
- * them so "how much geometry does this cost us" is measured, not guessed (TUROK_NATIVE_MORPHLOG). */
-void turokNativeMorphSectionSkipped(void)
-{
-	static int s_sections = 0;
-	static int s_log = -1;
-
-	s_sections++;
-	if (s_log < 0)
-	{
-		extern char *getenv(const char*);
-		s_log = (getenv("TUROK_NATIVE_MORPHLOG") != NULL) ? 1 : 0;
-	}
-	if (s_log && (s_sections & 31) == 0)
-	{
-		extern int fprintf(void *, const char *, ...);
-		extern void *stderr;
-		fprintf(stderr, "[native] morph sections kept on the GBI path: %d\n", s_sections);
-	}
-}
 #endif /* PLATFORM_PORT */
 
 void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
@@ -2653,27 +2664,43 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				 * PD-revision 4: the mesh is owned by THIS cache entry — when the cart cache drops the
 				 * block (it re-decompresses at a new address by design) the handle is released at
 				 * end of frame instead of leaking for the session.
-				 * ★ MORPH NODES ARE NOT STATIC (iter 34): CGeometry__Morph (below, ~2240) overwrites a
-				 * section's Vtx array IN PLACE every frame — it blends this node's frame parts
-				 * (parts 2..nParts-1) into the DESTINATION part (index `even_odd`), and
-				 * CGameSimpleInstance__Draw / the animated draw alternate which part they submit
-				 * (romstruc.c:1743/1746, :10042 — warp portals and AI_IsMorph objects). A VBO built
-				 * once at decompress is therefore stale *and* built from a different part than the
-				 * one the engine is morphing. The structural marker for "this node can morph" is
-				 * exactly CGeometry__Morph's own gate, `nParts >= 3`, so those sections keep their
-				 * Gfx display list (Fast3D fallback by capability, the same native-vs-GBI decision PD
-				 * makes at the emit site — ../perfect_dark/docs/gbi_removal/44_kill_the_gbi_log.md
-				 * §43.26). A dynamic-vertex mesh (tgfx_mesh_update_verts) is the perf follow-up. */
+				 * ★ MULTI-PART NODES (iter 35): `nParts >= 3` is CGeometry__Morph's gate, but it is
+				 * ALSO how AI_OBJECT_CHARACTER_HUMAN1 / the player select a switchable model part —
+				 * every part is a complete static model. Build a mesh for every part. A true morph
+				 * node's destination part is stale after decompress; CGeometry__Morph (below)
+				 * re-uploads it from the live in-place array via tgfx_mesh_update_verts(). Under
+				 * TUROK_GBI_DL=0 there is no Gfx fallback, so skipping these sections would draw
+				 * nothing. */
 				if (g_turok_native & TGFX_SEAM_S1) {
-					if (nParts >= 3) {
-						turokNativeMorphSectionSkipped();
+					/* MULTI-PART NODES ARE TWO THINGS (iter 35): `nParts >= 3` is not only the
+					 * morph gate. AI_OBJECT_CHARACTER_HUMAN1 ("only human with switchable
+					 * models") and the player pick a PART through
+					 * CGameObjectInstance__GetModelIndex — every part is a complete static model.
+					 * The old skip treated *every* parts>=3 node as morph and left those
+					 * switchable-model limbs/hands/water with no mesh (drawn as nothing). Build a
+					 * mesh for every part instead. True morph nodes (portals/morph props) have a
+					 * stale destination part after decompress; CGeometry__Morph re-uploads it each
+					 * frame through tgfx_mesh_update_verts(). Salt the dedup hash for these nodes
+					 * so a morph destination cannot alias a frame-source part's mesh. */
+					if (nParts >= 3 && !turokNativeMorphFixEnabled()) {
+						/* A/B arm: pre-fix behavior — multi-part node stays unmapped. */
 					}
 					else {
+						uint64_t hashSalt = 0;
+						if (nParts >= 3)
+							hashSalt = (uint64_t)(uintptr_t) newVertices * 0x9E3779B97F4A7C15ULL;
 						tgfx_owner_begin(*ppceTarget);
 						pbNewGameSection->m_tgfxMesh =
 							(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices,
-							                                     pbBakeIdx, nBakeNI, nBakeKey);
+							                                     pbBakeIdx, nBakeNI, nBakeKey, hashSalt);
 						tgfx_owner_end();
+						if (nParts >= 3 && turokNativeMultiPartLog()) {
+							static int s_bld;
+							if ((s_bld++ % 32) == 0)
+								fprintf(stderr, "[multipart] build #%d nParts=%d part=%d sect=%d nv=%d mesh=%ld\n",
+								        s_bld, nParts, (int) cPart, (int) cSection, nVertices,
+								        (long) pbNewGameSection->m_tgfxMesh);
+						}
 					}
 				}
 				if (pbBakeIdx) { free(pbBakeIdx); pbBakeIdx = NULL; }
@@ -2895,6 +2922,27 @@ void CGeometry__Morph(CGeometry *pThis, int nNode, float Frame)
 								pDestVert->n.n[2] = BlendChar(c1, c2, pV1->n.n[2], pV2->n.n[2]);
 							}
 						}
+
+#ifdef PLATFORM_PORT
+						/* Native mesh: the destination part's VBO/AABB was built at decompress
+						 * from the initial array. Mirror this frame's in-place blend into the
+						 * mesh so the drawn part (portals, morph props, animated water) is the
+						 * live pose rather than the decompress-time one. */
+						if ((g_turok_native & TGFX_SEAM_S1) && turokNativeMorphFixEnabled() && nDestVertices > 0 &&
+						    (nVertices[0] == nDestVertices) && (nVertices[1] == nDestVertices)) {
+							CGameSection *pGameSect = (CGameSection*) CIndexedSet__GetBlock(&isDestSection, 0);
+							if (pGameSect && pGameSect->m_tgfxMesh != (DWORD) TGFX_NULL) {
+								tgfx_mesh_update_verts((TGfxMesh) pGameSect->m_tgfxMesh,
+								                       (const TGfxVtxN64 *) destVertices, nDestVertices);
+								if (turokNativeMultiPartLog()) {
+									static int s_upd;
+									if ((s_upd++ % 32) == 0)
+										fprintf(stderr, "[multipart] update #%d nv=%d mesh=%ld\n",
+										        s_upd, nDestVertices, (long) pGameSect->m_tgfxMesh);
+								}
+							}
+						}
+#endif
 
 						CIndexedSet__Destruct(&isDestSection);
 						CIndexedSet__Destruct(&isSection[0]);

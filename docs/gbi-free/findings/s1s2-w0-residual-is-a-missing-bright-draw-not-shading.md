@@ -60,8 +60,9 @@ bbox intersects `x[138,172] y[205,250]`. Two candidates then separate cleanly:
   "morph sections stale" as open under the combiner-fidelity box). A morph section would draw the
   *rest* pose, i.e. displaced, exactly a thin bright object vanishing.
 
-`TUROK_NATIVE_MORPHLOG=1` (`geometry.c:1855`) already counts morph draws — a hit at the fire pit
-would settle it without new code.
+`TUROK_NATIVE_MULTIPARTLOG=1` (the old `TUROK_NATIVE_MORPHLOG` census was folded into it in iter 35)
+already counts morph builds and morph re-uploads — a hit at the fire pit would settle it without new
+code.
 
 ## Applies to
 P1 world parity, and the general method: once `mae` is ~1 LSB, "a localized max_delta blob" must be

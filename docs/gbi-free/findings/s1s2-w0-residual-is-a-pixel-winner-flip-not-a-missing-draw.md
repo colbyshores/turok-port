@@ -82,7 +82,7 @@ neighbourhood mean was dominated by the well itself, so that statistic could not
 stands; the inference (missing draw) is retracted** — the same rule iter 51 applied to iter 50.
 The earlier prompt wording "wrong depth for that section, or a morph section staged from a stale
 static mesh" is now half-closed: it is a depth-contest *pixel*, not a displaced/stale mesh
-(`TUROK_NATIVE_MORPHLOG=1` at warp 0 = 32 morph sections kept on the GBI path, i.e. all morph geometry
+(`TUROK_NATIVE_MORPHLOG=1` — since folded into `TUROK_NATIVE_MULTIPARTLOG=1` in iter 35 — at warp 0 = 32 morph sections kept on the GBI path, i.e. all morph geometry
 still renders through the reference, so a morph section cannot be the owner of a native-only pixel).
 
 ## Applies to

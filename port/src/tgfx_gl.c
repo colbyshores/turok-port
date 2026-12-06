@@ -1251,6 +1251,32 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
         if (s_meshes[i].used && s_meshes[i].hash == content_hash) return (TGfxMesh)(i + 1);
     return TGFX_NULL;
 }
+/* Morph destination sections (CGeometry__Morph) blend new positions/normals into the live Vtx
+ * array each frame. Refresh the static VBO in place and the CPU copy/AABB the near-clipper uses.
+ * Same context discipline as create: Fast3D owns the bindings at rest (MIXED-MODE HAZARD #2). */
+void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
+    int i = (int)m - 1;
+    if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    if (!v || nv <= 0 || nv != s_meshes[i].nverts || !s_meshes[i].verts) return;
+    {
+        GLint cre_vao = 0, cre_abuf = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cre_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &cre_abuf);
+        glBindVertexArray(s_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+        glBufferSubData(GL_ARRAY_BUFFER, 0,
+                        (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v);
+        glBindVertexArray((GLuint) cre_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint) cre_abuf);
+    }
+    memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+      for (int j = 0; j < nv; j++) {
+          const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
+          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      }
+      for (int k = 0; k < 3; k++) { s_meshes[i].mn[k] = mn[k]; s_meshes[i].mx[k] = mx[k]; } }
+}
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;

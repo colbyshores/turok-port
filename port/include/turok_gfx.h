@@ -489,6 +489,10 @@ void    tgfx_tex_release(TGfxTex t);
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash);
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash);
 void     tgfx_mesh_release(TGfxMesh m);
+/* Morph nodes rewrite their destination section's Vtx array in place every frame
+ * (CGeometry__Morph). Re-upload the live array and refresh the object-space AABB so the
+ * near-clip path sees the current pose. `nv` must equal the count the mesh was created with. */
+void     tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
 void     tgfx_draw_mesh(TGfxMesh m);
 

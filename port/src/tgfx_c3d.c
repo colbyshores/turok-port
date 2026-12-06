@@ -68,11 +68,14 @@ typedef struct {
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
     float      mn[3], mx[3];
-    /* 3DS-3: the GPU's view of this mesh. Built ONCE, at create, and never edited afterwards —
-     * vault `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent`: a BufInfo mutated after it
-     * has been submitted keeps the OLD configuration on the GPU, silently. The retained mesh is
-     * immutable by construction (the cart cache re-creates a block at a new address rather than
-     * writing through it), so one build at create time is also all that is ever needed.
+    /* 3DS-3: the GPU's view of this mesh. `bi` is built ONCE, at create, and never edited
+     * afterwards — vault `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent`: a BufInfo
+     * mutated after it has been submitted keeps the OLD configuration on the GPU, silently.
+     * Note the current draw does NOT submit `bi`; it expands `verts` on the CPU each frame
+     * (tgfx_c3d.c, the draw's per-vertex peek/poke). `verts` is therefore written through by
+     * tgfx_mesh_update_verts() for morph destinations, while `bi` stays build-once. If the
+     * BufInfo draw is ever revived, that write-through needs a GSPGPU_FlushDataCache (the ARM
+     * D-cache is not coherent with PICA DMA; create has the same latent gap today).
      * `bi_ok` being 0 means the linearAlloc failed: the draw then skips this mesh rather than
      * submitting a BufInfo that points at nothing (a silent GPU hang class). */
     C3D_BufInfo bi;
@@ -1253,6 +1256,22 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
     for (int i = 0; i < s_nmesh; i++)
         if (s_meshes[i].used && s_meshes[i].hash == content_hash) return (TGfxMesh)(i + 1);
     return TGFX_NULL;
+}
+/* Morph destination sections (CGeometry__Morph) rewrite the live Vtx array each frame. The retained
+ * `verts` copy is exactly what the current draw expands per vertex, so an in-place memcpy is the
+ * whole upload; refresh the object-space AABB too. (The retained BufInfo is built once and is not
+ * the draw's source today — see the struct comment for the flush a revived BufInfo path would need.) */
+void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
+    int i = (int)m - 1;
+    if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    if (!v || nv <= 0 || nv != s_meshes[i].nv || !s_meshes[i].verts) return;
+    memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+      for (int j = 0; j < nv; j++) {
+          const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
+          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      }
+      for (int k = 0; k < 3; k++) { s_meshes[i].mn[k] = mn[k]; s_meshes[i].mx[k] = mx[k]; } }
 }
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
