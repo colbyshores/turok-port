@@ -1857,15 +1857,31 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 		uint32_t	idx = 0;
 
 		if ((g_turok_native & TGFX_SEAM_S7) && tgfx_native_seam_supported(TGFX_SEAM_S7))
+		{
+			/* ★ S7 STATE HALF (dlists.c shadow_state_dl / decal_shadow_state_dl). At
+			 * TUROK_GBI_DL=1 this function emitted the state block as a display list, so
+			 * the interpreter walk fed the native state copies and the staged record
+			 * carried the shadow's OWN depth state (DECAL -> ZMODE_DEC, no depth write).
+			 * e718ccc stripped that emit along with the =1 branches and left no feed for
+			 * the DL=0 path: the record captured the PREVIOUS draw's state (ZMODE_INTER,
+			 * depth writes ON), so the decal z-fought the ground it lies on and all but
+			 * vanished (measured: 9 px / max delta 8 LSB for the whole shadow pass).
+			 * Feed the same ops here, BEFORE staging so turok_native_capture_state()
+			 * snapshots them. The native material still carries combine/texture/PRIM. */
+			turokEmitClearGeometryMode(ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
+			turokEmitSetGeometryMode(ppDLP, G_SHADE | G_SHADING_SMOOTH | G_FOG);
+			turokEmitRenderMode(ppDLP, G_RM_FOG_SHADE_A,
+			                    Decal ? G_RM_ZB_XLU_DECAL2 : G_RM_ZB_CLD_SURF2);
+
 			idx = turokNativeStageShadow(Decal, Alpha);
+		}
 
 		turokShadowCensus(idx != 0);
 
 		if (idx != 0)
 		{
-			/* The DL's STATE half, then the marker that replays the static quad mesh with the
-			 * interpreter's live MP (= this shadow's matrix), then the DL's clip-ratio restore —
-			 * exactly the sequence shadow_geom_dl would have emitted, minus the vertex load. */
+			/* The marker replays the static quad mesh with the interpreter's live MP
+			 * (= this shadow's matrix); the state half above already fed the copies. */
 
 			CGeometry__ResetDrawModes();
 			CTextureLoader__InvalidateTextureCache();
