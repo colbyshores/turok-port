@@ -2138,7 +2138,28 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 		turok_native_walk_render_mode((uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
 
-		uint32_t idx = tgfx_native_stage_tint(Color);
+		/* T5: the tint OWNS its draw state. The frame base supplies only what tengine mirrors
+		 * — fog colour/mul/offset (:1522-1527), the aspect triple and the depth source; every
+		 * other field comes from the three feeds above, which STAY until T6 so the st==NULL
+		 * A/B arm remains computable. */
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+		uint32_t		idx;
+
+		/* df/du/dc/zm: the render mode THIS site emitted 2 lines above, decoded verbatim
+		 * (CLD_SURF: no fog blend, no Z compare, no Z update, ZMODE_OPA). */
+		tgfx_drawstate_apply_rendermode(&ds, (uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
+		/* cy2: the site's own cycle emit above is G_CYC_1CYCLE (raw index 0) -> cy2 = 0. */
+		ds.cy2 = 0;
+		/* dt: gfx_compute_depth_state at the site's own cycle (0 -> the cycle gate passes)
+		 * with the live G_ZBUFFER bit and the frame's depth source — the tint emits neither. */
+		ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
+		/* gf: VERIFIED inherited — the S13 state half above emits no geometry-mode op (only
+		 * cycle + render mode, and the reference tint changed none either), so the draw keeps
+		 * the G_FOG the world left behind; read the walk's live bit through the funnel mirror
+		 * instead of the frame base (whose gf is the frame fog-gate, not the live mode). */
+		ds.gf = (uint8_t) tgfx_drawstate_last_geomfog();
+
+		idx = tgfx_native_stage_tint_state(Color, &ds);
 		if (idx != 0)
 		{
 			return;

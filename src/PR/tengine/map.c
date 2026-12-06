@@ -480,6 +480,7 @@ static void MapNativeVert(Vtx *v)
 static void MapNativeFlush(Gfx **ppDLP)
 {
 	TGfxMaterial	mat;
+	TGfxDrawState	ds;
 	uint32_t		idx;
 
 	if (s_mapNativeN >= 2)
@@ -520,7 +521,21 @@ static void MapNativeFlush(Gfx **ppDLP)
 		turok_native_walk_geometry_mode(0xffffffffu, 0u);
 		turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));
 
-		idx = tgfx_native_stage_dyn(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES);
+		/* T3: this draw owns its state. The frame base supplies fog colour/mul/off, the aspect
+		 * triple and dsp (the depth-source bit the frame feeds track); every field the map's own
+		 * ops set is derived from those ops, not read back from the walk copies. */
+		ds = *tgfx_drawstate_get_frame();
+		/* cy2: the map feeds G_CYC_1CYCLE just above -> raw cycle index 0 -> 2-cycle off. */
+		ds.cy2 = 0;
+		/* df/du/dc/zm: decode the exact render-mode word the map emits above (AA_XLU_LINE). */
+		tgfx_drawstate_apply_rendermode(&ds, (uint32_t) (G_RM_AA_XLU_LINE | G_RM_AA_XLU_LINE2));
+		/* gf: the clear(-1)+set(SHADE|SHADING_SMOOTH) above leaves G_FOG clear -> 0. */
+		ds.gf = 0;
+		/* dt = ((zbuf || dsp) && cycle in {0,1}) ? 1 : 0; the same clear(-1) leaves zbuf=0 and
+		 * cycle is 0 (1-cycle), so the predicate reduces to dsp. */
+		ds.dt = (ds.dsp != 0) ? 1 : 0;
+
+		idx = tgfx_native_stage_dyn_state(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES, &ds);
 		if (idx != 0)
 		{
 			(void) idx;

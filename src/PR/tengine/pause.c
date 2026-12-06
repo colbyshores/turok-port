@@ -1991,7 +1991,28 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 			pmat.tex_q_s     = 0.0f ;
 			pmat.tex_q_t     = 0.0f ;
 
-			pidx = tgfx_native_stage_dyn(dv, 54, &pmat, TGFX_PRIM_TRIS) ;
+			/* T5: the bar OWNS its draw state. The frame base supplies only the mirrored
+			 * fields (fog colour/mul/offset, aspect triple, depth source); everything else
+			 * comes from CPause__InitPolygon's own state feeds (:1641-1644), which stay until
+			 * T6 so the st==NULL A/B arm remains computable. */
+			TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+			/* df/du/dc/zm: the render mode InitPolygon emitted at :1642 — a RAW walk feed of
+			 * G_RM_XLU_SURF|G_RM_XLU_SURF2. Nothing between it and this stage emits a render
+			 * mode (DrawBar's body is vertex math + env probes) and both call sites pair
+			 * InitPolygon/DrawBar adjacently (:2101-2102, :2168-2169), so that word is live
+			 * here. XLU_SURF: no fog blend, no Z compare, no Z update, ZMODE_OPA. */
+			tgfx_drawstate_apply_rendermode(&ds, (uint32_t) (G_RM_XLU_SURF | G_RM_XLU_SURF2));
+			/* cy2: InitPolygon's own cycle feed (:1641) is G_CYC_1CYCLE (raw index 0) -> 0. */
+			ds.cy2 = 0;
+			/* dt: gfx_compute_depth_state at cycle 0 (gate passes) with the live G_ZBUFFER bit
+			 * and the frame's depth source — the bar emits neither. */
+			ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
+			/* gf: InitPolygon CLEARS G_FOG (:1643) and re-sets only SHADE|SHADING_SMOOTH
+			 * (:1644), so the bar never fogs — gf=0, NOT the frame base's fog-gate value. */
+			ds.gf = 0;
+
+			pidx = tgfx_native_stage_dyn_state(dv, 54, &pmat, TGFX_PRIM_TRIS, &ds) ;
 			{
 				extern char *getenv(const char *) ;
 				if (getenv("TUROK_PAUSEBARLOG"))

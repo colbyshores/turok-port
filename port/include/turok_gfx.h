@@ -677,6 +677,17 @@ void tgfx_drawstate_frame_fog_position(int min, int max);   /* gSPFogPosition ar
 void tgfx_drawstate_frame_cycle(uint32_t cyc);         /* G_CYC_* pre-shifted word            */
 void tgfx_drawstate_frame_depth_source(int prim);      /* gDPSetDepthSource                   */
 const TGfxDrawState *tgfx_drawstate_get_frame(void);
+/* The exact word of the most recent render-mode emit, tracked globally in
+ * turok_native_walk_render_mode. A draw site that inherits its render mode (emitted by
+ * another TU or earlier in its own) decodes df/du/dc/zm from this instead of reading the
+ * walk copies — valid only while NO render-mode emit runs between the emit it needs and
+ * its stage (TUROK_EXPLSTATE_CENSUS=1 is the standing check). */
+uint32_t tgfx_drawstate_last_rendermode(void);
+/* Funnel mirrors of the walk geometry-mode bits (G_FOG / G_ZBUFFER), maintained inside
+ * turok_native_walk_geometry_mode. A draw site that inherits its geometry state reads these
+ * instead of the walk copies — same no-intervening-emit rule as the render-mode mirror. */
+int tgfx_drawstate_last_geomfog(void);
+int tgfx_drawstate_last_zbuf(void);
 void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word);
 
 uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */

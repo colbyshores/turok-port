@@ -76,7 +76,7 @@ void tgfx_native_announce(void)
         extern int  g_cfg_nativemip;   /* 3DS-6: the mip-chain knob (config.c, turok.cfg `nativemip`) */
         /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
          * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
-         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S5|S7) means the world,
+         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S6|S7) means the world,
          * shadows and node transforms are native and the sky/HUD/particles/map are not. Without this
          * number a `native all` arm on the device looks like four silent regressions. */
         unsigned sup = 0;
@@ -948,6 +948,9 @@ void turok_native_publish_lights(void)
 static uint8_t  s_nat_fog_col[4] = { 0, 0, 0, 255 };
 static int16_t  s_nat_fog_mul = 0, s_nat_fog_off = 0;
 static uint32_t s_nat_geom_mode = 0;
+static uint32_t s_last_rm;   /* exact word of the most recent render-mode emit (T3 prep) */
+static int      s_last_gf;   /* funnel mirrors of the geometry-mode G_FOG / G_ZBUFFER bits */
+static int      s_last_zbuf;
 static uint32_t s_nat_other_h = 0, s_nat_other_l = 0;
 static float    s_nat_aspect_ofs = 0.0f, s_nat_aspect_scale = 1.0f, s_nat_aspect_ratio = 1.0f;
 static int      s_nat_aspect_fb = 0;
@@ -956,7 +959,14 @@ void turok_native_walk_fog(int16_t mul, int16_t offset) { s_nat_fog_mul = mul; s
 void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 { s_nat_fog_col[0] = r; s_nat_fog_col[1] = g; s_nat_fog_col[2] = b; s_nat_fog_col[3] = a; }
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set)
-{ s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set; }
+{
+    s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set;
+    /* T3 prep: funnel mirrors for the two geometry bits a migrated draw site needs when it
+     * INHERITS its geometry state (e.g. the sky's GEOM_CLR(G_FOG) reaching the particle/fx
+     * sites). Exact by construction — every geometry emit routes through here. */
+    s_last_gf    = (s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0;
+    s_last_zbuf  = (s_nat_geom_mode & TUROK_G_ZBUFFER) ? 1 : 0;
+}
 void turok_native_walk_other_mode(uint32_t h, uint32_t l) { s_nat_other_h = h; s_nat_other_l = l; }
 void turok_native_walk_cycle_type(uint32_t cyc)
 { s_nat_other_h = (s_nat_other_h & ~(3u << TUROK_CYCLE_SHIFT)) | (cyc & (3u << TUROK_CYCLE_SHIFT)); }
@@ -975,6 +985,15 @@ void turok_native_walk_render_mode(uint32_t combined)
      * mask = ((1<<29)-1)<<3 (G_MDSFT_RENDERMODE), value ORed unshifted (probed:
      * w0=b900031d w1=combined -> other_mode_l=combined). */
     s_nat_other_l = (s_nat_other_l & ~(((1u << 29) - 1u) << 3)) | combined;
+    /* T3 prep: the exact word every render-mode emit fed, kept as a global mirror so a
+     * draw site that INHERITS its render mode (one emitted by another TU, or earlier in
+     * this TU) can decode its own df/du/dc/zm via tgfx_drawstate_apply_rendermode without
+     * reading the walk copies. geometry.c's TU-local s_native_staged_rm stays: it is the
+     * per-site provenance for sites that emit right before staging. A migrated site may
+     * rely on the global mirror only while NO render-mode emit executes between the emit
+     * whose word it needs and its stage — the census (TUROK_EXPLSTATE_CENSUS=1) is the
+     * standing check. */
+    s_last_rm = combined;
 }
 void turok_native_walk_aspect(float ofs, float scale, float ratio)
 { s_nat_aspect_ofs = ofs; s_nat_aspect_scale = scale; if (ratio != 0.0f) s_nat_aspect_ratio = ratio; }
@@ -1157,6 +1176,15 @@ void tgfx_drawstate_frame_depth_source(int prim)
 }
 
 const TGfxDrawState *tgfx_drawstate_get_frame(void) { return &s_frame_state; }
+
+/* The exact word of the most recent render-mode emit (see the note in
+ * turok_native_walk_render_mode). Initial value 0 == the walk's reset other_mode_l. */
+uint32_t tgfx_drawstate_last_rendermode(void) { return s_last_rm; }
+/* Funnel mirrors of the walk's geometry-mode G_FOG / G_ZBUFFER bits (see the note in
+ * turok_native_walk_geometry_mode). rspinit_dl's Set(G_ZBUFFER) rides the funnel, so the
+ * zbuf mirror reads 1 from the first frame on. */
+int tgfx_drawstate_last_geomfog(void) { return s_last_gf; }
+int tgfx_drawstate_last_zbuf(void) { return s_last_zbuf; }
 
 void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word)
 {

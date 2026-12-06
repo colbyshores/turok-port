@@ -2994,7 +2994,40 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 			pmat.tex_q_s     = (float) multU / 65536.0f;
 			pmat.tex_q_t     = (float) multV / 65536.0f;
 
-			pidx = tgfx_native_stage_dyn(pv, 6, &pmat, TGFX_PRIM_TRIS);
+			/* T4: the billboard owns its draw state. The state that reaches this stage is the
+			 * prologue in CParticleSystem__Draw (particle.c:1966-1967: 1-cycle + the geometry
+			 * clear) plus this particle's own CGeometry__SetRenderMode decision above; nothing
+			 * between them feeds render/geometry/cycle state (CTextureLoader__LoadTexture feeds
+			 * none), so each field is derived from those ops. */
+			{
+				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+				/* fog rgb + fmul/foff, aspect (ao/asc/arat/afb) and dsp: frame-owned — tengine's
+				 * fog block (tengine.c:1521-1527) and its two G_ZS_PRIM feeds are the only
+				 * writers of those on the walk side and every one has a frame mirror. */
+				/* df/du/dc/zm: INHERITED, decoded from the funnel mirror. The decision above
+				 * routes through CGeometry__SetRenderMode (particle.c:2787-2835), which
+				 * TRANSLATES the requested pair before emitting, so the request word is not the
+				 * walk word; the mirror holds the exact resolved word of the last emit, which is
+				 * still this particle's. */
+				tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
+				/* gf: INHERITED on purpose — the prologue's geometry clear drops only
+				 * LIGHTING|CULL_BACK|TEXTURE_GEN and deliberately leaves G_FOG as the reference
+				 * inherited (particle.c:1961-1967), so the funnel mirror IS this site's answer. */
+				ds.gf = tgfx_drawstate_last_geomfog();
+				/* cy2: the prologue feeds G_CYC_1CYCLE (particle.c:1966) → 1-cycle, cy2 = 0. The
+				 * frame base cannot supply it: under USE_FOG tengine leaves it at 2CYCLE
+				 * (tengine.c:1081/1151), and the sky's own 1CYCLE feed is unmirrored. */
+				ds.cy2 = 0;
+				/* dt: the walk's depth-test expression at this site's own cycle —
+				 * (zbuf || zs_prim) && cycle∈{0,1}; the trailing && 1 IS that cycle guard, true
+				 * because the prologue feeds 1CYCLE. G_ZBUFFER is INHERITED (the prologue's
+				 * clear does not touch it) so it comes from the geometry funnel mirror; dsp is
+				 * the frame mirror's. */
+				ds.dt = ((tgfx_drawstate_last_zbuf() || ds.dsp) && 1) ? 1 : 0;
+
+				pidx = tgfx_native_stage_dyn_state(pv, 6, &pmat, TGFX_PRIM_TRIS, &ds);
+			}
 		}
 		if (pidx != 0)
 		{
