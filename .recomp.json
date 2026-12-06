@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Turok: Dinosaur Hunter",
+  "wikidata": "Q2431467",
+  "system": "N64",
+  "type": "port",
+  "project": "Turok PC/3DS Port",
+  "status": "released",
+  "targets": ["Linux", "3DS"],
+  "toolchain": ["SDL2", "OpenGL", "libctru", "Citro3D"],
+  "approach": "Original Iguana/Acclaim engine C compiled natively against a shimmed libultra; F3DEX display lists interpreted by a Fast3D layer into OpenGL (PC) or Citro3D (3DS).",
+  "maintainers": [
+    { "name": "colbyshores", "link": "https://github.com/colbyshores" }
+  ],
+  "original": { "region": "US", "revision": "v1.2" },
+  "tags": ["n64", "3ds", "libultra", "fast3d", "citro3d", "sdl2"],
+  "notes": "Game code compiles unchanged behind platform gates; only port/ is platform-specific. Working: whole tree builds, boots headless, renders the legal screen, and loads the first level as walkable 3D geometry with animated objects drawing. 3DS build runs on hardware and in emulation. Next: gameplay systems, HUD, audio, and the remaining levels. Source-only repository; no game data included."
+}
