@@ -4,7 +4,7 @@
   "wikidata": "Q2431467",
   "system": "N64",
   "type": "port",
-  "project": "Turok PC/3DS Port",
+  "project": "Turok PC/N64/3DS Port",
   "status": "released",
   "targets": ["Linux", "3DS"],
   "toolchain": ["SDL2", "OpenGL", "libctru", "Citro3D"],
