@@ -185,7 +185,10 @@ printf '%s' "$SCENES" | while IFS='|' read -r name frame maxf env; do
   else
     mv "$raw" "$final"
   fi
-  printf '| %s | %s | %s | `%s` | `%s` |\n' "$name" "$name.png" "$frame" "$env" "$sig" >> "$MAN"
+  # recorded provenance only: the binary already inherits the ambient TUROK_NATIVE_EXPLSTATE
+  # (never unset below), so prefix it onto the recorded env string when set.
+  renv="${TUROK_NATIVE_EXPLSTATE:+TUROK_NATIVE_EXPLSTATE=$TUROK_NATIVE_EXPLSTATE }$env"
+  printf '| %s | %s | %s | `%s` | `%s` |\n' "$name" "$name.png" "$frame" "$renv" "$sig" >> "$MAN"
   n=$((n+1))
 done
 

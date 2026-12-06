@@ -1633,6 +1633,15 @@ void CPause__InitPolygon(Gfx **ppDLP)
 	 * (it never goes through CGeometry__SetRenderMode, so `current_render_mode` is NOT the bar's
 	 * mode — a native bar material must name XLU_SURF literally). */
 	CGeometry__SetCombineMode(ppDLP, G_CC_SHADE__G_CC_SHADE) ;
+	/* ★ STATE HALF: e718ccc removed the bar's direct gDPSetRenderMode(XLU_SURF) and its
+	 * ClearGeometryMode(LIGHTING|CULL_BACK|TEXTURE_GEN|FOG)+Set(SHADE|SMOOTH) with the =1
+	 * branches and left no DL=0 feed. The material still names XLU_SURF literally, but
+	 * turok_native_capture_state() was snapshotting the world's fog/depth; feed the copies
+	 * before DrawBar stages (S7 pattern, 36b1d65). */
+	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+	turok_native_walk_render_mode((uint32_t) (G_RM_XLU_SURF | G_RM_XLU_SURF2));
+	turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG), 0u);
+	turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));
 
 	// create a model matrix, with proper 2d coordinates (0,0 topleft)
 	CMtxF__Scale(mfPause, 1, -1, 1);

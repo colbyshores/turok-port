@@ -172,6 +172,13 @@
 			add r9.y, uvx[0].w, r9.y
 		.end
 	.end
+	; PICA's V-origin is opposite GL's for the same uploaded texels, so a draw whose texcoords
+	; match GL samples the texture upside-down here. The proven-correct 3DS GBI route applies
+	; `1.0 - v` (gfx_citro3d.cpp:2371) while uploading texels straight; fold the SAME flip in
+	; after r9 is fully built so the ordinary / quant / texgen lanes all match that route.
+	; (constant in the source1 slot; tgneg/onevec negate idiom per lines 246-247.)
+	mul r9.y, tgneg.y, r9.y          ; -v
+	add r9.y, onevec.y, r9.y         ; 1-v  (== GBI's `1.0f - V`)
 	mov outtc0, r9
 	mov outtc1, r9
 

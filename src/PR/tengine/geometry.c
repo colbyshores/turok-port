@@ -181,6 +181,7 @@ void CGeometry__ResetDrawModes(void)
 
 
 /////////////////////////////////////////////////////////////////////////////
+#ifdef PLATFORM_PORT
 /* ── P5: the combine-mode DECISION is not gateable — and, it turns out, neither is the EMIT ──────
  * `CGeometry__SetCombineMode` is a decision (`current_combine_mode = mode`, which
  * `turokMaterialFromSection` reads to build the native material) followed by an emit. The
@@ -264,10 +265,25 @@ void CGeometry__ResetDrawModes(void)
 #define turokEmitBlendColor(p, r, g, b, a)	((void)0)
 #define turokEmitAlphaCompare(p, f)			((void)0)
 /* DL=0: render/geometry modes feed the native copies directly (todo 8/9); the staged
- * record captures them at stage time. Render-mode semantics probed verbatim. */
-#define turokEmitRenderMode(pp, a, b)		turok_native_walk_render_mode((uint32_t)((a) | (b)))
+ * record captures them at stage time. Render-mode semantics probed verbatim.
+ * T2: also remember the resolved word this function last emitted, so a migrated stage site can
+ * decode its own draw's depth/combiner fields without reading the walk copy (SetRenderMode may
+ * translate a request before emitting, so `newRenderMode` is not always the walk word). */
+static uint32_t s_native_staged_rm;
+#define turokEmitRenderMode(pp, a, b) \
+		(s_native_staged_rm = (uint32_t)((a) | (b)), \
+		 turok_native_walk_render_mode(s_native_staged_rm))
 #define turokEmitClearGeometryMode(pp, m)	turok_native_walk_geometry_mode((uint32_t)(m), 0u)
 #define turokEmitSetGeometryMode(pp, m)		turok_native_walk_geometry_mode(0u, (uint32_t)(m))
+#else
+#define turokEmitCombineMode(...)			gDPSetCombineLERP(__VA_ARGS__)
+#define turokEmitTexLod(p, v)				gDPSetTextureLOD((*(p))++, (v))
+#define turokEmitTextureOff(p)				gSPTexture((*(p))++, 0, 0, 0, G_TX_RENDERTILE, G_OFF)
+#define turokEmitPipeSync(p)				gDPPipeSync((*(p))++)
+#define turokEmitBlendColor(p, r, g, b, a)	gDPSetBlendColor((*(p))++, (r), (g), (b), (a))
+#define turokEmitAlphaCompare(p, f)			gDPSetAlphaCompare((*(p))++, (f))
+/* Render/geometry modes keep the gDP/gSP forms from the N64 block above. */
+#endif
 
 void CGeometry__SetCombineMode(Gfx **ppDLP, DWORD mode)
 {
@@ -1672,7 +1688,14 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 			if ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2))
 			{
-				uint32_t	idx = tgfx_native_stage((TGfxMesh) pGameSect->m_tgfxMesh, &mat);
+				/* T2: this section owns its draw state. Fog/aspect/cycle/depth-source come from
+				 * the frame-owned explicit base; the render-mode word this section emitted supplies
+				 * the combiner/depth bits; G_FOG is the geometry mode we just set. */
+				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+				tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
+				ds.gf = (geomMode & G_FOG) ? 1 : 0;
+				uint32_t	idx = tgfx_native_stage_state((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds);
 				if (idx != 0)
 				{
 					tgfxNativeDraw = TRUE;
@@ -1781,7 +1804,7 @@ static TGfxMesh turokNativeShadowMesh(void)
 }
 
 /* Stage one native shadow draw. Returns the 1-based replay index (0 = keep the GBI display list). */
-static uint32_t turokNativeStageShadow(BOOL Decal, BYTE Alpha)
+static uint32_t turokNativeStageShadow(BOOL Decal, BYTE Alpha, const TGfxDrawState *st)
 {
 	TGfxMesh	mesh = turokNativeShadowMesh();
 	TGfxTex		tex  = turokNativeShadowTex();
@@ -1815,7 +1838,7 @@ static uint32_t turokNativeStageShadow(BOOL Decal, BYTE Alpha)
 	mat.tex_scale_t = mat.tex_scale_s;
 	mat.tex_q_s = mat.tex_q_t = (float) (0x8000 / 65536.0f);
 
-	return tgfx_native_stage(mesh, &mat);
+	return tgfx_native_stage_state(mesh, &mat, st);
 }
 
 /* Census (TUROK_NATIVE_SHADOWLOG=1): count native vs GBI shadows per frame, so "S7 is on" is
@@ -1873,7 +1896,18 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 			turokEmitRenderMode(ppDLP, G_RM_FOG_SHADE_A,
 			                    Decal ? G_RM_ZB_XLU_DECAL2 : G_RM_ZB_CLD_SURF2);
 
-			idx = turokNativeStageShadow(Decal, Alpha);
+			/* T2: the shadow owns its state. The frame supplies fog/aspect/cycle/Z-source;
+			 * the render mode emitted just above supplies ZMODE/compare/write and fog blend.
+			 * gf=1 mirrors the shadow's OWN feed above, which sets G_FOG UNCONDITIONALLY —
+			 * deliberately NOT gated on g_cfg_fog (that gate only wraps tengine's frame fog
+			 * block), so with `fog 0` both arms still say gf=1 and the fmul/foff factor is 0.
+			 * (Adversarial-review MAJOR-3 judged this a divergence; it is not — verified.) */
+			{
+				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+				tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
+				ds.gf = 1;   /* G_FOG set above */
+				idx = turokNativeStageShadow(Decal, Alpha, &ds);
+			}
 		}
 
 		turokShadowCensus(idx != 0);

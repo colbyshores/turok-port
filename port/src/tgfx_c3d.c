@@ -2331,7 +2331,18 @@ static int c3d_mat_wants_fog(const TGfxMaterial *m)
 {
     if (!s_fog_valid) return 0;
     if (!(m->key.flags & TGFX_MF_FOG)) return 0;
-    return (s_fog_geom || s_fog_draw) ? 1 : 0;
+    /* Fog GATE, selectable at runtime for on-device A/B (turok.cfg `natfog`). The staged record
+     * carries each draw's OWN geom/blend fog bits (tgfx_common.c:1577), so all modes read this
+     * draw's bits; the only question is which bits are trustworthy on the 3DS path:
+     *   0 = G_FOG only (default) — the stable per-draw enable the old GBI route keyed fog on.
+     *   1 = geom || draw — legacy native; fogs unfogged-blend draws -> the blue over-tint.
+     *   2 = geom && draw — the GL expression; but on 3DS the blend-derived `draw` bit is unstable
+     *       for terrain (near ground flickered fogged/unfogged as sections swapped) and reads 0 for
+     *       the shadow decal's blend mode (which turned the black blob white). */
+    { extern int g_cfg_natfog;
+      if (g_cfg_natfog == 1) return (s_fog_geom || s_fog_draw) ? 1 : 0;
+      if (g_cfg_natfog == 2) return (s_fog_geom && s_fog_draw) ? 1 : 0; }
+    return s_fog_geom ? 1 : 0;
 }
 
 void tgfx_bind_material(const TGfxMaterial *m)

@@ -2663,6 +2663,7 @@ void COnScreen__InitFontDraw(Gfx **ppDLP)
  * which the staged 2-D quads copy), the `s_on16_tex_point` latch (the native twin of
  * `G_TF_BILERP`), `FontType` and the default colour/scale. */
 
+	turok_native_walk_cycle_type((uint32_t) G_CYC_2CYCLE);
 	CGeometry__SetCombineMode(ppDLP, G_CC_MULTIBIT_ALPHA__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_XLU_SURF__G_RM_XLU_SURF2);
 
@@ -3658,6 +3659,7 @@ void COnScreen__Init16BitDraw(Gfx **ppDLP, int opacity)
  * every staged 2-D quad copies into its `TGfxMaterial`), and so do the two latches above
  * (`on16_env`, `s_on16_tex_point`) which mirror the opacity + `G_TF_POINT` into the native arm. */
 
+	turok_native_walk_cycle_type((uint32_t) G_CYC_2CYCLE);
 	CGeometry__SetCombineMode(ppDLP, G_CC_16RGBA_4A__G_CC_PASS2);
 	CGeometry__SetRenderMode(ppDLP, G_RM_PASS__G_RM_XLU_SURF2);
 

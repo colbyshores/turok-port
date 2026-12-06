@@ -510,6 +510,16 @@ static void MapNativeFlush(Gfx **ppDLP)
 		mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
 		mat.tex_q_s     = 1.0f; mat.tex_q_t     = 1.0f;
 
+		/* ★ S11 STATE HALF: e718ccc removed the map's GBI state head (clear(-1)+
+		 * set(SHADE|SMOOTH), RenderMode(AA_XLU_LINE)) with the =1 branches and left no
+		 * DL=0 feed, so turok_native_capture_state() snapshotted the PREVIOUS section's
+		 * fog/depth. Feed it here, before staging, so the map draw carries its own
+		 * G_FOG/G_ZBUFFER-cleared state (S7 pattern, 36b1d65). */
+		turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+		turok_native_walk_render_mode((uint32_t) (G_RM_AA_XLU_LINE | G_RM_AA_XLU_LINE2));
+		turok_native_walk_geometry_mode(0xffffffffu, 0u);
+		turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));
+
 		idx = tgfx_native_stage_dyn(s_mapNativeV, s_mapNativeN, &mat, TGFX_PRIM_LINES);
 		if (idx != 0)
 		{

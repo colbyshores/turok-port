@@ -1078,8 +1078,10 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 
 #ifdef USE_FOG
    TUROK_CYCLE(pThis->m_pDLP, G_CYC_2CYCLE);
+   tgfx_drawstate_frame_cycle((uint32_t) G_CYC_2CYCLE);
 #else
 	TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 #endif
 }
 
@@ -1146,8 +1148,10 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 
 #ifdef USE_FOG
    TUROK_CYCLE(pThis->m_pDLP, G_CYC_2CYCLE);
+   tgfx_drawstate_frame_cycle((uint32_t) G_CYC_2CYCLE);
 #else
 	TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 #endif
 
 //	TUROK_PIPE_SYNC(pThis->m_pDLP);
@@ -1516,9 +1520,11 @@ void CEngineApp__SetupDraw(CEngineApp *pThis)
 
 	//TUROK_FOG_POS(pThis->m_pDLP, 992, 1000);
 	TUROK_FOG_POS(pThis->m_pDLP, (unsigned short) pThis->m_FogStart, 1000);
+	tgfx_drawstate_frame_fog_position((int)(unsigned short) pThis->m_FogStart, 1000);
 
 	CEngineApp__GetFogColor(pThis, &r, &g, &b);
    TUROK_FOG_COLOR(pThis->m_pDLP, r, g, b, 255);
+	tgfx_drawstate_frame_fog((uint8_t) r, (uint8_t) g, (uint8_t) b, 1);
 	}
 #ifdef PLATFORM_PORT
 	}
@@ -1705,6 +1711,8 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		TUROK_BLEND_COLOR(pThis->m_pDLP, 255, 255, 255, 255);
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		tgfx_drawstate_frame_depth_source(1);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
 	}
 
@@ -1783,6 +1791,8 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 		TUROK_BLEND_COLOR(pThis->m_pDLP, 255, 255, 255, 255);
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		tgfx_drawstate_frame_depth_source(1);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
 	}
 
@@ -2118,6 +2128,16 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	 * or the stage pool is full, so this is a clean A/B against the interpreter. */
 	if ((g_turok_native & TGFX_SEAM_S13) && tgfx_native_seam_supported(TGFX_SEAM_S13))
 	{
+		/* ★ S13 STATE HALF: e718ccc removed RenderTint's CGeometry__SetRenderMode(
+		 * G_RM_CLD_SURF) with the =1 branches (the combine/prim live on in the staged
+		 * material) and left no DL=0 feed. Capture was snapshotting the world's render
+		 * mode, so the full-screen fade inherited the wrong depth/cycle. Feed the
+		 * reference render mode before staging (S7 pattern, 36b1d65). Geometry is left
+		 * alone: the reference tint changed none, so it keeps the inherited G_FOG. */
+		turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		turok_native_walk_render_mode((uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
+
 		uint32_t idx = tgfx_native_stage_tint(Color);
 		if (idx != 0)
 		{
@@ -3210,6 +3230,7 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	turok_native_walk_geometry_mode(0xffffffffu, 0u);
 	turok_native_walk_geometry_mode(0u, (uint32_t) G_ZBUFFER);
 	turok_native_walk_lights1(&thelight);
+	tgfx_drawstate_frame_init();
 	if (microcode_version == MICROCODE_LOW_PRECISION)
 		TUROK_GEOM_SET(pThis->m_pDLP, G_CLIPPING);
 
@@ -3218,6 +3239,7 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	 * mirrored by the camera's S4 path; the texture/combinekey words have no
 	 * native reader. */
 	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 }
 
 

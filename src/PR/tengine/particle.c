@@ -1958,6 +1958,14 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 		CMtxF__RotateY(mf_particle_facescreen_yaxis, GetApp()->m_RotY) ;
 
 
+		/* ★ STATE HALF: e718ccc removed CParticleSystem__Draw's ClearGeometryMode(
+		 * LIGHTING|CULL_BACK|TEXTURE_GEN) with the =1 branches and left no DL=0 feed.
+		 * Render mode is still fed per particle (CParticle__Draw's SetRenderMode), but
+		 * the geometry copies held the world's lit/culled state. FOG is intentionally
+		 * NOT cleared here — the reference inherited it (S7 pattern, 36b1d65). */
+		turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+		turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN), 0u);
+
 		pParticle = pThis->m_pDrawHead;
 		while (pParticle)
 		{

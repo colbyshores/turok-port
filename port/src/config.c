@@ -135,7 +135,9 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
+int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
 int   g_cfg_mpflip       = 0;        /* TEMPORARY gray-world A/B: 1 = compose MP as proj*modelview instead of modelview*proj. turok.cfg `mpflip`. */
+int   g_cfg_explstate    = 1;        /* 1 (DEFAULT after T1) = staged native draws use the explicit per-draw TGfxDrawState supplied by the call site; 0 = the legacy global-walk capture path (A/B arm). 3DS transport: turok.cfg `explstate <0|1>`; PC `TUROK_NATIVE_EXPLSTATE` overrides. */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
  * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
@@ -656,7 +658,9 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nearclip"))          g_cfg_nearclip     = (float)val;
         else if (!strcmp(key, "memlog"))            g_cfg_memlog       = (int)val ? 1 : 0;
         else if (!strcmp(key, "fogclamp"))          g_cfg_fogclamp     = (int)val;
+        else if (!strcmp(key, "natfog"))            g_cfg_natfog       = (int)val;
         else if (!strcmp(key, "mpflip"))            g_cfg_mpflip       = (int)val ? 1 : 0;
+        else if (!strcmp(key, "explstate"))         g_cfg_explstate    = (int)val ? 1 : 0;
     }
     fclose(f);
 
@@ -672,6 +676,8 @@ void turokConfigLoad(void)
     /* Clamp the fog stage cap to 0..6. 0 = no TEV fog at all (all FogLut); 6 = stock. */
     if (g_cfg_fogclamp > 6) g_cfg_fogclamp = 6;
     if (g_cfg_fogclamp < 0) g_cfg_fogclamp = 0;
+    if (g_cfg_natfog < 0) g_cfg_natfog = 0;
+    if (g_cfg_natfog > 2) g_cfg_natfog = 2;
 
     g_turok_walk_mode = g_cfg_walk_default;   /* seed the run/walk toggle from the saved default */
     fprintf(stderr, "[config] loaded '%s' (sens=%.2f invert=%d walk=%d win=%dx%d)\n",
@@ -773,7 +779,9 @@ void turokConfigSave(void)
     fprintf(f, "nearclip %.4f\n",          g_cfg_nearclip);
     fprintf(f, "memlog %d\n",              g_cfg_memlog);
     fprintf(f, "fogclamp %d\n",            g_cfg_fogclamp);
+    fprintf(f, "natfog %d\n",              g_cfg_natfog);
     fprintf(f, "mpflip %d\n",                g_cfg_mpflip);
+    fprintf(f, "explstate %d\n",             g_cfg_explstate);
     fprintf(f, "native %s\n",              g_cfg_native);
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     {   int i;
