@@ -2762,6 +2762,22 @@ static void c3d_native_tf_mono(C3D_Mtx *m)
  * un-remaps in the shader to the raw clip z and therefore takes the raw pair (see the branch below). The
  * plan itself always carries the reference's units, so the selftest's CPU model of the reference expression
  * is unchanged. */
+/* Uniform-block dedup: this ran 19 float vectors + 5 bool uniforms into the command
+ * stream for EVERY native draw, including the 9 light vectors for draws whose plan
+ * has lighting off. Consecutive draws overwhelmingly share uvx/tgv (same texture
+ * transform), the whole light block (same light set), the fog pair, and the bools;
+ * only the MVP genuinely changes per draw. A shadow of the last-uploaded blocks
+ * skips the re-emission when the bytes are unchanged. Safety: citro3d keeps a
+ * per-program uniform shadow and re-sends it when a program is re-configured, and
+ * this function is the only writer of the native program's uniforms - so a skipped
+ * upload always leaves citro3d holding exactly the values the draw needs. The
+ * shadow is process-global (not per-eye): eye changes flow through the MVP, which
+ * is never deduped. */
+static float s_upl_uv[5][4];
+static float s_upl_lights[9][4];
+static float s_upl_fogv[2];
+static int   s_upl_bools = -1, s_upl_valid = 0;
+
 static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
                               int uv_quant, int texgen_en, int light_en, int fog_en)
@@ -2769,12 +2785,22 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
     C3D_FVec a[9];
     int i;
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_nat_u.mvp, mvp);
-    for (i = 0; i < 3; i++) a[i] = FVec4_New(uvx[i][0], uvx[i][1], uvx[i][2], uvx[i][3]);
-    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.uvx, (const C3D_Mtx *) a, 3);
-    for (i = 0; i < 2; i++) a[i] = FVec4_New(tgv[i][0], tgv[i][1], tgv[i][2], tgv[i][3]);
-    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
-    for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
-    C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
+    if (!s_upl_valid || memcmp(s_upl_uv, uvx, 3 * sizeof(float[4])) != 0
+                      || memcmp(s_upl_uv + 3, tgv, 2 * sizeof(float[4])) != 0) {
+        float uvall[5][4];
+        memcpy(uvall, uvx, 3 * sizeof(float[4]));
+        memcpy(uvall + 3, tgv, 2 * sizeof(float[4]));
+        for (i = 0; i < 3; i++) a[i] = FVec4_New(uvx[i][0], uvx[i][1], uvx[i][2], uvx[i][3]);
+        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.uvx, (const C3D_Mtx *) a, 3);
+        for (i = 0; i < 2; i++) a[i] = FVec4_New(tgv[i][0], tgv[i][1], tgv[i][2], tgv[i][3]);
+        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
+        memcpy(s_upl_uv, uvall, sizeof s_upl_uv);
+    }
+    if (!s_upl_valid || memcmp(s_upl_lights, lights, sizeof s_upl_lights) != 0) {
+        for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
+        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
+        memcpy(s_upl_lights, lights, sizeof s_upl_lights);
+    }
     /* ★ 3DS-6 (iter 153) — FOG-FACTOR SCALE, folded into the uniform that already carries the factor.
      * Multiplying BOTH terms of the pair by s scales the shader's factor by s whatever the arm, with no
      * shader change and no change to the clamp: s=1 is an exact identity (100 = shipped). */
@@ -2786,21 +2812,33 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
        * (`fogwinv 1`): the shader un-remaps to the raw clip z and needs the RAW pair, since its rule is
        * a substitution on the reciprocal (INT16_MAX) that no linear fold can carry. Both carry the same
        * `nativefogscale` factor, so the scale lever stays orthogonal to this one. */
-      if (g_cfg_nativefogwinv)
-          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, fs * fog_mul, fs * fog_off, 0.0f, 0.0f);
-      else
-          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, 2.0f * fs * fog_mul, fs * (fog_mul + fog_off), 0.0f, 0.0f);
-      C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false); }
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
-    C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
+      float f0 = g_cfg_nativefogwinv ? fs * fog_mul : 2.0f * fs * fog_mul;
+      float f1 = g_cfg_nativefogwinv ? fs * fog_off : fs * (fog_mul + fog_off);
+      int bools = (uv_quant ? 1 : 0) | (texgen_en ? 2 : 0) | (light_en ? 4 : 0)
+                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0);
+      if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
+          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, f0, f1, 0.0f, 0.0f);
+          s_upl_fogv[0] = f0; s_upl_fogv[1] = f1;
+      }
+      if (!s_upl_valid || (bools & 15) != (s_upl_bools & 15)) {
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
+      }
+      if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16))
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false);
+      s_upl_bools = bools; }
     /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
      * function is the ONLY place the native program's uniforms are written: the probe path and the world
      * path therefore cannot disagree about it. OFF (the shipped default) is what a bool uniform already
      * holds at draw time, so a play build's GPU state is unchanged by this line existing. */
-    { extern int g_cfg_nativeshade;
-      C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.shade_white, g_cfg_nativeshade ? true : false); }
+    { extern int g_cfg_nativeshade; static int s_shade = -1;
+      if (s_shade != (g_cfg_nativeshade ? 1 : 0)) {
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.shade_white, g_cfg_nativeshade ? true : false);
+          s_shade = g_cfg_nativeshade ? 1 : 0;
+      } }
+    s_upl_valid = 1;
 }
 
 /* ★ 3DS-3c REMOVED the direct-draw entry that used to live here (`c3d_native_draw_mesh`, which swapped
