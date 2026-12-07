@@ -2033,7 +2033,16 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     p->depth_func = !dp_cmp ? (int) GPU_ALWAYS
                   : (dp_srcprim || dp_zmode == TGFX_ZMODE_DEC || dp_zmode == TGFX_ZMODE_INTER)
                       ? (int) GPU_LEQUAL : (int) GPU_LESS;
-    p->depth_zoff = 1.0f;
+    /* The Fast3D arm's decal near-bias (gfx_citro3d.cpp:2796): a ZMODE_DEC draw gets a
+     * 0.0015 window-depth pull so a coplanar decal (blob shadow, blood pool) does not sit at
+     * exactly its surface's depth under LEQUAL and flicker per-pixel as the camera moves.
+     * This was 1.0 unconditionally before: the bias the field comment above describes was
+     * never implemented, so native decals tied with their floor and z-fought while the
+     * GBI arm did not. (A constant stored-depth offset is distance-blind - huge in world
+     * terms at range, small up close; it is kept because it is the reference arm's own
+     * mechanism and therefore the parity-correct one, cf. mdk-sdl ad997c4f, which chose
+     * the distance-proportional pull where its oracle offered one.) */
+    p->depth_zoff = (dp_zmode == TGFX_ZMODE_DEC) ? 1.0f - 0.0015f : 1.0f;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE GPU MUST NOT CULL THE NATIVE WORLD.
      * This used to be `(flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE`, reasoning that
      * "the native mesh is submitted with the game's own winding, so the GPU culls" and that trusting the
