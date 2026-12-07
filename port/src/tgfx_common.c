@@ -1437,7 +1437,9 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
                                             int prim, const TGfxDrawState *st)
 {
     uint32_t idx;
-    if (v == NULL || mat == NULL || st == NULL || nv < 3) return 0;
+    if (v == NULL || mat == NULL || st == NULL) return 0;
+    if (prim == TGFX_PRIM_LINES) { if (nv < 2) return 0; }
+    else if (nv < 3) return 0;
     if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
     if (s_dynn + nv > s_dyncap) {
         int nc = (s_dynn + nv) * 2;

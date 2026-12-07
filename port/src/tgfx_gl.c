@@ -2893,7 +2893,9 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     ClipVtx *dclip = NULL;
     int ndclip = 0;
     if (!s_inited) tgfx_init();
-    if (!s_prog || v == NULL || nv < 3) return;
+    if (!s_prog || v == NULL) return;
+    if (prim == TGFX_PRIM_LINES) { if (nv < 2) return; }
+    else if (nv < 3) return;
     watch_proj = 0;
     if (mat) tgfx_bind_material(mat);
     apply_depth_state();
