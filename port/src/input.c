@@ -101,14 +101,16 @@ s32 inputReadController(s32 idx, void *npad)
      * validated without a window. */
     {
         static int fake = -1;
-        if (fake < 0) {
 #ifdef PLATFORM_3DS
-            extern int g_cfg_fakeinput;   /* 3DS has no getenv: cfg twin (config.c) */
-            fake = g_cfg_fakeinput;
+        /* 3DS: re-read every call - the first controller poll can precede the cfg
+         * load (harness TUROK_HW_FAKEINPUT override), and a latched 0 would
+         * silence the instrument for the whole session. */
+        { extern int g_cfg_fakeinput; fake = g_cfg_fakeinput; }
 #else
+        if (fake < 0) {
             const char *e = getenv("TUROK_FAKEINPUT"); fake = e ? atoi(e) : 0;
-#endif
         }
+#endif
         if (fake == 3) { pad->button = 0x0008; return 0; }            /* forward (C-up) */
         if (fake == 5) { pad->button = 0x0008 | 0x2000; return 0; }   /* forward + fire (Z trigger) */
         if (fake == 6) { pad->button = 0x2000; return 0; }            /* fire only */

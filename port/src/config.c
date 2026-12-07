@@ -718,6 +718,12 @@ void turokConfigLoad(void)
 #  ifdef TUROK_HW_NATIVEDRAWPROBE
     g_cfg_nativedrawprobe = TUROK_HW_NATIVEDRAWPROBE;
 #  endif
+/* Combat-protocol instrument: scripted synthetic input on the appliance (the
+ * cfg twin g_cfg_fakeinput exists for exactly this; the SD cfg cannot be edited
+ * over the network, so the harness bakes it). Harness builds only. */
+#  ifdef TUROK_HW_FAKEINPUT
+    g_cfg_fakeinput      = TUROK_HW_FAKEINPUT;
+#  endif
 #endif
 }
 

@@ -130,6 +130,9 @@ endif
 ifdef TUROK_HW_NATIVEDRAWPROBE
 HW_DEFS += -DTUROK_HW_NATIVEDRAWPROBE=$(TUROK_HW_NATIVEDRAWPROBE)
 endif
+ifdef TUROK_HW_FAKEINPUT
+HW_DEFS += -DTUROK_HW_FAKEINPUT=$(TUROK_HW_FAKEINPUT)
+endif
 # Identity texture-decode cache (exp/game-split step 2): off = decode every time.
 ifdef TUROK_HW_TXIDC_OFF
 HW_DEFS += -DTUROK_HW_TXIDC_OFF=$(TUROK_HW_TXIDC_OFF)
