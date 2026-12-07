@@ -418,9 +418,27 @@ enum { NATF_PROBE_REPLACE = 0x1,    // keep in sync with TGFX3DS_NATF_PROBE_REPL
 // (C3dMatPlan) stays private to the file that owns it, and the queued cmd stays a POD a memset describes.
 typedef struct { float mp[16]; uint32_t color; uint32_t flags; const void *tex; float us, vs;
                  int matIdx; } NatDraw;
-#define MAX_NAT_DRAWS 256
-static NatDraw sNatDraws[MAX_NAT_DRAWS];
+/* The queue grows to fit the frame's staged draws (doubling from 256): a fixed 256 cap
+ * silently dropped every native draw past it in dense frames (the key-intro cinematic
+ * stages ~380 — its tail draws, including the temple overlays, never executed and the
+ * surface read as a black rectangle). Staging itself is capped by
+ * TGFX_NATIVE_MAX_DRAWS, which remains the sanity ceiling. All queueing happens before
+ * replay execution, so growing the array mid-frame cannot move a live record. */
+#define MAX_NAT_DRAWS 65534
+static NatDraw *sNatDraws = NULL;
 static int sNatDrawCount = 0;
+static int sNatDrawCap = 0;
+static int natdraw_reserve(int need) {
+    if (need <= sNatDrawCap) return 1;
+    int nc = sNatDrawCap ? sNatDrawCap : 256;
+    while (nc < need) nc *= 2;
+    if (nc > MAX_NAT_DRAWS) nc = MAX_NAT_DRAWS;
+    if (need > nc) return 0;
+    NatDraw *nd = (NatDraw *)realloc(sNatDraws, (size_t)nc * sizeof(NatDraw));
+    if (!nd) return 0;
+    sNatDraws = nd; sNatDrawCap = nc;
+    return 1;
+}
 
 static float *sVbo = NULL;     // linearAlloc streaming VBO
 static uint32_t sVboIdx = 0;   // verts written this frame
@@ -3057,7 +3075,7 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
                                       int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
     DrawCmd *c; NatDraw *nd;
     if (!v || !mp || nverts <= 0) return 0;
-    if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) return 0;
+    if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) return 0;
     if (sVboIdx + (uint32_t)nverts > VBO_MAX_VERTS) { sVboOverflow = true; return 0; }
     memcpy(&sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX], v,
            (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
@@ -3109,7 +3127,7 @@ extern "C" int gfx_citro3d_native_requeue_world(uint32_t abgr) {    int n = 0;
         if (!wc->natIdx) continue;
         wn = &sNatDraws[wc->natIdx - 1];
         if (!(wn->flags & NATF_WORLD)) continue;
-        if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) break;
+        if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
         nn = &sNatDraws[sNatDrawCount];
         memcpy(nn->mp, wn->mp, sizeof(nn->mp));   // the world's own composed transform
         nn->color = abgr;
@@ -3142,7 +3160,7 @@ extern "C" int gfx_citro3d_native_requeue_world_plan(uint32_t abgr, uint32_t ext
         if (!wc->natIdx) continue;
         wn = &sNatDraws[wc->natIdx - 1];
         if (!(wn->flags & NATF_WORLD)) continue;
-        if (sCmdCount >= MAX_DRAW_CMDS || sNatDrawCount >= MAX_NAT_DRAWS) break;
+        if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
         nn = &sNatDraws[sNatDrawCount];
         memcpy(nn->mp, wn->mp, sizeof(nn->mp));   // the world's own composed transform
         nn->color = abgr;
