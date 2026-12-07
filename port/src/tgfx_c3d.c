@@ -2991,7 +2991,7 @@ typedef struct {
     int   lk_valid;       /* the reflect-map axes were live at record */
     float lk[2][3];
 } C3dLitSet;
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; } C3dNatMat;
+typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; uint64_t hash; } C3dNatMat;
 static C3dNatMat s_nat_mats[MAX_NAT_MATS];
 static int       s_nat_mat_count;
 /* ★ 3DS-6 (iter 157) — THE INSTRUMENT'S OWN CLOCK, SO A LINE SET BELONGS TO ONE FRAME.
@@ -3221,9 +3221,29 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
         }
         cand.lit.lk_valid = s_lookat_valid;
         memcpy(cand.lit.lk, s_lookat, sizeof cand.lit.lk);
+        /* Hash first: the linear scan with four struct memcmps per entry was ~95% of
+         * material staging time in dense frames (measured with sub-timers around
+         * c3d_native_stage_mat on the temple cinematic: per 512 draws, plan build
+         * ~2.3K ticks, fog walks ~0.2K, dedup scan ~59K). The hash covers exactly
+         * the bytes the memcmps compare; full compares run only on a hash hit, so
+         * sharing stays exact - a hash difference only ever costs a missed share
+         * (a wasted registry slot), never a wrong one. */
+        {
+            const unsigned char *hp;
+            uint64_t hh = 1469598103934665603ull;
+            int hb;
+            hp = (const unsigned char *) &cand.plan;
+            for (hb = 0; hb < (int) sizeof cand.plan; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
+            hp = (const unsigned char *) &cand.mat;
+            for (hb = 0; hb < (int) sizeof cand.mat; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
+            hp = (const unsigned char *) &cand.lit;
+            for (hb = 0; hb < (int) sizeof cand.lit; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
+            hh ^= (uint64_t) (cand.ref_chain + 1);
+            cand.hash = hh;
+        }
         for (i = 0; i < s_nat_mat_count; i++) {
             const C3dNatMat *o = &s_nat_mats[i];
-            if (o->ref_chain == cand.ref_chain
+            if (o->hash == cand.hash && o->ref_chain == cand.ref_chain
                 && memcmp(&o->plan, &cand.plan, sizeof cand.plan) == 0
                 && memcmp(&o->mat, &cand.mat, sizeof cand.mat) == 0
                 && memcmp(&o->lit, &cand.lit, sizeof cand.lit) == 0) { hit = i; break; }
