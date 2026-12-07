@@ -3109,7 +3109,7 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
     C3dMatPlan p;
     C3dNatMat *e;
     if (!m || m->key.combine >= TGFX_CC_COUNT) return 0;
-    if (s_nat_mat_count >= MAX_NAT_MATS) return 0;
+    /* (no early cap return: a full registry can still serve a dedup hit below) */
     {   /* turok.cfg `nativefog` (-1 = the plan decides). 
          * 3DS-6 (iter 139) — this exists because the residual measured in
          * findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md is a MIX TOWARD A
@@ -3157,30 +3157,48 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
           }
         }
     }
-    e = &s_nat_mats[s_nat_mat_count];
-    e->plan = p;
-    e->mat  = *m;
-    /* ★ 3DS-6 (iter 178) — freeze which reference chain this draw's batch would select (see
-     * c3d_ref_chain). Per-DRAW, so it lives on the retained material and is printed by `natdraw`
-     * beside the native plan; the plan itself is per-material and has no chain choice to record. */
-    e->ref_chain = c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n);
-    /* ★★★ 3DS-6 (iter 156) — freeze the light set with the draw (see C3dLitSet). Both arrays are the
-     * ones the marker just published for THIS draw's modelview; replay must not re-read the globals. */
+    /* ★ Dedup by frozen state. The registry was append-only per frame: every draw took a
+     * fresh slot even when its plan, material, light set and chain were identical to the
+     * previous draw's, so a frame staging more than MAX_NAT_MATS draws (the key-temple
+     * cinematic stages ~380) silently dropped every draw past the cap — geometry missing
+     * in rectangles (the temple black rectangle / pop-in class). Identical frozen state
+     * replays identically, so share the slot; the cap remains as a backstop for genuinely
+     * distinct state. Compared field-group-wise (plan is memset at build; the material is
+     * compared whole — a padding mismatch only costs a missed share, never a wrong one). */
     {
-        int i;
-        e->lit.n = s_light_n;
-        e->lit.amb[0] = s_lit_amb[0]; e->lit.amb[1] = s_lit_amb[1]; e->lit.amb[2] = s_lit_amb[2];
+        C3dNatMat cand;
+        int i, hit = -1;
+        memset(&cand, 0, sizeof cand);
+        cand.plan = p;
+        cand.mat  = *m;
+        cand.ref_chain = c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n);
+        cand.lit.n = s_light_n;
+        cand.lit.amb[0] = s_lit_amb[0]; cand.lit.amb[1] = s_lit_amb[1]; cand.lit.amb[2] = s_lit_amb[2];
         for (i = 0; i < 4; i++) {
-            e->lit.dir[i][0] = s_lit_coeff[i][0]; e->lit.dir[i][1] = s_lit_coeff[i][1];
-            e->lit.dir[i][2] = s_lit_coeff[i][2];
-            e->lit.col[i][0] = s_lit_col[i][0];   e->lit.col[i][1] = s_lit_col[i][1];
-            e->lit.col[i][2] = s_lit_col[i][2];
+            cand.lit.dir[i][0] = s_lit_coeff[i][0]; cand.lit.dir[i][1] = s_lit_coeff[i][1];
+            cand.lit.dir[i][2] = s_lit_coeff[i][2];
+            cand.lit.col[i][0] = s_lit_col[i][0];   cand.lit.col[i][1] = s_lit_col[i][1];
+            cand.lit.col[i][2] = s_lit_col[i][2];
         }
-        e->lit.lk_valid = s_lookat_valid;
-        memcpy(e->lit.lk, s_lookat, sizeof e->lit.lk);
+        cand.lit.lk_valid = s_lookat_valid;
+        memcpy(cand.lit.lk, s_lookat, sizeof cand.lit.lk);
+        for (i = 0; i < s_nat_mat_count; i++) {
+            const C3dNatMat *o = &s_nat_mats[i];
+            if (o->ref_chain == cand.ref_chain
+                && memcmp(&o->plan, &cand.plan, sizeof cand.plan) == 0
+                && memcmp(&o->mat, &cand.mat, sizeof cand.mat) == 0
+                && memcmp(&o->lit, &cand.lit, sizeof cand.lit) == 0) { hit = i; break; }
+        }
+        if (hit >= 0) {
+            e = &s_nat_mats[hit];
+        } else {
+            if (s_nat_mat_count >= MAX_NAT_MATS) return 0;
+            e = &s_nat_mats[s_nat_mat_count];
+            *e = cand;
+            s_nat_mat_count++;
+        }
+        if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
     }
-    s_nat_mat_count++;
-    if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
     /* 3DS-6 (iter 160): the alpha-cutoff population, by class (see s_nat_cut). */
     if (!p.at_en)                 s_nat_atoff++;
     else if (p.at_ref == 0xC0)    s_nat_cut++;
@@ -3233,7 +3251,7 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
             s_wl++;
         }
     }
-    return s_nat_mat_count;
+    return (int) (e - s_nat_mats) + 1;
 }
 
 /* ★★★ 3DS-6 (iter 185) — THE NATIVE BINDING CENSUS IS PER FRAME NOW, NOT ONCE AT BOOT.
