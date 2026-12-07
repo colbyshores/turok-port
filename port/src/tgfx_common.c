@@ -990,7 +990,11 @@ int turok_native_state_owned(void)
 typedef struct {
     TGfxMesh mesh;      /* static section mesh (S1/S2), or TGFX_NULL for a dynamic draw (S6/S8) */
     TGfxMaterial mat;
-    const TGfxVtxDyn *dyn;   /* per-frame pool copy; NULL = use `mesh` */
+    int dyn_off;   /* vertex offset into s_dynpool for a dynamic draw; -1 = use `mesh`.
+                    * An OFFSET, never a pointer: the pool reallocs as it grows, and a
+                    * pointer stored here would dangle for every record staged before a
+                    * growth (host probe: staging 3 dyn quads across one relocation left
+                    * 2 of 3 records addressing retired storage). Resolved at replay. */
     int ndyn, prim;
     uint8_t kind;       /* TGFX_STAGE_DRAW, or TGFX_STAGE_DEPTH_CLEAR (S4 mid-frame z reset) */
     /* The MP captured at STAGE (DL-build) time: modelview * projection in the INTERPRETER's flat
@@ -1415,7 +1419,7 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
     s_native_draws[s_native_count].mesh = m;
     s_native_draws[s_native_count].mat  = *mat;
-    s_native_draws[s_native_count].dyn  = NULL;
+    s_native_draws[s_native_count].dyn_off = -1;
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
@@ -1460,7 +1464,7 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
     memcpy(&s_dynpool[s_dynn], v, (size_t) nv * sizeof(TGfxVtxDyn));
     s_native_draws[s_native_count].mesh = TGFX_NULL;
     s_native_draws[s_native_count].mat  = *mat;
-    s_native_draws[s_native_count].dyn  = &s_dynpool[s_dynn];
+    s_native_draws[s_native_count].dyn_off = s_dynn;
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
@@ -1497,6 +1501,7 @@ uint32_t tgfx_native_stage_depth_clear(void)
     d = &s_native_draws[s_native_count];
     memset(d, 0, sizeof *d);
     d->mesh = TGFX_NULL;
+    d->dyn_off = -1;
     d->kind = TGFX_STAGE_DEPTH_CLEAR;
     return ++s_native_count;   /* 1-based, same contract as the draw entry points */
 }
@@ -1674,15 +1679,18 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         if (!s_suppress) tgfx_clear_depth_apply();
         return;
     }
-    if (s_native_draws[idx - 1].dyn != NULL) {
+    if (s_native_draws[idx - 1].dyn_off >= 0) {
+        /* Resolve the pool address HERE, at consumption: the pool may have been
+         * reallocated any number of times since this record was staged. */
+        const TGfxVtxDyn *dv = &s_dynpool[s_native_draws[idx - 1].dyn_off];
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
         { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
           unsigned long long t0 = plat3dsTick();
-          tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
+          tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
                             &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
           plat3dsHwStageAdd(plat3dsTick() - t0); }
 #else
-        tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
+        tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
                           &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
 #endif
         return;
