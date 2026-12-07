@@ -225,6 +225,32 @@ void osViSwapBuffer(void *frameBuf)
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
     { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
 #endif
+#ifdef PLATFORM_3DS
+    /* Present-interval diagnostic (cfg diagperf 1, off by default): a 240-entry ring of
+     * wall-clock present intervals (osGetTime is CPU-clock independent), summarised to
+     * boot.log every 120 presents. For profiling a retail console where the harness
+     * [hwtime] buckets do not exist; one osGetTime + ring write per present. */
+    { extern int g_cfg_diagperf;
+      if (g_cfg_diagperf) {
+          static unsigned long long s_last; static unsigned s_ring[240]; static int s_n, s_head, s_since;
+          unsigned long long now = osGetTime();
+          if (s_last) {
+              unsigned iv = (unsigned)(now - s_last);
+              s_ring[s_head % 240] = iv; s_head++; if (s_n < 240) s_n++;
+              if (++s_since >= 120) {
+                  unsigned tmp[240]; int i, j, c33 = 0, c50 = 0, c100 = 0; unsigned mx = 0;
+                  s_since = 0;
+                  for (i = 0; i < s_n; i++) tmp[i] = s_ring[i];
+                  for (i = 0; i < s_n; i++) for (j = i + 1; j < s_n; j++) if (tmp[j] < tmp[i]) { unsigned t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t; }
+                  for (i = 0; i < s_n; i++) { if (tmp[i] > mx) mx = tmp[i]; if (tmp[i] > 33) c33++; if (tmp[i] > 50) c50++; if (tmp[i] > 100) c100++; }
+                  { FILE *f = fopen("sdmc:/3ds/turok/boot.log", "a");
+                    if (f) { fprintf(f, "[diagperf] last%d p50=%ums p95=%ums max=%ums >33ms=%d >50ms=%d >100ms=%d\n",
+                                     s_n, tmp[s_n/2], tmp[(s_n*95)/100], mx, c33, c50, c100); fclose(f); } }
+              }
+          }
+          s_last = now;
+      } }
+#endif
 #ifdef PLATFORM_PORT
     /* PORT (headless audio testing): optional present-rate PACING. Headless (EGL) frames are driven
      * HERE (not the osRecvMesg pump), and run UNBOUNDED by default (fast bounded captures). The audio
