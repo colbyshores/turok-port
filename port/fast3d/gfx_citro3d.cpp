@@ -3445,7 +3445,12 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                 if (nd->flags & NATF_PROBE_TEXTURE) { nativeProbeTexState((const C3D_Tex *) nd->tex);
                     /* Probes write TEV/blend/depth/cull/alpha directly, bypassing the native shadow;
                      * drop it so the next native draw re-applies. (Fast3D shadow is dropped per cmd below.) */
-                    tgfx_mat_invalidate(); }
+                    tgfx_mat_invalidate();
+                    /* The probe also binds its own texture directly on unit 0. Drop
+                     * the texture-bind dedup shadow too: without this, a following
+                     * world draw for the same texture/sampler could skip its bind
+                     * and silently sample the probe's texture instead. */
+                    tgfx_c3d_texbind_invalidate(); }
                 else if (nd->flags & NATF_PROBE_REPLACE) { nativeProbeState(nd->color); tgfx_mat_invalidate(); }
                 tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
             }
