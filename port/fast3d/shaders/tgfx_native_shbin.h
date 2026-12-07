@@ -6,7 +6,7 @@
 extern const uint8_t tgfx_native_shbin[];
 extern const uint8_t tgfx_native_shbin_end[];
 #if __cplusplus >= 201103L
-static constexpr size_t tgfx_native_shbin_size=1084;
+static constexpr size_t tgfx_native_shbin_size=1120;
 #else
-static const size_t tgfx_native_shbin_size=1084;
+static const size_t tgfx_native_shbin_size=1120;
 #endif
