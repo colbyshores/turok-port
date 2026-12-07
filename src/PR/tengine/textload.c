@@ -735,7 +735,12 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * per line on the 3DS, so an unbounded per-event log would change the very timing the
 		 * capture depends on. TUROK_TRACE is a no-op off-3DS and gated on `debug 1` there.
 	 * Gated on nocensus==0 (exp/game-split): the attribution work is banked in the
-	 * vault; per-event snprintf+log has no place in a pace run. */
+	 * vault; per-event snprintf+log has no place in a pace run.
+	 * ★ HARNESS-ONLY: this census writes a boot.log line (SD fflush) per texture switch;
+	 * measured on the appliance temple cinematic it cost ~500ms/frame of the ~1500ms
+	 * present (texd 500-770ms -> 10-13ms with it muted). A dev instrument has no place
+	 * in a release build's inner texture path, whatever the cfg says. */
+#ifdef TUROK_HW_HARNESS
 		{ extern int g_cfg_nocensus; if (!g_cfg_nocensus) {
 			static unsigned int	s_ev_n, s_ev_h = 2166136261u;
 			unsigned int		tok, w1 = 0;
@@ -762,6 +767,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 			}
 			s_ev_n++;
 		} }
+#endif /* TUROK_HW_HARNESS */
 
 		/* GBI-free S2: the engine's own cache just decided the bitmap/palette changed —
 		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
