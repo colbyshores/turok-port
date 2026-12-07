@@ -3240,6 +3240,14 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     bool curMono = false;
     bool afterClear = false;   // set by the mid-frame depth clear: the viewmodel pass follows it
+    /* Lazy program selection: the native program stays bound across consecutive native
+     * draws. Restoring the compatibility program after EVERY native draw (the old code)
+     * made citro3d re-send the native shader code at the next native draw (measured
+     * host-side with citro3d's own bind/configure code: 32 consecutive native draws
+     * sent 16,640 bytes of shader code+descriptors eager vs 520 lazy). The compat
+     * program is re-selected only when a non-native draw actually follows, and once
+     * more at range end so callers inherit the state they expect. */
+    bool curNat = false;
     /* ★ 3DS-6 — THIS USED TO BE `sCurFogOn = false;` AND THAT WAS A LIE ABOUT HARDWARE STATE.
      * `sCurFogOn` shadows whether the PICA FIXED-FUNCTION FOG UNIT (the FogLut path, C3D_FogGasMode) is
      * armed. That unit is global GPU state: it survives the end of a range AND the end of a frame, and the
@@ -3267,6 +3275,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
          * buffer sized for a full stereo frame the split never triggers; a
          * future scene that outgrows it should grow the allocation, not split. */
         if (cmd->clearDepth) {
+            if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }   // the quad runs the compat program
             // PD's mid-frame depth reset (before the viewmodel): write window
             // depth = far over the whole target so the gun always draws on top.
             // GPU_WRITE_DEPTH masks colour; GPU_ALWAYS makes every pixel write.
@@ -3415,14 +3424,14 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             if (afterClear) tgfx_mat_invalidate_depth();
             sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
-            /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
-             * native cmd must put it back or every later Fast3D draw in the stream would run the
-             * native vertex stage. Harmless today (the probe is recorded last), load-bearing as soon
-             * as a native cmd interleaves with Fast3D ones. */
-            C3D_BindProgram(&sShaderProg);
+            /* The native program STAYS bound (see curNat above): the next draw decides
+             * which program it needs. cmdStateInvalidate still runs - the Fast3D state
+             * shadow is stale after any native draw, program selection or not. */
+            curNat = true;
             cmdStateInvalidate();
             continue;
         }
+        if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }
         if (cmd->is2d != curMono) {               // ★ flatten the HUD: mono transform for 2D, eye transform for 3D
             curMono = cmd->is2d;
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
@@ -3442,6 +3451,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
         tgfx_c3d_texbind_invalidate();   // a Fast3D draw bound its own unit 0
     }
+    if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }   // leave the compat program bound for the caller
     if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
         sDbgRepLastF = sFrameCounter;
         char rb[128];
