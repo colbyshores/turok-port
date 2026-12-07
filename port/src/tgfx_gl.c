@@ -1429,6 +1429,15 @@ static void attribs_dyn(void) {
  * when tgfx_bind_material() de-dups the material key and skips the rest. */
 static void upload_material_uniforms(const TGfxMaterial *m) {
     if (!m) return;
+    /* prim/env are per-MATERIAL, not per-key: two materials can share the dedup key
+     * (combine/render/flags + tex + scales) while carrying different prim/env colours,
+     * and tgfx_bind_material() only uploads them (in set_frame_uniforms) when the bind
+     * is not de-duped. Uploading here — on every draw — keeps a de-duped draw from
+     * inheriting the previous draw's prim/env (measured: title logo bevels and the
+     * fx6000 boss arena shaded x0.59 by a stale prim (150,113,0) in place of the
+     * material's (255,191,0)). */
+    if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
+    if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
     {
         int ov = lit_override();
         if (s_u_lit >= 0)
