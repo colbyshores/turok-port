@@ -82,6 +82,7 @@ extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3D
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
 extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
 extern "C" void tgfx_mat_invalidate_cull(void);     // ... cull only (setupPipeline's per-frame CullFace(NONE))
+extern "C" void tgfx_c3d_texbind_invalidate(void);  // ... unit-0 texture-bind dedup shadow
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
 // keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
 // write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
@@ -3253,6 +3254,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
      * drift, and a Fast3D fogged draw re-arms it lazily on its own first use. */
     if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
     cmdStateInvalidate(); // dedup: force the first draw of this pass to re-apply depth/blend/alpha (per eye/range)
+    tgfx_c3d_texbind_invalidate();   // a new pass rebinds unit 0 from scratch
     for (int i = start; i < end; i++) {
         const DrawCmd *cmd = &sCmds[i];
         if (cmd->fbOp == 1) continue;             // copy boundary marker — handled by the caller's chain
@@ -3438,6 +3440,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         applyCmdState(cmd);
         sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
         C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+        tgfx_c3d_texbind_invalidate();   // a Fast3D draw bound its own unit 0
     }
     if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
         sDbgRepLastF = sFrameCounter;

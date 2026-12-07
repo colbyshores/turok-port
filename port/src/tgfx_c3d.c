@@ -3357,6 +3357,20 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
 static int s_nd2d;
 void tgfx_c3d_native_draw_2d(int on) { s_nd2d = on ? 1 : 0; }
 
+/* Per-draw texture-bind dedup (the Forsaken draw-dedupe pattern, 0b5f1726 there):
+ * consecutive native draws that bind the same unit-0 texture with the same
+ * wrap/filter/LOD re-assert nothing - the GPU holds the binding, and the wrap/
+ * filter values live on the shared texture object, which only the bind site in
+ * tgfx_c3d_apply_native_draw writes. The replay drops this shadow wherever a
+ * non-native draw may have bound unit 0 (tgfx_c3d_texbind_invalidate, called
+ * from gfx_citro3d's replay at pass start and after every Fast3D draw).
+ * Measured on the appliance temple scene: staging 358 -> 258 ms (same frame
+ * #94 A/B); the saving is the skipped TexBind command traffic plus the
+ * unconditional TexSetWrap/TexSetFilter writes this replaces. */
+static const void *s_bind0_tex;
+static int s_bind0_ws, s_bind0_wt, s_bind0_f, s_bind0_lvl;
+void tgfx_c3d_texbind_invalidate(void) { s_bind0_tex = NULL; }
+
 void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
@@ -3375,6 +3389,18 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     ti = (int) nm->mat.tex - 1;
     if (nm->mat.tex > TGFX_NULL) tgfx_c3d_tex_gpu(nm->mat.tex, &gtex, &us, &vs);
     if (gtex) {
+        /* Bind dedup: same texture + wrap + filter + LOD as the previous native draw means the
+         * GPU already holds this binding and the shared texture object already carries these
+         * params (only this site writes them) - skip the re-assert and the TexBind entirely. */
+        GPU_TEXTURE_FILTER_PARAM fbind = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
+                                     ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
+                                     : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
+        int lvlbind = (ti >= 0 && ti < s_ntex && s_textures[ti].hasmips)
+                      ? (nm->plan.mip ? s_textures[ti].maxlevel : 0) : -1;
+        int bind_stale = (gtex != s_bind0_tex || nm->plan.wrap_s != s_bind0_ws
+                          || nm->plan.wrap_t != s_bind0_wt || (int) fbind != s_bind0_f
+                          || lvlbind != s_bind0_lvl);
+        if (bind_stale) {
         /* ★ 3DS-6 (iter 135) — THE PER-DRAW LOD RANGE (`TGFX_MF_NO_MIP` / `plan.mip`), asserted for the
          * same reason as the wrap pair below and in the same place: the `C3D_Tex` object is shared by
          * content hash across materials, so whichever sampler the LAST create or draw wrote is what this
@@ -3418,6 +3444,9 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
             C3D_TexSetFilter((C3D_Tex *) gtex, f, f);
         }
         C3D_TexBind(0, (C3D_Tex *) gtex);
+        s_bind0_tex = gtex; s_bind0_ws = nm->plan.wrap_s; s_bind0_wt = nm->plan.wrap_t;
+        s_bind0_f = (int) fbind; s_bind0_lvl = lvlbind;
+        }
     }
     /* ★ 3DS-7c — UNIT 1, the second TILE. Until now this backend bound unit 0 only, so a material that
      * named `TEXEL1` had to be mapped onto unit 0 (see the `c3d_plan_stage` note at :1349) — correct for
