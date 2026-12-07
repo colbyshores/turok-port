@@ -83,6 +83,8 @@ extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — d
 extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
 extern "C" void tgfx_mat_invalidate_cull(void);     // ... cull only (setupPipeline's per-frame CullFace(NONE))
 extern "C" void tgfx_c3d_texbind_invalidate(void);  // ... unit-0 texture-bind dedup shadow
+extern "C" void tgfx_c3d_program_note_compat(void); // ... native-program ownership: compatibility selected
+extern "C" int  tgfx_c3d_program_is_native(void);   // ... native-program ownership: current selection
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
 // keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
 // write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
@@ -3247,6 +3249,15 @@ static void nativeProbeTexState(const C3D_Tex *tex) {
     C3D_CullFace(GPU_CULL_NONE);
 }
 
+/* Select compatibility and tell the native backend's program owner. Every
+ * compatibility selection in this file goes through here so the owner's view
+ * cannot drift from the actual last bind. */
+static void bindCompatProgram(void)
+{
+    C3D_BindProgram(&sShaderProg);
+    tgfx_c3d_program_note_compat();
+}
+
 static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     /* ★ 3DS RENDER STUB: nothing is recorded when it is on, but a command list can still be
      * replayed (e.g. a list captured before the switch was flipped). Skip the GPU draw. */
@@ -3261,7 +3272,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
      * probe that ran outside this range from leaking the native program into the first
      * compatibility upload below. Citro3D does not restore an application's matrix
      * when a program is re-selected: c0-c3 are one physical register bank per stage. */
-    C3D_BindProgram(&sShaderProg);
+    bindCompatProgram();
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     bool curMono = false;
     bool afterClear = false;   // set by the mid-frame depth clear: the viewmodel pass follows it
@@ -3306,7 +3317,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * compatibility does not restore those registers. Upload the expected
              * range transform unconditionally: one matrix per clear, and the quad can
              * never be transformed, clipped or culled by a stale native MVP. */
-            if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }
+            if (curNat) { bindCompatProgram(); curNat = false; }
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
                              curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
             // PD's mid-frame depth reset (before the viewmodel): write window
@@ -3458,9 +3469,12 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             if (afterClear) tgfx_mat_invalidate_depth();
             sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
             /* The native program STAYS bound (see curNat above): the next draw decides
-             * which program it needs. cmdStateInvalidate still runs - the Fast3D state
-             * shadow is stale after any native draw, program selection or not. */
-            curNat = true;
+             * which program it needs. Ask the owner rather than assuming the apply
+             * selected it: an invalid diagnostic material returns before selection,
+             * and this range must then restore the compatibility matrix, not skip it.
+             * cmdStateInvalidate still runs - the Fast3D state shadow is stale after
+             * any native draw, program selection or not. */
+            curNat = tgfx_c3d_program_is_native() != 0;
             cmdStateInvalidate();
             continue;
         }
@@ -3469,7 +3483,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * code re-uploaded only when the 2D mode changed, so a native sequence
              * between two same-mode compatibility draws left the last native MVP in
              * c0-c3. Upload this draw's expected transform with the rebind. */
-            C3D_BindProgram(&sShaderProg);
+            bindCompatProgram();
             curNat = false;
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
                              cmd->is2d ? &sMonoTf : (C3D_Mtx *)eyeTf);
@@ -3496,7 +3510,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     if (curNat) {
         /* Leave both the compatibility program and its expected range transform
          * installed for the caller; program selection alone does not restore c0-c3. */
-        C3D_BindProgram(&sShaderProg);
+        bindCompatProgram();
         curNat = false;
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
                          curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
@@ -3611,7 +3625,7 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
 // ---------------------------------------------------------------------------
 
 static void setupPipeline(void) {
-    C3D_BindProgram(&sShaderProg);
+    bindCompatProgram();
     C3D_AttrInfo *ai = C3D_GetAttrInfo();
     AttrInfo_Init(ai);
     AttrInfo_AddLoader(ai, 0, GPU_FLOAT, 4); // pos

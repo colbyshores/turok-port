@@ -3503,6 +3503,26 @@ static const void *s_bind0_tex;
 static int s_bind0_ws, s_bind0_wt, s_bind0_f, s_bind0_lvl;
 void tgfx_c3d_texbind_invalidate(void) { s_bind0_tex = NULL; }
 
+/* Explicit vertex-program ownership, shared by this backend and the replay in
+ * gfx_citro3d.cpp. Until now every native apply called C3D_BindProgram
+ * unconditionally. Citro3D avoids the shader-code reconfigure for a same-program
+ * bind, but still reloads embedded float constants and re-dirties bool uniforms:
+ * host measurement with the assembled shaders put a redundant bind at 98 -> 42
+ * words, a 224-byte saving per repeated native draw per eye. The replay already
+ * keeps the native program selected across consecutive draws; this owner makes
+ * the native side obey the same rule. Compatibility selections made by the
+ * replay must call the note function so the next native draw re-selects once. */
+static int s_prog_native;
+void tgfx_c3d_program_bind_native(void)
+{
+    if (!s_prog_native) {
+        C3D_BindProgram(&s_nat_prog);
+        s_prog_native = 1;
+    }
+}
+void tgfx_c3d_program_note_compat(void) { s_prog_native = 0; }
+int tgfx_c3d_program_is_native(void) { return s_prog_native; }
+
 void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
@@ -3810,7 +3830,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      *           channel that material is using for coverage. */
     if (nm->plan.fog == 1) fog_en = 1;
     c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
-    C3D_BindProgram(&s_nat_prog);
+    tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, nm->plan.fog_mul, nm->plan.fog_off,
                       uv_quant, texgen_en, light_en, fog_en);
@@ -5334,7 +5354,7 @@ void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *t
      * TEXEL0 still passes 1,1 and never reads these lanes. */
     uvx[0][0] = us; uvx[0][1] = vs;
     c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
-    C3D_BindProgram(&s_nat_prog);
+    tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);
 }

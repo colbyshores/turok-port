@@ -539,6 +539,9 @@ void     tgfx_mat_invalidate(void);
  * burst is the documented PICA opaque-alpha quirk the stage dedup exists to avoid). */
 void     tgfx_mat_invalidate_depth(void);
 void     tgfx_c3d_texbind_invalidate(void);   /* drop the unit-0 texture-bind dedup shadow */
+void     tgfx_c3d_program_bind_native(void);  /* select the native program only if it is not already selected */
+void     tgfx_c3d_program_note_compat(void);  /* the compatibility program was selected by the replay/backend */
+int      tgfx_c3d_program_is_native(void);    /* current program ownership, for replay transitions */
 /* Cull-only drop for a per-frame direct C3D_CullFace (setupPipeline). Forces the next native draw to
  * re-emit cull without touching the TEV/depth/blend shadows. */
 void     tgfx_mat_invalidate_cull(void);
