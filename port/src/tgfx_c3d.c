@@ -1121,12 +1121,39 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             memset(t, 0, sizeof *t);
             t->w = w; t->h = h; t->fmt = (int)fmt;
             t->hash = content_hash; t->used = 1; t->refs = 1;
-            t->bhash = c3d_bytes_hash(w, h, texels);
-            c3d_bytes_sums(w, h, texels, &t->cr, &t->cg, &t->cb, &t->ca);
+            /* The bytes hash + channel sums feed only the debug census ([nattx]/natdraw
+             * thb lines, themselves debug-gated); computing them per texture in play
+             * builds was pure diagnostic tax on every create. */
+            { extern int g_cfg_debug;
+              if (g_cfg_debug) {
+                  t->bhash = c3d_bytes_hash(w, h, texels);
+                  c3d_bytes_sums(w, h, texels, &t->cr, &t->cg, &t->cb, &t->ca);
+              } }
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
             if (texels && w > 0 && h > 0
-                && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS)))
+                && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
                 c3d_tex_upload(t, (const uint32_t *) texels);
+                if (!t->ok) {
+                    /* Transactional creation: an attempted upload that produced no GPU
+                     * image must not publish a handle - the content-hash lookup would
+                     * keep returning this dead slot forever and every later create of
+                     * the same texture would skip the retry (review probe: one upload
+                     * attempt, same dead handle twice, tgfx_tex_alive false forever).
+                     * Roll the slot back so a later create can succeed once memory is
+                     * available; the engine's tgfx_tex_alive check forces a re-decode
+                     * then. Textures never attempted (seam unarmed) keep their slot:
+                     * no GPU image is their designed state. */
+                    static int s_oomlog; static unsigned s_tex_oom;
+                    s_tex_oom++;
+                    if (s_oomlog++ < 4) {
+                        char lb[128];
+                        snprintf(lb, sizeof lb, "[tgfx3ds] tex create rolled back (no GPU image, oom #%u)", s_tex_oom);
+                        plat3dsBootLog(lb);
+                    }
+                    memset(t, 0, sizeof *t);
+                    return TGFX_NULL;
+                }
+            }
         }
         tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
         return (TGfxTex)(id + 1);
@@ -1204,6 +1231,20 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
                 m->idx = (uint16_t *)linearAlloc((size_t)ni * sizeof(uint16_t));
                 if (m->idx) memcpy(m->idx, idx, (size_t)ni * sizeof(uint16_t));
                 m->ni = ni;
+            }
+            /* Transactional: a failed vertex or index allocation must not publish a
+             * half-built mesh - nv was already recorded above, and the AABB build
+             * below reads verts[i] unconditionally, so a NULL verts with nv > 0 was
+             * a null dereference and a live-but-incomplete mesh. Roll the slot back
+             * and report no mesh; staging then skips the draw as it does for a
+             * missing handle, and a later create can retry. */
+            if ((nv > 0 && v && !m->verts) || (ni > 0 && idx && !m->idx)) {
+                static int s_moomlog;
+                if (m->verts) linearFree(m->verts);
+                if (m->idx) linearFree(m->idx);
+                memset(m, 0, sizeof *m);
+                if (s_moomlog++ < 4) plat3dsBootLog("[tgfx3ds] mesh create rolled back (linear alloc failed)");
+                return TGFX_NULL;
             }
             /* 3DS-3: the retained BufInfo (see the C3dMesh field note). Built here, once. */
             if (m->verts) {
@@ -2967,7 +3008,8 @@ typedef struct {
     int   mip, point;      /* plan.mip (may sample a chain) / TEX_POINT (sampler should be NEAREST) */
 } C3dUvDbg;
 
-#define MAX_NAT_MATS 256
+#define MAX_NAT_MATS 256        /* initial registry capacity; grows on demand (below) */
+#define MAX_NAT_MATS_HARD 4096  /* growth ceiling: ~760B/entry, so ~3MB of main heap worst case */
 /* ★★★ 3DS-6 (iter 156) — THE LIGHT SET IS MODELVIEW-DEPENDENT, SO IT MUST BE FROZEN WITH THE DRAW.
  * `tgfx_native_set_lights` publishes `rsp.current_lights_coeffs`, and those coeffs are NOT the light's
  * stored direction: `calculate_normal_dir` transforms `light->dir` by the CURRENT modelview and
@@ -2995,8 +3037,16 @@ typedef struct {
     float lk[2][3];
 } C3dLitSet;
 typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; uint64_t hash; } C3dNatMat;
-static C3dNatMat s_nat_mats[MAX_NAT_MATS];
+/* The registry grows geometrically instead of dropping draws at a fixed cap.
+ * The old static 256-entry cap silently omitted every draw whose frozen state
+ * was the 257th distinct one in a frame (the temple logs' 'NO PLAN matcount=256'
+ * class): effect-heavy frames with per-draw fog/alpha/light variants reach it.
+ * Growth is bounded by MAX_NAT_MATS_HARD; beyond that, draws are rejected and
+ * counted (s_nat_mat_rejects) rather than silently dropped. */
+static C3dNatMat *s_nat_mats;
 static int       s_nat_mat_count;
+static int       s_nat_mat_cap;
+static unsigned  s_nat_mat_rejects;
 /* ★ 3DS-6 (iter 157) — THE INSTRUMENT'S OWN CLOCK, SO A LINE SET BELONGS TO ONE FRAME.
  * Measured defect (iter 156 §4/§5): the `vmd`/`bandd`/`NO PLAN` lines were capped by function-local
  * `static int` counters that nothing ever reset, so their eight lines were the FIRST eight qualifying draws
@@ -3254,7 +3304,18 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
         if (hit >= 0) {
             e = &s_nat_mats[hit];
         } else {
-            if (s_nat_mat_count >= MAX_NAT_MATS) return 0;
+            if (s_nat_mat_count >= s_nat_mat_cap) {
+                int nc = s_nat_mat_cap ? s_nat_mat_cap * 2 : MAX_NAT_MATS;
+                C3dNatMat *nm;
+                if (nc > MAX_NAT_MATS_HARD) nc = MAX_NAT_MATS_HARD;
+                if (s_nat_mat_count >= nc) { s_nat_mat_rejects++; return 0; }
+                nm = (C3dNatMat *) realloc(s_nat_mats, (size_t) nc * sizeof(C3dNatMat));
+                if (!nm) { s_nat_mat_rejects++; return 0; }
+                s_nat_mats = nm; s_nat_mat_cap = nc;
+                { static int s_growlog; if (s_growlog++ < 4) { char lb[128];
+                    snprintf(lb, sizeof lb, "[tgfx3ds] natmat registry grew to %d entries", nc);
+                    plat3dsBootLog(lb); } }
+            }
             e = &s_nat_mats[s_nat_mat_count];
             *e = cand;
             s_nat_mat_count++;
