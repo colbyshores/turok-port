@@ -232,20 +232,40 @@ void osViSwapBuffer(void *frameBuf)
      * [hwtime] buckets do not exist; one osGetTime + ring write per present. */
     { extern int g_cfg_diagperf;
       if (g_cfg_diagperf) {
-          static unsigned long long s_last; static unsigned s_ring[240]; static int s_n, s_head, s_since;
+          /* Sliding histogram (1 ms buckets, saturating at 511) instead of a
+           * per-report sort: O(1) per present, O(512) per report, and the exact
+           * window max is tracked separately. The first logger version sorted
+           * 240 samples (28K comparisons) and then did a synchronous SD write
+           * whose cost landed in the NEXT interval - it manufactured the spike
+           * it reported every 120 frames (review L4). The report now also
+           * re-reads the clock after writing, so its own cost is excluded from
+           * the following interval rather than attributed to the game. */
+          static unsigned long long s_last; static unsigned s_ring[240];
+          static unsigned s_hist[512]; static int s_n, s_head, s_since; static unsigned s_winmax;
           unsigned long long now = osGetTime();
           if (s_last) {
               unsigned iv = (unsigned)(now - s_last);
-              s_ring[s_head % 240] = iv; s_head++; if (s_n < 240) s_n++;
+              if (s_n == 240) s_hist[s_ring[s_head % 240] > 511 ? 511 : s_ring[s_head % 240]]--;
+              else s_n++;
+              s_ring[s_head % 240] = iv; s_head++;
+              s_hist[iv > 511 ? 511 : iv]++;
+              if (iv > s_winmax) s_winmax = iv;
               if (++s_since >= 120) {
-                  unsigned tmp[240]; int i, j, c33 = 0, c50 = 0, c100 = 0; unsigned mx = 0;
+                  int i, cum = 0, p50 = 0, p95 = 0, c33 = 0, c50 = 0, c100 = 0;
                   s_since = 0;
-                  for (i = 0; i < s_n; i++) tmp[i] = s_ring[i];
-                  for (i = 0; i < s_n; i++) for (j = i + 1; j < s_n; j++) if (tmp[j] < tmp[i]) { unsigned t = tmp[i]; tmp[i] = tmp[j]; tmp[j] = t; }
-                  for (i = 0; i < s_n; i++) { if (tmp[i] > mx) mx = tmp[i]; if (tmp[i] > 33) c33++; if (tmp[i] > 50) c50++; if (tmp[i] > 100) c100++; }
+                  for (i = 0; i < 512; i++) {
+                      cum += (int) s_hist[i];
+                      if (i > 33) c33 += (int) s_hist[i];
+                      if (i > 50) c50 += (int) s_hist[i];
+                      if (i > 100) c100 += (int) s_hist[i];
+                      if (!p50 && cum > s_n / 2) p50 = i;
+                      if (!p95 && cum > (s_n * 95) / 100) p95 = i;
+                  }
                   { FILE *f = fopen("sdmc:/3ds/turok/boot.log", "a");
-                    if (f) { fprintf(f, "[diagperf] last%d p50=%ums p95=%ums max=%ums >33ms=%d >50ms=%d >100ms=%d\n",
-                                     s_n, tmp[s_n/2], tmp[(s_n*95)/100], mx, c33, c50, c100); fclose(f); } }
+                    if (f) { fprintf(f, "[diagperf] last%d p50=%dms p95=%dms max=%ums >33ms=%d >50ms=%d >100ms=%d\n",
+                                     s_n, p50, p95, s_winmax, c33, c50, c100); fclose(f); } }
+                  s_winmax = 0;
+                  now = osGetTime();   /* exclude this report's own cost from the next interval */
               }
           }
           s_last = now;
