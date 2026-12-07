@@ -110,7 +110,10 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
      * never fire (0 measured across legal + temple stereo cycles). Cost: +3MB of linear
      * heap (linFree after tex init 4087KB -> 1015KB), the budget the texture arena shares —
      * watched via the MEM log line; no texture upload failures at this size. */
-    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 16);
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 16)) {
+        extern void plat3dsBootLog(const char *);
+        plat3dsBootLog("[tgfx3ds] C3D_Init FAILED at the x16 command-buffer size");
+    }
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: done"); }
 
     // Top screen GPU framebuffers are 240 wide x 400 tall (portrait). We render

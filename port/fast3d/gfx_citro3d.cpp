@@ -2757,6 +2757,29 @@ static C3D_FogLut *fogLutGet(int16_t mul, int16_t offset) {
 // that share a level's single fog setting. Reset each frame so the first draw always (re)binds.
 static bool sCurFogOn = false; static int16_t sCurFogMul = 0, sCurFogOff = 0; static uint32_t sCurFogCol = 0xffffffff;
 static unsigned sDbgRepSubmit = 0, sDbgRepSkipTex = 0, sDbgRepVerts = 0; static int sDbgRepLastF = -1; /* Turok gray-world diag */
+/* Actual encoded GPU-command high-water (H3): GPUCMD_GetBuffer's offset is
+ * sampled at the eye split and again immediately before FrameEnd, then summed
+ * across the frame's direct command segments. This is a lower bound on the
+ * submitted list (FrameEnd/renderqueue finalization can append its own words),
+ * but it replaces the previous practice of inferring capacity from draw counts.
+ * sGpuSegCap records the largest segment size Citro3D reports, because a split
+ * segment's reported size is the remainder, not the original allocation. */
+static u32 sGpuWordsFrame, sGpuWordsDone, sGpuWordsMax, sGpuSegCap;
+static void gpuWordsSampleSegment(void)
+{
+    u32 *addr = NULL; u32 size = 0, off = 0;
+    GPUCMD_GetBuffer(&addr, &size, &off);
+    (void) addr;
+    if (size > sGpuSegCap) sGpuSegCap = size;
+    sGpuWordsFrame += off;
+}
+static void gpuWordsFinishFrame(void)
+{
+    gpuWordsSampleSegment();
+    sGpuWordsDone = sGpuWordsFrame;
+    if (sGpuWordsFrame > sGpuWordsMax) sGpuWordsMax = sGpuWordsFrame;
+    sGpuWordsFrame = 0;
+}
 
 // ★★ THE BILLBOARD / TRANSLUCENT-PARTICLE OPACITY FIX (per-draw GPU-state DEDUP).
 // On REAL PICA200 silicon, RE-ISSUING the same depth/blend/alpha register writes on EVERY draw (which the N64
@@ -3541,7 +3564,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
         sDbgRepLastF = sFrameCounter;
         char rb[128];
-        snprintf(rb, sizeof rb, "[c3d] replay f=%d submit=%u skiptex=%u verts=%u of cmds=%d", sFrameCounter, sDbgRepSubmit, sDbgRepSkipTex, sDbgRepVerts, sCmdCount);
+        snprintf(rb, sizeof rb, "[c3d] replay f=%d submit=%u skiptex=%u verts=%u of cmds=%d gpuwords=%lu gpumax=%lu segcap=%lu", sFrameCounter, sDbgRepSubmit, sDbgRepSkipTex, sDbgRepVerts, sCmdCount, (unsigned long) sGpuWordsDone, (unsigned long) sGpuWordsMax, (unsigned long) sGpuSegCap);
         plat3dsBootLog(rb);
         sDbgRepSubmit = 0; sDbgRepSkipTex = 0; sDbgRepVerts = 0;
     }
@@ -4114,6 +4137,7 @@ static void gfx_citro3d_end_frame(void) {
         /* ★ Split the bare GPU command segment between eyes: both eye replays
          * otherwise accumulate into one segment until FrameEnd, and libctru
          * panics mid-right-eye when it fills (see the backstop in replayRange). */
+        gpuWordsSampleSegment();   // close the left segment's word count before the split subdivides it
         C3D_FrameSplit(0);
         g_turok_phase = "gpu_replayR";                /* watchdog: submitting the RIGHT eye (stereo doubles GPU load) */
         C3D_RenderTarget *right = (C3D_RenderTarget *)gfx3dsTopTarget(1);
@@ -4148,6 +4172,7 @@ static void gfx_citro3d_finish_render(void) {
           sInFrame ? "PRESENTED" : "SKIPPED (stale VRAM!)",
           sCmdCount, sVboIdx, (int)sVboOverflow);
     if (sInFrame) {
+        gpuWordsFinishFrame();   // close the final segment before FrameEnd finalizes/submits it
         g_turok_phase = "gpu_frameend";                  /* watchdog: BLOCKED in C3D_FrameEnd = GPU sync/present wedge */
         /* ★ GBI-free 3DS-3b: the probe is recorded in end_frame's head now, so there is nothing to draw here. */
 #if PD_DEBUG3DS
