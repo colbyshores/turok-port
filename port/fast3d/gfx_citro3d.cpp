@@ -3358,6 +3358,15 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             // GPU_WRITE_DEPTH masks colour; GPU_ALWAYS makes every pixel write.
             C3D_SetViewport(0, 0, TOP_W, TOP_H);
             C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+            /* Deterministic clear state: the quad must not inherit the previous
+             * draw's alpha test (which can discard fragments before the depth
+             * write) or cull face (which can turn the quad away). Colour is
+             * already masked by GPU_WRITE_DEPTH; TEV state cannot affect a
+             * depth-only write once alpha test is off. The Fast3D and native
+             * depth shadows are invalidated immediately below, so the next
+             * draw re-emits its own alpha/cull/depth state. */
+            C3D_AlphaTest(false, GPU_ALWAYS, 0);
+            C3D_CullFace(GPU_CULL_NONE);
             C3D_DepthMap(true, 0.0f, 1.0f);
             C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
