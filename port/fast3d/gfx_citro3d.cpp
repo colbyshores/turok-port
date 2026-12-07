@@ -3256,6 +3256,12 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     // constant for this range (incl. the clearDepth quads), so upload it once — then swap to
     // sMonoTf for any 2D HUD draw and back, re-uploading only on a transition (the HUD is
     // contiguous at frame end, so this is ~1-2 uniform writes, not per-draw).
+    /* Program ownership starts with compatibility in this range. Binding it again is
+     * harmless here (once per range, not per draw), and it prevents any native draw or
+     * probe that ran outside this range from leaking the native program into the first
+     * compatibility upload below. Citro3D does not restore an application's matrix
+     * when a program is re-selected: c0-c3 are one physical register bank per stage. */
+    C3D_BindProgram(&sShaderProg);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     bool curMono = false;
     bool afterClear = false;   // set by the mid-frame depth clear: the viewmodel pass follows it
@@ -3294,7 +3300,15 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
          * buffer sized for a full stereo frame the split never triggers; a
          * future scene that outgrows it should grow the allocation, not split. */
         if (cmd->clearDepth) {
-            if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }   // the quad runs the compat program
+            /* The quad is recorded for the compatibility program and the transform in
+             * force at this stream position (eye for 3D, mono after 2D). A preceding
+             * native draw has overwritten c0-c3 with its MVP, and merely re-binding
+             * compatibility does not restore those registers. Upload the expected
+             * range transform unconditionally: one matrix per clear, and the quad can
+             * never be transformed, clipped or culled by a stale native MVP. */
+            if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
+                             curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
             // PD's mid-frame depth reset (before the viewmodel): write window
             // depth = far over the whole target so the gun always draws on top.
             // GPU_WRITE_DEPTH masks colour; GPU_ALWAYS makes every pixel write.
@@ -3450,8 +3464,17 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             cmdStateInvalidate();
             continue;
         }
-        if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }
-        if (cmd->is2d != curMono) {               // ★ flatten the HUD: mono transform for 2D, eye transform for 3D
+        if (curNat) {
+            /* Returning to compatibility also means returning its matrix. The old
+             * code re-uploaded only when the 2D mode changed, so a native sequence
+             * between two same-mode compatibility draws left the last native MVP in
+             * c0-c3. Upload this draw's expected transform with the rebind. */
+            C3D_BindProgram(&sShaderProg);
+            curNat = false;
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
+                             cmd->is2d ? &sMonoTf : (C3D_Mtx *)eyeTf);
+            curMono = cmd->is2d;
+        } else if (cmd->is2d != curMono) {               // ★ flatten the HUD: mono transform for 2D, eye transform for 3D
             curMono = cmd->is2d;
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
         }
@@ -3470,7 +3493,14 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
         tgfx_c3d_texbind_invalidate();   // a Fast3D draw bound its own unit 0
     }
-    if (curNat) { C3D_BindProgram(&sShaderProg); curNat = false; }   // leave the compat program bound for the caller
+    if (curNat) {
+        /* Leave both the compatibility program and its expected range transform
+         * installed for the caller; program selection alone does not restore c0-c3. */
+        C3D_BindProgram(&sShaderProg);
+        curNat = false;
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
+                         curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
+    }
     if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
         sDbgRepLastF = sFrameCounter;
         char rb[128];
