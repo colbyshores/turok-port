@@ -1390,6 +1390,7 @@ typedef struct {
     int rgb_op[3],  a_op[3];         /* GPU_TEVOP_RGB_* / GPU_TEVOP_A_* */
     int rgb_const, a_const;          /* C3D_S_CPRIM/CENV/CLIT/CZERO folded here, C3D_S_UNSUP = none */
     int const_collide;               /* two different constants wanted by one pipe in this stage */
+    int const_collide_alpha;         /* same, for the alpha pipe (the mix split below splits RGB only) */
     /* ★ 3DS-6 (iter 178) — an OPERAND the classifier could not name was SUBSTITUTED with the shade
      * (the `default:` arm of c3d_plan_stage), which is a different event from a constant collision.
      * `unsupported` has always counted only the collision, so every recorded `unsup=0` reads as "no
@@ -1545,7 +1546,7 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, 
                                                       : GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR;
                     /* ONE constant register per stage: first-wins, and SAY SO. */
                     if (*fconst == C3D_S_UNSUP) { *fconst = cl; }
-                    else if (*fconst != cl) { s->const_collide = 1; }
+                    else if (*fconst != cl) { s->const_collide = 1; if (alpha) s->const_collide_alpha = 1; }
                     break;
                 default:
                     /* NOISE/K4/K5/LOD/centre: not modelled. Draw as the shade colour rather than
@@ -1822,7 +1823,48 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
         if (rgb[0] == rgb[1] || rgb[2] == G_CCMUX_0) { rgb[0] = rgb[1] = rgb[2] = G_CCMUX_0; }
         if (al[0] == al[1] || al[2] == G_ACMUX_0)    { al[0] = al[1] = al[2] = G_ACMUX_0; }
         c3d_plan_stage(s, rgb, 0, have_tex1, cyc);
-        c3d_plan_stage(s, al, 1, have_tex1, cyc);
+        {   const int rgb_collide = s->const_collide;
+            c3d_plan_stage(s, al, 1, have_tex1, cyc);
+            /* ★ Two-constant mix split. The do_mix form (A-B)*C+B with A and B two DISTINCT
+             * material constants (PRIM/ENV) cannot live in one PICA stage: the stage has ONE
+             * constant register, first-wins, so it evaluated (A-A)*C+A — measured as the boss
+             * bar rendering as flat ENV (193,172,106) instead of its (ENV-PRIM)*TEXEL1+PRIM
+             * gradient, while the GL arm (two uniforms) rendered it correctly. Decompose into
+             * two stages, each with its own constant: S0 = REPLACE(B) (the cycle's alpha pipe
+             * stays here, its constant packing is independent), S1 = INTERPOLATE(A, PREVIOUS,
+             * C). Restricted to A,B in {PRIM, ENV} with C non-constant (the CZERO operand
+             * uses the ONE_MINUS op trick and keeps the old first-wins behaviour), and to a
+             * free stage slot; anything else keeps the counted first-wins fallback. */
+            if (rgb_collide && !s->const_collide_alpha && rgb[1] == rgb[3] && p->nstages < 6) {
+                const int acls = c3d_cls_rgb(rgb[0]), bcls = c3d_cls_rgb(rgb[1]);
+                const int ccls = c3d_cls_rgb(rgb[2]);
+                if ((acls == C3D_S_CPRIM || acls == C3D_S_CENV)
+                    && (bcls == C3D_S_CPRIM || bcls == C3D_S_CENV) && acls != bcls
+                    && ccls != C3D_S_CPRIM && ccls != C3D_S_CENV
+                    && ccls != C3D_S_CLIT && ccls != C3D_S_CZERO) {
+                    C3dTevStage *s1 = &p->st[p->nstages++];
+                    memset(s1, 0, sizeof *s1);
+                    /* S1: (A - PREVIOUS) * C + PREVIOUS, constant = A; alpha passes through. */
+                    s1->rgb_func = GPU_INTERPOLATE;
+                    s1->rgb_src[0] = GPU_CONSTANT;  s1->rgb_op[0] = GPU_TEVOP_RGB_SRC_COLOR;
+                    s1->rgb_src[1] = GPU_PREVIOUS;  s1->rgb_op[1] = GPU_TEVOP_RGB_SRC_COLOR;
+                    s1->rgb_src[2] = s->rgb_src[2]; s1->rgb_op[2] = s->rgb_op[2];
+                    s1->rgb_const  = acls;
+                    s1->a_func     = GPU_REPLACE;
+                    s1->a_src[0]   = GPU_PREVIOUS;  s1->a_op[0] = GPU_TEVOP_A_SRC_ALPHA;
+                    s1->a_src[1]   = GPU_PREVIOUS;  s1->a_op[1] = GPU_TEVOP_A_SRC_ALPHA;
+                    s1->a_src[2]   = GPU_PREVIOUS;  s1->a_op[2] = GPU_TEVOP_A_SRC_ALPHA;
+                    s1->a_const    = C3D_S_UNSUP;
+                    /* S0 becomes REPLACE(B): rgb = the B constant; alpha as already planned. */
+                    s->rgb_func = GPU_REPLACE;
+                    s->rgb_src[0] = GPU_CONSTANT;  s->rgb_op[0] = GPU_TEVOP_RGB_SRC_COLOR;
+                    s->rgb_src[1] = GPU_PREVIOUS;  s->rgb_op[1] = GPU_TEVOP_RGB_SRC_COLOR;
+                    s->rgb_src[2] = GPU_PREVIOUS;  s->rgb_op[2] = GPU_TEVOP_RGB_SRC_COLOR;
+                    s->rgb_const  = bcls;
+                    s->const_collide = 0;
+                }
+            }
+        }
         if (s->const_collide) p->unsupported++;
         if (s->substituted)   p->subst++;
     }
