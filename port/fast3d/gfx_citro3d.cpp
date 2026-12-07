@@ -3238,6 +3238,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     // contiguous at frame end, so this is ~1-2 uniform writes, not per-draw).
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     bool curMono = false;
+    bool afterClear = false;   // set by the mid-frame depth clear: the viewmodel pass follows it
     /* ★ 3DS-6 — THIS USED TO BE `sCurFogOn = false;` AND THAT WAS A LIE ABOUT HARDWARE STATE.
      * `sCurFogOn` shadows whether the PICA FIXED-FUNCTION FOG UNIT (the FogLut path, C3D_FogGasMode) is
      * armed. That unit is global GPU state: it survives the end of a range AND the end of a frame, and the
@@ -3283,6 +3284,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * TEV state. */
             cmdStateInvalidate();          // Fast3D shadow: next applyCmdState must re-apply
             tgfx_mat_invalidate_depth();   // native shadow: re-emit depth test + map next draw
+            afterClear = true;
             continue;
         }
         if (cmd->natIdx) {
@@ -3392,7 +3394,24 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                 else if (nd->flags & NATF_PROBE_REPLACE) { nativeProbeState(nd->color); tgfx_mat_invalidate(); }
                 tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
             }
+            /* The viewmodel pass (native draws after the mid-frame depth clear) renders on
+             * top of the world by design - that is the clear's whole intent (CScene draws
+             * self last, after the ClearZBuffer fill). Realise it directly instead of
+             * depending on the clear quad's written depth: keep LESS testing, so the
+             * viewmodel still depth-sorts against ITSELF (hand vs knife - a GPU_ALWAYS
+             * version painted the knife over the fingers, user-confirmed), but remap its
+             * depth into a near band (scale/offset 0.01, ~167K distinct 24-bit steps, so
+             * internal ordering is preserved) that always passes against the cleared
+             * buffer. 2D draws (HUD) keep their plan state. The depth shadow is dropped
+             * after each such draw so the next draw re-emits its own depth state. This
+             * is a workaround for the clear quad's depth not being far on this backend;
+             * the proper fix is making the clear write true far depth. */
+            if (afterClear && !(nd->flags & NATF_2D)) {
+                C3D_DepthMap(true, 0.01f, 0.01f);
+                C3D_DepthTest(true, GPU_LESS, GPU_WRITE_ALL);
+            }
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+            if (afterClear) tgfx_mat_invalidate_depth();
             sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
             /* The Fast3D program is installed once (setupPipeline, per frame) — NOT per draw — so a
              * native cmd must put it back or every later Fast3D draw in the stream would run the
