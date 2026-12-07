@@ -54,3 +54,20 @@ game-side buckets:
 Raw series: appliance `[hwtime]` lines for both arms, kept with this finding's
 run (warp 0, frames 60+). Analysis script: percentile split by bucket over the
 steady sample, as tabulated above.
+
+## Addendum — boss arena (warp 6000, patrol, stereo)
+
+Steady sample (presents after #60, capture boundary excluded), 25 presents:
+tot p50 149 ms / p95 183 ms. Buckets: game 110, replay 25, stage 13, draws 6,
+texd 2; sim sub-buckets (nested inside game): simG 45, update head ~10. The
+capture frame shows the empty Campaigner arena, so this is a floor for
+enemy-present cost, not the encounter itself — and even the floor is ~75%
+game-side. The world/instance advance lives in `AdvanceFrameData`, reached
+from `CEngineApp__SendGraphicsTask` (the graphics-task send inside
+UpdateGAME), i.e. original game simulation code (instance AI, particles,
+collision), not renderer submission. Conclusion for enemy-heavy slowdown:
+after the staging/submit series (registry hash, bind dedup, lazy program,
+uniform dedup), the remaining frame is dominated by tengine simulation,
+which no renderer change in this series touches. Any further work belongs
+in the simulation path (instance update/collision) with its own profiling,
+or in accepting the sim cost as the port's floor on ARM11.
