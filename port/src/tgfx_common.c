@@ -1028,6 +1028,12 @@ static int           s_frame_zbuf = 1;
 static void turok_frame_recalc(void)
 {
     s_frame_state.cy2 = (s_frame_cycle == 1u) ? 1 : 0;
+    /* G6 note: the reference depth predicate (gfx_pc.cpp:1740, retained worktree copy) is
+     * (zbuf||dsp) with NO cycle restriction — its `(other_mode_h & G_CYC_1CYCLE)==G_CYC_1CYCLE`
+     * disjunct is vacuously true because G_CYC_1CYCLE==0. The cycle gate below is therefore a
+     * deliberate extra restriction that is UNREACHABLE today: every explicit-state draw stages
+     * at cycle raw 0/1, and after T6 no walker can move the frame cycle to FILL/COPY. If a
+     * future site stages under FILL/COPY, drop the gate to match the reference. */
     s_frame_state.dt  = (((s_frame_zbuf || s_frame_state.dsp)) &&
                          (s_frame_cycle == 0u || s_frame_cycle == 1u)) ? 1 : 0;
 }
