@@ -468,6 +468,7 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
+int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
 void    tgfx_tex_release(TGfxTex t);
 
 /* ---------- static meshes ---------- */
@@ -514,6 +515,7 @@ void tgfx_owner_begin(const void *owner);   /* tag subsequent create calls with 
 void tgfx_owner_end(void);
 void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
 int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
+int  tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle);  /* adopt under an explicit owner, restoring the current one */
 int  tgfx_owner_selftest(void);   /* TUROK_NATIVE_OWNERTEST=1: falsifiable ownership contract */
 void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak probe) */
 

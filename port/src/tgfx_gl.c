@@ -1110,6 +1110,10 @@ TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
         if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
     return TGFX_NULL;
 }
+int tgfx_tex_alive(TGfxTex h) {
+    int i = (int) h - 1;
+    return i >= 0 && i < s_ntex && s_textures[i].used;
+}
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;

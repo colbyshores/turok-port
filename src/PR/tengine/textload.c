@@ -695,6 +695,19 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 	loadPalette = (	(rp_current_textureset != pThis->m_rpTextureSet)
 						|| (currentPalette != nPalette) );
 
+#ifdef PLATFORM_PORT
+	/* The statics above are the engine's "current texture" cache: when neither the
+	 * bitmap nor the palette changed, the decode below is skipped and the previously
+	 * published HAL handle is reused. That handle can outlive its registry slot —
+	 * the texture's creating owner can be evicted and the slot freed while sections
+	 * sharing this set keep publishing the dead handle, and their draws then sample
+	 * nothing (the key-intro black rectangle, ownmat dim=0x0 on a live handle).
+	 * Validate the published handle and force the decode when it no longer
+	 * resolves; the decode re-creates it under this set's ownership. */
+	if ((g_turok_native & TGFX_SEAM_TEXTURE_USERS) && !tgfx_tex_alive(g_turok_native_tex))
+		loadBitmap = TRUE;
+#endif
+
 	if (loadBitmap || loadPalette)
 	{
 		// update static variables that keep track of current texture in cache

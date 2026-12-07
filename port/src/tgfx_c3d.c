@@ -1149,6 +1149,10 @@ TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
         if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
     return TGFX_NULL;
 }
+int tgfx_tex_alive(TGfxTex h) {
+    int i = (int) h - 1;
+    return i >= 0 && i < s_ntex && s_textures[i].used && s_textures[i].ok;
+}
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
@@ -3051,8 +3055,17 @@ static int  s_shdin_log;
 extern int turokGfxRenderFrame(void);
 
 /* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
+/* Frame-scoped texture owner: staged draws adopt their textures under this token so a
+ * texture named by a queued draw cannot be freed between staging and execution (the
+ * owner flush runs at the end of native replay, before the queued cmds execute in
+ * end_frame). Released here — after this frame's cmds have executed — so the pending
+ * flush decrements the refs a frame later at the earliest. */
+static const char s_frame_tex_owner_token;
+#define C3D_FRAME_TEX_OWNER ((const void *) &s_frame_tex_owner_token)
+
 void tgfx_c3d_native_frame_reset(void)
 {
+    tgfx_owner_release(C3D_FRAME_TEX_OWNER);
     /* ★ 3DS-6 (iter 150) — THE CENSUS IS NOW A FRAME CENSUS, AND IT DESCRIBES THE CAPTURED FRAME.
      *
      * Two defects, both measured on the shipped instrument rather than guessed:
@@ -3198,6 +3211,20 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
             s_nat_mat_count++;
         }
         if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
+        /* Hold this draw's textures until after the queued cmds execute (see
+         * C3D_FRAME_TEX_OWNER): without it, a texture whose creating owner is evicted
+         * can be freed between staging and execution and the draw samples nothing —
+         * the key-intro black-rectangle class (ownmat dim=0x0 on a live handle). */
+        if (m->tex > TGFX_NULL
+            && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex)) {
+            int ti = (int) m->tex - 1;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) s_textures[ti].refs++;
+        }
+        if (m->tex1 > TGFX_NULL
+            && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1)) {
+            int ti = (int) m->tex1 - 1;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) s_textures[ti].refs++;
+        }
     }
     /* 3DS-6 (iter 160): the alpha-cutoff population, by class (see s_nat_cut). */
     if (!p.at_en)                 s_nat_atoff++;

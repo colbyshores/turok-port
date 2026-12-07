@@ -444,6 +444,16 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
     return 1;
 }
 
+int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
+{
+    const void *saved = s_cur_owner;
+    int first;
+    s_cur_owner = owner;
+    first = tgfx_owner_adopt(kind, handle);
+    s_cur_owner = saved;
+    return first;
+}
+
 void tgfx_owner_release(const void *owner)
 {
     int i, kept = 0, n = 0;
