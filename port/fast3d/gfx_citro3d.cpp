@@ -555,6 +555,22 @@ static uint32_t *sTexScratch = NULL;
 static uint32_t *sMipLin0 = NULL;  // linear POT RGBA8 level-0 + bake tiling buffer
 static uint32_t *sMipLin1 = NULL;  // per-mip box-downsample scratch (RGBA8)
 
+/* Lazy scratch: these three buffers (4MB swizzle + 2x 256KB mip) were allocated at
+ * init whether or not the compatibility upload/bake paths ever ran. In a native-only
+ * run they may never run, so allocation moves to first actual use and stays for the
+ * session (all use sites are main-thread: the upload function and the synchronous
+ * bake; the bake WORKER has its own sWMip/sWSwz scratch). 4.5MB of linear heap
+ * returned to the texture arena on runs that never touch these paths. */
+static int ensureTexScratch(void) {
+    if (!sTexScratch) sTexScratch = (uint32_t *)linearAlloc(TEX_SCRATCH_TEXELS * sizeof(uint32_t));
+    return sTexScratch != NULL;
+}
+static int ensureMipScratch(void) {
+    if (!sMipLin0) sMipLin0 = (uint32_t *)linearAlloc(MIP_LIN_TEXELS * sizeof(uint32_t));
+    if (!sMipLin1) sMipLin1 = (uint32_t *)linearAlloc(MIP_LIN_TEXELS * sizeof(uint32_t));
+    return sMipLin0 != NULL && sMipLin1 != NULL;
+}
+
 // ★ OG-3DS LOMEM (64MB budget). True on an Old 3DS (APT_CheckNew3DS==false), set at init. When set, the
 // main texture upload stores 16-bit (RGB565 opaque / RGBA4 alpha) instead of RGBA8 — HALF the texture FCRAM
 // — so the texture working set fits the OG-3DS regular 64MB Application slice (no HIMEM). A New 3DS keeps
@@ -1482,7 +1498,8 @@ static int bakeGetOrCreate(int src, int spanNu, int spanNv, float *bdivU, float 
     }
 #endif
     // SYNC: build inline on the main thread, then publish the slot.
-    if (!bakeBuildSlot(slot, sBakeSrc[src], sw, sh, bakeNu, bakeNv, bw, bh, sMipLin0, sMipLin1, (uint16_t *)sTexScratch)) {
+    if ((!ensureTexScratch() || !ensureMipScratch())
+        || !bakeBuildSlot(slot, sBakeSrc[src], sw, sh, bakeNu, bakeNv, bw, bh, sMipLin0, sMipLin1, (uint16_t *)sTexScratch)) {
         // OOM (C3D_TexInitMipmap failed) → roll back the reservation cleanly (main thread) and skip.
         sReg[ri].hash = 0; sReg[ri].slot = -1;
         sBakeActive--; sBakeBytes -= newBytes; bakeReturnSlot(slot); sBakeSkip++;
@@ -1709,6 +1726,7 @@ static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, ui
         loFmt = texOpaque ? GPU_RGB565 : GPU_RGBA4;
     }
 
+    if (!ensureTexScratch()) { sTexValid[id] = false; return; }   // lazy scratch (see ensureTexScratch)
     if (pw == width && ph == height) {
         swizzleTexture(rgba32, sTexScratch, width, height);
         sTexScaleS[id] = 1.f; sTexScaleT[id] = 1.f;
@@ -1742,8 +1760,9 @@ static void gfx_citro3d_upload_texture(const uint8_t *rgba32, uint32_t width, ui
     sTexHasMips[id] = false;
     // Mip a NON-facade level texture the game flags for LOD (gen_mipmaps = N64 tex_lod). Facades go to
     // the bake path (own mips); the minified point facades PD under-flags go to the 2×2 mip-bake (above).
-    const bool wantMips = sMipsEnabled && sTexLodMips && gen_mipmaps && !isFacade &&
+    bool wantMips = sMipsEnabled && sTexLodMips && gen_mipmaps && !isFacade &&
                           pw >= 16 && ph >= 16 && (size_t)pw * ph <= MIP_LIN_TEXELS;
+    if (wantMips && !ensureMipScratch()) wantMips = false;   // no mip scratch: level-0 upload below still works
     if (sTexValid[id]) C3D_TexDelete(&sTexPool[id]);
     sTexValid[id] = false; // invalid until a successful (re)init — so an OOM bail below leaves it skippable, not stale
     if (wantMips) {
@@ -3648,13 +3667,11 @@ static void gfx_citro3d_init(void) {
 
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: VBO alloc"); }
     sVbo = (float *)linearAlloc(VBO_BYTES);
-    sTexScratch = (uint32_t *)linearAlloc(TEX_SCRATCH_TEXELS * sizeof(uint32_t));
-    sMipLin0 = (uint32_t *)linearAlloc(MIP_LIN_TEXELS * sizeof(uint32_t)); // bake tiling + mip box-filter
-    sMipLin1 = (uint32_t *)linearAlloc(MIP_LIN_TEXELS * sizeof(uint32_t));
-    BK_TR(BK_TR_BUFFER, "init sVbo=%p texScratch=%p mip0=%p mip1=%p linFreeKB=%u%s",
-          (void *)sVbo, (void *)sTexScratch, (void *)sMipLin0, (void *)sMipLin1,
+    /* tex/mip scratch is lazy now (ensureTexScratch/ensureMipScratch): not allocated here. */
+    BK_TR(BK_TR_BUFFER, "init sVbo=%p linFreeKB=%u%s",
+          (void *)sVbo,
           (unsigned)(linearSpaceFree() >> 10),
-          (!sVbo || !sTexScratch || !sMipLin0 || !sMipLin1) ? " NULL!" : "");
+          (!sVbo) ? " NULL!" : "");
 
     for (int i = 0; i < TEX_POOL_SIZE; i++) {
         sTexValid[i] = false; sTexScaleS[i] = 1.f; sTexScaleT[i] = 1.f;

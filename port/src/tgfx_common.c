@@ -1158,9 +1158,31 @@ static void turok_native_capture_state(TGfxNativeDraw *d, const TGfxDrawState *s
 #define TGFX_STAGE_DRAW        0
 #define TGFX_STAGE_DEPTH_CLEAR 1
 
-#define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
-static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
-static uint32_t       s_native_count;
+#define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload (hard sanity ceiling) */
+/* The staging table grows geometrically from 512 records instead of reserving the
+ * ceiling statically: 65534 x 312B was 19.50 MiB of BSS reserved before the heap
+ * split, on every boot, for a high-water real frames never approach (temple
+ * cinematic ~600 draws). Records are addressed by index everywhere (staging,
+ * replay watermark, replay), never by held pointer across a stage call, so a
+ * realloc move is safe: growth copies the records and every later access
+ * re-indexes. Forsaken applied the same worst-case-static-storage removal to
+ * its per-level texture groups/model headers. */
+static TGfxNativeDraw *s_native_draws;
+static int             s_native_cap;
+static uint32_t        s_native_count;
+static int native_draws_ensure(int need) {
+    int nc;
+    TGfxNativeDraw *nd;
+    if (need <= s_native_cap) return 1;
+    if (need > TGFX_NATIVE_MAX_DRAWS) return 0;
+    nc = s_native_cap ? s_native_cap : 512;
+    while (nc < need) nc *= 2;
+    if (nc > TGFX_NATIVE_MAX_DRAWS) nc = TGFX_NATIVE_MAX_DRAWS;
+    nd = (TGfxNativeDraw *) realloc(s_native_draws, (size_t) nc * sizeof(TGfxNativeDraw));
+    if (!nd) return 0;
+    s_native_draws = nd; s_native_cap = nc;
+    return 1;
+}
 static uint32_t       s_replay_watermark;   /* DL=0 finale: draws already replayed this frame */
 
 /* Vertex pool for the dynamic staged draws. Owned by the staging list, so it rewinds with it
@@ -1416,7 +1438,7 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
 {
     if (m == TGFX_NULL || mat == NULL || st == NULL) return 0;
     if (!tgfx_native_mesh_selected(m)) return 0;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     s_native_draws[s_native_count].mesh = m;
     s_native_draws[s_native_count].mat  = *mat;
     s_native_draws[s_native_count].dyn_off = -1;
@@ -1454,7 +1476,7 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
     if (v == NULL || mat == NULL || st == NULL) return 0;
     if (prim == TGFX_PRIM_LINES) { if (nv < 2) return 0; }
     else if (nv < 3) return 0;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     if (s_dynn + nv > s_dyncap) {
         int nc = (s_dynn + nv) * 2;
         TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_dynpool, (size_t) nc * sizeof(*nd));
@@ -1497,7 +1519,7 @@ uint32_t tgfx_native_stage_dyn_state(const TGfxVtxDyn *v, int nv, const TGfxMate
 uint32_t tgfx_native_stage_depth_clear(void)
 {
     TGfxNativeDraw *d;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     d = &s_native_draws[s_native_count];
     memset(d, 0, sizeof *d);
     d->mesh = TGFX_NULL;
