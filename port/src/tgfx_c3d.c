@@ -64,6 +64,7 @@ extern void plat3dsBootLog(const char *msg);
 typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
+    float     *exp;    /* cached de-indexed float expansion (frame-independent); NULL until first draw */
     uint64_t   hash;   int used;
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
@@ -1273,6 +1274,7 @@ void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
     if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     if (!v || nv <= 0 || nv != s_meshes[i].nv || !s_meshes[i].verts) return;
     memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+    if (s_meshes[i].exp) { free(s_meshes[i].exp); s_meshes[i].exp = NULL; }   /* source verts changed: cached expansion is stale */
     { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
       for (int j = 0; j < nv; j++) {
           const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
@@ -1286,7 +1288,8 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (--s_meshes[i].refs > 0) return;
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-    s_meshes[i].verts = NULL; s_meshes[i].idx = NULL;
+    if (s_meshes[i].exp) free(s_meshes[i].exp);
+    s_meshes[i].verts = NULL; s_meshes[i].idx = NULL; s_meshes[i].exp = NULL;
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
 }
 
@@ -4858,20 +4861,47 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
         case TGFX_NEAR_STRADDLE: s_near_strad++; break;
         default: break;
     }
-    if (ni > s_exp_cap) {
-        float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
-        if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: expansion alloc FAILED"); return; }
-        s_exp = ne; s_exp_cap = ni;
+    /* The expansion is a pure function of the mesh (object-space raw values; the
+     * vertex shader does transform/lighting/fog per draw), so it is built ONCE per
+     * mesh and cached. Correctness rests on invalidation at the only points the
+     * source can change: tgfx_mesh_update_verts (morph destinations rewrite the
+     * retained verts through that API, and it frees this cache), tgfx_mesh_release
+     * (frees it with the mesh), and slot reuse (create memsets the record). The
+     * retained verts copy is backend-private, so no other writer exists. If the
+     * allocation fails, the old shared-scratch expansion below produces the same
+     * bytes for this draw - the cache is an optimisation, never a correctness
+     * dependency. Measured: staging 258 -> 234 ms (temple frame #94 A/B). */
+    const float *exp = me->exp;
+    if (!exp) {
+        float *ne = (float *) malloc((size_t) ni * 10 * sizeof(float));
+        if (ne) {
+            for (k = 0; k < ni; k++) {
+                const TGfxVtxN64 *v = &me->verts[me->idx[k]];
+                float *d = &ne[k * 10];
+                d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
+                d[4] = (float) v->s; d[5] = (float) v->t;
+                d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
+                d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+            }
+            ((C3dMesh *) me)->exp = ne;
+            exp = ne;
+        }
     }
-    for (k = 0; k < ni; k++) {
-        const TGfxVtxN64 *v = &me->verts[me->idx[k]];
-        float *d = &s_exp[k * 10];
-        d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
-        d[4] = (float) v->s; d[5] = (float) v->t;
-        /* cn is EITHER a 0..255 colour OR an int8 normal; the shader's inv255 / sign trick wants the
-         * raw unsigned byte value in both cases, so the cast is through uint8_t, never int8_t. */
-        d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
-        d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+    if (!exp) {
+        if (ni > s_exp_cap) {
+            float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
+            if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: expansion alloc FAILED"); return; }
+            s_exp = ne; s_exp_cap = ni;
+        }
+        for (k = 0; k < ni; k++) {
+            const TGfxVtxN64 *v = &me->verts[me->idx[k]];
+            float *d = &s_exp[k * 10];
+            d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
+            d[4] = (float) v->s; d[5] = (float) v->t;
+            d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
+            d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+        }
+        exp = s_exp;
     }
     /* 3DS-3d: the plan is staged AFTER the expansion because the per-draw fog factor (plan mode 2) is a
      * function of this draw's own vertices and mp — the material alone cannot produce it. */
@@ -4884,13 +4914,13 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                    mp[8],mp[9],mp[10],mp[11], mp[12],mp[13],mp[14],mp[15]);
           plat3dsBootLog(lb); s_mplog++;
       } }
-    mi = c3d_native_stage_mat(mat, s_exp, ni, mp);
+    mi = c3d_native_stage_mat(mat, exp, ni, mp);
     /* ★ 3DS-6 (iter 141): the shade census — see c3d_census_shade's block comment for why the residual's
      * shape (a mix to a constant, ceiling 124 vs 146) makes the SHADE INPUT the thing to count, not the
      * shading formula (that was checked term-for-term in iter 138 and is faithful). */
     { extern int g_cfg_debug, g_cfg_nocensus;
       if (g_cfg_debug && !g_cfg_nocensus && mi > 0 && mi <= s_nat_mat_count)
-          c3d_census_shade(s_exp, ni, s_nat_mats[mi - 1].mat.key.flags, s_light_n - 1, 0);
+          c3d_census_shade(exp, ni, s_nat_mats[mi - 1].mat.key.flags, s_light_n - 1, 0);
     }
     /* ★ 3DS-6 (iter 134) — name the band's owners. The census projects every vertex with the same
      * compose the shader runs, so which draws reach the outer band is a CPU fact, and the plan
@@ -4901,7 +4931,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     { extern int g_cfg_debug, g_cfg_nocensus;
       if (g_cfg_debug && !g_cfg_nocensus) {
           float bb[4] = { 0, 0, 0, 0 }, pbb[4] = { 0, 0, 0, 0 };
-          int flags = c3d_census_draw(s_exp, ni, mp, bb, pbb);
+          int flags = c3d_census_draw(exp, ni, mp, bb, pbb);
           /* ★★★ 3DS-6 (iter 187) — THE COVERAGE-PARTITIONED BINDING CENSUS (`natcov`), one line per draw.
            * iter 186 §3.2 named the defect in its own read: the exhaustive `natdraw` census (iter 186) counts
            * every staged draw, including the 13 of 32 that project entirely OUTSIDE the panel — and the
@@ -4973,11 +5003,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           }
           /* ★ 3DS-6 (iter 145): and the PATCH's depth winner — `vmd`/`vmrect` only prove a bbox reaches the
            * rect; this proves WHICH draw's triangle covers its centre and at what z (see C3D_PATCH_X0). */
-          c3d_census_patch(s_exp, ni, mp, mi);
+          c3d_census_patch(exp, ni, mp, mi);
           /* ★ 3DS-6 (iter 146): the same walk, accumulated into the frame's owner lattice (see
            * c3d_census_owner). One boot then yields a per-material residual table instead of one
            * material per boot. */
-          c3d_census_owner(s_exp, ni, mp, mi);
+          c3d_census_owner(exp, ni, mp, mi);
           if (flags & 1) {
               if (s_cen_blog < 8) {
                   char bl[224];
@@ -5100,7 +5130,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                        sc ? s_sc[0] : 0, sc ? s_sc[1] : 0, sc ? s_sc[2] : 0, sc ? s_sc[3] : 0);
               plat3dsBootLog(lb); s_vplog++;
           } }
-        if (!gfx_citro3d_native_queue(s_exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+        if (!gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
                                       vpx, vpy, vpw, vph, sc, mi)) {
             if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
         } else {
