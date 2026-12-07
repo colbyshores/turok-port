@@ -98,7 +98,19 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] gfxInit: done"); }
     gfxSet3D(true); // enable the stereo display; per-frame we toggle via gfxSet3D
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: enter"); }
-    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4);
+    /* Command-buffer sizing is the stereo crash bound. Citro3d accumulates a whole eye
+     * replay into one GPU command segment, and C3D_FrameSplit only SUBDIVIDES that buffer
+     * at the current offset (measured: a split at 112054 of 119120 words left a 7056-word
+     * remainder for the next segment). Stereo therefore needs the TOTAL of both eyes'
+     * commands inside one allocation: ~112K words/eye on the legal screen (measured
+     * segOff at cmd 290), ~230K/eye in the dense temple cinematic. *4 gave a ~119K-word
+     * segment — one eye — which is why stereo died in GPUCMD_Add (Luma dumps 00000045/46:
+     * svcBreak at GPUCMD_AddInternal from replayRange) while mono passed. *16 gives a
+     * ~500K-word segment; both eyes fit with headroom, and the mid-replay backstop splits
+     * never fire (0 measured across legal + temple stereo cycles). Cost: +3MB of linear
+     * heap (linFree after tex init 4087KB -> 1015KB), the budget the texture arena shares —
+     * watched via the MEM log line; no texture upload failures at this size. */
+    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 16);
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: done"); }
 
     // Top screen GPU framebuffers are 240 wide x 400 tall (portrait). We render
