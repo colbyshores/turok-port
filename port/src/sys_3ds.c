@@ -12,10 +12,15 @@
  */
 #ifdef PLATFORM_3DS
 #include <3ds.h>
+#include <malloc.h>
+#include <reent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include "net3ds_log.h"
+
+void plat3dsBootLog(const char *msg);
 
 /* 2 MB; overrides libctru's WEAK 32 KB default. */
 unsigned int __stacksize__ = 2 * 1024 * 1024;
@@ -186,6 +191,58 @@ void __appInit(void)
 
 #define TUROK_BOOTLOG_DIR  "sdmc:/3ds/turok"
 #define TUROK_BOOTLOG_PATH "sdmc:/3ds/turok/boot.log"
+
+/* ---- MDK-style main-heap probe -------------------------------------------------------------
+ * Turok's existing MEM heartbeat mostly describes the GPU/linear heap. It cannot distinguish
+ * "bytes free" from "a block large enough for the next allocation is available", which is the
+ * distinction that matters when a level/front-end transition fragments the newlib heap. This
+ * mirrors ../mdk-sdl's heap_probe_3ds: mallinfo for arena/used/free, a high-water `peak`, a
+ * 4 KiB-resolution largest-block bisection, and linearSpaceFree for the GPU heap. Trial blocks
+ * are freed immediately under newlib's recursive allocator lock, so other threads cannot race a
+ * trial allocation. The probe is gated by the existing diagnostic switches (debug/memlog) and
+ * plat3dsBootLog applies its own debug gate as a second guard. */
+static unsigned int s_heapPeak;
+
+unsigned int plat3dsHeapLargestFree(void)
+{
+    struct _reent *r = _REENT;
+    unsigned int lo = 0;
+    unsigned int hi = (unsigned int) envGetHeapSize();
+
+    if (hi == 0) return 0;
+    __malloc_lock(r);
+    while (hi - lo > 4096u) {
+        unsigned int mid = lo + (hi - lo) / 2u;
+        void *trial = _malloc_r(r, mid);
+        if (trial) {
+            _free_r(r, trial);
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    __malloc_unlock(r);
+    return lo;
+}
+
+void plat3dsHeapProbe(const char *tag)
+{
+    extern int g_cfg_debug, g_cfg_memlog;
+    struct mallinfo mi;
+    unsigned int used, big;
+    char b[224];
+
+    if (!g_cfg_debug && !g_cfg_memlog) return;
+    if (!tag) tag = "?";
+    mi = mallinfo();
+    used = (unsigned int) mi.uordblks;
+    if (used > s_heapPeak) s_heapPeak = used;
+    big = plat3dsHeapLargestFree();
+    snprintf(b, sizeof b, "mem[%s]: cap=%u arena=%u used=%u free=%u big=%u peak=%u lin=%u",
+             tag, (unsigned int) envGetHeapSize(), (unsigned int) mi.arena, used,
+             (unsigned int) mi.fordblks, big, s_heapPeak, (unsigned int) linearSpaceFree());
+    plat3dsBootLog(b);
+}
 
 /* Ensure the SD data directory exists so the save (turok.pak), settings (turok.cfg) and boot.log can be
  * written. On the .3dsx the player creates sdmc:/3ds/turok themselves to drop the ROM in, but the CIA bundles
