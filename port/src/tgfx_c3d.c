@@ -1983,6 +1983,23 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
               || m->key.render == TGFX_RM_FOG_SHADE_A_TEX_EDGE;
           if (ref_alpha_used && c3d_sel_alpha_uses_pipe_input(sel, ncyc)) fog_mode = 2;
       } }
+    /* ★ Fog reaches RGB only through TEXEL0. The reference mixes the fog into the sampled
+     * texel0 BEFORE the combiner (gfx_opengl.cpp:533-537), so a combiner whose RGB pipe
+     * never reads TEXEL0 — the black blob shadow (0,0,0,0 / PASS2), solid PRIM*SHADE
+     * draws, TEXEL1-only mixes — produces the SAME RGB fogged or not in the reference,
+     * while this planner's appended stage mixed its final RGB toward the fog colour
+     * (a black shadow at high factor rendered as a fog-coloured — white/blue — blob).
+     * Gate the stage on RGB TEXEL0 use in either cycle (a COMBINED in cycle 2 inherits
+     * cycle 1's already-tested selectors, so scanning both cycles' raw selectors is
+     * the conservative form). The fog stage's alpha pipe is a pass-through, so dropping
+     * the stage cannot change the draw's alpha. */
+    if (fog_mode) {
+        int rgb_tex0 = 0, si;
+        for (si = 0; si < 4; si++) if (sel[si] == G_CCMUX_TEXEL0) { rgb_tex0 = 1; break; }
+        if (!rgb_tex0 && ncyc == 2)
+            for (si = 8; si < 12; si++) if (sel[si] == G_CCMUX_TEXEL0) { rgb_tex0 = 1; break; }
+        if (!rgb_tex0) fog_mode = 0;
+    }
     c3d_plan_fog(p, fog_mode);
     if (fog_pre) c3d_plan_fog_first(p);
     if (p->nstages > 6) p->over_budget = 1;
