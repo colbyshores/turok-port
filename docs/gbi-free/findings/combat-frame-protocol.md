@@ -71,3 +71,20 @@ uniform dedup), the remaining frame is dominated by tengine simulation,
 which no renderer change in this series touches. Any further work belongs
 in the simulation path (instance update/collision) with its own profiling,
 or in accepting the sim cost as the port's floor on ARM11.
+
+## Addendum 2 — where the sim time is not (warp 2000, patrol)
+
+A harness-only timer inside `CGameObjectInstance__Advance` (the per-instance
+animation/collision advance, called from the instance draw path) measured
+avg < 1 ms and max 1 ms per call across 960 calls in the level-2 patrol run
+(~8 advances/frame, so < 8 ms/frame total). There is no single hot instance
+function to optimise: the enemy-scene sim cost is distributed across AI
+decision (`DoAI`), particles, collision, and sequence/texture load spikes.
+The timer was removed after producing this answer (it was
+`TUROK_HW_HARNESS`-gated and never in a release build). Frame distribution
+for the same run: tot p50 33 ms (cap) / p95 150 ms, with the p95 driven by
+music-sequence loads (`simM` p95 111 ms) as the player crosses region
+boundaries — a one-time-per-tune decompress that lands mid-gameplay; moving
+that cost to level load (pre-warming region tunes in the cart cache) is the
+concrete follow-up, and it needs its own validation because the sequence
+state machine and the cache's eviction budget are both involved.
