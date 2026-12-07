@@ -3253,15 +3253,20 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
          * and re-applies it before its own bind (gfx_citro3d.cpp:1809-1814).
          * ★ ARMED ⇒ ASSERTED FOR BOTH STATES: skipping the LINEAR case would leave a point draw's
          * GPU_NEAREST on the texture for the next linear draw — the same shared-object trap the wrap
-         * comment names. Default 0 leaves the create-time GPU_LINEAR in force, so the shipped frame is
-         * byte-identical and the whole block costs one global load per textured draw. */
-        { extern int g_cfg_nativepoint;
-          if (g_cfg_nativepoint) {
-              GPU_TEXTURE_FILTER_PARAM f = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
-                                           ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
-                                           : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
-              C3D_TexSetFilter((C3D_Tex *) gtex, f, f);
-          } }
+         * comment names.
+         * ★ The flag-driven assert is now UNCONDITIONAL (it was gated on the `nativepoint` cfg
+         * lever): both reference arms resolve this bit per draw with no off switch — GL from the
+         * material flag at bind (tgfx_gl.c, `TGFX_MF_TEX_POINT` => NEAREST), the GBI Citro3D arm
+         * from `other_mode_h` before its bind (gfx_citro3d.cpp:2700) — so a native build that
+         * sampled a point material LINEARLY by default could never match either on the HUD/font
+         * draws that carry the flag. The lever global is left in config for the boot-log record;
+         * it no longer gates the assert. */
+        {
+            GPU_TEXTURE_FILTER_PARAM f = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
+                                         ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
+                                         : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
+            C3D_TexSetFilter((C3D_Tex *) gtex, f, f);
+        }
         C3D_TexBind(0, (C3D_Tex *) gtex);
     }
     /* ★ 3DS-7c — UNIT 1, the second TILE. Until now this backend bound unit 0 only, so a material that
@@ -3282,6 +3287,13 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
         if (gtex1) {
             C3D_TexSetWrap((C3D_Tex *) gtex1, (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_s,
                                         (GPU_TEXTURE_WRAP_PARAM) nm->plan.wrap_t);
+            /* Same per-draw point/linear assert as unit 0 (the GBI arm asserts filt1 too). */
+            {
+                GPU_TEXTURE_FILTER_PARAM f = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
+                                             ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
+                                             : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
+                C3D_TexSetFilter((C3D_Tex *) gtex1, f, f);
+            }
             C3D_TexBind(1, (C3D_Tex *) gtex1);
         }
     }
