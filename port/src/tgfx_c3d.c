@@ -569,12 +569,15 @@ void tgfx_set_cycle_2cyc(int on) { s_cycle_2cyc = on ? 1 : 0; }
  * rather than from the render-mode id. `zmode`/`src_prim` select the polygon offset (DEC); the native
  * path has no depth-bias stage yet, so only the sign of the compare is consumed today. */
 static int s_dp_test = 1, s_dp_write = 1, s_dp_cmp = 1;   /* default GEQUAL, as the Fast3D path seeds */
+static int s_dp_srcprim = 0;
+static TGfxZMode s_dp_zmode = TGFX_ZMODE_OPA;
 void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZMode zmode)
 {
     s_dp_test = test ? 1 : 0;
     s_dp_write = update ? 1 : 0;
     s_dp_cmp = compare;
-    (void)src_prim; (void)zmode;
+    s_dp_srcprim = src_prim ? 1 : 0;
+    s_dp_zmode = zmode;
 }
 
 /* ============================ textures ============================
@@ -1792,6 +1795,7 @@ static void c3d_plan_fog_first(C3dMatPlan *p)
  * `fog_pre`: place the fog stage before the combiner (see c3d_plan_fog_first). */
 static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], int two_cyc,
                           int dp_test, int dp_write, int dp_cmp, int fog_mode, int fog_pre,
+                          int dp_srcprim, TGfxZMode dp_zmode,
                           C3dMatPlan *p)
 {
     int cyc, i, ncyc = two_cyc ? 2 : 1;
@@ -2019,11 +2023,16 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
      * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
      * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
-     * the map makes near = 0. The LEQUAL branch Fast3D takes for ZMODE_DEC/ZMODE_INTER/src-prim geometry is
-     * NOT reproduced yet — the native seam carries test/update/compare only, no z-mode — so it is recorded
-     * here as the next refinement rather than guessed: a decal drawn by the native arm would z-fight where
-     * Fast3D would keep the first fragment. */
-    p->depth_func = dp_cmp ? (int) GPU_LESS : (int) GPU_ALWAYS;
+     * the map makes near = 0.
+     * ★ The LEQUAL branch is now reproduced (it was recorded as the next refinement): the
+     * staged record's z-mode/src-prim arrive via tgfx_set_depth_state, and DEC/INTER/src-prim
+     * draws take LEQUAL exactly as the Fast3D arm does (gfx_citro3d.cpp:2606-2616). With
+     * LESS, a translucent overlay at the same depth as its surface (the key-intro dust
+     * over the temple stone) was rejected on the tie and the surface read as a black
+     * rectangle; LEQUAL keeps the first fragment, as the reference does. */
+    p->depth_func = !dp_cmp ? (int) GPU_ALWAYS
+                  : (dp_srcprim || dp_zmode == TGFX_ZMODE_DEC || dp_zmode == TGFX_ZMODE_INTER)
+                      ? (int) GPU_LEQUAL : (int) GPU_LESS;
     p->depth_zoff = 1.0f;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE GPU MUST NOT CULL THE NATIVE WORLD.
      * This used to be `(flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE`, reasoning that
@@ -2415,7 +2424,7 @@ void tgfx_bind_material(const TGfxMaterial *m)
     if (m->key.combine >= TGFX_CC_COUNT) return;
     c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
                    s_dp_test, s_dp_write, s_dp_cmp,
-                   c3d_mat_wants_fog(m) ? 1 : 0, 0, &p);
+                   c3d_mat_wants_fog(m) ? 1 : 0, 0, s_dp_srcprim, s_dp_zmode, &p);
     c3d_mat_apply(&p, m);
 }
 
@@ -2438,7 +2447,7 @@ void tgfx_c3d_mat_selftest(void)
             memset(&m, 0, sizeof m);
             m.key.combine = (uint16_t) comb;
             m.key.render = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
-            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, &p);
+            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
             if (p.nstages > maxst) maxst = p.nstages;
             if (p.over_budget) over++;
             if (p.unsupported) ncoll++;
@@ -2475,7 +2484,7 @@ void tgfx_c3d_mat_selftest(void)
                  * alpha is SPOKEN FOR depends on whether the material consumes its alpha at all, so an
                  * opaque-only sweep cannot reach the branch it is meant to protect. */
                 m.key.render  = (uint16_t) rmx;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, 0, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, 0, 0, TGFX_ZMODE_OPA, &p);
                 if (p.fog == 0) continue;
                 nfog++;
                 if (p.nstages > fmax) fmax = p.nstages;
@@ -2545,7 +2554,7 @@ void tgfx_c3d_hw_selftest(void)
                 memset(&m, 0, sizeof m);
                 m.key.combine = (uint16_t) comb;
                 m.key.render  = (uint16_t) rm;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
                 if (!p.blend) continue;
                 nblend++;
                 if (p.zero_cov) ndisc++;
@@ -2562,7 +2571,7 @@ void tgfx_c3d_hw_selftest(void)
         memset(&m, 0, sizeof m);
         m.key.combine = TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2;   /* id 0: the species/particle combine */
         m.key.render  = TGFX_RM_XLU_SURF;
-        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, 0, &p);
+        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
         tgfx_mat_invalidate();
         c3d_mat_apply(&p, &m);                    /* first apply: fills the shadow */
         w0 = s_wr_tev + s_wr_state;
@@ -3136,7 +3145,8 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
         /* ★ 3DS-6 (iter 140): the reference mixes the fog into the TEXEL, this planner appended it after
          * the combiner (see c3d_plan_fog_first). `nativefogpre 1` is the reference-shaped arm. */
         c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
-                       s_dp_test, s_dp_write, s_dp_cmp, fm, g_cfg_nativefogpre ? 1 : 0, &p);
+                       s_dp_test, s_dp_write, s_dp_cmp, fm, g_cfg_nativefogpre ? 1 : 0,
+                       s_dp_srcprim, s_dp_zmode, &p);
     }
     /* 3DS-3d: the per-draw factor, only for the plan that needs it (mode 2). iter 174: the same call now
      * also hands back the factor's spread over the sampled vertices, tallied for the frame census. */
