@@ -38,6 +38,11 @@ int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index a
                                         Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
                                         same game state, so mae/bad_pct have the same meaning they do on PC.
                                         turok.cfg `capture_frame <n>`. */
+int   g_cfg_fakeinput    = 0;        /* QA instrument: synthetic controller input on 3DS, the cfg twin of
+                                        PC's TUROK_FAKEINPUT (input.c). Modes mirror input.c exactly
+                                        (1 = drift forward, 2 = forward+turn, 3 = C-up forward,
+                                        5 = forward+fire, 6 = fire, 7 = patrol, 8/10 = map walk,
+                                        9 = pause). Default 0 = real HID, inert in play. */
 int   g_cfg_forcemap     = 0;        /* GBI-free A/B instrument: 1 = hold the automap open (MapToggle) so an S11
                                         parity capture has the map on screen. The 3DS harness injects no HID, so
                                         without this the device arm cannot produce the `map` A/B row at all --
@@ -616,6 +621,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
         else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
+        else if (!strcmp(key, "fakeinput"))        g_cfg_fakeinput    = (int)val;
         else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
@@ -740,6 +746,7 @@ void turokConfigSave(void)
     fprintf(f, "warp %d\n",                g_cfg_warp);
     fprintf(f, "debug %d\n",               g_cfg_debug);
     fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
+    fprintf(f, "fakeinput %d\n",          g_cfg_fakeinput);
     fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
