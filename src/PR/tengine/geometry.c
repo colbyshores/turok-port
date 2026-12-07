@@ -876,6 +876,11 @@ void turokMaterialFromSection(CGameSection *pGameSect, CTextureInfo *pTexInfo, B
 
 	(void) Inter; (void) Better;   /* AA/RA and Inter collapse in the HAL */
 
+	/* A material is a semantic value, not caller stack residue. Zero the whole
+	 * record first: fields this builder does not set (notably tex1) and the
+	 * representation padding after prim_lod must never leak into a backend. */
+	memset(pOut, 0, sizeof(*pOut));
+
 	for (i = 0; i < 4; i++)
 	{
 		/* Captured at the emit sites: on the fx_mode path these are fx_color, not the cart's

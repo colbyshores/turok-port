@@ -3230,7 +3230,27 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
 {
     C3dMatPlan p;
     C3dNatMat *e;
+    TGfxMaterial cm;
     if (!m || m->key.combine >= TGFX_CC_COUNT) return 0;
+    /* Canonicalize the semantic material at the backend boundary. Some producers
+     * build TGfxMaterial on the stack and historically left tex1 and the padding
+     * after prim_lod unset. Those bytes must not become registry state, a hash
+     * input, an owner-ledger handle, or a unit-1 binding. Fields are copied one by
+     * one into a zeroed record; tex1 survives only when TGFX_MF_TEX1 says the
+     * combiner actually samples TEXEL1. This makes identical semantic draws share
+     * one registry entry regardless of caller stack residue. */
+    memset(&cm, 0, sizeof cm);
+    cm.key = m->key;
+    cm.tex = m->tex;
+    cm.tex1 = (m->key.flags & TGFX_MF_TEX1) ? m->tex1 : TGFX_NULL;
+    memcpy(cm.prim, m->prim, sizeof cm.prim);
+    memcpy(cm.env, m->env, sizeof cm.env);
+    cm.prim_lod = m->prim_lod;
+    cm.tex_scale_s = m->tex_scale_s;
+    cm.tex_scale_t = m->tex_scale_t;
+    cm.tex_q_s = m->tex_q_s;
+    cm.tex_q_t = m->tex_q_t;
+    m = &cm;
     /* (no early cap return: a full registry can still serve a dedup hit below) */
     {   /* turok.cfg `nativefog` (-1 = the plan decides). 
          * 3DS-6 (iter 139) — this exists because the residual measured in
@@ -3293,7 +3313,18 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
         int i, hit = -1;
         memset(&cand, 0, sizeof cand);
         cand.plan = p;
-        cand.mat  = *m;
+        /* Field-wise, not struct assignment: C does not promise that assignment
+         * canonicalizes representation padding, and cand was zeroed above. */
+        cand.mat.key = m->key;
+        cand.mat.tex = m->tex;
+        cand.mat.tex1 = m->tex1;
+        memcpy(cand.mat.prim, m->prim, sizeof cand.mat.prim);
+        memcpy(cand.mat.env, m->env, sizeof cand.mat.env);
+        cand.mat.prim_lod = m->prim_lod;
+        cand.mat.tex_scale_s = m->tex_scale_s;
+        cand.mat.tex_scale_t = m->tex_scale_t;
+        cand.mat.tex_q_s = m->tex_q_s;
+        cand.mat.tex_q_t = m->tex_q_t;
         cand.ref_chain = c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n);
         cand.lit.n = s_light_n;
         cand.lit.amb[0] = s_lit_amb[0]; cand.lit.amb[1] = s_lit_amb[1]; cand.lit.amb[2] = s_lit_amb[2];
@@ -3356,15 +3387,21 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
          * C3D_FRAME_TEX_OWNER): without it, a texture whose creating owner is evicted
          * can be freed between staging and execution and the draw samples nothing —
          * the key-intro black-rectangle class (ownmat dim=0x0 on a live handle). */
-        if (m->tex > TGFX_NULL
-            && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex)) {
+        /* Adopt only handles naming a live backend slot. Testing positivity first
+         * would let an arbitrary positive integer (historically, uninitialized
+         * tex1 bytes) retain an unrelated texture in the owner ledger. tex1 is
+         * additionally inert unless TGFX_MF_TEX1 survived canonicalization. */
+        if (m->tex > TGFX_NULL) {
             int ti = (int) m->tex - 1;
-            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) s_textures[ti].refs++;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used
+                && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex))
+                s_textures[ti].refs++;
         }
-        if (m->tex1 > TGFX_NULL
-            && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1)) {
+        if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) {
             int ti = (int) m->tex1 - 1;
-            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) s_textures[ti].refs++;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used
+                && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1))
+                s_textures[ti].refs++;
         }
     }
     /* 3DS-6 (iter 160): the alpha-cutoff population, by class (see s_nat_cut). */
@@ -3554,7 +3591,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      * re-assert is unconditional for the same reason as unit 0's: the parameters live on a texture object
      * shared by content hash. A material without `TEX1` leaves unit 1 alone — its plan never reads
      * `GPU_TEXTURE1`, so a stale binding there cannot substitute a texture. */
-    if (nm->mat.tex1 > TGFX_NULL) {
+    if ((nm->mat.key.flags & TGFX_MF_TEX1) && nm->mat.tex1 > TGFX_NULL) {
         const void *gtex1 = NULL;
         float us1 = 1.0f, vs1 = 1.0f;
         tgfx_c3d_tex_gpu(nm->mat.tex1, &gtex1, &us1, &vs1);

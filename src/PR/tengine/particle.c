@@ -2642,7 +2642,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	 * replayed at its NOOP marker with the interpreter's live MP = the orientation matrix that the
 	 * gSPMatrix below loads. */
 	BOOL			particleNative;
-	TGfxMaterial	pmat;
+	TGfxMaterial	pmat = { 0 };   /* every field semantic; tex1/padding start null, never stack residue */
 	TGfxVtxDyn		pv[6];
 	uint32_t		pidx;
 #endif
