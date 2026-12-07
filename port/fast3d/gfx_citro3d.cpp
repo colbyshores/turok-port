@@ -3256,20 +3256,13 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         const DrawCmd *cmd = &sCmds[i];
         if (cmd->fbOp == 1) continue;             // copy boundary marker — handled by the caller's chain
         if (cmd->bottom) continue;                // ★ 3DS bottom-screen content — drawn to sBottom, not the top
-        /* ★ Bounded bare-GPU-command use (backstop): Citro3d accumulates this whole
-         * replay into one command-buffer segment, and libctru's GPUCMD_Add
-         * svcBreak-panics when a command does not fit what remains (Luma dumps
-         * 00000045/46: pc=svcBreak, lr=GPUCMD_AddInternal, in replayRange via
-         * C3Di_UpdateContext). The stereo split at the eye boundary in end_frame
-         * is the primary bound; this near-full check (15/16) only fires on a
-         * single-eye replay too long for one segment, so the tail draws execute
-         * instead of being dropped (the old 256-draw queue cap) or panicking
-         * the process (uncapped without a split). */
-        {
-            u32 *segAddr; u32 segSize, segOff;
-            GPUCMD_GetBuffer(&segAddr, &segSize, &segOff);
-            if (segSize && segOff > (segSize * 15) / 16) C3D_FrameSplit(0);
-        }
+        /* GPU command capacity is bounded by SIZING (C3D_Init, gfx_3ds.c) plus the
+         * eye-boundary split in end_frame. There is deliberately no mid-replay
+         * backstop split here: FrameSplit subdivides at the current offset, so a
+         * split at 15/16 full leaves a tiny remainder (~7K words measured) and
+         * degenerates into repeated splits - the stereo hang class. With the
+         * buffer sized for a full stereo frame the split never triggers; a
+         * future scene that outgrows it should grow the allocation, not split. */
         if (cmd->clearDepth) {
             // PD's mid-frame depth reset (before the viewmodel): write window
             // depth = far over the whole target so the gun always draws on top.
