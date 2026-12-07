@@ -316,6 +316,8 @@ void tgfx_shutdown(void) {
     for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
         if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
         if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
+        if (s_meshes[i].exp) free(s_meshes[i].exp);   // cached expansion (bb169a2) - shutdown must balance release
+        s_meshes[i].exp = NULL;
         s_meshes[i].used = 0;
     }
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
