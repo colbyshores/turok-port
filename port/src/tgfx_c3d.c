@@ -2226,7 +2226,14 @@ static uint32_t c3d_const_abgr(int cls, const uint8_t *prim, const uint8_t *env)
         case C3D_S_CENV:
             return ((uint32_t) env[3] << 24) | ((uint32_t) env[2] << 16)
                  | ((uint32_t) env[1] << 8)  |  (uint32_t) env[0];
-        case C3D_S_CZERO: return 0x00000000u;   /* the ONE_MINUS_* ops turn this into the literal 1 */
+        case C3D_S_CZERO: return 0xFFFFFFFFu;   /* literal 0: the operand op is ONE_MINUS_*, so the
+                                                 * register must hold all-ones (1 - 1 = 0). It folded
+                                                 * 0x00000000 before this fix, which made every
+                                                 * literal-0 combiner output WHITE (1 - 0 = 1):
+                                                 * the blob shadow (ROB_BLACK_PRIMALPHA: RGB = 0,
+                                                 * alpha = texel*prim) rendered as a white radial
+                                                 * blob. The Fast3D arm spells the same trick as
+                                                 * white-texture + ONE_MINUS (gfx_citro3d.cpp:688). */
         case C3D_S_CLIT:  return 0xFFFFFFFFu;   /* GPU_CONSTANT = 1.0 (no other constant-1 source) */
         default:          return 0xFFFFFFFFu;
     }
