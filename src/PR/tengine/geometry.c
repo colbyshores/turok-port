@@ -1767,7 +1767,6 @@ static TGfxTex turokNativeShadowTex(void)
 
 	if (s_tex != TGFX_NULL || s_tried)
 		return s_tex;
-	s_tried = 1;
 
 	for (i = 0; i < 16 * 16; i++)
 	{
@@ -1780,6 +1779,10 @@ static TGfxTex turokNativeShadowTex(void)
 	}
 
 	s_tex = tgfx_tex_create(16, 16, TGFX_TF_RGBA32, rgba, TUROK_SHADOW_TEX_HASH);
+	/* Only a successful create is one-shot. Setting s_tried before the attempt
+	 * made one transient allocation/upload failure remove shadows for the
+	 * whole session; a null result now retries on the next shadow draw. */
+	s_tried = (s_tex != TGFX_NULL);
 	return s_tex;
 }
 
@@ -1791,9 +1794,11 @@ static TGfxMesh turokNativeShadowMesh(void)
 
 	if (s_mesh != TGFX_NULL || s_tried)
 		return s_mesh;
-	s_tried = 1;
 
 	s_mesh = tgfx_mesh_create((const TGfxVtxN64 *) shadow_vtxs, 4, idx, 6, TUROK_SHADOW_MESH_HASH);
+	/* As with the texture above: latch only success, so a transient linear
+	 * allocation failure is retried instead of losing the shadow mesh. */
+	s_tried = (s_mesh != TGFX_NULL);
 	{
 		/* One-shot handle print: lets a probe target just the shadow draw with
 		 * TUROK_NATIVE_ONLYMESH / TUROK_NATIVE_SKIPMESH=<mesh> (see findings note). */

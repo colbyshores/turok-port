@@ -106,6 +106,7 @@ typedef struct {
      * sampler applies so the padding is never sampled. */
     C3D_Tex tex;
     int     ok;
+    int     perm_fail;   /* unsupported fmt/dimensions: never retry this content */
     int     pw, ph;
     float   us, vs;
     /* ★ 3DS-6 (iter 135) — THE MIP CHAIN, and the reason it is optional. `hasmips` is set only by the
@@ -809,7 +810,10 @@ static int s_tex_upload_force;
  * for a handle no draw names yet. Same reasoning as the find-vs-create split in tgfx_gl.c; the
  * mask is boot-constant, so a texture created while unarmed simply has no GPU image (ok = 0) and
  * the draw path skips it instead of sampling garbage. */
-static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
+/* Upload result: 1 = GPU image ready, 0 = transient failure (allocation/OOM;
+ * a later create may retry), -1 = permanent rejection (format/dimensions this
+ * backend can never upload; tgfx_tex_create tombstones it). */
+static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
 {
     static int s_bad_fmt_logged;
     int pw, ph;
@@ -824,7 +828,7 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
                      (int) t->fmt);
             plat3dsBootLog(line);
         }
-        return;
+        return -1;
     }
     pw = (int) c3d_next_pot((uint32_t) t->w); ph = (int) c3d_next_pot((uint32_t) t->h);
     /* PICA's maximum texture dimension is 1024 (log2 size field is 1..1024). A larger source would
@@ -837,7 +841,7 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
             snprintf(line, sizeof line, "[tgfx3ds] tex: %dx%d exceeds PICA's 1024 max - no GPU image", t->w, t->h);
             plat3dsBootLog(line);
         }
-        return;
+        return -1;
     }
     t->hasmips = 0; t->maxlevel = 0;
     /* ★ Phase 5b wiring step 3 — THE PRE-SWIZZLED FAST PATH. `tools/bake_3ds.py --emit-swz` ships the
@@ -927,7 +931,7 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
                  * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
                 static int s_oom_logged;
                 if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
-                return;
+                return 0;
             }
             c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
                            (uint32_t) pw, (uint32_t) ph);
@@ -966,6 +970,7 @@ static void c3d_tex_upload(C3dTex *t, const uint32_t *src)
             plat3dsBootLog(line);
         }
     }
+    return 1;
 }
 
 /* 3DS-4 self-test: prove the CPU half of the upload on the device, at boot, in one boot.log line.
@@ -1075,13 +1080,43 @@ static void c3d_bytes_sums(int w, int h, const void *texels, uint32_t *r, uint32
     *r = (uint32_t) sr; *g = (uint32_t) sg; *b = (uint32_t) sb; *a = (uint32_t) sa;
 }
 
+/* Recent transient upload failures, throttled by render frame. A texture that
+ * just failed TexInit under heap pressure should not be re-uploaded on every
+ * texture-change event during the same pressure window; 60 frames (~2 s at
+ * the 30 Hz tick) is long enough for the owner flush/load to change the heap
+ * state, short enough that recovery is prompt. Permanent rejections do not
+ * use this table - they tombstone their slot (perm_fail below). */
+static struct { uint64_t hash; int frame; } s_tex_retry[16];
+static unsigned s_tex_retry_i;
+extern int turokGfxRenderFrame(void);
+
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
+        C3dTex *et = &s_textures[(int) h2 - 1];
+        if (et->perm_fail) return TGFX_NULL;   /* permanent rejection: never re-attempt */
+        if (!et->ok && texels && w > 0 && h > 0
+            && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
+            /* Hydrate a slot created while the consuming seam was unarmed (or
+             * otherwise left GPU-less). Upload into the EXISTING slot: handles
+             * already naming it stay valid, unlike a rollback/recreate cycle. */
+            int up = c3d_tex_upload(et, (const uint32_t *) texels);
+            if (up < 0) { et->perm_fail = 1; return TGFX_NULL; }
+            if (up == 0) return TGFX_NULL;   /* transient: retry on a later create */
+        }
         if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
             s_textures[(int)h2 - 1].refs++;
         return h2;
+    }
+    {
+        int rf = turokGfxRenderFrame();
+        if (rf >= 0 && content_hash != 0) {
+            int ri;
+            for (ri = 0; ri < 16; ri++)
+                if (s_tex_retry[ri].hash == content_hash && rf - s_tex_retry[ri].frame < 60)
+                    return TGFX_NULL;   /* transient failure inside the throttle window */
+        }
     }
     /* 3DS-6 census (iter 170): per-channel byte sums of the DECODED RGBA32 the native arm uploads,
      * keyed by content hash, so the reference arm's [gbitx] line for the same texture can be diffed
@@ -1132,19 +1167,26 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
             if (texels && w > 0 && h > 0
                 && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
-                c3d_tex_upload(t, (const uint32_t *) texels);
-                if (!t->ok) {
-                    /* Transactional creation: an attempted upload that produced no GPU
-                     * image must not publish a handle - the content-hash lookup would
-                     * keep returning this dead slot forever and every later create of
-                     * the same texture would skip the retry (review probe: one upload
-                     * attempt, same dead handle twice, tgfx_tex_alive false forever).
-                     * Roll the slot back so a later create can succeed once memory is
-                     * available; the engine's tgfx_tex_alive check forces a re-decode
-                     * then. Textures never attempted (seam unarmed) keep their slot:
-                     * no GPU image is their designed state. */
+                int up = c3d_tex_upload(t, (const uint32_t *) texels);
+                if (up < 0) {
+                    /* Permanent rejection (format/dimensions): tombstone the slot.
+                     * The handle stays published so materials name it, tgfx_tex_alive
+                     * stays false, the apply path skips its draws explicitly, and the
+                     * lookup above returns TGFX_NULL without ever re-attempting. */
+                    t->perm_fail = 1;
+                } else if (up == 0) {
+                    /* Transient failure (TexInit under heap pressure): roll the slot
+                     * back as before, and throttle re-upload of this content for 60
+                     * render frames so a sustained-OOM window does not pay a TexInit
+                     * attempt on every texture-change event. */
                     static int s_oomlog; static unsigned s_tex_oom;
+                    int rf = turokGfxRenderFrame();
                     s_tex_oom++;
+                    if (rf >= 0 && content_hash != 0) {
+                        s_tex_retry[s_tex_retry_i % 16].hash = content_hash;
+                        s_tex_retry[s_tex_retry_i % 16].frame = rf;
+                        s_tex_retry_i++;
+                    }
                     if (s_oomlog++ < 4) {
                         char lb[128];
                         snprintf(lb, sizeof lb, "[tgfx3ds] tex create rolled back (no GPU image, oom #%u)", s_tex_oom);
@@ -3523,7 +3565,7 @@ void tgfx_c3d_program_bind_native(void)
 void tgfx_c3d_program_note_compat(void) { s_prog_native = 0; }
 int tgfx_c3d_program_is_native(void) { return s_prog_native; }
 
-void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
+int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
     float uvx[3][4], tgv[2][4], lights[9][4];
@@ -3532,9 +3574,21 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     float us = 1.0f, vs = 1.0f, bs = 0.0f, bt = 0.0f;
     float qs, qt, ss, st;
     int uv_quant = 0, texgen_en = 0, light_en = 0, fog_en = 0, ti;
-    if (!s_nat_ready || !mp) return;
-    if (matIdx <= 0 || matIdx > s_nat_mat_count) return;
+    if (!s_nat_ready || !mp) return 0;
+    if (matIdx <= 0 || matIdx > s_nat_mat_count) return 0;
     nm = &s_nat_mats[matIdx - 1];
+    /* Explicit required-texture policy: a material that names a texture but has
+     * no GPU image (permanent rejection, transient OOM, not yet hydrated) must
+     * not be drawn against whatever texture happens to remain bound on unit 0.
+     * Return 0 before touching GPU state and let the replay skip the draw -
+     * the same missing-texture = no-show rule the Fast3D arm states. */
+    if (nm->mat.tex > TGFX_NULL) {
+        const void *needtex = NULL; float nus = 1.0f, nvs = 1.0f;
+        if (!tgfx_c3d_tex_gpu(nm->mat.tex, &needtex, &nus, &nvs) || !needtex) {
+            s_nd2d = 0;
+            return 0;
+        }
+    }
     if (!tfm) { c3d_native_tf_mono(&mono); tfm = &mono; }
     /* TEV + blend/depth/cull/alpha from the material's own plan (3DS-2), with the folded constant. */
     c3d_mat_apply(&nm->plan, &nm->mat);
@@ -3835,6 +3889,7 @@ void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
                       (const float (*)[4]) lights, nm->plan.fog_mul, nm->plan.fog_off,
                       uv_quant, texgen_en, light_en, fog_en);
     s_nd2d = 0;   /* 3DS-7c: the flag is per DRAW — never let the next replayed draw inherit it */
+    return 1;
 }
 
 /* 3DS-3c record path: expand a retained mesh into the shared streaming-VBO layout and QUEUE it with its

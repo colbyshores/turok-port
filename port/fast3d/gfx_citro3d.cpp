@@ -61,7 +61,7 @@ extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nat
                                                    // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
 extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
                                                    // probe as a native cmd (drawn by replayRange, in stream order)
-extern "C" void tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm); // port/src/tgfx_c3d.c — 3DS-3c: apply a retained                                                   // native MATERIAL (TEV/blend/depth from its own C3dMatPlan + the folded PRIM/ENV
+extern "C" int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm); // port/src/tgfx_c3d.c — apply a retained native MATERIAL; 0 = do not draw (e.g. required texture has no GPU image)
                                                    // constant), bind its texture, and upload the vertex uniforms for this cmd.
 extern "C" void tgfx_c3d_native_frame_reset(void);  // port/src/tgfx_c3d.c — drop the frame's retained native materials
 extern "C" void tgfx_c3d_relax_cull(void);          // port/src/tgfx_c3d.c — 3DS-6 mode 7: drop the plan's cull face only.
@@ -3378,6 +3378,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * than at record time is forced by the backend being record/replay — and by the second eye,
              * which replays the same cmd with its own transform. The probe tags stay for the device
              * instruments that answer narrower questions (3DS-3/3DS-4). */
+            bool nativeApplied = true;
             if (nd->flags & NATF_WORLD) {
                 /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
                  * transform, exactly like the Fast3D arm's `cmd->is2d` flattening two blocks below: a 2-D
@@ -3386,9 +3387,9 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                  * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
                 if (nd->flags & NATF_2D) {
                     tgfx_c3d_native_draw_2d(1);
-                    tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf);
+                    nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf) != 0;
                 } else {
-                    tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf);
+                    nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf) != 0;
                 }
                 /* ★ 3DS-6 mode 6: the plan is applied; now replace only its TEV chain (see
                  * tgfx_c3d_flat_tev). Blend/depth/cull/alpha-test stay the plan's own. */
@@ -3453,6 +3454,13 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                     tgfx_c3d_texbind_invalidate(); }
                 else if (nd->flags & NATF_PROBE_REPLACE) { nativeProbeState(nd->color); tgfx_mat_invalidate(); }
                 tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
+            }
+            if (!nativeApplied) {
+                /* Required texture has no GPU image (or the material is invalid):
+                 * do not submit this draw against a stale unit-0 binding. */
+                curNat = tgfx_c3d_program_is_native() != 0;
+                cmdStateInvalidate();
+                continue;
             }
             /* The viewmodel pass (native draws after the mid-frame depth clear) renders on
              * top of the world by design - that is the clear's whole intent (CScene draws
