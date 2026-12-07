@@ -3149,9 +3149,14 @@ extern "C" int gfx_citro3d_native_requeue_world(uint32_t abgr) {    int n = 0;
         if (!wc->natIdx) continue;
         wn = &sNatDraws[wc->natIdx - 1];
         if (!(wn->flags & NATF_WORLD)) continue;
-        if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
-        nn = &sNatDraws[sNatDrawCount];
-        memcpy(nn->mp, wn->mp, sizeof(nn->mp));   // the world's own composed transform
+        {   /* Copy the source fields BEFORE natdraw_reserve: reserve can realloc
+             * sNatDraws, retiring the wn pointer (the diagnostic clone then read a
+             * moved-from matrix/index). Reacquire by value, never by address. */
+            float wmp[16]; memcpy(wmp, wn->mp, sizeof wmp);
+            if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
+            nn = &sNatDraws[sNatDrawCount];
+            memcpy(nn->mp, wmp, sizeof(nn->mp));
+        }
         nn->color = abgr;
         nn->flags = NATF_PROBE_REPLACE;           // flat fill; nativeProbeState also disables depth/cull
         nn->tex = NULL; nn->us = nn->vs = 1.0f; nn->matIdx = 0;
@@ -3182,13 +3187,18 @@ extern "C" int gfx_citro3d_native_requeue_world_plan(uint32_t abgr, uint32_t ext
         if (!wc->natIdx) continue;
         wn = &sNatDraws[wc->natIdx - 1];
         if (!(wn->flags & NATF_WORLD)) continue;
-        if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
-        nn = &sNatDraws[sNatDrawCount];
-        memcpy(nn->mp, wn->mp, sizeof(nn->mp));   // the world's own composed transform
+        {   /* Copy by value BEFORE reserve, exactly as in mode 5 above: reserve can
+             * move sNatDraws and retire wn (matrix and material index included). */
+            float wmp[16]; int wmat;
+            memcpy(wmp, wn->mp, sizeof wmp); wmat = wn->matIdx;
+            if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
+            nn = &sNatDraws[sNatDrawCount];
+            memcpy(nn->mp, wmp, sizeof(nn->mp));
+            nn->matIdx = wmat;
+        }
         nn->color = abgr;
         nn->flags = NATF_WORLD | NATF_PROBE_PLANFLAT | extra;
         nn->tex = NULL; nn->us = nn->vs = 1.0f;   // the PLAN's own bind supplies the texture, if it wants one
-        nn->matIdx = wn->matIdx;                 // the world's own retained material
         nc = &sCmds[sCmdCount++];
         *nc = *wc;                                // same vboOffset/vertCount/viewport as the world draw
         nc->natIdx = (uint16_t)(sNatDrawCount + 1);

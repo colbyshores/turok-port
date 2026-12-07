@@ -3246,6 +3246,18 @@ void tgfx_c3d_native_frame_reset(void)
       /* iter 211: same cadence for the shade-input lines — one captured frame's worth. */
       s_shdin_log = 0;
     }
+    /* Registry ceiling/OOM rejections were a counter with no reader: a draw at
+     * the 4097th distinct state vanished with only a debug-capped NO PLAN line.
+     * Report every change in the rejection total at the frame boundary (the
+     * boot log itself is debug-gated, so play builds stay silent). */
+    { static unsigned s_rej_reported;
+      if (s_nat_mat_rejects != s_rej_reported) {
+          char lb[160];
+          snprintf(lb, sizeof lb, "[tgfx3ds] natmat rejects=%u cap=%d live=%d",
+                   s_nat_mat_rejects, s_nat_mat_cap, s_nat_mat_count);
+          plat3dsBootLog(lb);
+          s_rej_reported = s_nat_mat_rejects;
+      } }
     s_own_frames++;
     c3d_census_patch_reset();
     /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
@@ -3416,7 +3428,7 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
                 nm = (C3dNatMat *) realloc(s_nat_mats, (size_t) nc * sizeof(C3dNatMat));
                 if (!nm) { s_nat_mat_rejects++; return 0; }
                 s_nat_mats = nm; s_nat_mat_cap = nc;
-                { static int s_growlog; if (s_growlog++ < 4) { char lb[128];
+                { static int s_growlog; if (s_growlog++ < 8) { char lb[128];
                     snprintf(lb, sizeof lb, "[tgfx3ds] natmat registry grew to %d entries", nc);
                     plat3dsBootLog(lb); } }
             }
@@ -4599,7 +4611,7 @@ static int c3d_census_patch(const float *v, int ni, const float *mp, int mi)
  * `c3d_census_patch` already uses, pruned per triangle by its capture-space bounding box. */
 #define C3D_OWN_NX 24
 #define C3D_OWN_NY 40
-static unsigned char s_own[C3D_OWN_NX * C3D_OWN_NY];
+static uint16_t      s_own[C3D_OWN_NX * C3D_OWN_NY];   /* material indices (uint16 since the registry grew past 255) */
 static float         s_ownz[C3D_OWN_NX * C3D_OWN_NY];
 /* ★ 3DS-6 (iter 155) — THE LOSER COLUMN (iter 154 §4's named probe): the SECOND-nearest cover, any
  * material. The winner map says which draw owns a cell; it cannot say whether another draw is stacked
@@ -4611,7 +4623,7 @@ static float         s_ownz[C3D_OWN_NX * C3D_OWN_NY];
  * the set of materials covering the cell so "a different set of draws here" is a number, not a guess
  * (materials are 1..s_nat_mat_count; 64 is well above the ~35 this scene ever reaches — anything higher
  * sets the top bit as "other"). */
-static unsigned char s_own2[C3D_OWN_NX * C3D_OWN_NY];
+static uint16_t      s_own2[C3D_OWN_NX * C3D_OWN_NY];
 static float         s_ownz2[C3D_OWN_NX * C3D_OWN_NY];
 static unsigned long long s_ownmask[C3D_OWN_NX * C3D_OWN_NY];
 
@@ -4664,9 +4676,9 @@ static void c3d_census_owner(const float *v, int ni, const float *mp, int mi)
                     s_ownmask[o] |= (mi <= 63) ? (1ull << mi) : (1ull << 63);
                     if (z < s_ownz[o]) {
                         s_ownz2[o] = s_ownz[o]; s_own2[o] = s_own[o];
-                        s_ownz[o] = z; s_own[o] = (unsigned char) mi;
+                        s_ownz[o] = z; s_own[o] = (uint16_t) mi;
                     } else if (z < s_ownz2[o]) {
-                        s_ownz2[o] = z; s_own2[o] = (unsigned char) mi;
+                        s_ownz2[o] = z; s_own2[o] = (uint16_t) mi;
                     }
                 }
             }
@@ -4745,12 +4757,20 @@ static void c3d_owner_dump(void)
     fp = fopen("sdmc:/3ds/turok/ownermap.pgm", "wb");
     if (!fp) { plat3dsBootLog("[tgfx3ds] owner: fopen sdmc:/3ds/turok/ownermap.pgm FAILED"); return; }
     fprintf(fp, "P5\n%d %d\n255\n", C3D_OWN_NX, C3D_OWN_NY);
-    fwrite(s_own, 1, sizeof s_own, fp);
+    {   /* PGM is 8-bit: the display map saturates indices >255; the printed
+         * owncell/ownover lines carry the exact uint16 indices. */
+        unsigned char pgm[C3D_OWN_NX * C3D_OWN_NY];
+        for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) pgm[i] = (unsigned char) (s_own[i] > 255 ? 255 : s_own[i]);
+        fwrite(pgm, 1, sizeof pgm, fp);
+    }
     fclose(fp);
     fp = fopen("sdmc:/3ds/turok/ownloser.pgm", "wb");
     if (fp) {
         fprintf(fp, "P5\n%d %d\n255\n", C3D_OWN_NX, C3D_OWN_NY);
-        fwrite(s_own2, 1, sizeof s_own2, fp);
+        {   unsigned char pgm[C3D_OWN_NX * C3D_OWN_NY];
+            for (i = 0; i < C3D_OWN_NX * C3D_OWN_NY; i++) pgm[i] = (unsigned char) (s_own2[i] > 255 ? 255 : s_own2[i]);
+            fwrite(pgm, 1, sizeof pgm, fp);
+        }
         fclose(fp);
     }
 }
