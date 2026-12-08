@@ -88,3 +88,42 @@ boundaries — a one-time-per-tune decompress that lands mid-gameplay; moving
 that cost to level load (pre-warming region tunes in the cart cache) is the
 concrete follow-up, and it needs its own validation because the sequence
 state machine and the cache's eviction budget are both involved.
+
+## Addendum 3 — corrected input arms (supersedes the mode 1 vs 5 comparison)
+
+The original arms were not a controlled comparison: mode 1 drives
+stick (0, 64) with no buttons, while mode 5 drives buttons 0x2008 with
+no stick — under the default control scheme those are different
+movement inputs, so the trajectories diverged and any frame-time
+difference could be route, not fire. (Host-verified pad values:
+1 = buttons 0x0000/stick (0,64); 3 = 0x0008/(0,0); 5 = 0x2008/(0,0);
+6 = 0x2000/(0,0).)
+
+Corrected arms, same appliance and scene (warp 0, capture 300, stereo):
+mode 3 (C-up forward) vs mode 5 (C-up forward + fire). Steady sample
+(presents ≥ 60, capture-boundary `end ≥ 500 ms` excluded):
+
+| arm | n | tot p50 | tot p95 | max | replay p50 | stage p50 |
+|---|---|---|---|---|---|---|
+| mode 3 (forward) | 30 | 68 ms | 352 ms | 732 ms | 23 ms | 16 ms |
+| mode 5 (forward+fire) | 26 | 82 ms | 353 ms | 4327 ms* | 26 ms | 16 ms |
+
+\* the mode-5 max is a capture-adjacent outlier present, not a fire cost.
+
+Reading: firing adds ~14 ms to the median in this arm and nothing to
+p95. *Both* arms show the same one-time cold texture event at present
+#100 (texd ≈ 294–298 ms, texdec ≈ 293–297 ms) — it is a first-use
+area/texture load on the walk route, not a fire effect, and the earlier
+attribution of that spike to combat was wrong. Renderer buckets
+(replay/stage) are identical between arms within noise.
+
+Limits that remain: the `[hwtime]` logger itself selects samples
+(every 10th present, plus every present ≥ 500 ms), so these percentiles
+describe the logged subset, not every frame; the weapon is the starting
+knife and no damage event is confirmed; trajectories can still diverge
+once firing affects actors. A confirmed-hit claim still needs a named
+enemy, an equipped gun, and a per-frame RAM ring with matched warm hits
+(the review's falsification protocol). What this addendum establishes
+is narrower: with movement input actually matched, fire does not
+produce the large hitch the first comparison suggested, and the
+renderer is not the differentiator in either arm.
