@@ -162,7 +162,11 @@ because every later estimate is unconfirmed without them.
      (`C3D_DrawArrays`), `eyeL`, `eyeR`, `tail` (`gfx_end_frame` return to `plat3dsHwPresentTick`),
      `pace` (time inside `port_sleep_ns` at os_shim.c:299), `ltex` (LoadTexture), `hud`
      (`COnScreen__Draw`), `env` (`DrawEnvironment`), `ai` (DoAI), `adv` (Advance), `blk`
-     (BlockReceived, plus a count).
+     (BlockReceived, plus a count). For item 11 stage 0 also record per block event: requester type
+     (geometry / animation / texture / raw), compressed and decompressed size, and the time in the
+     pure unpack (`CMP_DecompressData`, `cart.c:2580`) separately from the rest of `pfnDecompress`
+     and from `pfnBlockReceived`. The worker in item 11 can only remove the pure-unpack part, so
+     this split, measured on the device, is what justifies or kills it.
   2. Counters per frame: `draws`, `dyn` (dynamic draws), `verts`, `mats` (`s_nat_mat_count` before
      reset), `behind` (`s_near_skip`), `stereo` (0/1), `lt` (`g_turok_logic_tick`).
   3. Record **every** frame into a RAM ring (>= 512 entries of packed u16 100-µs units, no
@@ -388,58 +392,190 @@ because every later estimate is unconfirmed without them.
 
 ### 11. ASSET-WORKER — asynchronous cart-block decompression (the shared asset worker) *(sim analyst #4; owner decision)*
 
-- **Why:** `CCartCache__RequestBlock` → `CCartCache__BlockReceived` decompresses synchronously
-  inside the frame. Per the sim analyst:
-  - `CGeometry__Decompress` 6–12 ms, `UnpackRNC` 3–5, `DecompressAnim` 2, texture decompress 1.6
-    per block;
+**Owner decision (2026-12-08):** streamed cart blocks are decompressed **asynchronously**, not
+merely budgeted, and the worker is built so the same one later pages in HD textures (roadmap
+`docs/RENDER_FEATURES_ROADMAP.md` §4.1).
+
+**Rank note.** This is the first of the spike items. It stays at 11, behind the per-draw items,
+for two reasons the implementer must keep in view. It is the most expensive and riskiest item in
+the plan. And run B2's own percentiles bound how many slow frames it can explain: `game` is >= 9 ms
+in at most 10% of samples, while 29% of samples are slow and `c3dcpu` p90 is 17 ms — so most slow
+frames are not cart-block frames. This item is aimed at the `game` tail (including the 258 ms
+outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long pole starts early.
+
+- **Why:** `CCartCache__RequestBlock` (`src/PR/tengine/cart.c:1597`) copies the block from the ROM
+  image and calls `CCartCache__BlockReceived` (`:1776`, call at `:1727`) immediately, which runs the
+  requester's `pfnDecompress` and `pfnBlockReceived` inside the frame. Per the sim analyst (host
+  callgrind, scaled):
+  - `CGeometry__Decompress` 6–12 ms, of which `UnpackRNC` 3–5; `DecompressAnim` 2; texture
+    decompress 1.6 per block;
   - 0.07–0.35 blocks per frame.
 
-  One block is most of a 60 fps frame. The 258 ms `game` outlier is this class. The N64 engine was
-  built for **asynchronous** cartridge DMA (request now, callback later), so the game already
-  tolerates late arrival; the port made it synchronous. **Owner decision (2026-12-08):** make it
-  asynchronous, and build the worker so the same one later pages in HD textures (roadmap
-  `docs/RENDER_FEATURES_ROADMAP.md` §4.1 on master).
-- **Files:** `src/PR/tengine/cart.c` (`CCartCache__RequestBlock` :1597, `BlockReceived` :1776, the
-  call at :1727), the decompress entry points it calls (`unpack.c`, `CGeometry__Decompress`,
-  `DecompressAnim`), and a new `port/src/asset_worker.{c,h}` (3DS thread; on PC a host thread or a
-  synchronous fallback behind the same API).
-- **Change (three commits):**
-  1. **Measure (needs item 1):** per event, log block type, compressed and decompressed size, `blk`
-     ticks, and whether the frame dereferences the block before it lands. Find where the engine
-     waits for a block it needs immediately (a level load, a first-sight model).
-  2. **Worker:**
-     - A single low-priority thread on **core 0**. It runs in the vblank idle time (FrameSync wait
-       p50 8 ms on fast frames).
-     - Not on core 1: the Old-3DS syscore is capped at 30% and carries the audio mix (2–9 ms of
-       each 16.7 ms there).
-     - A request queue in, a completion queue out. No lock is held across decompression (P4).
-     - Linear-heap allocations go through the existing lock (`--wrap linearAlloc`, `linheap_3ds.c`).
-       Check that newlib `malloc` is thread-safe in this build and respect the 10 MB main heap.
-     - The **main thread** runs `BlockReceived`'s publish half at one defined point per frame
-       (top of the frame pump), in **request order**, so callback order matches today's.
-     - If the frame needs a block that hasn't landed yet, wait on the worker for that block (with
-       the wait instrumented), never silently draw without it.
-     - The thread count, priority and affinity change is justified by the step-1 data, as P4
-       requires.
-  3. **Instrument:** queue depth, worker busy ms, main-thread waits and the count of blocks
-     published per frame, in `[hwtime]`.
-- **Gain (est.):** removes the block-decompress spikes (6–12 ms each) from the frame entirely,
-  where the idle time covers them. It is also the foundation for HD page-in.
-- **Parity risk:** medium. It changes **when** an asset appears (at most a frame or two of
-  pop-in, as on N64 DMA), never **what** is drawn once it is present. Determinism of the callback
-  order is preserved by publishing in request order.
-  - **Proof:** IDENTITY-GATE on the standing golden scenes (nothing in flight at capture time); a
-    host `TUROK_FAKEINPUT` walk logging each block's request frame and publish frame, showing no
-    request starves; DETTICK-GATE.
-  - The host default is synchronous mode (worker compiled but inline), so goldens stay
-    deterministic. A cfg key `assetworker` A/Bs it.
-- **Host check:** HOST-GATE + IDENTITY-GATE + a TSan run on host with the worker forced on
-  (`tools/build_port.sh` with `-fsanitize=thread`, or note why not possible).
-- **Appliance:** `blk` max and `game` max/p99 fall on the walk run, p50 unchanged; worker busy ≤ the
-  vblank idle; 0 audio underruns (the `[audio]` line); 0 C3D/linear-heap failures.
-- **Deps:** item 1 (step 1), item 2 (DETTICK). **Size:** sonnet for steps 1 and 3; step 2 is
-  threading work, so it gets a sonnet implementer plus a coordinator review before any hardware
-  run. **Wave:** 2 (step 1), 3 (steps 2–3).
+  One block is most of a 60 fps frame. Fast frames idle ~6–8 ms in the vblank wait (measured
+  FrameSync wait p50 8 ms); that idle time can do the decompression.
+
+- **A correction to the stated rationale — read before designing.** The rationale given for this
+  item was "the N64 engine was built for asynchronous DMA and the port made it synchronous". The
+  source does not support the second half. The synchronous request is in the engine's own code:
+  the non-`WIN32` path at `cart.c:1705-1727` is commented `// FOR NOW, REQUEST IS SYNCHRONOUS`, is
+  not `PLATFORM_PORT`-gated, and the commented-out `osPiStartDma` variant beside it also blocks on
+  the DMA message. What **is** original is the asynchronous *interface*: the notify list, the two
+  callbacks, the comment at `:1631` ("DON'T clear target address pointer! This way it can continue
+  using old data until new data comes back"), and callers that return "do I have it yet"
+  (`textload.c:67-73`). So the design intent supports late arrival, but **no code path in this
+  tree has ever delivered a block late**; the only exercised analogue is the allocation-failure
+  path, where a request also returns without data. Tolerance of lateness is a hypothesis to prove
+  per call site (stage A), not a given. The owner should know this before the worker is built: it
+  raises the risk, it does not change the decision.
+
+- **Facts that shape the design (read from source at `1594a35`):**
+  - 43 `CCartCache__RequestBlock` call sites: `scene.c` 24, `romstruc.c` 15, and one each in
+    `geometry.c:1954`, `textload.c:67`, `particle.c:1848`, `cart.c`.
+  - The ROM is in memory on every target (`romPiRead` is a `memcpy`, `port/src/romdata.c:181`). No
+    file I/O is involved; the worker can read compressed bytes straight from the ROM image.
+  - The RNC unpacker keeps **file-scope global state** (`unpack.c:25-28` bit buffers,
+    `huffman.c:14-21` tables). It is not re-entrant: two threads must never be inside it at once.
+  - `CGeometry__Decompress` (`geometry.c:2129`) is more than an unpack. After
+    `CCacheEntry__DecompressTemp` it restructures the block, allocates from the game pool
+    (`CCartCache__Alloc`, `cart.c:1441`, which can **discard cache entries**) and builds native
+    meshes (`tgfx_mesh_create`, `linearAlloc`, the owner ledger). None of that is thread-safe.
+    **Only the pure byte transform — the RNC unpack (3–5 of the 6–12 ms) and the texture and
+    animation unpacks — can move to a worker without a much larger refactor.** The remainder still
+    runs on the main thread at completion. Do not promise more than that.
+  - Worker precedent and its rules: the audio thread (`port/src/audio_3ds.c:373-386`, core 1 with
+    `APT_SetAppCpuTimeLimit`), the facade-bake worker (`port/fast3d/gfx_citro3d.cpp:1328-1383`,
+    `LightLock` + `LightEvent`), and the linear-heap lock (`port/src/linheap_3ds.c`,
+    `--wrap=linearAlloc` at `Makefile.3ds:111`).
+
+- **Files:** `src/PR/tengine/cart.c` (:1597–:1900), new `port/src/asset_worker.{c,h}` (3DS thread;
+  on PC a host thread or a synchronous fallback behind the same API), a new wrapper TU that
+  compiles a private copy of the unpacker for the worker, `Makefile.3ds` and `tools/build_port.sh`
+  (new TUs), the 3DS exit path in `port/fast3d/gfx_3ds.c` (`gfx_3ds_handle_events` :203), and
+  call-site edits only where stage A proves they are needed.
+
+- **Change — four stages, each its own commit, each gated on the previous one's data:**
+
+  **Stage 0 (inside item 1, wave 0): measure on the device first.** Per frame: `blk` time and
+  count. Per event: requester type (geometry / animation / texture / raw), compressed and
+  decompressed size, and the time in the pure unpack (`CMP_DecompressData`, `cart.c:2580`)
+  separately from the rest of `pfnDecompress` and from `pfnBlockReceived`. Also the vblank idle the
+  same frame had. **Go/no-go:** continue only if the pure-unpack time is material in the frames
+  that miss (suggested bar: >= 3 ms in >= 5% of frames on the walk run). If the cost is mostly the
+  non-unpack remainder, a worker cannot remove it and the item returns to the planner. This is the
+  device data P4 requires before a thread is added.
+
+  **Stage A (wave 1): call-site audit + deterministic late delivery, no thread.**
+  1. Classify all 43 call sites as *tolerant* (the caller tests its target entry and skips use
+     until it is present) or *immediate* (it dereferences the result in the same call chain), and
+     record the table in the commit. This is "find where the engine waits": there is no explicit
+     wait anywhere, every site implicitly waits today.
+  2. Add `CCartCache__RequestBlockNow` (today's behaviour). Route through it every *immediate*
+     site, every request made outside `MODE_GAME`, and every request during level load.
+  3. Add a deferred mode common to host and 3DS behind a key (`TUROK_CART_LATE=N` / cfg
+     `assetworker`): a *tolerant* request is queued and its `BlockReceived` is delivered N frames
+     later, on the main thread, at one defined drain point (top of the frame pump, before any
+     request of that frame), in request order. Buffers are allocated at request time exactly as
+     now, so allocation and discard order do not change. N=0 is today's code path, bit-identical.
+  4. Prove tolerance: ASan and UBSan builds (`tools/build_port.sh asan|ubsan`) over scripted
+     fakeinput walks on warps 0/2000/6000 at N=1, 3, 10 with no fault; log each block's request
+     frame and publish frame and show no request starves; after the walk stops, a captured frame
+     equals the N=0 frame (max_delta 0). A same-address request made while one is in flight joins
+     it (the existing `alreadyRetreiving` path, `:1647-1659`), or, through `RequestBlockNow`,
+     completes the pending one first.
+
+  **Stage B (wave 3): split the work, still single-threaded.** A deferred request becomes a job
+  with two halves. `transform` = "unpack these ROM bytes into this pre-allocated buffer": pure — no
+  cache, no allocator, no globals except the unpacker's. `publish` = everything else (cache-entry
+  bookkeeping, the non-pure rest of `pfnDecompress`, `pfnBlockReceived`), run at the drain point.
+  The decompressed size comes from the RNC header (`CMP_GetDecompressedSize`, `cart.c:2559`), so
+  the main thread allocates the output from the game pool at request time. An in-flight buffer is
+  pinned (not in the cache lists) until it is published. Prove on host that N=1 with the split
+  equals N=1 without it (state hash, item 2).
+
+  **Stage C (wave 4): the worker.**
+  1. One thread, created at init with `threadCreate`, **on core 0 (the app core), one priority
+     step below the main thread** (read the main priority with `svcGetThreadPriority`, as the
+     existing workers do). Horizon scheduling is strict priority: the worker runs only while the
+     main thread is blocked — the FrameSync vblank wait and the cap sleep — and is preempted the
+     moment the vblank event wakes the main thread. Decompression therefore uses idle time only.
+  2. The worker waits on a `LightEvent`, takes one job from a bounded FIFO, runs `transform` with
+     **its own private copy of the unpacker state** (build `unpack.c`/`huffman.c` a second time
+     through a wrapper TU that renames their globals and entry points — no edit to the original
+     files), marks the job done, loops. It performs no `malloc`/`free`, no `linearAlloc`, no stdio,
+     no logging and no cache-structure access, which makes the newlib-heap and linear-heap locking
+     questions moot by construction; assert it rather than assume it. Queue operations take a
+     `LightLock` held for O(1) work only. No lock is ever held across the unpack (P4).
+  3. Drain point (main thread): publish finished jobs in **request order**. A later job is never
+     published before an earlier one, even if it finished first. If the oldest job is not
+     finished, stop for this frame. Callback order therefore matches today's.
+  4. Starvation and "need it now". When the main thread is saturated the worker gets no time, so a
+     low-priority worker alone would never deliver during a heavy stretch. A job older than K
+     frames (start with K=2), or one whose address is requested through `RequestBlockNow`, is
+     finished on the main thread: if the worker has not started it, the main thread takes it and
+     runs `transform` itself with the main copy of the unpacker; if the worker is mid-job, the
+     main thread blocks on that job's completion event — it is then asleep, so the worker has
+     core 0 to itself and finishes at full speed. This is the only place the main thread waits on
+     the worker, it is bounded by one block, and it is instrumented. The frame never silently
+     draws without a block it needs.
+  5. Bounds: queue depth <= 8 jobs, static job slots, and a stated cap on pinned in-flight bytes
+     in the game pool; when either is hit, further requests take the synchronous path. The Old-3DS
+     main heap is 10 MB — the worker adds no heap use. Size the worker stack against the
+     unpacker's real depth (thread stacks come from the linear heap — `linheap_3ds.c:232`).
+  6. Shutdown: signal, wake and `threadJoin` the worker before the cart cache or ROM image is
+     released and before `exit(0)` in the HOME/quit path (the joinable-thread crash on
+     `svcExitProcess` is documented at `gfx_3ds.c:203-222`). Do not block `aptMainLoop` on it.
+  7. Instrument in `[hwtime]` (harness-only): queue depth per frame (max), worker busy ms per
+     frame, main-thread wait ms in step 4, blocks published per frame, jobs stolen vs completed by
+     the worker, and frames-late per block.
+  8. API shape for the later HD-texture page-in: the job is "transform bytes A into buffer B, then
+     publish on the main thread"; keep the cart-specific parts out of `asset_worker.{c,h}`.
+
+- **Core 1 is a measured alternative only.** It is the Old-3DS system core, capped at 30% by
+  `APT_SetAppCpuTimeLimit`, and the audio mix already uses ~2–9 ms of every 16.7 ms there; a second
+  consumer risks audio underruns. Try it only if stage C's data shows core-0 idle is insufficient,
+  as its own commit, with the `[audio]` report showing 0 underruns.
+
+- **Gain (est.):** removes the pure-unpack share of a block from the frame it lands in — up to 3–5
+  ms per geometry block, ~2 ms per animation block, ~1.6 ms per texture block — where the idle time
+  covers it, and spreads bursts over frames. It does **not** remove the main-thread publish of a
+  geometry block (est. 3–7 ms of the 6–12). Stage 0 replaces these with device numbers. It is also
+  the foundation for HD page-in.
+
+- **Parity risk: the highest in the plan.**
+  - Pixels: an asset can appear one or more frames later than on PC GL (pop-in on transition
+    frames). It changes **when** an asset appears, never **what** is drawn once it is present;
+    settled frames must be identical. The host default is synchronous (worker compiled but
+    inline), so the committed goldens stay deterministic; cfg `assetworker` A/Bs it.
+  - Gameplay: an instance whose animation block is late skips its advance on those frames
+    (`romstruc.c:8814`), so timing can shift by frames. Report the measured frames-late
+    distribution so the owner's acceptance of asynchronous arrival is informed.
+  - Threading: a use-after-free of a pinned buffer, a re-entered unpacker, or a cache structure
+    touched off-thread is silent memory corruption on a target with no fault handler.
+  - **Proof:** IDENTITY-GATE at default settings after every stage (max_delta 0); stage A's
+    ASan/UBSan walks at N=1/3/10; DETTICK-GATE and item 2's state hash for stage B; a host TSan run
+    with the worker forced on (`tools/build_port.sh` with `-fsanitize=thread`, or note why it is
+    not possible); on device a `capture_frame` A/B of a settled frame (AE 0 vs base) and a
+    30-minute walk soak with the worker on, including HOME return, lid sleep/wake and clean exit
+    (P6).
+
+- **Host check:** HOST-GATE + IDENTITY-GATE after each stage; stages A/B add the sanitizer walks and
+  the DETTICK-GATE; stage C adds the TSan run and the 3DS-GATE.
+
+- **Appliance:** stage 0 — the block fields of item 1 on the walk run. Stage C — `blk` (main-thread
+  cart time) max and `game` p90/p99/max fall on the walk run, p50 unchanged; worker busy <= the
+  vblank idle; main-thread wait ~0; 0 audio underruns (the `[audio]` line); 0 C3D/linear-heap
+  failures.
+
+- **Rules:** P4 (documented ownership of every shared object, no lock across slow work, no
+  busy-spin, bounded queue, join on shutdown; **the thread count, priority and affinity change is
+  justified by the stage-0 data and the commit carries the before/after device numbers**), P3
+  (pinned buffers stay valid until published), P5 (no decode added to frame-critical work), P1,
+  R1 (read FPSCR back at worker entry and comment it, even though the unpack is integer-only).
+
+- **Deps:** item 1 (stage 0), item 2 (DETTICK, state hash). Same file as items 21 and 23
+  (`cart.c`, disjoint regions). **Size:** sonnet for stages A and B. Stage C is threading work on a
+  target with no fault handler: give it to the strongest implementer available, and the coordinator
+  reviews the diff before any hardware run. **Waves:** 0 (stage 0, in item 1), 1 (A), 3 (B), 4 (C).
 
 ### 12. SEQ-PRELOAD — move music-sequence decompression off the region-crossing frame
 
@@ -815,11 +951,11 @@ disjoint and named. Merge order inside a wave is the item order.
 
 | Wave | Items | Shared-file notes |
 |---|---|---|
-| 0 | 1 INSTR, then 2 DETTICK; appliance baseline B3; PACE step 1 (config-only run) | 1 touches many files — land it alone, first. 2 follows (both edit `os_shim.c`). |
-| 1 | 3 MATREG-LOOKUP · 5 TXIDC-O1 · 6 TEXLOOKUP-O1 · 7 OWNER-O1 · 8 HUDCACHE · 13 NEARESTREGION · 17 VIEWPORT-DEDUP · 21 INLINE · 22 DEBRIS · 23 RESETAGE · 16 PACE step 2 (if confirmed) | `tgfx_c3d.c`: 3 (:3287–:3470), 6 (:1097–:1243), 22 (:3221–:3286). `gfx_citro3d.cpp`: 17 (:3042–:3560), 22 (:3835–:3960). `cart.c`: 21 (:57, :121, :1162) and 23 (:1344) — merge 23 after 21. |
-| 2 | 4 VBO-RETAIN · 11 ASSET-WORKER step 1 · 14 FONTCACHE · 15 SIMGATE · 18 CAPTURE-LEAN · 27 IDIV · 28 MEMCPY12 | 4 owns `tgfx_c3d.c` :1244–:1380, :5041–:5370 and `gfx_citro3d.cpp` :111, :3118–:3146, :3682–:3691. 15 owns `romstruc.c`, `scene.c` :2664–:2775, `tengine.c`. |
-| 3 | 9 MATREG-SPLIT · 11 ASSET-WORKER steps 2–3 · 12 SEQ-PRELOAD · 19 EARLY-BEHIND · 29 GETENV | 9 owns `tgfx_c3d.c` :3079–:3470 and :3584–:3915 plus `NatDraw` in `gfx_citro3d.cpp`. 12 and 15 both touch `tengine.c` — 15 is merged by then. |
-| 4 | 10 REPLAY-UNIFORMS · 20 DYN-DIRECT · 24 MORPH-INPLACE · 25 FOGALPHA-LEAN · 26 REPLAY-SETTERS | `tgfx_c3d.c`: 10 (:2822–:2896, :3584–:3915), 20 (:6142–:6190), 24 (:1359–:1371, :5102–:5127), 25 (:3029–:3060). |
+| 0 | 1 INSTR (includes item 11 stage 0: per-block cost on the device), then 2 DETTICK; appliance baseline B3; PACE step 1 (config-only run) | 1 touches many files — land it alone, first. 2 follows (both edit `os_shim.c`). |
+| 1 | 3 MATREG-LOOKUP · 5 TXIDC-O1 · 6 TEXLOOKUP-O1 · 7 OWNER-O1 · 8 HUDCACHE · 11 ASSET-WORKER stage A (if stage 0 says go) · 13 NEARESTREGION · 17 VIEWPORT-DEDUP · 21 INLINE · 22 DEBRIS · 23 RESETAGE · 16 PACE step 2 (if confirmed) | `tgfx_c3d.c`: 3 (:3287–:3470), 6 (:1097–:1243), 22 (:3221–:3286). `gfx_citro3d.cpp`: 17 (:3042–:3560), 22 (:3835–:3960). `cart.c`: 21 (:57, :121, :1162), 23 (:1344), 11A (:1597–:1900) — merge in that order. |
+| 2 | 4 VBO-RETAIN · 14 FONTCACHE · 15 SIMGATE · 18 CAPTURE-LEAN · 27 IDIV · 28 MEMCPY12 | 4 owns `tgfx_c3d.c` :1244–:1380, :5041–:5370 and `gfx_citro3d.cpp` :111, :3118–:3146, :3682–:3691. 15 owns `romstruc.c`, `scene.c` :2664–:2775, `tengine.c`. |
+| 3 | 9 MATREG-SPLIT · 11 ASSET-WORKER stage B · 12 SEQ-PRELOAD · 19 EARLY-BEHIND · 29 GETENV | 9 owns `tgfx_c3d.c` :3079–:3470 and :3584–:3915 plus `NatDraw` in `gfx_citro3d.cpp`. 12 and 15 both touch `tengine.c` — 15 is merged by then. |
+| 4 | 10 REPLAY-UNIFORMS · 11 ASSET-WORKER stage C (the worker; coordinator review before hardware) · 20 DYN-DIRECT · 24 MORPH-INPLACE · 25 FOGALPHA-LEAN · 26 REPLAY-SETTERS | `tgfx_c3d.c`: 10 (:2822–:2896, :3584–:3915), 20 (:6142–:6190), 24 (:1359–:1371, :5102–:5127), 25 (:3029–:3060). |
 | 5 | 30 PARTBATCH-DESIGN | Needs the post-wave-4 measurements. |
 
 Re-measure on the appliance after every wave and re-rank the remaining items from the new
@@ -839,7 +975,9 @@ sub-buckets before starting the next one.
 The light view would land around 4–5 ms and the heavy view around 9–17 ms. The heavy-view range
 straddles the 15 ms target, so whether the plan is sufficient depends on numbers only item 1 can
 give — chiefly the real draw count of the slow frames and the slider position. Spike items (11,
-12, 13) are separate: they remove isolated long frames and do not change these means.
+12, 13) are separate: they remove isolated long frames and do not change these means. Item 11's
+ceiling is the pure-unpack share of each block, which item 1 measures on the device before any of
+it is built.
 
 ## 4. Parked, with reasons
 
