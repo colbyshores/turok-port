@@ -1,0 +1,22 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Turok: Dinosaur Hunter",
+  "wikidata": "Q2431467",
+  "system": "N64",
+  "type": "port",
+  "project": "Turok PC/N64/3DS Port",
+  "status": "released",
+  "targets": ["Linux", "3DS"],
+  "toolchain": ["SDL2", "OpenGL", "EGL", "libctru", "Citro3D", "Picasso"],
+  "approach": "Original Iguana/Acclaim engine C compiled natively against a shimmed libultra; the engine stages an ordered native draw stream (sections, instances, particles, HUD) that is replayed by an OpenGL backend on PC and a Citro3D/PICA200 backend on 3DS. No F3DEX display-list interpreter remains in current builds.",
+  "original": {
+    "region": "USA",
+    "revision": "v1.2",
+    "serial": "NUS-NTUE-USA"
+  },
+  "maintainers": [
+    { "name": "colbyshores", "link": "https://github.com/colbyshores" }
+  ],
+  "tags": ["n64", "3ds", "libultra", "native-renderer", "citro3d", "pica200", "opengl", "sdl2"],
+  "notes": "Game code compiles unchanged behind platform gates; only port/ is platform-specific. Boots from the legal screen into gameplay on PC and Nintendo 3DS, running the original simulation, animation, AI, collision, music, sound effects, options, and save systems. 3DS adds stereoscopic 3D driven by the physical slider, a 30 fps present cap, and support for both Old and New 3DS (New 3DS clock and speedup requested at startup). The PC build is the faster development and visual-parity target. Not yet supported: external HD texture packs. Next: level texture residency/warming, identity-keyed replacement textures, and further dense-scene simulation profiling. Source-only repository; no game data included."
+}
