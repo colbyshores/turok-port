@@ -100,6 +100,10 @@ int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the l
                                         Locking is a no-op for a single thread, so 0 must still boot to the game loop. */
 int   g_cfg_linstress    = 0;        /* 3DS: >0 = run the two-thread linear-heap churn test for N seconds at boot
                                         (port/src/linheap_3ds.c) and log a CLEAN/CORRUPT verdict. 0 = OFF (default). */
+int   g_cfg_vboretain    = 1;        /* 3DS: 1 (default) = static meshes keep their de-indexed vertices resident in the linear heap and draw from there;
+                                        0 = copy them into the streaming VBO every frame (old path). Parsed only, never saved. */
+int   g_cfg_vboretain_assert = 0;    /* 3DS: N>0 = memcmp the first N retained draws against a fresh expansion; first 8 mismatches go to boot.log. Parsed only. */
+int   g_cfg_vboretain_reserve_kb = 4096; /* 3DS: refuse a retained allocation that would leave less linear heap than this (textures need it). Parsed only. */
 float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled default. On-device tuning, real-HW only. */
 float g_cfg_stereo_w     = -1.0f;    /* 3DS stereo shear convergence term (compiled default 0.006); -1 = use compiled default. Raise = screen plane nearer. */
 float g_cfg_stereo_strength = 3.0f;  /* 3DS stereo POP multiplier: scales BOTH shear terms together (keeps the convergence plane fixed, just more/less depth). 3.0 (DEFAULT = the options-menu "3d depth max"); 1.0 = the compiled look. Lower it in the options menu if the 3D is too strong; real-HW only. turok.cfg `stereo_strength`. */
@@ -664,6 +668,9 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nativefogref"))    g_cfg_nativefogref    = (int)val ? 1 : 0; /* iter 173 */
         else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
         else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
+        else if (!strcmp(key, "vboretain"))        g_cfg_vboretain    = (int)val ? 1 : 0;
+        else if (!strcmp(key, "vboretain_assert")) g_cfg_vboretain_assert = (int)val;
+        else if (!strcmp(key, "vboretain_reserve_kb")) g_cfg_vboretain_reserve_kb = (int)val;
         else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
         else if (!strcmp(key, "stereo_w"))          g_cfg_stereo_w     = (float)val;
         else if (!strcmp(key, "stereo_strength"))   g_cfg_stereo_strength = (float)val;
