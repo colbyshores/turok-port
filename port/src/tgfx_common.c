@@ -408,6 +408,52 @@ static int own_push(const void *owner, uint32_t handle, int kind)
     return 1;
 }
 
+/* OWNER-O1: open-addressed (linear probe) set of ledger indices keyed on (owner, kind, handle).
+ * Static 2048 x uint16 = 4 KB; stores ledger index + 1 (0 = empty). Entries are only ever added at
+ * the tail (sref_push) or the whole ledger is compacted (tgfx_owner_release), which rebuilds the
+ * set, so no tombstones. If the ledger outgrows half the table (> 1024 entries, 3-4x the measured
+ * peak of ~300) the set is abandoned (s_oidx_ok = 0) and adopt falls back to the linear scan. */
+#define OIDX_N 2048                        /* power of two (R11: mask, not %) */
+static unsigned short s_oidx[OIDX_N];
+static int s_oidx_ok = 1;
+static unsigned oidx_slot(const void *owner, uint32_t handle, int kind)
+{
+    unsigned x = (unsigned)(size_t) owner >> 3;
+    x ^= handle * 0x9E3779B1u;
+    x ^= (unsigned) kind * 0x85EBCA6Bu;
+    x ^= x >> 15;
+    x *= 0x2C1B3C6Du;
+    x ^= x >> 13;
+    return x & (OIDX_N - 1);
+}
+static void oidx_add(int idx)
+{
+    unsigned h;
+    if (!s_oidx_ok) return;
+    if (idx >= OIDX_N / 2) { s_oidx_ok = 0; return; }
+    h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
+    while (s_oidx[h]) h = (h + 1) & (OIDX_N - 1);
+    s_oidx[h] = (unsigned short)(idx + 1);
+}
+static int oidx_has(const void *owner, uint32_t handle, int kind)
+{
+    unsigned h = oidx_slot(owner, handle, kind);
+    unsigned e;
+    while ((e = s_oidx[h]) != 0) {
+        const TGfxOwnerRef *r = &s_ownrefs[e - 1];
+        if (r->owner == owner && r->handle == handle && r->kind == (uint16_t) kind) return 1;
+        h = (h + 1) & (OIDX_N - 1);
+    }
+    return 0;
+}
+static void oidx_rebuild(void)
+{
+    int i;
+    memset(s_oidx, 0, sizeof s_oidx);
+    s_oidx_ok = 1;
+    for (i = 0; i < s_nown && s_oidx_ok; i++) oidx_add(i);
+}
+
 static int sref_push(const void *owner, uint32_t handle, int kind)
 {
     TGfxOwnerRef *a;
@@ -421,6 +467,7 @@ static int sref_push(const void *owner, uint32_t handle, int kind)
     s_ownrefs[s_nown].handle = handle;
     s_ownrefs[s_nown].kind   = (uint16_t) kind;
     s_nown++;
+    oidx_add(s_nown - 1);
     return 1;
 }
 
@@ -434,11 +481,18 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
 {
     int i;
     if (handle == TGFX_NULL || s_cur_owner == NULL) return 0;
-    for (i = 0; i < s_nown; i++)
-        if (s_ownrefs[i].owner == s_cur_owner &&
-            s_ownrefs[i].handle == handle &&
-            s_ownrefs[i].kind == (uint16_t) kind)
-            return 0;
+    {
+        int found;
+        if (s_oidx_ok) {
+            found = oidx_has(s_cur_owner, handle, kind);
+        } else {
+            found = 0;
+            for (i = 0; i < s_nown; i++)
+                if (s_ownrefs[i].owner == s_cur_owner && s_ownrefs[i].handle == handle &&
+                    s_ownrefs[i].kind == (uint16_t) kind) { found = 1; break; }
+        }
+        if (found) return 0;
+    }
     /* On a ledger allocation failure report 1 (leak) rather than 0 (an unbalanced decrement
      * that could destroy an object another owner still references). */
     sref_push(s_cur_owner, handle, kind);
@@ -476,6 +530,7 @@ void tgfx_owner_release(const void *owner)
         }
     }
     s_nown = kept;
+    oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
     if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
     if (s_reslog > 0)
         fprintf(stderr, "[reslog] release #%d owner %p dropped: %d native resource(s) -> pending %d (ledger %d)\n",
