@@ -345,6 +345,45 @@ void osViSwapBuffer(void *frameBuf)
             }
         } else { g_turok_logic_tick = 1; g_tick_interval_ns = 0; }
     }
+    /* PORT: N64 FIELD ACCOUNTING (perf/o3ds-60fps). On the N64 the scheduler's RDP-done handler
+     * (sched.c:617-620) recorded how many vblank fields each frame actually took (n_fields, with the
+     * three previous frames kept), and CEngineApp__UpdateGAME sized the next logic step from them:
+     * frame_increment = REFRESHES_TO_FRAME_INC(CALC_FRAMERATE(2), refresh_rate) (tengine.c:3862,
+     * ~5145) - the mean of the three smallest of the last four, floored at 2 fields. That is how the
+     * original kept real game speed when a scene dropped below 30 fps. The scheduler thread never
+     * runs in the port (sched.c:207), so n_fields stayed 0, CALC_FRAMERATE always returned its floor
+     * of 2, and every logic step was a fixed 1/30 s: at 20 fps the whole game ran at 2/3 speed (the
+     * Old-3DS "slow motion"). Restore it: on every present that advances the logic, record the real
+     * fields elapsed since the previous logic step. CALC_FRAMERATE's drop-the-largest-of-four keeps a
+     * single long frame (a level load) from producing one huge step, exactly as on the N64.
+     * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
+    {
+        static int s_realstep = -2;
+        if (s_realstep == -2) {
+            extern int g_cfg_realstep;
+#ifdef PLATFORM_3DS
+            s_realstep = (g_cfg_realstep >= 0) ? (g_cfg_realstep != 0) : 1;
+#else
+            s_realstep = (g_cfg_realstep > 0);
+#endif
+        }
+        if (s_realstep && g_turok_logic_tick) {
+            extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
+            extern float refresh_rate;
+            static struct timespec s_flast = {0, 0};
+            struct timespec now; port_mono(&now);
+            if (s_flast.tv_sec) {
+                long long el = (long long)(now.tv_sec - s_flast.tv_sec) * 1000000000LL + (now.tv_nsec - s_flast.tv_nsec);
+                long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
+                long long f = (el * hz + 500000000LL) / 1000000000LL;  /* nearest whole field */
+                if (f < 1) f = 1;
+                if (f > 0x7fffffffLL) f = 0x7fffffffLL;
+                n_lll_fields = n_ll_fields; n_ll_fields = n_l_fields; n_l_fields = n_fields;
+                n_fields = (unsigned long)f;
+            }
+            s_flast = now;
+        }
+    }
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
     turokGfxEndFrame();          /* finish + present this frame's Fast3D rendering */

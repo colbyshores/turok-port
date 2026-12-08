@@ -56,6 +56,12 @@ int   g_cfg_forcetint    = 0;        /* GBI-free A/B instrument (3DS-7e / S13): 
                                         turok.cfg `forcetint 255,0,0,128` (default 0 = nothing forced). */
 unsigned char g_cfg_forcetint_rgba[4] = { 0, 0, 0, 0 };
 int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked, beat-free), 0 = uncapped/vsync */
+int   g_cfg_realstep     = -1;       /* N64 field accounting: 1 = feed the REAL elapsed vblank count of each logic step into
+                                    * n_fields (what the N64 scheduler did, sched.c:617-620), so frame_increment grows when a
+                                    * frame runs long and the game keeps real speed below 30 fps instead of running in slow
+                                    * motion. 0 = fixed 2-field (1/30 s) step per logic tick (the port's behaviour before
+                                    * perf/o3ds-60fps). -1 = platform default (1 on 3DS, 0 on PC: host goldens stay
+                                    * frame-deterministic). turok.cfg `realstep`. */
 int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every present), 30 = 30Hz logic + interp */
 int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU rendering (no vertex
                                          upload, no C3D_DrawArrays, no texture upload) while the
@@ -630,6 +636,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
+        else if (!strcmp(key, "realstep"))          g_cfg_realstep     = (int)val;
         else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
         else if (!strcmp(key, "bake_textures"))     g_cfg_bake_textures = (int)val ? 1 : 0;
         else if (!strcmp(key, "bake_mesh"))         g_cfg_bake_mesh    = (int)val ? 1 : 0;
@@ -732,6 +739,7 @@ void turokConfigSave(void)
     fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
+    fprintf(f, "realstep %d\n",            g_cfg_realstep);
     fprintf(f, "bake %d\n",                g_cfg_bake);
     fprintf(f, "bake_textures %d\n",       g_cfg_bake_textures);
     fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
