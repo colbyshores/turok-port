@@ -153,10 +153,23 @@ present numbers whose draw and vertex counts are identical.
 | 17 VIEWPORT-DEDUP | **rejected** | +0.1 ms on eye submit | no gain |
 | 21 INLINE | **rejected** | +0.40 ms (warp 3000) | identical but slower: I-cache (16 KB, L2 off) |
 | 18 CAPTURE-LEAN | **rejected** | +0.38 ms (warp 2000), +0.70 (warp 3000) | interning costs more than the copy |
+| 9 MATREG-SPLIT | **rejected** | +0.26 ms (stage +0.09, end +0.20; 988 paired frames) | 118,784 checks, 0 mismatches; standing capture identical |
+| 10+26 REPLAY-UNIFORMS/SETTERS | **rejected** | no measurable gain | — |
 | 13 NEARESTREGION | parked | n/a (not hit by the timedemo walks) | 789k host self-test queries, 0 mismatches |
 
 All merged items together, before item 4 (paired, warp 2000): cpu 17.23 → 14.83 ms (−2.40);
 frames ≤ 17 ms 186 → 259 of 549. In 60 fps mode the cpu-per-draw fit is ~280 µs, down from ~368.
+
+**Fine buckets (perf/instr2, timedemo warp 2000, 39.4 draws/frame), 2026-12-08.** Per frame: game 6.35 ms
+(scene draw-list walk `g_dl` 5.66, of which `s_inst` 1.77, `s_self` 0.84, `s_setup` 0.31, `s_fx` 0.20 and
+≈ 2.2 ms not yet attributed); stage 2.97 (mat 1.55, cap 0.71); apply 2.68 for both eyes (tev 0.50, unif 0.56,
+tex 0.16, state 0.14, rest 1.12); dcall 1.91; eyeL 2.70, eyeR 2.59. Counters: 2.0 applies, 1.7 TEV rebuilds,
+6.3 uniform uploads per draw. The right eye costs as much as the left for an identical draw list: item 33.
+
+**Item 32 A/B (fps 60 + tick 30, warp 2000; walks differ, not paired).** audio_voices 0: mix 16–19 ms per
+audio frame, real time 73–86 %, gap max ≈ 190 ms, 27/1024 frames ≤ 17 ms. audio_voices 1: mix 2.4 ms, real
+time 100 %, starve 0, dropped 0, 1–11 steals per 300 frames, gap max ≈ 10 ms, 205/1024 frames ≤ 17 ms.
+Audio is no longer the 60 fps blocker; merge waits on the owner's listening test.
 
 **Lesson recorded.** On the Old 3DS, code-size growth in hot paths costs measurable time (items 17
 and 21, and about +0.1 ms in end/eye on several items), and so do per-draw hash/lookup layers that
