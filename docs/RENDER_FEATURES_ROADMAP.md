@@ -134,6 +134,63 @@ MDK's proven pipeline (`mdk-sdl`):
   load in MDK (same note).
 - **Key.** Pack entries key on `turokNativeTexKey` (§2) and carry their own dimensions (M4).
 
+### 4.1 Original ↔ HD toggle and the shared asset worker (owner decision, 2026-12-08)
+
+The owner wants a user option to switch between the original textures and the HD pack, on 3DS and
+on PC.
+
+- **One asset worker for both jobs.** The perf series (`perf/o3ds-60fps`, plan item 11) moves
+  cart-block decompression off the frame onto a worker thread; the original engine was built for
+  asynchronous cartridge DMA (`CCartCache__RequestBlock` → `BlockReceived` callback), so late
+  arrival is already tolerated. HD page-in is the same pipeline: the worker reads and decodes (on
+  3DS it can stage the ready-to-upload ETC1 bytes in linear memory under the linear-heap lock); the
+  **main thread** publishes at a defined point in the frame (texture registry insert, handle swap),
+  so all Citro3D/GL state stays on one thread (AGENTS.md §9c P2/P3).
+  - On 3DS the worker runs at low priority on **core 0**, using the vblank idle time (measured
+    6–8 ms per fast frame). It stays off core 1, which is capped at 30% and carries the audio mix.
+  - MDK's stream worker (`mdk-sdl` `c95310c9`) and preload/pin (`b767bb75`, `aa6ecd04`) are the
+    reference.
+- **Replace, never add.** The HD copy replaces the original; both are never resident together.
+- **Live toggle without holes.** Use MDK's rule (`mdk-sdl/docs/HD_TEXTURES_3DS_SPEC.md:121-123`):
+  - switching off: the HD copies a draw still uses stand in until the original is re-decoded;
+  - switching on: the originals stand in until the HD copy lands.
+- **Fallback.** Any texture without a pack entry is the original. The pack key is
+  `turokNativeTexKey`, the identity of the original input (§2). One index serves both platforms.
+- **Formats per platform**, all derived from one lossless **4K master pack** (PNG, textures up to
+  4096²). This is the Forsaken precedent: a community 4K pack was the master, and the 3DS got a
+  512² ETC1 derivative (`forsaken/tools/texture/regen_hd_textures_4k.sh`).
+
+| Platform | Opaque | With alpha | Max size | Container | Notes |
+|---|---|---|---|---|---|
+| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | 512² + **full mip chain** | `.t3x` from `tex3ds -m gaussian -z none`, packed into one file | Owner requirement, as in Forsaken and MDK: mips are faster (texture-cache locality at distance) and look better (no shimmer). §4 rules: bleed, POT pad, non-square mip cap at the 16-texel short side |
+| PC | BC7 (8 bpp) | BC7 (8 bpp) | 4096² + full mip chain | KTX2 | Offline build; anisotropic filtering on |
+| PC fallback | RGBA8 from PNG | RGBA8 from PNG | small packs only | PNG | For a GPU without BPTC and the headless OSMesa test renderer |
+
+- **3DS mips, lessons from Forsaken** (`forsaken/tools/texture/regen_hd_textures_4k.sh` comments):
+  - Use the **gaussian** mip filter. Bilinear mips haloed alpha edges into black rings at distance,
+    and Forsaken first had to skip mips on alpha textures.
+  - Bleed colour into alpha-0 texels before encoding, so the mip levels don't pull edges toward
+    black.
+  - Budget the chain at +33% bytes in the residency meter.
+  - Prove on hardware that the PICA samples every level, including the non-square cap.
+- **Why PC can't use PNG at 4K:**
+
+| One 4096² texture | Size |
+|---|---|
+| RGBA8 with mips | ≈ 85 MiB (hundreds of textures per level = tens of GB) |
+| BC7 with mips | ≈ 21 MiB |
+
+  Decoding a 4096² PNG also costs roughly 0.5 s or more of CPU each. So the PC loads prebuilt BC7.
+  Even at BC7, all-4K means several GB per level, so streaming and a VRAM budget are required at 4K.
+- **PC quality option:** Original / 1K / 2K / 4K. The loader skips the top mip levels of the same
+  KTX2 file at upload, so one shipped pack serves every setting and low-VRAM machines need no
+  second pack. A residency budget (bytes priced at the uploaded format) drives the asset worker.
+
+- **Build step:** `tools/` produces both platform packs plus a shared manifest (key, dims, format,
+  offset, length) from the PNG master. The Phase-5b bake (`tgfx_texbake`) is the file-format
+  precedent.
+- **Ordering:** this lands with texture-series M3 (the lookup seam) and M4 (512×512 dims), after R0.
+
 ## 5. R3: sun shadow map (MDK single-pass recipe)
 
 MDK's sun shadow is the reference: vault `30-architecture/patterns/pica200-shadow-texture-folded-into-the-lit-draw.md`,
