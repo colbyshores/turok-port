@@ -3226,14 +3226,37 @@ static TGfxTex on16_tex_full(void *image, void *opacity, int w, int h, const int
 			}
 		}
 	}
-	t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
-	if (t == TGFX_NULL)
-		return TGFX_NULL;
-	if (s_on16_ntex < ONSCRN_NATIVE_TEXES)
+	/* Each slot owns its texture under its own address as the ownership token, so a full registry
+	 * can recycle the oldest slot: tgfx_owner_release queues the free until END of frame (draws
+	 * already staged this frame still name the handle). The old code created ownerless textures
+	 * once the 96 slots filled: every new ENV colour/alpha (HUD fades) leaked one texture for the
+	 * rest of the session (~0.2 textures/frame, linear heap 22 -> 7 MB over 10 min on the 3DS). */
 	{
-		s_on16_tex[s_on16_ntex]  = t;
-		s_on16_hash[s_on16_ntex] = hash;
-		s_on16_ntex++;
+		static unsigned s_on16_next;
+		int slot = s_on16_ntex < ONSCRN_NATIVE_TEXES ? s_on16_ntex : (int) (s_on16_next++ % ONSCRN_NATIVE_TEXES);
+
+		if (slot < s_on16_ntex)
+		{
+			const TGfxTex old = s_on16_tex[slot];
+
+			tgfx_owner_release(&s_on16_tex[slot]);	/* before the create: the token is reused */
+			for (k = 0; k < ON16_FC_SIZE; k++)
+				if (s_on16_fc[k].valid && s_on16_fc[k].tex == old)
+					s_on16_fc[k].valid = 0;
+		}
+		tgfx_owner_begin(&s_on16_tex[slot]);
+		t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
+		tgfx_owner_end();
+		if (t == TGFX_NULL)
+		{
+			if (slot < s_on16_ntex)
+				s_on16_hash[slot] = 0;	/* slot was emptied above */
+			return TGFX_NULL;
+		}
+		if (slot >= s_on16_ntex)
+			s_on16_ntex++;
+		s_on16_tex[slot]  = t;
+		s_on16_hash[slot] = hash;
 		*owned = 1;
 	}
 	return t;

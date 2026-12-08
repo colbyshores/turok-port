@@ -409,12 +409,17 @@ static int own_push(const void *owner, uint32_t handle, int kind)
 }
 
 /* OWNER-O1: open-addressed (linear probe) set of ledger indices keyed on (owner, kind, handle).
- * Static 2048 x uint16 = 4 KB; stores ledger index + 1 (0 = empty). Entries are only ever added at
- * the tail (sref_push) or the whole ledger is compacted (tgfx_owner_release), which rebuilds the
- * set, so no tombstones. If the ledger outgrows half the table (> 1024 entries, 3-4x the measured
- * peak of ~300) the set is abandoned (s_oidx_ok = 0) and adopt falls back to the linear scan. */
-#define OIDX_N 2048                        /* power of two (R11: mask, not %) */
-static unsigned short s_oidx[OIDX_N];
+ * Stores ledger index + 1 (0 = empty). Entries are only ever added at the tail (sref_push) or the
+ * whole ledger is compacted (tgfx_owner_release), which rebuilds the set, so no tombstones. The
+ * table doubles whenever the ledger reaches half its size (starts 2048 x uint16 = 4 KB). It used
+ * to be fixed at 2048 and ABANDON itself past 1024 entries, after which every adopt was a linear
+ * scan of the whole ledger: 2000-5000 entries in a real session, ~0.3 ms per draw late on the
+ * 3DS. It now stops only at OIDX_MAX (uint16 index limit), far past any measured ledger. */
+#define OIDX_MIN 2048                      /* power of two (R11: mask, not %) */
+#define OIDX_MAX 65536
+static unsigned short s_oidx_min[OIDX_MIN];
+static unsigned short *s_oidx = s_oidx_min;
+static unsigned s_oidx_n = OIDX_MIN;
 static int s_oidx_ok = 1;
 static unsigned oidx_slot(const void *owner, uint32_t handle, int kind)
 {
@@ -424,16 +429,27 @@ static unsigned oidx_slot(const void *owner, uint32_t handle, int kind)
     x ^= x >> 15;
     x *= 0x2C1B3C6Du;
     x ^= x >> 13;
-    return x & (OIDX_N - 1);
+    return x & (s_oidx_n - 1);
+}
+static void oidx_ins(int idx)
+{
+    unsigned h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
+    while (s_oidx[h]) h = (h + 1) & (s_oidx_n - 1);
+    s_oidx[h] = (unsigned short)(idx + 1);
 }
 static void oidx_add(int idx)
 {
-    unsigned h;
     if (!s_oidx_ok) return;
-    if (idx >= OIDX_N / 2) { s_oidx_ok = 0; return; }
-    h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
-    while (s_oidx[h]) h = (h + 1) & (OIDX_N - 1);
-    s_oidx[h] = (unsigned short)(idx + 1);
+    if ((unsigned) idx >= s_oidx_n / 2) {
+        unsigned nn = s_oidx_n * 2;
+        unsigned short *t = nn <= OIDX_MAX ? (unsigned short *) calloc(nn, sizeof *t) : NULL;
+        int i;
+        if (!t) { s_oidx_ok = 0; return; }
+        if (s_oidx != s_oidx_min) free(s_oidx);
+        s_oidx = t; s_oidx_n = nn;
+        for (i = 0; i < idx; i++) oidx_ins(i);
+    }
+    oidx_ins(idx);
 }
 static int oidx_has(const void *owner, uint32_t handle, int kind)
 {
@@ -442,14 +458,14 @@ static int oidx_has(const void *owner, uint32_t handle, int kind)
     while ((e = s_oidx[h]) != 0) {
         const TGfxOwnerRef *r = &s_ownrefs[e - 1];
         if (r->owner == owner && r->handle == handle && r->kind == (uint16_t) kind) return 1;
-        h = (h + 1) & (OIDX_N - 1);
+        h = (h + 1) & (s_oidx_n - 1);
     }
     return 0;
 }
 static void oidx_rebuild(void)
 {
     int i;
-    memset(s_oidx, 0, sizeof s_oidx);
+    memset(s_oidx, 0, s_oidx_n * sizeof *s_oidx);
     s_oidx_ok = 1;
     for (i = 0; i < s_nown && s_oidx_ok; i++) oidx_add(i);
 }
