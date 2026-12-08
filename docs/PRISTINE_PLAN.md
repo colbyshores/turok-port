@@ -1179,6 +1179,20 @@ port edits, +500 of new tools and docs, +250 of slice headers), ≈ −12,300 wi
 
 ---
 
+## 10.1 Owner decisions (2026-12-08)
+
+1. **Bottom-screen rebind buttons: restore them.** Re-route the two touch buttons through the native
+   2-D path with a bottom-screen flag, then verify on a device. Treat it as a feature fix, not a
+   deletion.
+2. **Phase 5b offline texture bake: retire it.** Delete the bake/swizzle loader and its tools. The
+   HD pack manifest (`docs/RENDER_FEATURES_ROADMAP.md` §4.1) becomes the single offline-texture
+   path.
+3. **Frame rate becomes a player setting** (locked 30 / 60) once 60 fps is solid. The logic tick
+   stays internal (60 = render 60 + logic 30 with interpolation), so `fps` joins the player keys in
+   §3.3 and `tick` does not.
+4. **The vault is the source of truth for findings.** Delete `docs/gbi-free/findings/` copies and
+   keep a short in-repo index of vault note names.
+
 ## Appendix A — C++ readiness (observations only; the conversion is not planned here)
 
 Method: every `src/PR/tengine/*.c` (77 files, `coll.c` excluded as in the build) and every `port/src/*.c`
