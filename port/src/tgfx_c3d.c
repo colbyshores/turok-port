@@ -93,7 +93,8 @@ typedef struct {
  * (gfx_citro3d_native_queue_retained) instead of being copied into the streaming VBO each frame.
  * Never written after the flush; freed only through the retire list, drained once C3D_FrameBegin(SYNCDRAW)
  * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight. */
-extern int g_cfg_vboretain, g_cfg_vboretain_assert, g_cfg_vboretain_reserve_kb;
+#define C3D_RET_RESERVE_KB 4096   /* keep at least this much linear heap free for textures */
+extern int g_cfg_debug;
 extern uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern uint32_t gfx_citro3d_lin_first(const void *p);
 typedef struct { void *p; uint32_t bytes; } C3dRetire;
@@ -110,7 +111,7 @@ static void c3d_ret_log(const char *why) {
 static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     size_t bytes = (size_t)ni * 40 + 40;
     uint32_t pad, first; void *raw; float *p;
-    if ((size_t)linearSpaceFree() < bytes + ((size_t)g_cfg_vboretain_reserve_kb << 10)) { s_ret_refused++; return NULL; }
+    if ((size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) { s_ret_refused++; return NULL; }
     raw = linearAlloc(bytes);
     if (!raw) { s_ret_fail++; return NULL; }
     pad = gfx_citro3d_lin_pad(raw);
@@ -120,7 +121,7 @@ static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     m->exp_raw = raw; m->exp_first = first;
     s_ret_live_n++; s_ret_live_b += (uint32_t)bytes;
     if (s_ret_live_b > s_ret_peak_b) s_ret_peak_b = s_ret_live_b;
-    if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; c3d_ret_log("grow"); }
+    if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; if (g_cfg_debug) c3d_ret_log("grow"); }
     return p;
 }
 /* Drop a mesh's expansion. Linear spans wait on the retire list; malloc'd ones were copied, free now. */
@@ -156,31 +157,6 @@ static void c3d_expand(float *ne, const C3dMesh *me, int ni) {
         d[4] = (float) v->s; d[5] = (float) v->t;
         d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
         d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
-    }
-}
-/* Assert mode (`vboretain_assert N`): the first N retained draws are compared with what the copy path would
- * have written, and the span's linear-heap vertex index is re-derived from its pointer. */
-static void c3d_ret_assert(const C3dMesh *me, int ni) {
-    static float *scratch; static int cap, done, bad;
-    char b[160];
-    if (done >= g_cfg_vboretain_assert) return;
-    if (ni > cap) {
-        float *n = (float *)realloc(scratch, (size_t)ni * 40);
-        if (!n) return;
-        scratch = n; cap = ni;
-    }
-    c3d_expand(scratch, me, ni);
-    done++;
-    if (memcmp(scratch, me->exp, (size_t)ni * 40) != 0 || gfx_citro3d_lin_first(me->exp) != me->exp_first) {
-        if (bad++ < 8) {
-            snprintf(b, sizeof b, "[tgfx3ds] vboretain ASSERT MISMATCH #%d ni=%d first=%u rederived=%u",
-                     bad, ni, (unsigned)me->exp_first, (unsigned)gfx_citro3d_lin_first(me->exp));
-            plat3dsBootLog(b);
-        }
-    }
-    if (done == g_cfg_vboretain_assert) {
-        snprintf(b, sizeof b, "[tgfx3ds] vboretain assert: %d draws checked, %d mismatches", done, bad);
-        plat3dsBootLog(b);
     }
 }
 typedef struct {
@@ -5309,7 +5285,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
     if (!exp) {
         C3dMesh *mw = (C3dMesh *) me;
         float *ne = NULL;
-        if (g_cfg_vboretain && !me->noretain) {
+        if (!me->noretain) {
             ne = c3d_exp_alloc_lin(mw, ni);
             if (ne) { c3d_expand(ne, me, ni); GSPGPU_FlushDataCache(ne, (size_t) ni * 40); }
         }
@@ -5566,7 +5542,6 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           } }
         int queued;
         if (me->exp_raw && exp == me->exp) {
-            if (g_cfg_vboretain_assert > 0) c3d_ret_assert(me, ni);
             queued = gfx_citro3d_native_queue_retained(me->exp_first, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
                                                        vpx, vpy, vpw, vph, sc, mi);
         } else {
