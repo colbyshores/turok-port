@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "turok_hwinstr.h"   /* INSTR: harness-only brackets (HWB_CAP) */
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
@@ -1450,7 +1451,8 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
       unsigned long long t0 = plat3dsTick();
       turok_native_capture_state(&s_native_draws[s_native_count], st);
       turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
+      plat3dsHwStageAdd(plat3dsTick() - t0);
+      HWF_END(HWB_CAP, t0); }
 #else
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
@@ -1495,7 +1497,8 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
       unsigned long long t0 = plat3dsTick();
       turok_native_capture_state(&s_native_draws[s_native_count], st);
       turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
+      plat3dsHwStageAdd(plat3dsTick() - t0);
+      HWF_END(HWB_CAP, t0); }
 #else
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
