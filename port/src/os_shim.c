@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ultra64.h>
+#include "turok_hwinstr.h"   /* INSTR: harness-only brackets (empty macros otherwise) */
 /* note: no <string.h> — glibc's <strings.h> bcopy/bzero conflict with libultra's
  * os_libc.h declarations. Use __builtin_mem* (no header, no conflict). */
 #define memset __builtin_memset
@@ -296,7 +297,9 @@ void osViSwapBuffer(void *frameBuf)
             if (plast.tv_sec) {
                 long tgt = 1000000000L / s_pfps;
                 long el = (now.tv_sec - plast.tv_sec) * 1000000000L + (now.tv_nsec - plast.tv_nsec);
-                if (el < tgt) { port_sleep_ns(tgt - el);
+                if (el < tgt) { HWI_BEGIN(_hw_p)           /* INSTR: the present-path fps-cap sleep */
+                                port_sleep_ns(tgt - el);
+                                HWI_END(HWB_PACE, _hw_p);
                                 port_mono(&now); }
             }
             plast = now;
@@ -387,6 +390,7 @@ void osViSwapBuffer(void *frameBuf)
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
     turokGfxEndFrame();          /* finish + present this frame's Fast3D rendering */
+    HWI_TAIL();                  /* INSTR: everything after this (video swap, start-frame, audio flush) is the `tail` bucket */
     turokVideoSwap(frameBuf);    /* frame count; capture PNG if requested; longjmp at max */
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */

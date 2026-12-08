@@ -4,6 +4,7 @@
 #include "stdafx.h"
 
 #include "romstruc.h"
+#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
 #include "cart.h"
 #include "rommodel.h"
 #include "scaling.h"
@@ -4876,7 +4877,9 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 	{
 		CCacheEntry__ResetAge(pThis->m_asCurrent.m_pceAnim);
 
+		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
+		HWI_END(HWB_AI, _hw_ai); }
 
 		if (pThis->m_asCurrent.m_pceAnim)
 		{
@@ -4884,7 +4887,9 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 
 			// This function in "cinecam.cpp"
 			frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
+			{ HWI_BEGIN(_hw_adv)
 			CGameObjectInstance__Advance(pThis);
+			HWI_END(HWB_ADV, _hw_adv); }
 
 			// Don't follow turok if in cinema mode, else do!
 			if (GetApp()->m_Camera.m_CinemaMode)
@@ -8744,7 +8749,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 	{
 		ASSERT(pThis != CEngineApp__GetPlayer(GetApp()));
 		prevFrameIncrement = frame_increment;
+		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
+		HWI_END(HWB_AI, _hw_ai); }
 		frame_increment = prevFrameIncrement;
 
 		CGameObjectInstance__SetNotVisible(pThis);
@@ -8803,7 +8810,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 				{
 					sendEvents = TRUE;
 
+					{ HWI_BEGIN(_hw_ai)
 					CGameObjectInstance__DoAI(pThis);
+					HWI_END(HWB_AI, _hw_ai); }
 
 					if (pThis->ah.ih.m_pEA->m_dwTypeFlags & AI_TYPE_SLOWENEMY)
 						frame_increment *= 0.5;
@@ -8812,7 +8821,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
 
 					if (pThis->m_asCurrent.m_pceAnim)
+					{ HWI_BEGIN(_hw_adv)
 						CGameObjectInstance__Advance(pThis);
+					  HWI_END(HWB_ADV, _hw_adv); }
 				}
 			}
 

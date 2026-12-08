@@ -9,6 +9,7 @@
 #include "dlists.h"
 
 #include "debug.h"
+#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
 
 #include "tgfx_texbake.h"    /* Phase 5b: the decoded-texture bake lookup (no-op when inactive) */
 
@@ -642,6 +643,9 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 }
 #endif /* PLATFORM_PORT */
 
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+#define CTextureLoader__LoadTexture CTextureLoader__LoadTexture_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
+#endif
 void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 											int nBitmap, int nPalette,
 											int MultU, int MultV,
@@ -818,3 +822,16 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 	CIndexedSet__Destruct(&isPalettes);
 	CIndexedSet__Destruct(&isTextureSet);
 }
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+#undef CTextureLoader__LoadTexture
+void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
+											int nBitmap, int nPalette,
+											int MultU, int MultV,
+											unsigned int TileFlagsU, unsigned int TileFlagsV,
+											unsigned int Shift)
+{
+	HWI_BEGIN(_hw_w)
+	CTextureLoader__LoadTexture_hwinner(pThis, ppDLP, nBitmap, nPalette, MultU, MultV, TileFlagsU, TileFlagsV, Shift);
+	HWI_END(HWB_LTEX, _hw_w);
+}
+#endif

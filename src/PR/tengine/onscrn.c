@@ -11,6 +11,7 @@
 #include "sun.h"
 
 #include "gfx16bit.h"
+#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
 
 /* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
  * carries filter/perspective per draw); gate at DL=0. */
@@ -851,6 +852,9 @@ void COnScreen__Update(COnScreen *pThis)
 //--------------------------------------------------------------------------------------
 char	textbuffer[8] ;
 
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+#define COnScreen__Draw COnScreen__Draw_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
+#endif
 void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 {
 	INT16				nRunWalkMode;
@@ -1339,6 +1343,15 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 
 	//--------------------------------------------------------------------------------------
 }
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+#undef COnScreen__Draw
+void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
+{
+	HWI_BEGIN(_hw_w)
+	COnScreen__Draw_hwinner(pThis, ppDLP);
+	HWI_END(HWB_HUD, _hw_w);
+}
+#endif
 
 
 // draw sun flare
