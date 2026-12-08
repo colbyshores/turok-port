@@ -1,6 +1,6 @@
 /*
  * turok_audiodiag.h - host-only audio diagnostics: the sound-bank registry, the synth's voice/wave
- * statistics (TUROK_VOICESTATS).
+ * statistics (TUROK_VOICESTATS) and the wave dump that feeds the voice pack (TUROK_WAVEDUMP).
  *
  * All of it is dormant unless its environment variable is set, so a default run is unchanged.
  * None of it is compiled on the 3DS (no getenv, no host tooling).
@@ -42,5 +42,8 @@ int turokAudioWaveInfo(const struct ALWaveTable_s *w, TurokWaveInfo *out);
 int  turokVoiceStatsEnabled(void);
 void turokVoiceStatsFrame(int allocated, int playing);   /* once per synth frame, after the command list is built */
 void turokVoiceStatsWave(const struct ALWaveTable_s *w);
+
+/* TUROK_WAVEDUMP=<dir>: write every wave of both banks to <dir> and exit (see turok_wavedump.c). */
+void turokWaveDumpIfRequested(void);
 
 #endif

@@ -338,6 +338,9 @@ void initAudio(void)
 	InitCFXVars();
 
 #ifdef PLATFORM_PORT
+#ifndef PLATFORM_3DS
+	turokWaveDumpIfRequested();   /* TUROK_WAVEDUMP: dump both banks and exit (default: no-op) */
+#endif
 	turok_audio_ready = 1;   /* synth + players + banks built — audio thread may now drive the synth */
 #endif
 

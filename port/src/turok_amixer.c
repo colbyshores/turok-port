@@ -160,6 +160,32 @@ static void k_adpcm(uint8_t flags, int16_t *state, int nbytes, uint16_t inofs, u
     memcpy(state, out - 16, 16 * sizeof(int16_t));
 }
 
+#ifndef PLATFORM_3DS
+/* Decode whole VADPCM frames (9 bytes -> 16 samples) with the mixer's own kernel, for offline tools
+ * (TUROK_WAVEDUMP). Using k_adpcm itself makes the dump exactly what the software mixer plays,
+ * rounding and clipping included. It borrows DMEM and the codebook table, so it must not run while the
+ * audio thread is mixing; the dump runs before the synth is released. Returns 0 on success, -1 if the
+ * codebook is not a two-order, up-to-eight-predictor book (the only shape the mixer supports). */
+int turokAmixerDecodeVadpcm(int order, int npredictors, const int16_t *book,
+                            const uint8_t *frames, int nframes, int16_t *pcm)
+{
+    enum { CHUNK_FRAMES = 32, IN_OFS = 0, OUT_OFS = 512 };
+    int16_t state[16];
+    int done, first = 1;
+
+    if (order != 2 || npredictors < 1 || npredictors > 8) return -1;
+    k_loadadpcm(npredictors * 2 * 8 * (int)sizeof(int16_t), book);
+    for (done = 0; done < nframes; done += CHUNK_FRAMES) {
+        const int n = nframes - done < CHUNK_FRAMES ? nframes - done : CHUNK_FRAMES;
+        memcpy(DM_U8(IN_OFS), frames + (size_t)done * 9, (size_t)n * 9);
+        k_adpcm(first ? A_INIT : 0, state, n * 32, IN_OFS, OUT_OFS);
+        memcpy(pcm + (size_t)done * 16, DM_S16(OUT_OFS) + 16, (size_t)n * 32);
+        first = 0;
+    }
+    return 0;
+}
+#endif
+
 /* Polyphase resample DMEM[in] -> DMEM[out], `pitch` 16.16 (0x8000=1.0). Scalar path from PD. */
 static void k_resample(uint8_t flags, uint16_t pitch, int16_t *state,
                        uint16_t inofs, uint16_t outofs, uint16_t count) {
