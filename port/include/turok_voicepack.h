@@ -68,7 +68,7 @@
 typedef struct { uint32_t count; int16_t hist1, hist2; } TurokVoicePartInfo;
 
 /* One index entry, exactly as stored. */
-typedef struct {
+typedef struct TurokVoiceSample {
     uint32_t bank, tblOffset, nsamples, loopStart, loopEnd, loopCount;
     uint32_t dataOffset, dataBytes;
     int16_t  coefs[16];
@@ -77,7 +77,7 @@ typedef struct {
     uint32_t reserved;
 } TurokVoiceSample;
 
-typedef struct {
+typedef struct TurokVoicePack {
     const uint8_t          *image;      /* the whole file */
     size_t                  size;
     const TurokVoiceSample *index;

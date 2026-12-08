@@ -341,6 +341,7 @@ void initAudio(void)
 #ifndef PLATFORM_3DS
 	turokWaveDumpIfRequested();   /* TUROK_WAVEDUMP: dump both banks and exit (default: no-op) */
 #endif
+	{ extern void turokVoiceSetup(int outputRate); turokVoiceSetup(OUTPUT_RATE); }   /* cfg audio_voices: voices through the voice interface (default: software mixer) */
 	turok_audio_ready = 1;   /* synth + players + banks built — audio thread may now drive the synth */
 #endif
 

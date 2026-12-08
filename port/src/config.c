@@ -67,6 +67,7 @@ int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU re
                                          (default). turok.cfg key: `renderstub 1`. */
 int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval summaries to boot.log (off by default; set on a test console only). turok.cfg `diagperf`. */
 int   g_cfg_synth_unlock_mix = 1;  /* exp/synth-core1: 1 (default) = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame): Old 3DS warps 0/2000 went p50 49 -> 33 ms, p95 66-68 -> 34 ms, game-thread lock wait up to 2.25 s per 5 s -> ~0. 0 = the lock spans the whole frame (the pre-PoC behaviour, kept for A/B). turok.cfg `synth_unlock_mix`. */
+int   g_cfg_audio_voices = 0;        /* AUDIO-HW: 1 = the synthesizer drives voices from the DSP-ADPCM voice pack (software backend on PC) instead of the Acmd mixer; needs the pack (TUROK_VOICEPACK / voices.pak). turok.cfg `audio_voices`. */
 int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opcode mix timing in the 3DS [audio] line. turok.cfg `audio_prof`. */
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
 int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
@@ -637,6 +638,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "diagperf"))          g_cfg_diagperf     = (int)val ? 1 : 0;
         else if (!strcmp(key, "synth_unlock_mix")) g_cfg_synth_unlock_mix = (int)val ? 1 : 0;
+        else if (!strcmp(key, "audio_voices"))     g_cfg_audio_voices = (int)val ? 1 : 0;
         else if (!strcmp(key, "audio_prof"))       g_cfg_audio_prof   = (int)val ? 1 : 0;
         else if (!strcmp(key, "audio_core1_pct"))  g_cfg_audio_core1_pct = (int)val;
         else if (!strcmp(key, "amix_selftest"))    g_cfg_amix_selftest = (int)val ? 1 : 0;
@@ -739,6 +741,7 @@ void turokConfigSave(void)
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "diagperf %d\n",            g_cfg_diagperf);
     fprintf(f, "synth_unlock_mix %d\n",  g_cfg_synth_unlock_mix);
+    fprintf(f, "audio_voices %d\n",      g_cfg_audio_voices);
     fprintf(f, "audio_prof %d\n",        g_cfg_audio_prof);
     fprintf(f, "audio_core1_pct %d\n",   g_cfg_audio_core1_pct);
     fprintf(f, "nocensus %d\n",            g_cfg_nocensus);

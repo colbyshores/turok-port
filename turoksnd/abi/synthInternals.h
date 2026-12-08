@@ -24,6 +24,7 @@
 #define __audioInternals__
 
 #include <libaudio.h>
+#include "turok_voice.h"
 
 /*
  * filter message ids
@@ -281,6 +282,12 @@ typedef struct ALEnvMixer_s {
     ALParam		*ctrlTail;
     ALFilter            **sources;
     s32                 motion;
+    s32                 vidx;           /* voice mode: this physical voice's index */
+    s32                 vlive;          /* voice mode: a sample is playing on the voice interface */
+    s32                 vt[2];          /* voice mode: the RSP envelope ramp (turok_amixer.c k_envmixer) */
+    s32                 vrate[2];
+    s32                 vtgt[2];
+    s16                 vdry, vwet;
 } ALEnvMixer;
 
 void    alEnvmixerNew(ALEnvMixer *e, ALHeap *hp);
@@ -317,6 +324,18 @@ typedef struct PVoice_s {
     ALEnvMixer		envmixer;
     s32                 offset;
 } PVoice;
+
+/*
+ * voice mode (cfg audio_voices): the synth runs as the control engine and describes its voices to the
+ * voice interface (port/include/turok_voice.h) instead of building audio commands for them.
+ */
+#ifdef TUROK_VOICES
+#define AL_VOICE_MODE()     (g_turokVoiceActive)
+extern s32      __alVoiceFrameBase;     /* curSamples at the start of the frame being built */
+void            __voiceFrameEnd(ALSynth *drvr);
+#else
+#define AL_VOICE_MODE()     0
+#endif
 
 /*
  * prototypes for private driver functions

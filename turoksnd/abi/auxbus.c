@@ -39,6 +39,21 @@ Acmd *alAuxBusPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset,
         ptr = (sources[i]->handler)(sources[i], outp, outCount, sampleOffset,
                                     ptr);
     }
+
+#ifdef TUROK_VOICES
+    if (AL_VOICE_MODE()) {
+        /*
+         * the voices were only controlled above; their effects send was mixed by the voice backend
+         */
+        const TurokVoiceBus *bus = turokVoiceBus();
+        const s32 at = sampleOffset - __alVoiceFrameBase;
+
+        aSetBuffer(ptr++, 0, AL_AUX_L_OUT, 0, outCount<<1);
+        aLoadBuffer(ptr++, bus->auxL + at);
+        aSetBuffer(ptr++, 0, AL_AUX_R_OUT, 0, outCount<<1);
+        aLoadBuffer(ptr++, bus->auxR + at);
+    }
+#endif
     
     return ptr;
 }
