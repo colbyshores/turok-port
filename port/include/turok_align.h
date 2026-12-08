@@ -27,15 +27,27 @@
 
 #ifdef PLATFORM_PORT   /* ===== PC + 3DS: ARM-safe GCC-builtin accessors ===== */
 
-/* Bulk copy out of a possibly-misaligned buffer. `noinline` is CRITICAL: without it GCC at
- * -O2 sees the constant size at the call site and fuses the copy into `ldm/stm`, which faults
- * on a non-4-aligned source — defeating the entire purpose. One call per copy, load-time only. */
+/* Bulk copy out of a possibly-misaligned buffer. The runtime-size path is `noinline`: without it
+ * GCC fuses the copy into `ldm/stm`, which faults on a non-4-aligned source. */
 __attribute__((noinline))
-static void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
+static void turok_memcpy_unaligned_rt(void *dst, const void *src, unsigned long n)
 {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
     while (n--) *d++ = *s++;
+}
+
+/* Constant-size path: __builtin_memcpy through void* parameters, so the source keeps no type
+ * alignment. On ARMv6K GCC then emits single `ldr` loads (marked "unaligned") and stores into the
+ * caller's aligned local, never an `ldm` from the source. The destination must be naturally
+ * aligned (every call site copies into a local). Unoptimised builds fall back to the byte loop. */
+static __inline__ __attribute__((always_inline))
+void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
+{
+    if (__builtin_constant_p(n))
+        __builtin_memcpy(dst, src, n);
+    else
+        turok_memcpy_unaligned_rt(dst, src, n);
 }
 
 /* Scalar reads: integer load (unaligned-tolerant on ARMv6K) into an aligned local, returned
