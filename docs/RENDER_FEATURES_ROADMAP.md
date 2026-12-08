@@ -162,10 +162,17 @@ on PC.
 
 | Platform | Opaque | With alpha | Max size | Container | Notes |
 |---|---|---|---|---|---|
-| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | 512² | `.t3x` from `tex3ds -z none`, packed into one file | §4 rules: bleed, POT pad, non-square mip cap at the 16-texel short side |
+| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | 512² + **full mip chain** | `.t3x` from `tex3ds -m gaussian -z none`, packed into one file | Owner requirement, as in Forsaken and MDK: mips are faster (texture-cache locality at distance) and look better (no shimmer). §4 rules: bleed, POT pad, non-square mip cap at the 16-texel short side |
 | PC | BC7 (8 bpp) | BC7 (8 bpp) | 4096² + full mip chain | KTX2 | Offline build; anisotropic filtering on |
 | PC fallback | RGBA8 from PNG | RGBA8 from PNG | small packs only | PNG | For a GPU without BPTC and the headless OSMesa test renderer |
 
+- **3DS mips, lessons from Forsaken** (`forsaken/tools/texture/regen_hd_textures_4k.sh` comments):
+  - Use the **gaussian** mip filter. Bilinear mips haloed alpha edges into black rings at distance,
+    and Forsaken first had to skip mips on alpha textures.
+  - Bleed colour into alpha-0 texels before encoding, so the mip levels don't pull edges toward
+    black.
+  - Budget the chain at +33% bytes in the residency meter.
+  - Prove on hardware that the PICA samples every level, including the non-square cap.
 - **Why PC can't use PNG at 4K:**
 
 | One 4096² texture | Size |
