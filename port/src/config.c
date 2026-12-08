@@ -66,6 +66,7 @@ int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU re
                                          Old 3DS feasibility verdict is judged against. 0 = OFF
                                          (default). turok.cfg key: `renderstub 1`. */
 int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval summaries to boot.log (off by default; set on a test console only). turok.cfg `diagperf`. */
+int   g_cfg_synth_unlock_mix = 0;  /* exp/synth-core1: 1 = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame). 0 = the lock spans the whole frame (shipped behaviour). turok.cfg `synth_unlock_mix`. */
 int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
                                          (bbox/owner/shade walks, binding census) while keeping the
                                          lifecycle boot.log. The census already banked its findings;
@@ -632,6 +633,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "bake_swz"))          g_cfg_bake_swz     = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
         else if (!strcmp(key, "diagperf"))          g_cfg_diagperf     = (int)val ? 1 : 0;
+        else if (!strcmp(key, "synth_unlock_mix")) g_cfg_synth_unlock_mix = (int)val ? 1 : 0;
         else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
@@ -730,6 +732,7 @@ void turokConfigSave(void)
     fprintf(f, "bake_swz %d\n",            g_cfg_bake_swz);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
     fprintf(f, "diagperf %d\n",            g_cfg_diagperf);
+    fprintf(f, "synth_unlock_mix %d\n",  g_cfg_synth_unlock_mix);
     fprintf(f, "nocensus %d\n",            g_cfg_nocensus);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);

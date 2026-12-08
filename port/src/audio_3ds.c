@@ -16,6 +16,7 @@
 #include <string.h>
 #include <PR/ultratypes.h>
 #include "audio.h"
+#include "turok_audiojob.h"   /* exp/synth-core1: BUILD/MIX split */
 
 #define OUTPUT_RATE_HZ     22050.0f
 /* 8 buffers * the 368-sample (NUM_FIELDS=1) Turok synth frame = ~134ms of ring at 22050 Hz. PD ships 4,
@@ -133,7 +134,30 @@ static volatile int  sActive = 0;
 static volatile int  sQuit   = 0;
 static Thread        sThread;
 
-void audioSynthLock(void)    { if (sActive) RecursiveLock_Lock(&sSynthLock); }
+/* exp/synth-core1 instrument: what the synth costs and what it costs the game.
+ * Ticks are svcGetSystemTick (SYSCLOCK_ARM11). Written by one thread each (game: wait*,
+ * audio: the rest); the audio thread reads the game's counters for the report - a torn read
+ * skews one 5 s window's line, nothing else. */
+static struct {
+    u64 t0;                                   /* window start */
+    u32 frames, starve;                       /* frames synthesized; wakes that found the DSP ring EMPTY */
+    u64 build, mix, buildMax, mixMax, holdMax;
+    u64 wait, waitMax; u32 waitN;             /* game thread: time blocked in audioSynthLock */
+} sAst;
+static int sCore = -1;                        /* the core the audio thread actually runs on */
+static int sMixUnlocked = 0;                  /* cfg synth_unlock_mix, latched at thread start */
+
+void audioSynthLock(void)
+{
+    if (!sActive) return;
+    if (RecursiveLock_TryLock(&sSynthLock)) {   /* contended: time the wait */
+        u64 t0 = svcGetSystemTick(), dt;
+        RecursiveLock_Lock(&sSynthLock);
+        dt = svcGetSystemTick() - t0;
+        sAst.wait += dt; sAst.waitN++;
+        if (dt > sAst.waitMax) sAst.waitMax = dt;
+    }
+}
 void audioSynthUnlock(void)  { if (sActive) RecursiveLock_Unlock(&sSynthLock); }
 int  audioThreadActive(void) { return sActive; }
 
@@ -225,11 +249,48 @@ static void audioThreadMain(void *arg)
         int n = 0;
         /* Refill every free buffer (paced by the DSP drain), capped at the ring size so one wake can't
          * spin. ringHasFree() is the real back-pressure — never synth a frame the ring can't hold. */
+        if (sCore < 0) sCore = svcGetProcessorID();
+        if (turok_audio_ready && sAst.frames && audioGetSamplesBuffered() == 0) sAst.starve++;   /* DSP ran dry */
         while (ringHasFree() && audioGetSamplesBuffered() < AUDIO_QUEUE_LIMIT && n++ < NUM_WAVE_BUFFERS) {
+            u64 a, b, c;
             RecursiveLock_Lock(&sSynthLock);
-            audio_synth_frame();   /* -> audioSetNextBuffer */
-            audioEndFrame();       /* -> ndsp ring */
-            RecursiveLock_Unlock(&sSynthLock);
+            a = svcGetSystemTick();
+            if (turok_audio_ready) {
+                TurokAudioJob job;
+                turokAudioManagerBuild(&job);       /* CPU half: game-shared state, needs the lock */
+                b = svcGetSystemTick();
+                if (sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
+                turokAudioManagerMix(&job);         /* RSP half (-> audioSetNextBuffer) */
+                c = svcGetSystemTick();
+                audioEndFrame();                    /* -> ndsp ring (audio-thread-only state) */
+                if (!sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
+                sAst.frames++;
+                sAst.build += b - a; if (b - a > sAst.buildMax) sAst.buildMax = b - a;
+                sAst.mix   += c - b; if (c - b > sAst.mixMax)   sAst.mixMax   = c - b;
+                { u64 hold = sMixUnlocked ? b - a : svcGetSystemTick() - a;
+                  if (hold > sAst.holdMax) sAst.holdMax = hold; }
+            } else {
+                RecursiveLock_Unlock(&sSynthLock);
+                break;
+            }
+        }
+        {   u64 now = svcGetSystemTick();
+            if (!sAst.t0) sAst.t0 = now;
+            else if (now - sAst.t0 >= (u64)SYSCLOCK_ARM11 * 5ULL && sAst.frames) {
+                extern void plat3dsLogv(const char*, ...);
+                const u64 us = SYSCLOCK_ARM11 / 1000000ULL;
+                u64 wall = now - sAst.t0;
+                /* realtime%: samples produced vs samples the DSP consumed in the window */
+                u32 rt = (u32)(((u64)sAst.frames * 368ULL * 1000ULL * (u64)SYSCLOCK_ARM11) / (wall * 22050ULL));
+                plat3dsLogv("[audio] core=%d unlockMix=%d frames=%u rt=%u.%u%% starve=%u build=%u/%uus mix=%u/%uus holdMax=%uus | game wait n=%u sum=%ums max=%uus",
+                            sCore, sMixUnlocked, sAst.frames, rt / 10, rt % 10, sAst.starve,
+                            (unsigned)(sAst.build / sAst.frames / us), (unsigned)(sAst.buildMax / us),
+                            (unsigned)(sAst.mix / sAst.frames / us), (unsigned)(sAst.mixMax / us),
+                            (unsigned)(sAst.holdMax / us), sAst.waitN,
+                            (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
+                memset(&sAst, 0, sizeof sAst);
+                sAst.t0 = now;
+            }
         }
         audioWatchdogTick();             /* freeze detector (logs the hung phase once per stall) */
         svcSleepThread(2 * 1000000LL);   /* 2ms poll pacing — never spin */
@@ -244,6 +305,7 @@ void audioThreadStart(void)
 
     if (sActive) return;
     RecursiveLock_Init(&sSynthLock);
+    { extern int g_cfg_synth_unlock_mix; sMixUnlocked = g_cfg_synth_unlock_mix ? 1 : 0; }
     sQuit = 0;
 
     APT_CheckNew3DS(&isN3ds);
@@ -252,7 +314,11 @@ void audioThreadStart(void)
     /* Get the synth OFF the game's core. New-3DS -> spare app core 2; OG-3DS -> system core 1
      * (needs APT_SetAppCpuTimeLimit). Fall back to the app core if the requested core refuses. */
     core = isN3ds ? 2 : 1;
-    if (core == 1) APT_SetAppCpuTimeLimit(30);
+    if (core == 1) {
+        Result r = APT_SetAppCpuTimeLimit(30);
+        extern void plat3dsLogv(const char*, ...);
+        plat3dsLogv("[audio] APT_SetAppCpuTimeLimit(30) rc=0x%08lx", (unsigned long) r);
+    }
 
     sThread = threadCreate(audioThreadMain, NULL, 256 * 1024, prio, core, false);
     if (!sThread)
