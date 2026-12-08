@@ -66,7 +66,7 @@ int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU re
                                          Old 3DS feasibility verdict is judged against. 0 = OFF
                                          (default). turok.cfg key: `renderstub 1`. */
 int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval summaries to boot.log (off by default; set on a test console only). turok.cfg `diagperf`. */
-int   g_cfg_synth_unlock_mix = 0;  /* exp/synth-core1: 1 = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame). 0 = the lock spans the whole frame (shipped behaviour). turok.cfg `synth_unlock_mix`. */
+int   g_cfg_synth_unlock_mix = 1;  /* exp/synth-core1: 1 (default) = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame): Old 3DS warps 0/2000 went p50 49 -> 33 ms, p95 66-68 -> 34 ms, game-thread lock wait up to 2.25 s per 5 s -> ~0. 0 = the lock spans the whole frame (the pre-PoC behaviour, kept for A/B). turok.cfg `synth_unlock_mix`. */
 int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
                                          (bbox/owner/shade walks, binding census) while keeping the
                                          lifecycle boot.log. The census already banked its findings;
