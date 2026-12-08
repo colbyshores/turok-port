@@ -217,4 +217,4 @@ port based on the original engine source; it is not affiliated with or
 endorsed by Acclaim, Iguana Entertainment, Nintendo, or the current rights
 holders.
 
-Port and renderer work © 2026 Colby Shores, licensed under the MIT License.
+Port and renderer work © 2026 Colby Shores, licensed under the [MIT License](LICENSE).
