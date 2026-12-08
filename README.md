@@ -217,5 +217,4 @@ port based on the original engine source; it is not affiliated with or
 endorsed by Acclaim, Iguana Entertainment, Nintendo, or the current rights
 holders.
 
-Port and renderer work by Colby Shores and contributors, building on patterns
-from the sibling Banjo-Kazooie, Perfect Dark, Forsaken, and MDK ports.
+Port and renderer work © 2026 Colby Shores, licensed under the MIT License.
