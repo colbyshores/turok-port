@@ -21,6 +21,9 @@
 #include <string.h>
 #include <PR/ultratypes.h>
 #include <PR/libaudio.h>
+#ifndef PLATFORM_3DS
+#include "turok_audiodiag.h"
+#endif
 
 #define BSW16(x) ((s16)__builtin_bswap16((u16)(x)))
 #define BSW32(x) ((s32)__builtin_bswap32((u32)(x)))
@@ -200,3 +203,50 @@ void turokCSeqHeaderSwap(u8 *ptr)
 /* Referenced by turoksnd/abi/synsetfxtype.c (alSynSetFXtype), defined nowhere in the leak.
  * No-op resolves the link; reverb plays dry until a real implementation is ported. */
 void alReverbSetType(void *fx, int fxid, int rate) { (void)fx; (void)fxid; (void)rate; }
+
+#ifndef PLATFORM_3DS
+/* ---- bank registry: lets host tooling name a wave by (bank, offset in the sample table) ----
+ * A wave's `base` is a host pointer into the loaded .tbl, so it differs per run and per platform;
+ * its offset inside that table is the stable identity (see turok_audiodiag.h). */
+static struct { void *file; const u8 *tbl; } s_banks[TUROK_BANK_COUNT];
+
+void turokAudioBankRegister(int bank, void *bankFile, const uint8_t *tbl)
+{
+    if (bank < 0 || bank >= TUROK_BANK_COUNT) return;
+    s_banks[bank].file = bankFile;
+    s_banks[bank].tbl  = tbl;
+}
+
+void *turokAudioBankFile(int bank)
+{
+    return (bank >= 0 && bank < TUROK_BANK_COUNT) ? s_banks[bank].file : NULL;
+}
+
+int turokAudioWaveInfo(const struct ALWaveTable_s *wt, TurokWaveInfo *out)
+{
+    const ALWaveTable *w = (const ALWaveTable *)wt;
+    int b, best = -1;
+
+    /* The owning table is the registered one with the highest start at or below the wave's data. */
+    for (b = 0; b < TUROK_BANK_COUNT; b++) {
+        if (s_banks[b].tbl && s_banks[b].tbl <= w->base && (best < 0 || s_banks[b].tbl > s_banks[best].tbl))
+            best = b;
+    }
+    if (best < 0 || w->len <= 0) return 0;
+    memset(out, 0, sizeof(*out));
+    out->bank      = best;
+    out->tblOffset = (uint32_t)(w->base - s_banks[best].tbl);
+    out->byteLen   = (uint32_t)w->len;
+    out->isAdpcm   = (w->type == AL_ADPCM_WAVE);
+    if (out->isAdpcm) {
+        const ALADPCMloop *lp = w->waveInfo.adpcmWave.loop;
+        out->nsamples = (uint32_t)(w->len / 9) * 16;
+        if (lp) { out->loopStart = lp->start; out->loopEnd = lp->end; out->loopCount = lp->count; }
+    } else {
+        const ALRawLoop *lp = w->waveInfo.rawWave.loop;
+        out->nsamples = (uint32_t)w->len / 2;
+        if (lp) { out->loopStart = lp->start; out->loopEnd = lp->end; out->loopCount = lp->count; }
+    }
+    return 1;
+}
+#endif /* !PLATFORM_3DS */

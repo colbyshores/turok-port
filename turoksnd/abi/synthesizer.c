@@ -33,6 +33,27 @@ extern u32 client_num, client_cnt, client_max, client_min;
 
 static s32 __nextSampleTime(ALSynth *drvr, ALPlayer **client);
 
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+/* Host diagnostics (TUROK_VOICESTATS, port/src/turok_voicestats.c): count the physical voices in
+ * use this frame. Voices freed during the frame are still on the lame list until collected. */
+extern int  turokVoiceStatsEnabled(void);
+extern void turokVoiceStatsFrame(int allocated, int playing);
+
+static void __voiceCensus(ALSynth *drvr)
+{
+    const ALLink *l;
+    int allocated = 0, playing = 0;
+
+    for (l = drvr->pAllocList.next; l; l = l->next) {
+        allocated++;
+        if (((const PVoice *)l)->envmixer.motion == AL_PLAYING) playing++;
+    }
+    for (l = drvr->pLameList.next; l; l = l->next)
+        allocated++;
+    turokVoiceStatsFrame(allocated, playing);
+}
+#endif
+
 /***********************************************************************
  * Synthesis driver public interfaces
  ***********************************************************************/
@@ -206,6 +227,11 @@ Acmd *alAudioFrame(Acmd *cmdList, s32 *cmdLen, s16 *outBuf, s32 outLen)
                 
     }
     *cmdLen = (s32) (cmdlEnd - cmdList);
+
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+    if (turokVoiceStatsEnabled())
+        __voiceCensus(drvr);
+#endif
 
     _collectPVoices(drvr); /* collect free physical voices */
     
