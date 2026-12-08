@@ -1,15 +1,13 @@
-/*
- * Headless HARDWARE-GL window-manager backend for Fast3D.
+/* Headless hardware-GL window-manager backend.
  *
- * Surfaceless EGL (EGL_PLATFORM_SURFACELESS_MESA / EGL_DEFAULT_DISPLAY) gives a real
- * GPU OpenGL context with no display server. There is no default framebuffer 0 in a
- * surfaceless context, so we render into an FBO (RGBA8 colour renderbuffer + packed
- * depth/stencil) and glReadPixels it for capture. ~100x faster than software OSMesa for
- * the texrect-heavy 2D screens. See ../../CLAUDE.md M2.
+ * Surfaceless EGL (EGL_PLATFORM_SURFACELESS_MESA / EGL_DEFAULT_DISPLAY) gives a real GPU OpenGL
+ * context with no display server. A surfaceless context has no default framebuffer 0, so the
+ * frame renders into an FBO (RGBA8 colour renderbuffer + packed depth/stencil) that
+ * glReadPixels reads for capture. About 100x faster than software OSMesa for the texrect-heavy
+ * 2D screens.
  *
- * The FBO is created lazily on the first start_frame — by then gfx_opengl's init has run
- * gladLoadGLLoader (via eglGetProcAddress), so the GL entry points exist.
- */
+ * The FBO is created lazily on the first start_frame: by then gfx_opengl's init has run
+ * gladLoadGLLoader (via eglGetProcAddress), so the GL entry points exist. */
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -195,10 +193,9 @@ static void *egl_get_window_handle(void) { return nullptr; }
 static void egl_set_title(const char *t) { (void)t; }
 static int  egl_get_swap_interval(void) { return 0; }
 static bool egl_set_swap_interval(int i) { (void)i; return false; }
-/* PORT: there is no default framebuffer 0 in this surfaceless context (see the file header
- * comment) — s_fbo IS the real screen. gfx_pc.cpp's internal-resolution present needs this to
- * blit onto the correct target instead of assuming GL id 0 (which is what every OTHER PC backend
- * treats as the real screen). */
+/* There is no default framebuffer 0 in this surfaceless context (see the file header):
+ * s_fbo is the real screen. The internal-resolution present uses this to blit onto the correct
+ * target instead of assuming GL id 0, which every other PC backend treats as the real screen. */
 static uint32_t egl_get_screen_framebuffer(void) { egl_make_fbo(); return (uint32_t)s_fbo; }
 
 extern "C" struct GfxWindowManagerAPI gfx_egl_wm = {
@@ -297,9 +294,8 @@ int gfx_egl_save_png(const char *path) {
     return 0;
 }
 
-/* GBI-free A/B instrument: dump the depth buffer. Deliberately a *host-side* readback rather than a
- * shader override, so the measurement cannot perturb what it measures: both arms (Fast3D and the
- * native path) render into this one FBO, so one reader gives a like-for-like depth comparison. */
+/* TUROK_CAPTURE_DEPTH: dump the depth buffer. A host-side readback rather than a shader
+ * override, so the measurement cannot perturb what it measures. */
 int gfx_egl_save_depth(const char *path) {
     if (!s_fbo || s_w <= 0 || s_h <= 0) return -1;
     glFinish();

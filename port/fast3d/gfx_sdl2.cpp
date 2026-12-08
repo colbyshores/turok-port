@@ -26,8 +26,9 @@ extern "C" { extern float g_cfg_mouse_sens; extern int g_cfg_mouse_invert, g_cfg
 /* PORT: live-window request seam — the options menu (options.c) sets these, we apply them once per frame at the
  * top of gfx_sdl_handle_events. Defined in config.c so every backend links. */
 extern "C" { extern int g_turok_req_win_w, g_turok_req_win_h, g_turok_req_fullscreen, g_turok_req_dirty; }
-/* PORT: internal-render-resolution seam (config.c) — gfx_pc.cpp renders into an offscreen framebuffer at this
- * size and scales+letterboxes it onto the real screen when set; see refresh_internal_resolution() below. */
+/* Internal-render-resolution seam (config.c): when set, the frame renders into an offscreen
+ * framebuffer at this size and is scaled and letterboxed onto the real screen; see
+ * refresh_internal_resolution() below. */
 extern "C" { extern int g_turok_internal_w, g_turok_internal_h; }
 static uint32_t fullscreen_flag = SDL_WINDOW_FULLSCREEN_DESKTOP;
 static bool fullscreen_state;
@@ -74,14 +75,14 @@ static void set_fullscreen(bool on, bool call_callback) {
     }
 }
 
-/* PORT: decide whether the current (fullscreen state, chosen resolution) needs INTERNAL-resolution
- * rendering (gfx_pc.cpp renders at g_turok_internal_w/h then scales+letterboxes onto the real screen)
- * instead of a direct 1:1 render. Fullscreen here is ALWAYS borderless SDL_WINDOW_FULLSCREEN_DESKTOP —
- * it always matches the desktop's native mode and simply ignores SDL_SetWindowSize/SetWindowDisplayMode,
- * so a non-native preset picked while fullscreen can't resize the real output; this is how it takes
- * effect instead. Windowed mode (or fullscreen at the native/DESKTOP size) disables it (0) — the real
- * window IS the requested size already, so a 1:1 direct render is both correct and cheaper. Call after
- * ANY change to fullscreen_state or g_cfg_win_w/h so the two always stay consistent. */
+/* Decides whether the current (fullscreen state, chosen resolution) needs internal-resolution
+ * rendering (render at g_turok_internal_w/h, then scale and letterbox onto the real screen)
+ * instead of a direct 1:1 render. Fullscreen is always borderless SDL_WINDOW_FULLSCREEN_DESKTOP:
+ * it matches the desktop's native mode and ignores SDL_SetWindowSize/SetWindowDisplayMode, so a
+ * non-native preset picked while fullscreen cannot resize the real output; this is how it takes
+ * effect instead. Windowed mode (or fullscreen at the native size) disables it (0): the real
+ * window is already the requested size, so a 1:1 render is correct and cheaper. Call after any
+ * change to fullscreen_state or g_cfg_win_w/h so the two stay consistent. */
 static void refresh_internal_resolution(void) {
     if (!fullscreen_state) { g_turok_internal_w = g_turok_internal_h = 0; return; }
     SDL_DisplayMode dm = {};
@@ -125,10 +126,9 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
       window_height = (h && atoi(h) > 0) ? atoi(h) : (g_cfg_win_h > 0 ? g_cfg_win_h : 1024); }
 
 #if defined(__linux__)
-    /* On a Wayland session SDL2 prefers the Wayland video driver even when DISPLAY (XWayland)
-     * is set, and its GL window creation NULL-derefs inside SDL_CreateWindow on some drivers
-     * (segfault at gfx_sdl2.cpp:193). We launch against an X display (DISPLAY=:1 via XWayland),
-     * so force the x11 driver unless the user explicitly chose one. x11 is verified working. */
+    /* On a Wayland session SDL2 prefers the Wayland video driver even when DISPLAY (XWayland) is
+     * set, and its GL window creation dereferences NULL inside SDL_CreateWindow on some drivers.
+     * Force the x11 driver unless the user chose one. */
     if (getenv("DISPLAY") && !getenv("SDL_VIDEODRIVER")) {
         setenv("SDL_VIDEODRIVER", "x11", 1);
     }
@@ -186,8 +186,9 @@ static void gfx_sdl_init(const struct GfxWindowInitSettings *set) {
     Uint32 flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL;
 
     // if fullscreen was requested, start the window in fullscreen right away
-    // (PORT: settings->fullscreen is always false here — turok_gfx.c zeroes the settings — so honour the saved
-    //  turok.cfg `fullscreen` directly, mirroring how the window size comes from g_cfg_win_w/h above.)
+    // (settings->fullscreen is always false here because turok_gfx.c zeroes the settings, so the
+    // saved turok.cfg `fullscreen` is honoured directly, as the window size comes from
+    // g_cfg_win_w/h above)
     if (set->fullscreen || g_cfg_fullscreen) {
         flags |= fullscreen_flag;
         fullscreen_state = true;
@@ -392,14 +393,15 @@ static signed char axis_to_n64(int v) {            /* SDL axis -> N64 stick (-80
     return (signed char)s;
 }
 
-/* PORT (PC FPS controls): mouse-look drives turn/pitch, WASD moves (A/D strafe), LMB fires, E toggles
- * run/walk. The walk flag is read by tmove.c (TUROK_WALKCAP). Sensitivity: TUROK_MOUSE_SENS (default 6).
- *
- * ★ The engine's DEFAULT control config is right-handed (m_RHControl=TRUE, options.c:205), where MOVEMENT
- * lives on the C-buttons (Forward=C-up, Back=C-down, SideStep=C-left/right) and the D-PAD is the native
- * run/walk + burst-swim TOGGLE (CTTYPE_SINGLE). So WASD must map to the C-BUTTONS ONLY — touching any D-pad
- * bit fires the engine's run/walk toggle on every keypress (the "W keeps toggling run/walk" bug). The N64
- * action map in this config: Z_TRIG=fire, R_TRIG=jump, L_TRIG=map, A=next-weapon, B=prev-weapon, Start=pause. */
+/* PC FPS controls: mouse-look drives turn/pitch, WASD moves (A/D strafe), LMB fires, E toggles
+ * run/walk. The walk flag is read by tmove.c (TUROK_WALKCAP). Sensitivity: TUROK_MOUSE_SENS
+ * (default 6).
+ * The engine's default control config is right-handed (m_RHControl=TRUE, options.c), where
+ * movement lives on the C-buttons (Forward=C-up, Back=C-down, SideStep=C-left/right) and the
+ * D-pad is the native run/walk + burst-swim toggle (CTTYPE_SINGLE). WASD therefore maps to the
+ * C-buttons only: any D-pad bit fires the run/walk toggle on every keypress. The N64 action
+ * map in this config: Z_TRIG=fire, R_TRIG=jump, L_TRIG=map, A=next-weapon, B=prev-weapon,
+ * Start=pause. */
 extern "C" { extern int g_turok_walk_mode; extern float g_look_yaw, g_look_pitch; extern int g_weapon_cycle;
              extern int g_quicksave_req, g_quickload_req; }  /* g_cfg_* declared near the top of the file */
 static int mouse_invert(void) {                          /* 0 = forward looks up (standard FPS); 1 = inverted */
@@ -668,15 +670,14 @@ static void gfx_sdl_handle_events(void) {
                 else { rw = 0; }
             }
             if (rw > 0 && rh > 0) {
-                /* ★ THE FIX: while fullscreen (always borderless SDL_WINDOW_FULLSCREEN_DESKTOP — see
-                 * refresh_internal_resolution()'s comment for why we deliberately never do a real
-                 * exclusive-fullscreen mode-switch here), resizing the actual SDL window is a no-op:
-                 * FULLSCREEN_DESKTOP always tracks the desktop's CURRENT mode and ignores
-                 * SDL_SetWindowSize outright. That silent no-op was the whole bug — picking a
-                 * resolution while fullscreen visibly did nothing. Only touch the real window when
-                 * windowed; refresh_internal_resolution() (called below, after g_cfg_win_w/h is
-                 * updated either way) is what makes a fullscreen resolution pick actually take
-                 * effect, via an internal render-resolution scale instead of a mode-switch. */
+                /* While fullscreen (always borderless SDL_WINDOW_FULLSCREEN_DESKTOP, see
+                 * refresh_internal_resolution()), resizing the SDL window is a no-op: FULLSCREEN_DESKTOP
+                 *   tracks
+                 * the desktop's current mode and ignores SDL_SetWindowSize. Only touch the real window when
+                 * windowed; refresh_internal_resolution() (called below, after g_cfg_win_w/h is updated
+                 *   either
+                 * way) makes a fullscreen resolution pick take effect through an internal render-resolution
+                 * scale instead of a mode switch. */
                 if (!fullscreen_state) {
                     int px = 0, py = 0;
                     SDL_SetWindowSize(wnd, rw, rh);
