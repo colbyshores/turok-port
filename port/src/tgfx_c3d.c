@@ -482,8 +482,10 @@ void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (voi
  * Turok fogs per fragment from the RAW G_MOVEMEM values; the PC arm reproduces that in the fragment
  * shader from the same two numbers (tgfx_gl.c, from the PC-leg S4/S10 work). On PICA the equivalent
  * is an APPENDED TEV INTERPOLATE stage: out = lerp(PREVIOUS, fogColour, factor) — the mechanism the
- * Fast3D route here already uses for every fogged draw (CLAUDE.md's perVertexFog/perDrawFog split,
- * driven by the f24 FogLut banding failure documented in docs/3DS_FOG_INVESTIGATION.md). Two things
+ * Fast3D route here already uses for every fogged draw (the perVertexFog/perDrawFog split archived
+ * at vault `10-projects/turok/claude-project-memory.md`, driven by the f24 FogLut banding failure
+ * documented in the vault note
+ * `10-projects/turok/findings/3ds-distance-fog-investigation-foglut-banding.md`). Two things
  * this backend must therefore know, and did not record before now:
  *
  *   o the COLOUR + fm/fo  (tgfx_set_fog)            -> the stage's constant register + the factor,

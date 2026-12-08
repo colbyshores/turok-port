@@ -2,8 +2,8 @@
 
 This directory is the **only platform-specific code** in the port; everything under `src/PR/tengine/**` is the
 original N64 game engine, compiled unmodified wherever possible. The layout deliberately mirrors the sibling
-**banjo-kazooie** and **perfect_dark** ports so the three share one pattern — see
-[`../docs/N64_PORTING_PLAYBOOK.md`](../docs/N64_PORTING_PLAYBOOK.md) for the cross-project rationale.
+**banjo-kazooie** and **perfect_dark** ports so the three share one pattern — see the vault note
+`30-architecture/n64-to-3ds-porting-playbook.md` for the cross-project rationale.
 
 ```
 port/

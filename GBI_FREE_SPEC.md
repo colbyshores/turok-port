@@ -86,9 +86,10 @@ logic in `port/src/tgfx_common.c`.
 
 ## 4. Known gaps (see handoff docs)
 
-- 3DS-6 near-band shading residual (`docs/gbi-free/HANDOFF-3DS6.md`, parked).
+- 3DS-6 near-band shading residual (vault note
+  `10-projects/turok/gbi-free-3ds6-handoff-2026-12-05-verbatim.md`, parked).
 - Old 3DS perf profile of the walk-free frame (the payoff measurement) — device work,
-  see `docs/gbi-free/HW_SOAK_HARNESS.md`.
+  see the vault note `10-projects/turok/hw-soak-agent-instructions.md`.
 - Title top-band pixel residual on PC (mae 1.444, small).
 
 REFERENCE: Perfect Dark GBI-removal work at ../perfect_dark (Citro3D backend pieces,
