@@ -444,7 +444,14 @@ static int natdraw_reserve(int need) {
     return 1;
 }
 
-static float *sVbo = NULL;     // linearAlloc streaming VBO
+static float *sVbo = NULL;     // linearAlloc streaming VBO (40-byte-aligned relative to the linear heap base)
+static void  *sVboRaw = NULL;  // pointer to hand back to linearFree
+static uint32_t sVboFirst = 0; // sVbo as a vertex index from the linear heap base (set once at init)
+extern "C" u32 __ctru_linear_heap;
+extern "C" void tgfx_c3d_exp_retire(void);
+extern "C" uint32_t gfx_citro3d_lin_pad(const void *raw);
+extern "C" uint32_t gfx_citro3d_lin_first(const void *p);   // libctru: virtual base of the linear heap
+static uintptr_t sLinBase = 0;
 static uint32_t sVboIdx = 0;   // verts written this frame
 static bool sVboOverflow = false;
 
@@ -2473,7 +2480,7 @@ static void gfx_citro3d_draw_triangles(float buf_vbo[], size_t buf_vbo_len, size
     }
 
     DrawCmd *cmd = &sCmds[sCmdCount++];
-    cmd->vboOffset = sVboIdx;
+    cmd->vboOffset = sVboFirst + sVboIdx;
     cmd->vertCount = emitted;
     cmd->natIdx = 0;                        // ★ not a native draw (sCmds[] is recycled, see the field's note)
     cmd->prg = prg;
@@ -3116,23 +3123,39 @@ static C3D_Mtx sMonoTf;
 // ★ NO INDEX BUFFER. The native mesh has one, but DrawElements' index list is per-draw and would have to
 // be rebased onto this frame's VBO offset (u16, and sVbo holds far more than 64K verts), so the queued
 // path is DrawArrays like every other draw in this backend — the caller expands.
-extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
-                                      uint32_t color, uint32_t flags, const void *tex, float us, float vs,
-                                      int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
+/* Linear-heap vertex addressing: one BufInfo at the heap base, stride 40, so a vertex at pointer p is
+ * index (p - base) / 40. Both helpers run at allocation time only; draw time never divides. */
+extern "C" uint32_t gfx_citro3d_lin_pad(const void *raw) {
+    if (!sLinBase || (uintptr_t)raw < sLinBase) return 0xFFFFFFFFu;
+    uint32_t r = (uint32_t)(((uintptr_t)raw - sLinBase) % (VBO_FLOATS_PER_VTX * sizeof(float)));
+    return r ? (uint32_t)(VBO_FLOATS_PER_VTX * sizeof(float)) - r : 0;
+}
+extern "C" uint32_t gfx_citro3d_lin_first(const void *p) {   // 0xFFFFFFFF if not representable
+    uintptr_t o;
+    if (!sLinBase || (uintptr_t)p < sLinBase) return 0xFFFFFFFFu;
+    o = (uintptr_t)p - sLinBase;
+    return (o % (VBO_FLOATS_PER_VTX * sizeof(float))) ? 0xFFFFFFFFu : (uint32_t)(o / (VBO_FLOATS_PER_VTX * sizeof(float)));
+}
+
+// v != NULL: copy `nverts` into the streaming VBO. v == NULL: the span is already resident in the linear
+// heap at vertex index `retFirst` (see gfx_citro3d_lin_first); nothing is copied.
+static int native_queue_impl(const float *v, uint32_t retFirst, int nverts, const float *mp,
+                             uint32_t color, uint32_t flags, const void *tex, float us, float vs,
+                             int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
     DrawCmd *c; NatDraw *nd;
-    if (!v || !mp || nverts <= 0) return 0;
+    if (!mp || nverts <= 0) return 0;
     if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) return 0;
-    if (sVboIdx + (uint32_t)nverts > VBO_MAX_VERTS) { sVboOverflow = true; return 0; }
+    if (v && sVboIdx + (uint32_t)nverts > VBO_MAX_VERTS) { sVboOverflow = true; return 0; }
     HWF_BEGIN(_hw_q)                        // INSTR: VBO copy + cmd record (accepted draws only)
-    memcpy(&sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX], v,
-           (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
+    if (v) memcpy(&sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX], v,
+                  (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
     nd = &sNatDraws[sNatDrawCount];
     memcpy(nd->mp, mp, 16 * sizeof(float));
     nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
     nd->matIdx = matIdx;
     c = &sCmds[sCmdCount++];
     memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
-    c->vboOffset = sVboIdx;
+    c->vboOffset = v ? sVboFirst + sVboIdx : retFirst;
     c->vertCount = (uint32_t)nverts;
     c->tex0 = c->tex1 = -1;
     c->natIdx = (uint16_t)(sNatDrawCount + 1);
@@ -3144,10 +3167,21 @@ extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float 
     if (sc) { c->scX = (int16_t)sc[0]; c->scY = (int16_t)sc[1];
               c->scW = (int16_t)sc[2]; c->scH = (int16_t)sc[3]; c->scissorOn = true; }
     else    { c->scissorOn = false; }
-    sNatDrawCount++; sVboIdx += (uint32_t)nverts;
+    sNatDrawCount++; if (v) sVboIdx += (uint32_t)nverts;
     HWF_END(HWB_VBO, _hw_q);
     HWI_CNT(HWC_DRAWS, 1); HWI_CNT(HWC_VERTS, nverts);
     return 1;
+}
+extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+                                      uint32_t color, uint32_t flags, const void *tex, float us, float vs,
+                                      int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
+    if (!v) return 0;
+    return native_queue_impl(v, 0, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
+}
+extern "C" int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const float *mp,
+                                      uint32_t color, uint32_t flags, const void *tex, float us, float vs,
+                                      int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
+    return native_queue_impl(NULL, first, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
 }
 
 // ★ 3DS-6 probe mode 5 — re-submit the FIRST queued WORLD native draw with a flat REPLACE fill.
@@ -3700,7 +3734,7 @@ static void setupPipeline(void) {
     AttrInfo_AddLoader(ai, 2, GPU_FLOAT, 4); // rgba
     C3D_BufInfo *bi = C3D_GetBufInfo();
     BufInfo_Init(bi);
-    BufInfo_Add(bi, sVbo, VBO_FLOATS_PER_VTX * sizeof(float), 3, 0x210);
+    BufInfo_Add(bi, sLinBase ? (const void *)sLinBase : (const void *)sVbo, VBO_FLOATS_PER_VTX * sizeof(float), 3, 0x210);
     C3D_CullFace(GPU_CULL_NONE); // Fast3D handles winding
     tgfx_mat_invalidate_cull();  // we just wrote cull directly; the native shadow must re-assert it next draw
     // Literal-source white texture on the always-free unit 2 (see sWhiteTex).
@@ -3777,7 +3811,15 @@ static void gfx_citro3d_init(void) {
     }
 
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: VBO alloc"); }
-    sVbo = (float *)linearAlloc(VBO_BYTES);
+    sLinBase = (uintptr_t)__ctru_linear_heap;
+    sVboRaw = linearAlloc(VBO_BYTES + VBO_FLOATS_PER_VTX * sizeof(float));
+    sVbo = NULL; sVboFirst = 0;
+    if (sVboRaw) {
+        uint32_t pad = gfx_citro3d_lin_pad(sVboRaw);
+        if (pad == 0xFFFFFFFFu) { sLinBase = 0; pad = 0; }   // no heap base: BufInfo falls back to sVbo, first = 0
+        sVbo = (float *)((char *)sVboRaw + pad);
+        if (sLinBase) sVboFirst = gfx_citro3d_lin_first(sVbo);
+    }
     /* tex/mip scratch is lazy now (ensureTexScratch/ensureMipScratch): not allocated here. */
     BK_TR(BK_TR_BUFFER, "init sVbo=%p linFreeKB=%u%s",
           (void *)sVbo,
@@ -3966,6 +4008,7 @@ static void gfx_citro3d_start_frame(void) {
     if (!sInFrame) {
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         sInFrame = true;
+        tgfx_c3d_exp_retire();   // SYNCDRAW returned: the GPU is idle, retained spans freed since the last frame are dead
         BK_TR(BK_TR_C3D, "C3D_FrameBegin (opened C3D frame)");
     }
 #ifdef BK_TRACE
@@ -4363,7 +4406,7 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
                                // copy_framebuffer), which would make replayRange skip this depth clear and
                                // let the first-person weapon z-fight/clip into the world. (§7.1 3b)
     c->clearDepth = true;
-    c->vboOffset = sVboIdx;
+    c->vboOffset = sVboFirst + sVboIdx;
     c->vertCount = 6;
     sVboIdx += 6;
 }

@@ -67,6 +67,9 @@ typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
     float     *exp;    /* cached de-indexed float expansion (frame-independent); NULL until first draw */
+    void      *exp_raw;   /* non-NULL: `exp` lives in the linear heap (VBO-RETAIN) and this is the linearFree pointer */
+    uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp_raw) */
+    uint8_t    noretain;  /* morph destination: its expansion is rewritten, so it never lives in the linear heap */
     uint64_t   hash;   int used;
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
@@ -84,6 +87,102 @@ typedef struct {
     C3D_BufInfo bi;
     int        bi_ok;
 } C3dMesh;
+
+/* ============================ VBO-RETAIN ============================
+ * A static mesh's de-indexed expansion is allocated in the linear heap, flushed once, and drawn in place
+ * (gfx_citro3d_native_queue_retained) instead of being copied into the streaming VBO each frame.
+ * Never written after the flush; freed only through the retire list, drained once C3D_FrameBegin(SYNCDRAW)
+ * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight. */
+extern int g_cfg_vboretain, g_cfg_vboretain_assert, g_cfg_vboretain_reserve_kb;
+extern uint32_t gfx_citro3d_lin_pad(const void *raw);
+extern uint32_t gfx_citro3d_lin_first(const void *p);
+typedef struct { void *p; uint32_t bytes; } C3dRetire;
+static C3dRetire *s_retire; static int s_nretire, s_capretire;
+static uint32_t s_ret_live_n, s_ret_live_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
+
+static void c3d_ret_log(const char *why) {
+    char b[200];
+    snprintf(b, sizeof b, "[tgfx3ds] vboretain %s: live=%u meshes %uKB peak=%uKB refused=%u failed=%u linFreeKB=%u",
+             why, (unsigned)s_ret_live_n, (unsigned)(s_ret_live_b >> 10), (unsigned)(s_ret_peak_b >> 10),
+             (unsigned)s_ret_refused, (unsigned)s_ret_fail, (unsigned)(linearSpaceFree() >> 10));
+    plat3dsBootLog(b);
+}
+static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
+    size_t bytes = (size_t)ni * 40 + 40;
+    uint32_t pad, first; void *raw; float *p;
+    if ((size_t)linearSpaceFree() < bytes + ((size_t)g_cfg_vboretain_reserve_kb << 10)) { s_ret_refused++; return NULL; }
+    raw = linearAlloc(bytes);
+    if (!raw) { s_ret_fail++; return NULL; }
+    pad = gfx_citro3d_lin_pad(raw);
+    p = (float *)((char *)raw + (pad == 0xFFFFFFFFu ? 0 : pad));
+    first = (pad == 0xFFFFFFFFu) ? 0xFFFFFFFFu : gfx_citro3d_lin_first(p);
+    if (first == 0xFFFFFFFFu) { linearFree(raw); s_ret_fail++; return NULL; }
+    m->exp_raw = raw; m->exp_first = first;
+    s_ret_live_n++; s_ret_live_b += (uint32_t)bytes;
+    if (s_ret_live_b > s_ret_peak_b) s_ret_peak_b = s_ret_live_b;
+    if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; c3d_ret_log("grow"); }
+    return p;
+}
+/* Drop a mesh's expansion. Linear spans wait on the retire list; malloc'd ones were copied, free now. */
+static void c3d_exp_drop(C3dMesh *m) {
+    if (m->exp_raw) {
+        if (s_nretire == s_capretire) {
+            int nc = s_capretire ? s_capretire * 2 : 256;
+            C3dRetire *a = (C3dRetire *)realloc(s_retire, (size_t)nc * sizeof *a);
+            if (!a) { s_ret_fail++; goto done; }   /* leak the span rather than free it under the GPU */
+            s_retire = a; s_capretire = nc;
+        }
+        s_retire[s_nretire].p = m->exp_raw;
+        s_retire[s_nretire].bytes = (uint32_t)m->ni * 40 + 40;
+        s_nretire++;
+    } else if (m->exp) free(m->exp);
+done:
+    m->exp = NULL; m->exp_raw = NULL; m->exp_first = 0;
+}
+void tgfx_c3d_exp_retire(void) {
+    int i;
+    for (i = 0; i < s_nretire; i++) {
+        linearFree(s_retire[i].p);
+        s_ret_live_n--; s_ret_live_b -= s_retire[i].bytes;
+    }
+    s_nretire = 0;
+}
+static void c3d_expand(float *ne, const C3dMesh *me, int ni) {
+    int k;
+    for (k = 0; k < ni; k++) {
+        const TGfxVtxN64 *v = &me->verts[me->idx[k]];
+        float *d = &ne[k * 10];
+        d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
+        d[4] = (float) v->s; d[5] = (float) v->t;
+        d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
+        d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+    }
+}
+/* Assert mode (`vboretain_assert N`): the first N retained draws are compared with what the copy path would
+ * have written, and the span's linear-heap vertex index is re-derived from its pointer. */
+static void c3d_ret_assert(const C3dMesh *me, int ni) {
+    static float *scratch; static int cap, done, bad;
+    char b[160];
+    if (done >= g_cfg_vboretain_assert) return;
+    if (ni > cap) {
+        float *n = (float *)realloc(scratch, (size_t)ni * 40);
+        if (!n) return;
+        scratch = n; cap = ni;
+    }
+    c3d_expand(scratch, me, ni);
+    done++;
+    if (memcmp(scratch, me->exp, (size_t)ni * 40) != 0 || gfx_citro3d_lin_first(me->exp) != me->exp_first) {
+        if (bad++ < 8) {
+            snprintf(b, sizeof b, "[tgfx3ds] vboretain ASSERT MISMATCH #%d ni=%d first=%u rederived=%u",
+                     bad, ni, (unsigned)me->exp_first, (unsigned)gfx_citro3d_lin_first(me->exp));
+            plat3dsBootLog(b);
+        }
+    }
+    if (done == g_cfg_vboretain_assert) {
+        snprintf(b, sizeof b, "[tgfx3ds] vboretain assert: %d draws checked, %d mismatches", done, bad);
+        plat3dsBootLog(b);
+    }
+}
 typedef struct {
     int w, h; int fmt; uint64_t hash; int used; int refs;
     /* 3DS-6 (iter 184): a BYTES-ONLY content hash over the decoded RGBA32 (w,h,then the
@@ -323,10 +422,11 @@ void tgfx_shutdown(void) {
     for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
         if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
         if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-        if (s_meshes[i].exp) free(s_meshes[i].exp);   // cached expansion (bb169a2) - shutdown must balance release
+        c3d_exp_drop(&s_meshes[i]);   // cached expansion (bb169a2) - shutdown must balance release
         s_meshes[i].exp = NULL;
         s_meshes[i].used = 0;
     }
+    tgfx_c3d_exp_retire();
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
         /* 3DS-4: the tiled image belongs to citro3d — one release path, C3D_TexDelete. */
         if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
@@ -1385,7 +1485,8 @@ void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
     if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     if (!v || nv <= 0 || nv != s_meshes[i].nv || !s_meshes[i].verts) return;
     memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
-    if (s_meshes[i].exp) { free(s_meshes[i].exp); s_meshes[i].exp = NULL; }   /* source verts changed: cached expansion is stale */
+    s_meshes[i].noretain = 1;   /* rewritten in place: never resident in the linear heap */
+    c3d_exp_drop(&s_meshes[i]); /* source verts changed: cached expansion is stale */
     { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
       for (int j = 0; j < nv; j++) {
           const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
@@ -1399,7 +1500,7 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (--s_meshes[i].refs > 0) return;
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-    if (s_meshes[i].exp) free(s_meshes[i].exp);
+    c3d_exp_drop(&s_meshes[i]);
     s_meshes[i].verts = NULL; s_meshes[i].idx = NULL; s_meshes[i].exp = NULL;
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
 }
@@ -3003,6 +3104,10 @@ int  tgfx_native_seam_supported(uint32_t seam)
  * material this file retained for the frame (`c3d_native_stage_mat`), 0 = a probe with no material.
  * Declared HERE, above its first use, because the world record path below is what fills it. */
 extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+                                   uint32_t color, uint32_t flags, const void *tex, float us, float vs,
+                                   int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
+/* VBO-RETAIN: same, but the span is already resident at vertex index `first` of the linear heap. */
+extern int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
 /* ★ 3DS-6 (iter 161) — what the Fast3D arm decided for ITS OWN draws this frame (port/fast3d/
@@ -5202,19 +5307,17 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
      * dependency. Measured: staging 258 -> 234 ms (temple frame #94 A/B). */
     const float *exp = me->exp;
     if (!exp) {
-        float *ne = (float *) malloc((size_t) ni * 10 * sizeof(float));
-        if (ne) {
-            for (k = 0; k < ni; k++) {
-                const TGfxVtxN64 *v = &me->verts[me->idx[k]];
-                float *d = &ne[k * 10];
-                d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
-                d[4] = (float) v->s; d[5] = (float) v->t;
-                d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
-                d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
-            }
-            ((C3dMesh *) me)->exp = ne;
-            exp = ne;
+        C3dMesh *mw = (C3dMesh *) me;
+        float *ne = NULL;
+        if (g_cfg_vboretain && !me->noretain) {
+            ne = c3d_exp_alloc_lin(mw, ni);
+            if (ne) { c3d_expand(ne, me, ni); GSPGPU_FlushDataCache(ne, (size_t) ni * 40); }
         }
+        if (!ne) {
+            ne = (float *) malloc((size_t) ni * 10 * sizeof(float));
+            if (ne) c3d_expand(ne, me, ni);
+        }
+        if (ne) { mw->exp = ne; exp = ne; }
     }
     if (!exp) {
         if (ni > s_exp_cap) {
@@ -5461,8 +5564,16 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                        sc ? s_sc[0] : 0, sc ? s_sc[1] : 0, sc ? s_sc[2] : 0, sc ? s_sc[3] : 0);
               plat3dsBootLog(lb); s_vplog++;
           } }
-        if (!gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
-                                      vpx, vpy, vpw, vph, sc, mi)) {
+        int queued;
+        if (me->exp_raw && exp == me->exp) {
+            if (g_cfg_vboretain_assert > 0) c3d_ret_assert(me, ni);
+            queued = gfx_citro3d_native_queue_retained(me->exp_first, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                                       vpx, vpy, vpw, vph, sc, mi);
+        } else {
+            queued = gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                              vpx, vpy, vpw, vph, sc, mi);
+        }
+        if (!queued) {
             if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
         } else {
             static int s_ok;
