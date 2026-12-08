@@ -1356,6 +1356,11 @@ void CCartCache__ResetAge(CCartCache *pThis, CCacheEntry *pCacheEntry)
 
 	pCacheEntry->m_LastAccessed = frame_number;
 
+	// PERF 23: already the head -> unlink + relink-at-head is the identity on the list
+	// (head->m_pLast is already NULL, tail/neighbours untouched). Age was set above.
+	if (pThis->m_pCacheHead == pCacheEntry)
+		return;
+
 	// remove from linked list
    if (pThis->m_pCacheHead == pCacheEntry)
       pThis->m_pCacheHead = pCacheEntry->m_pNext;
