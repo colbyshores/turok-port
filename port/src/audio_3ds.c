@@ -253,7 +253,6 @@ static void audioThreadMain(void *arg)
         /* Refill every free buffer (paced by the DSP drain), capped at the ring size so one wake can't
          * spin. ringHasFree() is the real back-pressure — never synth a frame the ring can't hold. */
         if (sCore < 0) sCore = svcGetProcessorID();
-        if (turok_audio_ready && sAst.frames && audioGetSamplesBuffered() == 0) sAst.starve++;   /* DSP ran dry */
         while (ringHasFree() && audioGetSamplesBuffered() < AUDIO_QUEUE_LIMIT && n++ < NUM_WAVE_BUFFERS) {
             u64 a, b, c;
             RecursiveLock_Lock(&sSynthLock);
@@ -265,6 +264,10 @@ static void audioThreadMain(void *arg)
                 if (sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
                 turokAudioManagerMix(&job);         /* RSP half (-> audioSetNextBuffer) */
                 c = svcGetSystemTick();
+                /* starve = the DSP had ALREADY drained the ring when this frame arrived (an audible gap).
+                 * Checked at the push, not at the wake: under the core-1 time limit the thread is
+                 * descheduled INSIDE this loop, so a wake-time check missed drains it later refilled. */
+                if (sAst.frames && audioGetSamplesBuffered() == 0) sAst.starve++;
                 audioEndFrame();                    /* -> ndsp ring (audio-thread-only state) */
                 if (!sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
                 sAst.frames++;
@@ -318,6 +321,14 @@ void audioThreadStart(void)
     RecursiveLock_Init(&sSynthLock);
     { extern int g_cfg_synth_unlock_mix; sMixUnlocked = g_cfg_synth_unlock_mix ? 1 : 0; }
     { extern int g_cfg_audio_prof; sProf = g_cfg_audio_prof ? 1 : 0; turokAudioMixerProfile(sProf); }
+    { extern int g_cfg_amix_selftest; extern void plat3dsLogv(const char*, ...);
+      extern int turokAudioMixerSelftest(int frames, unsigned seed);
+      if (g_cfg_amix_selftest) {   /* the ARM paths (SSAT) can only be proven on the device */
+          int bad = 0, s; u64 t0 = svcGetSystemTick();
+          for (s = 1; s <= 8; s++) bad += turokAudioMixerSelftest(400, 0x9E3779B9u * (unsigned) s);
+          plat3dsLogv("[amixtest] 8 seeds x 400 frames x 6 voices: %d mismatching frame(s) -> %s (%ums)",
+                      bad, bad ? "FAIL" : "PASS", (unsigned)((svcGetSystemTick() - t0) / (SYSCLOCK_ARM11 / 1000)));
+      } }
     sQuit = 0;
 
     APT_CheckNew3DS(&isN3ds);

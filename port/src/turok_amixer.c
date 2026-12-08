@@ -90,11 +90,20 @@ static const int16_t resample_table[64][4] = {
     {0xffd8, 0x0e5f, 0x6696, 0x0b39}, {0xffdf, 0x0d46, 0x66ad, 0x0c39}
 };
 
+/* exp/synth-core1: saturate with the ARMv6 SSAT instruction where the target has it. GCC 15 at
+ * -O2 did NOT recognise the compare pair as a saturation (the 3DS object had zero `ssat` and a
+ * compare+branch pair per clamp, in every kernel's per-sample loop). __ssat(v, 16) is defined by
+ * ACLE as exactly this clamp, so the result is bit-identical (turokAudioMixerSelftest). */
+#if defined(__ARM_FEATURE_SAT)
+#include <arm_acle.h>
+static inline int16_t clamp16(int32_t v) { return (int16_t)__ssat(v, 16); }
+#else
 static inline int16_t clamp16(int32_t v) {
     if (v < -0x8000) return -0x8000;
     if (v >  0x7fff) return  0x7fff;
     return (int16_t)v;
 }
+#endif
 
 /* ---- memory ops (DMEM offsets are indices; DRAM args are real host pointers) ---- */
 static void k_clear(uint16_t addr, int nbytes) {
@@ -232,35 +241,101 @@ static void k_envmixer(uint8_t flags, int16_t *state) {
     }
 
 #define XOR 1   /* LE host; the index permutation cancels within the loop (read+write same i^1) */
-    for (i = 0; i < nsamples; ++i) {
-        int16_t gain[4];
-        int16_t vol[2];
-        int16_t *outptr[4];
+    /* exp/synth-core1: the same per-sample arithmetic, restructured so the common case is cheap.
+     * Measured on the Old 3DS (warp 2000, audio_prof): this kernel was ~half the mix time.
+     *  1. RAMP phase - the original body, sample by sample, while either channel's rate != 0.
+     *  2. STEADY phase - once both rates are 0 the volumes cannot change again in this call:
+     *     the original step with rate 0 only ever moves t UP to tgt (t <= tgt -> t = tgt), and
+     *     after that it is a no-op. Applying that settle once and hoisting vol/gain out of the
+     *     loop is exact. A gain of 0 adds (insamp*0)>>15 = 0 to an in-range sample, so its
+     *     output channel is skipped (the wet pair is 0 whenever the voice has no aux send).
+     *  The debug dump (TUROK_AUDIO_DUMP) keeps the original loop untouched.
+     * Bit-identical to the original: turokAudioMixerSelftest (host + on device). */
+    i = 0;
+    if (g_amix_dump) {
+        for (; i < nsamples; ++i) {
+            int16_t gain[4];
+            int16_t vol[2];
+            int16_t *outptr[4];
+            for (j = 0; j < 2; ++j) {
+                t[j] += rate[j];
+                if ((rate[j] <= 0 && t[j] <= tgt[j]) || (rate[j] > 0 && t[j] >= tgt[j])) {
+                    t[j] = tgt[j];
+                    rate[j] = 0;
+                }
+                vol[j] = t[j] >> 16;
+            }
+            outptr[0] = dry[0] + (i ^ XOR);
+            outptr[1] = dry[1] + (i ^ XOR);
+            outptr[2] = wet[0] + (i ^ XOR);
+            outptr[3] = wet[1] + (i ^ XOR);
+            gain[0] = clamp16((vol[0] * voldry + 0x4000) >> 15);
+            gain[1] = clamp16((vol[1] * voldry + 0x4000) >> 15);
+            gain[2] = clamp16((vol[0] * volwet + 0x4000) >> 15);
+            gain[3] = clamp16((vol[1] * volwet + 0x4000) >> 15);
+            {
+                const int16_t insamp = in[i ^ XOR];
+                int a = insamp < 0 ? -insamp : insamp;
+                if (a > g_dbg_inpk) g_dbg_inpk = a;
+                if (gain[0] > g_dbg_gain) g_dbg_gain = gain[0];
+                for (j = 0; j < 4; ++j)
+                    *outptr[j] = clamp16(*outptr[j] + ((insamp * gain[j]) >> 15));
+            }
+        }
+    }
+    /* 1. RAMP */
+    for (; i < nsamples && (rate[0] | rate[1]); ++i) {
+        int32_t g0, g1, g2, g3, insamp;
+        int16_t vol0, vol1;
+        const int k = i ^ XOR;
         for (j = 0; j < 2; ++j) {
             t[j] += rate[j];
             if ((rate[j] <= 0 && t[j] <= tgt[j]) || (rate[j] > 0 && t[j] >= tgt[j])) {
                 t[j] = tgt[j];
                 rate[j] = 0;
             }
-            vol[j] = t[j] >> 16;
         }
-        outptr[0] = dry[0] + (i ^ XOR);
-        outptr[1] = dry[1] + (i ^ XOR);
-        outptr[2] = wet[0] + (i ^ XOR);
-        outptr[3] = wet[1] + (i ^ XOR);
-        gain[0] = clamp16((vol[0] * voldry + 0x4000) >> 15);
-        gain[1] = clamp16((vol[1] * voldry + 0x4000) >> 15);
-        gain[2] = clamp16((vol[0] * volwet + 0x4000) >> 15);
-        gain[3] = clamp16((vol[1] * volwet + 0x4000) >> 15);
-        {
-            const int16_t insamp = in[i ^ XOR];
-            if (g_amix_dump) {
-                int a = insamp < 0 ? -insamp : insamp;
-                if (a > g_dbg_inpk) g_dbg_inpk = a;
-                if (gain[0] > g_dbg_gain) g_dbg_gain = gain[0];
+        vol0 = t[0] >> 16;
+        vol1 = t[1] >> 16;
+        g0 = clamp16((vol0 * voldry + 0x4000) >> 15);
+        g1 = clamp16((vol1 * voldry + 0x4000) >> 15);
+        g2 = clamp16((vol0 * volwet + 0x4000) >> 15);
+        g3 = clamp16((vol1 * volwet + 0x4000) >> 15);
+        insamp = in[k];
+        dry[0][k] = clamp16(dry[0][k] + ((insamp * g0) >> 15));
+        dry[1][k] = clamp16(dry[1][k] + ((insamp * g1) >> 15));
+        wet[0][k] = clamp16(wet[0][k] + ((insamp * g2) >> 15));
+        wet[1][k] = clamp16(wet[1][k] + ((insamp * g3) >> 15));
+    }
+    /* 2. STEADY */
+    if (i < nsamples) {
+        int32_t g0, g1, g2, g3;
+        int16_t vol0, vol1;
+        for (j = 0; j < 2; ++j)
+            if (t[j] < tgt[j]) t[j] = tgt[j];      /* the rate-0 step's only effect (see above) */
+        vol0 = t[0] >> 16;
+        vol1 = t[1] >> 16;
+        g0 = clamp16((vol0 * voldry + 0x4000) >> 15);
+        g1 = clamp16((vol1 * voldry + 0x4000) >> 15);
+        g2 = clamp16((vol0 * volwet + 0x4000) >> 15);
+        g3 = clamp16((vol1 * volwet + 0x4000) >> 15);
+        if (g2 == 0 && g3 == 0) {
+            if (g0 != 0 || g1 != 0)
+                for (; i < nsamples; ++i) {
+                    const int k = i ^ XOR;
+                    const int32_t insamp = in[k];
+                    dry[0][k] = clamp16(dry[0][k] + ((insamp * g0) >> 15));
+                    dry[1][k] = clamp16(dry[1][k] + ((insamp * g1) >> 15));
+                }
+        } else {
+            for (; i < nsamples; ++i) {
+                const int k = i ^ XOR;
+                const int32_t insamp = in[k];
+                dry[0][k] = clamp16(dry[0][k] + ((insamp * g0) >> 15));
+                dry[1][k] = clamp16(dry[1][k] + ((insamp * g1) >> 15));
+                wet[0][k] = clamp16(wet[0][k] + ((insamp * g2) >> 15));
+                wet[1][k] = clamp16(wet[1][k] + ((insamp * g3) >> 15));
             }
-            for (j = 0; j < 4; ++j)
-                *outptr[j] = clamp16(*outptr[j] + ((insamp * gain[j]) >> 15));
         }
     }
 #undef XOR

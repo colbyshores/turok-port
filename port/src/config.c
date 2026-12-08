@@ -69,6 +69,7 @@ int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval sum
 int   g_cfg_synth_unlock_mix = 1;  /* exp/synth-core1: 1 (default) = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame): Old 3DS warps 0/2000 went p50 49 -> 33 ms, p95 66-68 -> 34 ms, game-thread lock wait up to 2.25 s per 5 s -> ~0. 0 = the lock spans the whole frame (the pre-PoC behaviour, kept for A/B). turok.cfg `synth_unlock_mix`. */
 int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opcode mix timing in the 3DS [audio] line. turok.cfg `audio_prof`. */
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
+int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
 int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
                                          (bbox/owner/shade walks, binding census) while keeping the
                                          lifecycle boot.log. The census already banked its findings;
@@ -638,6 +639,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "synth_unlock_mix")) g_cfg_synth_unlock_mix = (int)val ? 1 : 0;
         else if (!strcmp(key, "audio_prof"))       g_cfg_audio_prof   = (int)val ? 1 : 0;
         else if (!strcmp(key, "audio_core1_pct"))  g_cfg_audio_core1_pct = (int)val;
+        else if (!strcmp(key, "amix_selftest"))    g_cfg_amix_selftest = (int)val ? 1 : 0;
         else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
