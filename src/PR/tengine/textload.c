@@ -360,7 +360,35 @@ static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
 static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls, s_texCalls;
-static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int w, int h, int fmt)
+/* TXIDC-O1: open-hashed index over s_txidc. 512 buckets x uint16 head + 256 x uint16 next =
+ * 1.5 KB static. Entries are linked while (and only while) their rgba is non-NULL, which is
+ * exactly the condition the old linear scan tested. The old scan returned the LOWEST matching
+ * entry index, so the chain walk keeps the minimum matching index (chains are ~0.5 long). */
+#define TUROK_TXIDC_B 512                 /* power of two (R11: mask, not %) */
+static unsigned short s_txidc_head[TUROK_TXIDC_B];   /* 1-based entry index, 0 = empty */
+static unsigned short s_txidc_nx[TUROK_TXIDC_N];     /* 1-based next in chain */
+static unsigned s_txidc_mism, s_txidc_chk;           /* idxassert bit0 counters */
+static unsigned turokTxidcBucket(const void *set, int bmp, int pal, int w, int h, int fmt)
+{
+    unsigned x = (unsigned)(size_t)set >> 3;
+    x ^= (unsigned)bmp * 0x9E3779B1u;
+    x ^= (unsigned)pal * 0x85EBCA6Bu;
+    x ^= (unsigned)(w * 61 + h) * 0xC2B2AE35u;
+    x ^= (unsigned)fmt * 0x27D4EB2Fu;
+    x ^= x >> 15;
+    return x & (TUROK_TXIDC_B - 1);
+}
+static void turokTxidcUnlink(unsigned i)
+{
+    unsigned short *pp = &s_txidc_head[turokTxidcBucket(s_txidc[i].set, s_txidc[i].bmp,
+        s_txidc[i].pal, s_txidc[i].w, s_txidc[i].h, s_txidc[i].fmt)];
+    while (*pp) {
+        if (*pp - 1 == (int)i) { *pp = s_txidc_nx[i]; break; }
+        pp = &s_txidc_nx[*pp - 1];
+    }
+    s_txidc_nx[i] = 0;
+}
+static TurokTxidcEntry *turokTxidcScan(const void *set, int bmp, int pal, int w, int h, int fmt)
 {
     unsigned i;
     for (i = 0; i < TUROK_TXIDC_N; i++)
@@ -370,11 +398,44 @@ static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int 
             return &s_txidc[i];
     return 0;
 }
+static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int w, int h, int fmt)
+{
+    TurokTxidcEntry *best = 0;
+    unsigned s = s_txidc_head[turokTxidcBucket(set, bmp, pal, w, h, fmt)];
+    while (s) {
+        TurokTxidcEntry *e = &s_txidc[s - 1];
+        if (e->set == set && e->bmp == bmp && e->pal == pal && e->w == w && e->h == h &&
+            e->fmt == fmt && (!best || e < best))
+            best = e;
+        s = s_txidc_nx[s - 1];
+    }
+    {   /* old==new assert (turok.cfg `idxassert` bit 0): compare against the original scan */
+        extern int g_cfg_idxassert; extern void turok_idxassert_log(const char *);
+        if (g_cfg_idxassert & 1) {
+            TurokTxidcEntry *o = turokTxidcScan(set, bmp, pal, w, h, fmt);
+            s_txidc_chk++;
+            if (o != best) {
+                char lb[160];
+                if (s_txidc_mism++ < 8) {
+                    snprintf(lb, sizeof lb, "[idxassert] txidc MISMATCH old=%d new=%d",
+                             o ? (int)(o - s_txidc) : -1, best ? (int)(best - s_txidc) : -1);
+                    turok_idxassert_log(lb);
+                }
+            }
+            if ((s_txidc_chk & 0x3FFFu) == 0 || (s_txidc_chk >= 64 && (s_txidc_chk & (s_txidc_chk - 1)) == 0)) {
+                char lb[96];
+                snprintf(lb, sizeof lb, "[idxassert] txidc checks=%u mismatches=%u", s_txidc_chk, s_txidc_mism);
+                turok_idxassert_log(lb);
+            }
+        }
+    }
+    return best;
+}
 static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes, uint64_t hash)
 {
     unsigned i = s_txidc_next % TUROK_TXIDC_N;
     s_txidc_next++;
-    if (s_txidc[i].rgba) free(s_txidc[i].rgba);
+    if (s_txidc[i].rgba) { turokTxidcUnlink(i); free(s_txidc[i].rgba); }
     s_txidc[i].rgba = 0;
     s_txidc[i].set = set; s_txidc[i].bmp = bmp; s_txidc[i].pal = pal;
     s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt; s_txidc[i].hash = hash;
@@ -382,6 +443,8 @@ static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int
     if (!s_txidc[i].rgba) return;
     { unsigned k; for (k = 0; k < nbytes; k++) s_txidc[i].rgba[k] = rgba[k]; }
     s_txidc[i].nbytes = nbytes;
+    { unsigned short *hd = &s_txidc_head[turokTxidcBucket(set, bmp, pal, w, h, fmt)];
+      s_txidc_nx[i] = *hd; *hd = (unsigned short)(i + 1); }
 }
 
 static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, int nPalette, const void *setId)
