@@ -419,11 +419,23 @@ void osViSwapBuffer(void *frameBuf)
             if (s_flast.tv_sec) {
                 long long el = (long long)(now.tv_sec - s_flast.tv_sec) * 1000000000LL + (now.tv_nsec - s_flast.tv_nsec);
                 long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
-                long long f = (el * hz + 500000000LL) / 1000000000LL;  /* nearest whole field */
+                long long per = 1000000000LL / hz;                   /* one field, ns */
+                static long long s_carry;                            /* sub-field remainder, ns */
+                long long f;
+                /* Whole fields elapsed, carrying the remainder so no time is lost to rounding. */
+                el += s_carry;
+                f = el / per;
                 if (f < 1) f = 1;
-                if (f > 0x7fffffffLL) f = 0x7fffffffLL;
-                n_lll_fields = n_ll_fields; n_ll_fields = n_l_fields; n_l_fields = n_fields;
-                n_fields = (unsigned long)f;
+                /* Cap one step at 8 fields (7.5 Hz): a load hitch must not become one huge step,
+                 * and time past the cap is dropped, not replayed as a burst. */
+                if (f > 8) { f = 8; el = 8 * per; }
+                s_carry = el - f * per;
+                if (s_carry < -per) s_carry = -per;
+                /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
+                 * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
+                 * Old 3DS. Filling the history with this step makes it return f exactly, so game time
+                 * tracks real time down to the cap. */
+                n_fields = n_l_fields = n_ll_fields = n_lll_fields = (unsigned long)f;
             }
             s_flast = now;
         }
