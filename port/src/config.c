@@ -176,6 +176,7 @@ int   g_cfg_nativemip    = 0;        /* turok.cfg `nativemip <0|1>` — 3DS-6 A/
                                         and a per-draw LOD range (plan.mip ? full chain : level 0 only). Costs ~33 % of
                                         the linear heap per world texture, which is why it is a knob and why the
                                         upload census prints linFreeKB beside the chain count. */
+int   g_cfg_matreg_check = 0;       /* turok.cfg `matreg_check 1` - item 3: run the old linear material scan too and log mismatches */
 int   g_cfg_nativefogpre = 0;       /* turok.cfg `nativefogpre <0|1>` — 3DS-6 (iter 140) A/B for WHERE the
                                         native arm's fog stage sits in the TEV chain. 0 = shipped (appended after
                                         the combiner stages); 1 = stage 0, mixing the fog into the sampled TEXEL
@@ -652,6 +653,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
         else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
+        else if (!strcmp(key, "matreg_check"))     g_cfg_matreg_check = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
         else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
         else if (!strcmp(key, "nativefogwinv"))    g_cfg_nativefogwinv = (int)val ? 1 : 0;  /* 0 ship / 1 reference behind-camera rule */

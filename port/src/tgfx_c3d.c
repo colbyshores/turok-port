@@ -3114,7 +3114,16 @@ typedef struct {
     int   lk_valid;       /* the reflect-map axes were live at record */
     float lk[2][3];
 } C3dLitSet;
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; uint64_t hash; } C3dNatMat;
+/* hash/ref_chain lead the struct so a probe that only needs the prefilter touches the entry's first cache
+ * line. item 3 (MATREG-LOOKUP): `hash` is the 32-bit word hash (tgfx_matreg.h), not the old FNV-64. */
+typedef struct { uint32_t hash; int ref_chain; C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; } C3dNatMat;
+#include "tgfx_matreg.h"
+/* item 3: per-frame open-addressing index over s_nat_mats (slot = (hash>>16)<<16 | (idx+1), 0 = empty).
+ * Sized 2x the registry capacity (power of two) so the load stays <= 0.5; NULL = fall back to the scan. */
+static uint32_t *s_matreg_tab;
+static unsigned  s_matreg_mask;       /* table size - 1 */
+static int       s_matreg_last = -1;  /* registry index the previous draw resolved to */
+static unsigned  s_matreg_chk_calls, s_matreg_chk_mism;
 /* The registry grows geometrically instead of dropping draws at a fixed cap.
  * The old static 256-entry cap silently omitted every draw whose frozen state
  * was the 257th distinct one in a frame (the temple logs' 'NO PLAN matcount=256'
@@ -3270,6 +3279,14 @@ void tgfx_c3d_native_frame_reset(void)
     /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
     c3d_census_frame_clear();
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
+    if (s_matreg_tab) memset(s_matreg_tab, 0, (size_t) (s_matreg_mask + 1) * sizeof(uint32_t));
+    s_matreg_last = -1;
+    { extern int g_cfg_matreg_check;
+      if (g_cfg_matreg_check && (s_own_frames % 300) == 0) {
+          char lb[96];
+          snprintf(lb, sizeof lb, "[tgfx3ds] matreg_check calls=%u mismatches=%u", s_matreg_chk_calls, s_matreg_chk_mism);
+          plat3dsBootLog(lb);
+      } }
     s_nat_cut = s_nat_zc = s_nat_mask = s_nat_atoff = 0;
     s_near_skip = 0; s_near_strad = 0;
     /* iter 157: the instrument's own clock/caps share the frame boundary with everything above, so the
@@ -3283,6 +3300,49 @@ void tgfx_c3d_native_frame_reset(void)
     /* iter 161: the Fast3D arm's own fog tally is zeroed here too, so `natfogc` and `natfogref` always
      * describe one frame (both are read by the report at the top of this function). */
     gfx_citro3d_fog_population_reset();
+}
+
+/* ---- item 3 (MATREG-LOOKUP): confirm / old scan / table maintenance ---- */
+_Static_assert((sizeof(C3dMatPlan) & 3) == 0 && (sizeof(TGfxMaterial) & 3) == 0 && (sizeof(C3dLitSet) & 3) == 0,
+               "matreg hash walks 32-bit words");
+static int c3d_matreg_slot = -1;   /* empty slot the probe ended on (valid only until the next insert/grow) */
+static int c3d_matreg_confirm(const C3dNatMat *o, const C3dNatMat *c)
+{
+    return o->hash == c->hash && o->ref_chain == c->ref_chain
+        && memcmp(&o->plan, &c->plan, sizeof c->plan) == 0
+        && memcmp(&o->mat, &c->mat, sizeof c->mat) == 0
+        && memcmp(&o->lit, &c->lit, sizeof c->lit) == 0;
+}
+/* The old behaviour: first match in insertion order, linear (also the NULL-table fallback and the
+ * `matreg_check` reference). */
+static int c3d_matreg_scan_old(const C3dNatMat *c)
+{
+    int i;
+    for (i = 0; i < s_nat_mat_count; i++)
+        if (c3d_matreg_confirm(&s_nat_mats[i], c)) return i;
+    return -1;
+}
+static void c3d_matreg_insert(int idx, uint32_t hash, int slot)
+{
+    if (!s_matreg_tab) return;
+    if (slot < 0) {
+        slot = (int) (hash & s_matreg_mask);
+        while (s_matreg_tab[slot]) slot = (int) (((unsigned) slot + 1) & s_matreg_mask);
+    }
+    s_matreg_tab[slot] = (hash & 0xFFFF0000u) | (uint32_t) (idx + 1);
+}
+/* Size the table to >= 2x the registry capacity and re-index the live entries. */
+static void c3d_matreg_rebuild(int cap)
+{
+    unsigned sz = 16;
+    uint32_t *nt;
+    int i;
+    while (sz < (unsigned) cap * 2u) sz <<= 1;
+    nt = (uint32_t *) realloc(s_matreg_tab, (size_t) sz * sizeof(uint32_t));
+    if (!nt) { free(s_matreg_tab); s_matreg_tab = NULL; return; }   /* scan fallback */
+    s_matreg_tab = nt; s_matreg_mask = sz - 1;
+    memset(nt, 0, (size_t) sz * sizeof(uint32_t));
+    for (i = 0; i < s_nat_mat_count; i++) c3d_matreg_insert(i, s_nat_mats[i].hash, -1);
 }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
@@ -3405,24 +3465,50 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
          * sharing stays exact - a hash difference only ever costs a missed share
          * (a wasted registry slot), never a wrong one. */
         {
-            const unsigned char *hp;
-            uint64_t hh = 1469598103934665603ull;
-            int hb;
-            hp = (const unsigned char *) &cand.plan;
-            for (hb = 0; hb < (int) sizeof cand.plan; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hp = (const unsigned char *) &cand.mat;
-            for (hb = 0; hb < (int) sizeof cand.mat; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hp = (const unsigned char *) &cand.lit;
-            for (hb = 0; hb < (int) sizeof cand.lit; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hh ^= (uint64_t) (cand.ref_chain + 1);
-            cand.hash = hh;
+            /* item 3: 32-bit word hash, one 32-bit multiply per word (R1/R11: no 64-bit mul, no byte loop).
+             * Prefilter only; the memcmp confirms below decide. */
+            uint32_t hh = MATREG_SEED;
+            hh = matreg_hash_words(hh, &cand.plan, sizeof cand.plan);
+            hh = matreg_hash_words(hh, &cand.mat, sizeof cand.mat);
+            hh = matreg_hash_words(hh, &cand.lit, sizeof cand.lit);
+            cand.hash = matreg_finish(hh, (uint32_t) cand.ref_chain);
         }
-        for (i = 0; i < s_nat_mat_count; i++) {
-            const C3dNatMat *o = &s_nat_mats[i];
-            if (o->hash == cand.hash && o->ref_chain == cand.ref_chain
-                && memcmp(&o->plan, &cand.plan, sizeof cand.plan) == 0
-                && memcmp(&o->mat, &cand.mat, sizeof cand.mat) == 0
-                && memcmp(&o->lit, &cand.lit, sizeof cand.lit) == 0) { hit = i; break; }
+        {
+            extern int g_cfg_matreg_check;
+            unsigned slot = 0, tag = cand.hash >> 16;
+            int found_empty = 0;
+            /* 1. the entry the previous draw resolved to */
+            if (s_matreg_last >= 0 && s_matreg_last < s_nat_mat_count
+                && c3d_matreg_confirm(&s_nat_mats[s_matreg_last], &cand))
+                hit = s_matreg_last;
+            /* 2. the table */
+            else if (s_matreg_tab) {
+                slot = cand.hash & s_matreg_mask;
+                for (;;) {
+                    uint32_t sv = s_matreg_tab[slot];
+                    if (!sv) { found_empty = 1; break; }
+                    if ((sv >> 16) == tag) {
+                        int ci = (int) (sv & 0xFFFFu) - 1;
+                        if (c3d_matreg_confirm(&s_nat_mats[ci], &cand)) { hit = ci; break; }
+                    }
+                    slot = (slot + 1) & s_matreg_mask;
+                }
+            } else
+                hit = c3d_matreg_scan_old(&cand);
+            if (g_cfg_matreg_check) {
+                int oh = c3d_matreg_scan_old(&cand);
+                s_matreg_chk_calls++;
+                if (oh != hit) {
+                    s_matreg_chk_mism++;
+                    if (s_matreg_chk_mism <= 8) {
+                        char lb[128];
+                        snprintf(lb, sizeof lb, "[tgfx3ds] matreg MISMATCH new=%d old=%d count=%d",
+                                 hit, oh, s_nat_mat_count);
+                        plat3dsBootLog(lb);
+                    }
+                }
+            }
+            c3d_matreg_slot = found_empty ? (int) slot : -1;
         }
         if (hit >= 0) {
             e = &s_nat_mats[hit];
@@ -3435,6 +3521,8 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
                 nm = (C3dNatMat *) realloc(s_nat_mats, (size_t) nc * sizeof(C3dNatMat));
                 if (!nm) { s_nat_mat_rejects++; return 0; }
                 s_nat_mats = nm; s_nat_mat_cap = nc;
+                c3d_matreg_rebuild(nc);
+                c3d_matreg_slot = -1;
                 { static int s_growlog; if (s_growlog++ < 8) { char lb[128];
                     snprintf(lb, sizeof lb, "[tgfx3ds] natmat registry grew to %d entries", nc);
                     plat3dsBootLog(lb); } }
@@ -3442,7 +3530,10 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
             e = &s_nat_mats[s_nat_mat_count];
             *e = cand;
             s_nat_mat_count++;
+            c3d_matreg_insert(s_nat_mat_count - 1, cand.hash, c3d_matreg_slot);
+            hit = s_nat_mat_count - 1;
         }
+        s_matreg_last = hit;
         if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
         /* Hold this draw's textures until after the queued cmds execute (see
          * C3D_FRAME_TEX_OWNER): without it, a texture whose creating owner is evicted
