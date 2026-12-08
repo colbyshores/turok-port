@@ -3254,10 +3254,12 @@ static void hudcache_report(const char *what, unsigned n, unsigned bad)
 #endif
 }
 
+static unsigned	s_onfont_fc_checks, s_onfont_fc_bad;
 #ifndef PLATFORM_3DS
 static void hudcache_final(void)
 {
 	hudcache_report("FINAL on16", s_on16_fc_checks, s_on16_fc_bad);
+	hudcache_report("FINAL font", s_onfont_fc_checks, s_onfont_fc_bad);
 }
 #endif
 
@@ -3432,13 +3434,14 @@ static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *p
  * 0..15 onto 0..255 linearly), so the two arms decode the tile identically.
  * The tint is NOT baked in: it rides `mat.prim`/`mat.env` (the combiner's PRIM/ENV selectors), which
  * is why this cache can key on the block bytes alone. Returns 1 on success. */
-static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1)
+static int onfont_tex2_full(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1, int *owned)
 {
 	uint64_t	x = 1469598103934665603ULL;
 	const uint8_t *g = (const uint8_t *) tile0;
 	const uint8_t *r = (const uint8_t *) tile1;
 	int			i, n, k;
 
+	*owned = 0;
 	if (o0 == 0 || o1 == 0 || g == 0 || r == 0 || gw <= 0 || gh <= 0
 		|| (gw * gh) > ONSCRN_NATIVE_FONT_MAXPIX)
 		return 0;
@@ -3454,6 +3457,7 @@ static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TG
 		if (s_onfont2_hash[i] == x) {
 			*o0 = s_onfont2_tex0[i];
 			*o1 = s_onfont2_tex1[i];
+			*owned = 1;
 			return 1;
 		}
 
@@ -3486,7 +3490,67 @@ static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TG
 	s_onfont2_tex1[s_onfont2_ntex] = *o1;
 	s_onfont2_hash[s_onfont2_ntex] = x;
 	s_onfont2_ntex++;
+	*owned = 1;
 	return 1;
+}
+
+/* ★ FONTCACHE front cache (perf item 14), same shape and same proof as HUDCACHE (on16_tex above).
+ * `onfont_tex2_full` walks `gw*gh` nibbles of BOTH tiles through FNV-64 for every glyph drawn, every
+ * frame, to find a pair the registry already owns. Its key (tile0, tile1, gw, gh) is the whole
+ * hash input (the tint rides the PRIM/ENV uniforms, not the pixels). tile0 is a glyph from the
+ * compiled-in overlay/font/*.h arrays (pNumbers4Bit, Font*, pCheatCodeFont) or `GradientOverlay`;
+ * tile1 is `FontRamp`/`BarGradient` -- all static, never written, and the registry is never reset.
+ * Direct-mapped, 256 * 24 B = 6 KB (32-bit). Only registry-owned results are remembered. Verified
+ * by the same `hudcache_check 1` assert mode. */
+#define	ONFONT_FC_SIZE	256
+typedef struct {
+	const void	*t0, *t1;
+	int			gw, gh;
+	TGfxTex		o0, o1;
+	int			valid;
+} OnFontFC;
+static OnFontFC	s_onfont_fc[ONFONT_FC_SIZE];
+/* REMOVE AFTER APPLIANCE PROOF: the g_cfg_hudcache_check branch in onfont_tex2 below. */
+
+static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1)
+{
+	OnFontFC *e;
+	int owned, r;
+	unsigned ix = (unsigned) (((uintptr_t) tile0 >> 2) * 2654435761u + ((uintptr_t) tile1 >> 3) * 40503u
+				+ (unsigned) gw * 31u + (unsigned) gh);
+
+	if (o0 == 0 || o1 == 0)
+		return 0;
+	e = &s_onfont_fc[(ix >> 8) & (ONFONT_FC_SIZE - 1)];
+	if (e->valid && e->t0 == tile0 && e->t1 == tile1 && e->gw == gw && e->gh == gh)
+	{
+		if (g_cfg_hudcache_check)
+		{
+			TGfxTex f0, f1;
+#ifndef PLATFORM_3DS
+			static int s_reg;
+			if (!s_reg) { extern int atexit(void (*)(void)); s_reg = 1; atexit(hudcache_final); }
+#endif
+			r = onfont_tex2_full(tile0, tile1, gw, gh, &f0, &f1, &owned);
+			s_onfont_fc_checks++;
+			if (!r || f0 != e->o0 || f1 != e->o1)
+			{
+				s_onfont_fc_bad++;
+				if (s_onfont_fc_bad <= 8) hudcache_report("MISMATCH font", s_onfont_fc_checks, s_onfont_fc_bad);
+			}
+			if ((s_onfont_fc_checks & 0xFFFu) == 0) hudcache_report("font", s_onfont_fc_checks, s_onfont_fc_bad);
+		}
+		*o0 = e->o0;
+		*o1 = e->o1;
+		return 1;
+	}
+	r = onfont_tex2_full(tile0, tile1, gw, gh, o0, o1, &owned);
+	if (r && owned)
+	{
+		e->t0 = tile0; e->t1 = tile1; e->gw = gw; e->gh = gh;
+		e->o0 = *o0; e->o1 = *o1; e->valid = 1;
+	}
+	return r;
 }
 
 /* Stage ONE block as a screen-space quad and emit its marker. `x`/`y`/`w`/`h` are N64 on-screen
