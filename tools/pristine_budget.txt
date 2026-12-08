@@ -5,7 +5,7 @@ port/fast3d/gfx_3ds.c 3 0 0 0 0
 port/fast3d/gfx_citro3d.cpp 158 0 0 37 4
 port/fast3d/gfx_egl.cpp 1 2 0 1 0
 port/fast3d/gfx_egl.h 1 0 0 0 0
-port/fast3d/gfx_opengl.cpp 10 7 0 4 4
+port/fast3d/gfx_opengl.cpp 0 1 0 0 0
 port/fast3d/gfx_osmesa.cpp 0 0 0 1 0
 port/fast3d/gfx_osmesa.h 0 0 0 1 0
 port/fast3d/gfx_rendering_api.h 0 0 0 5 0
