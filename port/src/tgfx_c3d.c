@@ -3266,9 +3266,15 @@ void tgfx_c3d_native_frame_reset(void)
           s_rej_reported = s_nat_mat_rejects;
       } }
     s_own_frames++;
-    c3d_census_patch_reset();
-    /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
-    c3d_census_frame_clear();
+    /* The census grids (~30 KB of s_pat/s_own*) and s_cen/s_shd are written ONLY under
+     * `g_cfg_debug && !g_cfg_nocensus` (c3d_census_draw/_shade/_patch/_owner call sites) and read only by
+     * the report under the same gate, so clearing them when no census can run is dead work. */
+    { extern int g_cfg_debug, g_cfg_nocensus;
+      if (g_cfg_debug && !g_cfg_nocensus) {
+          c3d_census_patch_reset();
+          /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
+          c3d_census_frame_clear();
+      } }
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     s_nat_cut = s_nat_zc = s_nat_mask = s_nat_atoff = 0;
     s_near_skip = 0; s_near_strad = 0;

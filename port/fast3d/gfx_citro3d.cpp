@@ -3956,7 +3956,7 @@ static void gfx_citro3d_start_frame(void) {
             plat3dsBootLog(mb);
         }
     }
-    if ((sFrameCounter % 60) == 0) {
+    if (sMemLog && (sFrameCounter % 60) == 0) {   // heap walk only on memlog (not plain debug): keeps harness data clean
         char tag[32];
         snprintf(tag, sizeof(tag), "frame-%d", sFrameCounter);
         plat3dsHeapProbe(tag);
