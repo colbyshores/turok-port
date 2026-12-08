@@ -19,6 +19,13 @@
  *====================================================================*/
 
 #include "synthInternals.h"
+#ifdef PLATFORM_PORT
+static int g_allocParamCap;     /* pool size, for the exhaustion warning */
+int g_allocParamExhausted;      /* count of failed allocations */
+#ifdef PLATFORM_3DS
+extern void plat3dsBootLog(const char *);
+#endif
+#endif
 #include <assert.h>
 
 #ifdef AUD_PROFILE
@@ -150,6 +157,9 @@ void alSynNew(ALSynth *drvr, ALSynConfig *c)
      * build the parameter update list
      */
     params = alHeapAlloc(hp, c->maxUpdates, sizeof(ALParam));
+#ifdef PLATFORM_PORT
+    g_allocParamCap = c->maxUpdates;
+#endif
     drvr->paramList = 0;
     for (i = 0; i < c->maxUpdates; i++) {
         paramPtr= &params[i];
@@ -259,6 +269,22 @@ Acmd *alAudioFrame(Acmd *cmdList, s32 *cmdLen, s16 *outBuf, s32 outLen)
  * Synthesis driver private interfaces
  ***********************************************************************/
 
+#ifdef PLATFORM_PORT
+#include <stdio.h>
+/* Port: an exhausted pool makes callers silently drop updates (ALFailIf), so warn once and count. */
+static void allocParamWarn(void)
+{
+    char b[96];
+    if (__sync_fetch_and_add(&g_allocParamExhausted, 1) != 0) return;
+    snprintf(b, sizeof b, "audio: ALParam pool exhausted (MAX_UPDATES=%d) - updates are being dropped", g_allocParamCap);
+#ifdef PLATFORM_3DS
+    plat3dsBootLog(b);
+#else
+    fprintf(stderr, "%s\n", b);
+#endif
+}
+#endif
+
 ALParam *__allocParam() 
 {
     ALParam *update = 0;
@@ -269,6 +295,9 @@ ALParam *__allocParam()
         drvr->paramList = drvr->paramList->next;
         update->next = 0;
     }
+#ifdef PLATFORM_PORT
+    else allocParamWarn();
+#endif
     return update;
 }
     
