@@ -8631,9 +8631,64 @@ void CROMSoundElement__TakeFromElement(CROMSoundElement *pThis, CSoundElement *p
 int g_turok_dodraw_bound = 0;   /* PORT: nNodes of the object currently in DoDraw — bounds pmtDrawMtxs[nNode] */
 int g_turok_cur_obj_type = -1;  /* PORT: type of the object whose node DL was most recently emitted (canary context) */
 int g_turok_cur_node = -1;
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+/* DETTICK state hash (host only, TUROK_STATEHASH=1; default off = one cached-int test per instance).
+ * Every instance CGameObjectInstance__Draw visits on a LOGIC-tick frame is folded (position, yaw,
+ * health) into a running CRC32; port/src/os_shim.c calls turok_statehash_emit() at the next present,
+ * which adds the player, the RNG seed and game_frame_number and prints one line to stderr:
+ *   [statehash] p=<present> gf=<game_frame_number> rng=<seed> n=<instances> crc=<hex>
+ * Floats are hashed by bit pattern, so any one-ulp divergence shows. Draw order is deterministic. */
+extern char *getenv(const char *); extern int atoi(const char *);
+static int          g_sh_on = -1;
+static unsigned     g_sh_crc, g_sh_n;
+static unsigned     g_sh_tab[256];
+static void sh_init(void)
+{
+    const char *e = getenv("TUROK_STATEHASH"); unsigned i, j, c;
+    g_sh_on = (e && atoi(e) > 0);
+    for (i = 0; i < 256; i++) { c = i; for (j = 0; j < 8; j++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; g_sh_tab[i] = c; }
+    g_sh_crc = 0xFFFFFFFFu;
+}
+static void sh_bytes(const void *p, unsigned n)
+{
+    const unsigned char *b = (const unsigned char *)p;
+    while (n--) g_sh_crc = g_sh_tab[(g_sh_crc ^ *b++) & 0xFF] ^ (g_sh_crc >> 8);
+}
+static void sh_inst(const CGameObjectInstance *pi)
+{
+    float v[3]; short rot = (short)pi->m_RotY, hp = (short)pi->m_AI.m_Health;
+    v[0] = pi->ah.ih.m_vPos.x; v[1] = pi->ah.ih.m_vPos.y; v[2] = pi->ah.ih.m_vPos.z;
+    sh_bytes(v, sizeof v); sh_bytes(&rot, sizeof rot); sh_bytes(&hp, sizeof hp);
+    g_sh_n++;
+}
+static void turok_statehash_inst(CGameObjectInstance *pThis)
+{
+    extern int g_turok_logic_tick;
+    if (g_sh_on < 0) sh_init();
+    if (g_sh_on && g_turok_logic_tick) sh_inst(pThis);
+}
+void turok_statehash_emit(unsigned present)
+{
+    if (g_sh_on < 0) sh_init();
+    if (!g_sh_on) return;
+    {
+        CGameObjectInstance *pl = CEngineApp__GetPlayer(GetApp());
+        unsigned seed = (unsigned) random_value, gf = (unsigned) game_frame_number;
+        sh_bytes(&seed, 4); sh_bytes(&gf, 4);
+        if (pl) { g_sh_crc ^= 0xA5A5A5A5u; sh_inst(pl); }
+        { extern void turok_statehash_print(unsigned, unsigned, unsigned, unsigned, unsigned);
+          turok_statehash_print(present, gf, seed, g_sh_n, ~g_sh_crc); }
+        g_sh_crc = 0xFFFFFFFFu; g_sh_n = 0;
+    }
+}
+#define TUROK_STATEHASH_INST(p) turok_statehash_inst(p)
+#else
+#define TUROK_STATEHASH_INST(p) ((void)0)
+#endif
 void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										 CCacheEntry *pceTextureSetsIndex)
 {
+	TUROK_STATEHASH_INST(pThis);
 	CIndexedSet				isObjectIndex,
 								isGeometry,
 								isCurrentAnim,
