@@ -944,6 +944,58 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
 - **Appliance:** no regression in `game`/`tot`; record whether p50 moves.
 - **Deps:** none. **Size:** haiku. **Wave:** 1 (touches only `Makefile.3ds`).
 
+### 32. AUDIO-HW — synth as control engine, voices on hardware, one shared pack *(owner request)*
+
+- **Why:** the software mix (VADPCM decode, resample, envelope, mix) costs about 12 ms of each
+  16.7 ms audio frame on core 1 in the timedemo scene (`[audio] mix=`). At 60 fps, voice activity
+  rises, and that headroom is the underrun risk. Moving voice playback to the 3DS DSP frees
+  core 1, and core 1 could then host item 11's asset worker. The game thread gets no direct
+  frame-time gain; audio already runs on the other core.
+- **Precedent:** Perfect Dark, Old 3DS. Audio-thread work went from ~8,100 µs to 159 µs per call,
+  staying ≥99.6% real time.
+  - Recipe and traps: vault `30-architecture/patterns/keep-the-n64-synth-as-a-control-engine-and-play-its-voices-on-hardware.md`.
+  - PD in-repo doc: `docs/dsp-sound-system.md` on its `dsp-audio` branch.
+- **Owner constraints:**
+  - The original synthesizer stays the control engine (sequencer, envelopes, voice allocation and
+    stealing, pitch, pan, fx sends). Game behaviour must not change.
+  - The **repacked samples must play on PC too**: the PC uses the same pack through a software
+    voice model, so the repack is tested on the host.
+  - The architecture is shared and tidy.
+- **Architecture:**
+  - Shared control engine: libaudio's frame with the audio-producing steps removed.
+  - One small interface, `port/include/turok_voice.h`: start (sample, loop), rate, mix (front L/R +
+    aux), stop.
+  - Two backends of one file each: `voice_3ds.c` (ndsp channels; the DSP decodes DSP-ADPCM) and
+    `voice_soft.c` (PC: DSP-ADPCM decode + resample + mix into the existing output).
+  - Reverb (`AL_FX_CUSTOM`) stays one shared CPU implementation per bus.
+  - **One pack format and one build tool** (`tools/`): dump every wave through the game's own
+    loader on the headless host build, decode exactly as the N64 decoder does, and re-encode as
+    DSP-ADPCM.
+  - Key on (sample-table offset, decoded sample count, loop points), never on a ROM/host pointer.
+  - Encode each loop from the history it wraps from (PD trap).
+  - Ships in RomFS on 3DS and as a file on PC.
+- **Steps (separate commits):**
+  1. **Measure:** peak concurrent physical voices (Turok allows 32 via `maxPVoices`,
+     `src/PR/tengine/audio.c:190`; the DSP has 24), the sample set and its total size.
+  2. **Pack:** the tool plus a host decode check against the VADPCM decode, as a per-sample error
+     report.
+  3. **Interface and PC backend:** behind `audio_voices 0/1`, A/B against the current software
+     mixer; envelope-aligned level and band comparison (PD: within 0.2 dB).
+  4. **3DS backend:** ndsp channels, plus a voice-steal policy if the step-1 peak exceeds 24. Also
+     a one-pole ~6 kHz low-pass per voice to match the N64 resampler's tone (PD finding).
+  5. **Delete:** once proven on hardware, delete the software Acmd mixer path (`turok_amixer.c`,
+     `turok_amixer_ref.inc`, the self-test), so the tree gets smaller.
+- **Parity risk:** audible tone and levels, not game logic. Proof: the PC A/B metrics, then owner
+  listening on the appliance.
+- **Appliance:**
+  - `[audio]` audio-thread busy time drops by an order of magnitude;
+  - 0 underruns and 0 dropped DSP frames;
+  - peak voices ≤ 24 (or steals logged);
+  - no change in the game-thread buckets.
+- **Deps:** none on the render items (audio files only); can run in parallel with the waves.
+  **Size:** steps 1–2 sonnet; steps 3–4 sonnet with coordinator review; it is a design-heavy item.
+  **Wave:** parallel track.
+
 ## 2. Waves
 
 Within a wave no two items edit the same lines; where two items share a file the regions are
