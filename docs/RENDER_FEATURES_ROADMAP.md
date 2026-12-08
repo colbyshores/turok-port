@@ -134,6 +134,42 @@ MDK's proven pipeline (`mdk-sdl`):
   load in MDK (same note).
 - **Key.** Pack entries key on `turokNativeTexKey` (§2) and carry their own dimensions (M4).
 
+### 4.1 Original ↔ HD toggle and the shared asset worker (owner decision, 2026-12-08)
+
+The owner wants a user option to switch between the original textures and the HD pack, on 3DS and
+on PC.
+
+- **One asset worker for both jobs.** The perf series (`perf/o3ds-60fps`, plan item 11) moves
+  cart-block decompression off the frame onto a worker thread; the original engine was built for
+  asynchronous cartridge DMA (`CCartCache__RequestBlock` → `BlockReceived` callback), so late
+  arrival is already tolerated. HD page-in is the same pipeline: the worker reads and decodes (on
+  3DS it can stage the ready-to-upload ETC1 bytes in linear memory under the linear-heap lock); the
+  **main thread** publishes at a defined point in the frame (texture registry insert, handle swap),
+  so all Citro3D/GL state stays on one thread (AGENTS.md §9c P2/P3).
+  - On 3DS the worker runs at low priority on **core 0**, using the vblank idle time (measured
+    6–8 ms per fast frame). It stays off core 1, which is capped at 30% and carries the audio mix.
+  - MDK's stream worker (`mdk-sdl` `c95310c9`) and preload/pin (`b767bb75`, `aa6ecd04`) are the
+    reference.
+- **Replace, never add.** The HD copy replaces the original; both are never resident together.
+- **Live toggle without holes.** Use MDK's rule (`mdk-sdl/docs/HD_TEXTURES_3DS_SPEC.md:121-123`):
+  - switching off: the HD copies a draw still uses stand in until the original is re-decoded;
+  - switching on: the originals stand in until the HD copy lands.
+- **Fallback.** Any texture without a pack entry is the original. The pack key is
+  `turokNativeTexKey`, the identity of the original input (§2). One index serves both platforms.
+- **Formats per platform**, built from one lossless master pack (PNG):
+
+| Platform | Opaque | With alpha | Container | Notes |
+|---|---|---|---|---|
+| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | `.t3x` from `tex3ds -z none`, packed into one file | §4 rules (mip cap, bleed, POT pad) |
+| PC (preferred) | BC7 (8 bpp) | BC7 (8 bpp) | KTX2 | GL 4.2 / `ARB_texture_compression_bptc`; best quality per byte |
+| PC (compat) | BC1 (4 bpp) | BC3 (8 bpp) | KTX2 or DDS | universal S3TC, when BPTC is missing |
+| PC (fallback) | RGBA8 from the PNG master | — | PNG | always works, including OSMesa/llvmpipe (BPTC support there is unverified) |
+
+- **Build step:** `tools/` produces both platform packs plus a shared manifest (key, dims, format,
+  offset, length) from the PNG master. The Phase-5b bake (`tgfx_texbake`) is the file-format
+  precedent.
+- **Ordering:** this lands with texture-series M3 (the lookup seam) and M4 (512×512 dims), after R0.
+
 ## 5. R3: sun shadow map (MDK single-pass recipe)
 
 MDK's sun shadow is the reference: vault `30-architecture/patterns/pica200-shadow-texture-folded-into-the-lit-draw.md`,
