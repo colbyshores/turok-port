@@ -40,7 +40,7 @@ This code is the current master of both project repositories:
 | `colbyshores/turok-3ds` — `hw-soak` | Protected hardware-test harness branch; intentionally not part of `master` |
 
 For the renderer design and removal record, see
-[`GBI_FREE_SPEC.md`](GBI_FREE_SPEC.md) and the notes under
+[`GBI_FREE_SPEC.md`](docs/GBI_FREE_SPEC.md) and the notes under
 [`docs/gbi-free/`](docs/gbi-free/).
 
 ## Required files
@@ -201,7 +201,7 @@ Useful entry points:
 | 3DS acceptance build | `make -f Makefile.3ds native-only` |
 | No-interpreter gate | `tools/check_no_fast3d.sh` |
 | Emulator boot/capture check | `tools/ralph_emu_check.sh` |
-| Renderer specification | [`GBI_FREE_SPEC.md`](GBI_FREE_SPEC.md) |
+| Renderer specification | [`GBI_FREE_SPEC.md`](docs/GBI_FREE_SPEC.md) |
 | Engineering findings | [`docs/gbi-free/findings/`](docs/gbi-free/findings/) |
 
 Changes to the renderer should be checked against the PC build and, for
