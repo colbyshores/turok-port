@@ -416,7 +416,6 @@ static int own_push(const void *owner, uint32_t handle, int kind)
 #define OIDX_N 2048                        /* power of two (R11: mask, not %) */
 static unsigned short s_oidx[OIDX_N];
 static int s_oidx_ok = 1;
-static unsigned s_oidx_chk, s_oidx_mism;   /* idxassert bit 2 counters */
 static unsigned oidx_slot(const void *owner, uint32_t handle, int kind)
 {
     unsigned x = (unsigned)(size_t) owner >> 3;
@@ -484,7 +483,6 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
     if (handle == TGFX_NULL || s_cur_owner == NULL) return 0;
     {
         int found;
-        extern int g_cfg_idxassert; extern void turok_idxassert_log(const char *);
         if (s_oidx_ok) {
             found = oidx_has(s_cur_owner, handle, kind);
         } else {
@@ -492,27 +490,6 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
             for (i = 0; i < s_nown; i++)
                 if (s_ownrefs[i].owner == s_cur_owner && s_ownrefs[i].handle == handle &&
                     s_ownrefs[i].kind == (uint16_t) kind) { found = 1; break; }
-        }
-        if (g_cfg_idxassert & 4) {   /* old==new assert: the original scan, trusted on mismatch */
-            int old = 0;
-            for (i = 0; i < s_nown; i++)
-                if (s_ownrefs[i].owner == s_cur_owner && s_ownrefs[i].handle == handle &&
-                    s_ownrefs[i].kind == (uint16_t) kind) { old = 1; break; }
-            s_oidx_chk++;
-            if (old != found) {
-                if (s_oidx_mism++ < 8) {
-                    char lb[128];
-                    snprintf(lb, sizeof lb, "[idxassert] owner MISMATCH old=%d new=%d kind=%d handle=%u nown=%d",
-                             old, found, kind, (unsigned) handle, s_nown);
-                    turok_idxassert_log(lb);
-                }
-                found = old;
-            }
-            if ((s_oidx_chk & 0x3FFFu) == 0 || (s_oidx_chk >= 64 && (s_oidx_chk & (s_oidx_chk - 1)) == 0)) {
-                char lb[96];
-                snprintf(lb, sizeof lb, "[idxassert] owner checks=%u mismatches=%u", s_oidx_chk, s_oidx_mism);
-                turok_idxassert_log(lb);
-            }
         }
         if (found) return 0;
     }

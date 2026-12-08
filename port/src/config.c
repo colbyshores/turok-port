@@ -32,9 +32,6 @@ int   g_cfg_music        = 1;        /* music (CSP sequence player) ON by defaul
                                        * pointer crashes real HW" note was stale (fixed by the ARM-alignment
                                        * sweep / ALCMidiHdr header swap). 0 = off (turok.cfg `music` / PC TUROK_MUSIC=0). */
 int   g_cfg_warp         = -1;       /* 3DS bring-up: warp-to-level id (0,1000..8000); -1 = normal legal-screen boot */
-int   g_cfg_idxassert    = 0;        /* perf-plan items 5-7 old==new debug: bitmask 1=txidc 2=tex_lookup 4=owner_adopt;
-                                        each lookup also runs the original linear scan and logs mismatches (host stderr /
-                                        3DS boot.log). turok.cfg `idxassert <mask>` (default 0 = inert). */
 int   g_cfg_debug        = 0;        /* 1 = enable the 3DS boot.log / svcOutputDebugString trace logging (off = clean play) */
 int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index at which to write a frame-locked
                                         top-screen PPM to sdmc:/3ds/turok/frame_capture.ppm. -1 = off (default).
@@ -634,7 +631,6 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "music"))             g_cfg_music        = (int)val ? 1 : 0;
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
-        else if (!strcmp(key, "idxassert"))         g_cfg_idxassert    = (int)val;
         else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
         else if (!strcmp(key, "fakeinput"))        g_cfg_fakeinput    = (int)val;
         else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
@@ -738,7 +734,6 @@ void turokConfigSave(void)
     fprintf(f, "music %d\n",               g_cfg_music);
     fprintf(f, "warp %d\n",                g_cfg_warp);
     fprintf(f, "debug %d\n",               g_cfg_debug);
-    fprintf(f, "idxassert %d\n",           g_cfg_idxassert);
     fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
     fprintf(f, "fakeinput %d\n",          g_cfg_fakeinput);
     fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
@@ -808,15 +803,4 @@ void turokConfigSave(void)
     fclose(f);
     fprintf(stderr, "[config] saved '%s' (win=%dx%d fullscreen=%d drawdist=%.2f)\n",
             cfg_path(), g_cfg_win_w, g_cfg_win_h, g_cfg_fullscreen, g_cfg_drawdist);
-}
-
-/* perf-plan items 5-7 old==new assert output: host stderr, 3DS boot.log (needs `debug 1`). */
-void turok_idxassert_log(const char *msg)
-{
-#ifdef PLATFORM_3DS
-    extern void plat3dsBootLog(const char *);
-    plat3dsBootLog(msg);
-#else
-    fprintf(stderr, "%s\n", msg);
-#endif
 }

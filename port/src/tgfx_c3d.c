@@ -1229,41 +1229,23 @@ int tgfx_c3d_tex_gpu(TGfxTex h, const void **tex, float *us, float *vs)
     if (vs) *vs = s_textures[i].vs;
     return 1;
 }
-static TGfxTex tex_lookup_scan(uint64_t content_hash) {
+/* Linear scan; used only after a failed index insert latched s_texidx_bad. */
+static TGfxTex tex_lookup_scan_fallback(uint64_t content_hash) {
     for (int i = 0; i < s_ntex; i++)
         if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
     return TGFX_NULL;
 }
 TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
-    extern int g_cfg_idxassert; extern void turok_idxassert_log(const char *);
-    static unsigned s_chk, s_mism, s_steps;
+    static unsigned s_steps;
     TGfxTex r = TGFX_NULL;
     int i;
     if (content_hash == 0) return TGFX_NULL;
     if (s_texidx_bad) {
-        r = tex_lookup_scan(content_hash);
+        r = tex_lookup_scan_fallback(content_hash);
     } else {
         i = tgfx_hidx_find(&s_texidx, content_hash, &s_steps);
         if (i >= 0 && i < s_ntex && s_textures[i].used && s_textures[i].hash == content_hash)
             r = (TGfxTex)(i + 1);
-    }
-    if (g_cfg_idxassert & 2) {   /* old==new assert: run the original scan, trust it on mismatch */
-        TGfxTex o = tex_lookup_scan(content_hash);
-        s_chk++;
-        if (o != r) {
-            if (s_mism++ < 8) {
-                char lb[128];
-                snprintf(lb, sizeof lb, "[idxassert] texlookup MISMATCH hash=%08x%08x old=%d new=%d",
-                         (unsigned)(content_hash >> 32), (unsigned) content_hash, (int) o, (int) r);
-                turok_idxassert_log(lb);
-            }
-            r = o;
-        }
-        if ((s_chk & 0x3FFFu) == 0 || (s_chk >= 64 && (s_chk & (s_chk - 1)) == 0)) {
-            char lb[96];
-            snprintf(lb, sizeof lb, "[idxassert] texlookup checks=%u mismatches=%u", s_chk, s_mism);
-            turok_idxassert_log(lb);
-        }
     }
     return r;
 }
