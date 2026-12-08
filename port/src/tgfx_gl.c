@@ -17,6 +17,7 @@
 
 #include "turok_gfx.h"
 #include "turok_statetrace.h"
+#include "turok_env.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -39,9 +40,7 @@ typedef struct { GLuint vbo, ibo; GLsizei index_count; uint64_t hash; int used;
                  TGfxVtxN64 *verts; int nverts;
                  uint16_t   *indices; int nindices; } GlMesh;
 typedef struct { GLuint tex; int w, h; uint64_t hash; int used; int refs;
-                 /* GBI-free S2 alpha audit (TUROK_NATIVE_ALPHALOG): the decoded texel-alpha
-                  * range, so a "card renders opaque" artifact can be attributed to the decode
-                  * path (alpha arrives 255 everywhere) vs the shader's alpha pipe. */
+                 /* decoded texel-alpha range (read by the dynamic-draw log) */
                  int amin, amax; } GlTex;
 
 static GlMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -57,131 +56,10 @@ static GLint  s_u_mvp, s_u_texScale, s_u_fogMul, s_u_fogOff, s_u_useFog,
               s_u_lod, s_u_primlod, s_u_idc, s_u_fogvis, s_u_texgen, s_u_lookat, s_u_shadeGain,
               s_u_texQ, s_u_uvStep, s_u_qlit, s_u_qfog, s_u_uvBias, s_u_edgeref;
 
-/* TUROK_NATIVE_QUANT bitmask (A/B lever): 1 int shade truncation, 2 uint8 fog truncation,
- * 4 1/32-texel UV truncation. ★ DEFAULT 0 (off): the faithful per-vertex quantization was
- * MEASURED slightly WORSE than the float path against the GBI oracle (w0 4.46->4.53,
- * w2000 3.63->3.69, w6000 3.65->3.70 mae; finding texture-set-parity-and-residual-quantization.md),
- * so the residual is not quantization. Set =7 to render the faithful variant. */
-static int quant_mask(void) {
-    static int s_m = -1;
-    /* ★ DEFAULT = 4 (UV quantizer ON, shade/fog truncation OFF). Bit 4 was OFF when this lever
-     * landed, because at that time `tex_q`/`tex_scale` did not mirror the RDP tile SHIFT and the
-     * quantized path was therefore a different function than Fast3D's
-     * (findings/s6-sky-residual-is-not-fog.md). The iter-55 shift fix put the shift into tex_scale,
-     * and the quantizer is now net-POSITIVE on every scene measured (iter 72, mask s1,s2):
-     * map mae 0.92 -> 0.90 (bad_pct 0.9775 -> 0.9753), sun 0.06 -> 0.05 (max_delta 2.46 -> 1.86),
-     * w0 1.23 -> 1.21, w8000 unchanged. Fast3D ALWAYS quantizes UV per vertex
-     * (port/fast3d/gfx_pc.cpp:1585-1586), so ON is the faithful default; bits 1/2 stay OFF (each one
-     * measured worse, see the u_qlit comment in the shader). */
-    if (s_m < 0) { const char *v = getenv("TUROK_NATIVE_QUANT"); s_m = v ? atoi(v) : 4; }
-    return s_m;
-}
-/* GBI-free S2 LIGHTING-FLAG A/B LEVER (TUROK_NATIVE_LITOVERRIDE=0|1).
- *
- * WHY. The `map` residual's largest class is (cc=13 `G_CC_ROB_LIGHTED_TEXTURE`, rm=6 TEX_EDGE) — a
- * lit, alpha-tested world cutout (findings/p1-map-residual-is-lit-cutout-foliage-not-an-affine-
- * shift.md §2). Its interior pixels are DARKER on the native arm by a roughly constant ratio
- * (~0.78, same hue). In this combiner the colour is exactly `TEXEL0 * SHADE` (geometry.h:128-130),
- * and the fog term is already measured to match (findings/p1-fog-term-matches-and-the-prop-parity-
- * pixel-is-retracted.md), so the two remaining candidates are (a) our SHADE value and (b) whether
- * the reference applies lighting to this draw AT ALL: Fast3D keys shading off the LIVE
- * `rsp.geometry_mode & G_LIGHTING` bit (port/fast3d/gfx_pc.cpp:1587), while the native material
- * keys it off the section's `TGFX_MF_LIGHTING` flag captured at STAGE time — two different
- * sources for one bit. This lever forces the uniform either way so a single capture answers which.
- * -1 (unset) = ship behaviour: the material's own flag. Not an acceptance knob. */
-static float shade_gain(void) {
-    static float s_g = -1.0f;
-    if (s_g < 0.0f) {
-        const char *v = getenv("TUROK_NATIVE_SHADEGAIN");
-        s_g = (v && v[0]) ? (float) atof(v) : 1.0f;
-        if (s_g <= 0.0f) s_g = 1.0f;
-        if (s_g != 1.0f) fprintf(stderr, "[tgfx_gl] SHADE GAIN %.4f (TUROK_NATIVE_SHADEGAIN)\n", s_g);
-    }
-    return s_g;
-}
-/* GBI-free S2 ALPHA-COVERAGE A/B LEVER (TUROK_NATIVE_EDGEREF=<float>, default 0.19).
- *
- * WHY. The `map` residual (mae 0.77 / 0.68 % bad, the last scene over the gate) is dominated by
- * ONE-PIXEL-WIDE edges (finding p1-map-residual-is-.../iter 73: 80 % of the failing population),
- * and a two-arm pixel probe at (183,18) (iter 91) shows the arms disagreeing about whether a
- * lit alpha-cutout fragment paints at all: the reference resolves the FAR surface behind it
- * (z24 3184238111) while the native arm keeps the cutout's fragment (z24 1625206739). A nearer
- * fragment is never overwritten by a farther one, so the reference must have DISCARDED that
- * fragment — the coverage rule (`c.a > 0.19 → 1.0, else discard`, gfx_opengl.cpp:539), not
- * geometry or depth, is what differs. The remaining question is whether the threshold VALUE or
- * the ALPHA fed to it differs, so make the threshold a measured lever instead of a constant.
- * Default = the reference's 0.19 (ships unchanged); a sweep ({0.0, 0.19, 0.5, 0.9}) answers it in
- * one capture each. Not an acceptance knob. */
-static float native_edge_ref(void) {
-    static float s_r = -1.0f;
-    if (s_r < 0.0f) {
-        const char *v = getenv("TUROK_NATIVE_EDGEREF");
-        s_r = (v && v[0]) ? (float) atof(v) : 0.19f;
-        if (s_r != 0.19f) fprintf(stderr, "[tgfx_gl] TEX_EDGE threshold %.3f (TUROK_NATIVE_EDGEREF)\n", (double) s_r);
-    }
-    return s_r;
-}
-/* ★★ SAMPLER A/B LEVERS — and the reason they must live HERE, not at texture-create time.
- *
- * `tgfx_bind_material` re-establishes BOTH filters from the material key on EVERY draw
- * (`TGFX_MF_TEX_POINT` → NEAREST, else bilinear + mip chain, see the block at the bottom of this
- * function). A lever applied once at `tgfx_tex_create` is therefore overwritten before the first
- * draw that uses the texture. MEASURED (iter 92): `TUROK_NATIVE_MAGFILTER=nearest`, alone and with
- * `TUROK_NATIVE_MINFILTER_OFF=1`, produced a BYTE-IDENTICAL A/B — `map` 0.77 / 0.6784 %, `w2000`
- * 0.97 / 0.0055 %, `max_delta` and `diff_pct` equal to 4 decimals — while a control lever read in
- * the shader uniform path (`TUROK_NATIVE_EDGEREF=0.0` on the same scene) moved `bad_pct`
- * 0.0055 → 0.0296 %. So this is the third instance of the iter-82/83 defect class: a lever that
- * cannot move, reported as a negative result (vault:
- * 50-tooling/a-check-whose-threshold-is-orders-of-magnitude-from-its-value-is-unreachable-not-passing).
- * Defaults reproduce the shipped sampler exactly.
- *
- * `TUROK_NATIVE_MIPBIAS=<float>` is the iter-91 follow-up probe: the `map` residual is an
- * alpha-test COVERAGE disagreement on thin cutout edges, the threshold value is provably optimal,
- * so the open question is the ALPHA fed to it — i.e. which mip level / filter kernel produced
- * `TEXEL0.a`. LOD bias moves the mip selection without touching uv, geometry or the combiner. */
-static int native_mag_point(void) {
-    static int s_m = -2;
-    if (s_m == -2) {
-        const char *v = getenv("TUROK_NATIVE_MAGFILTER");
-        s_m = (v && v[0] && v[0] != '0') ? 1 : 0;
-        if (s_m) fprintf(stderr, "[tgfx_gl] sampler MAG=NEAREST (TUROK_NATIVE_MAGFILTER)\n");
-    }
-    return s_m;
-}
-/* 0 = off; 1 = GL_NEAREST min (point, no mip — aliasing probe); 2 = GL_LINEAR min (bilinear, no
- * mip — the FAITHFUL twin of the reference's MIPMAP_DISABLED min filter, gfx_opengl.cpp:782). Mode
- * 2 is the matched arm for TUROK_GBI_NOMIP: both arms then sample level 0 bilinear, isolating the
- * residual to the mip path itself rather than to nearest-vs-bilinear. */
-static int native_min_off(void) {
-    static int s_o = -2;
-    if (s_o == -2) {
-        const char *v = getenv("TUROK_NATIVE_MINFILTER_OFF");
-        if (!v || !v[0] || v[0] == '0') s_o = 0;
-        else if (v[0] == '2' || v[0] == 'b' || v[0] == 'B') s_o = 2;  /* bilinear, no mip */
-        else s_o = 1;                                                 /* nearest, no mip */
-        if (s_o == 1) fprintf(stderr, "[tgfx_gl] sampler MIN=NEAREST/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
-        else if (s_o == 2) fprintf(stderr, "[tgfx_gl] sampler MIN=LINEAR/no-mip (TUROK_NATIVE_MINFILTER_OFF)\n");
-    }
-    return s_o;
-}
-static float native_mip_bias(void) {
-    static float s_b = -999.0f;
-    if (s_b < -900.0f) {
-        const char *v = getenv("TUROK_NATIVE_MIPBIAS");
-        s_b = (v && v[0]) ? (float) atof(v) : 0.0f;
-        if (s_b != 0.0f) fprintf(stderr, "[tgfx_gl] LOD bias %+.2f (TUROK_NATIVE_MIPBIAS)\n", (double) s_b);
-    }
-    return s_b;
-}
-static int lit_override(void) {
-    static int s_o = -2;
-    if (s_o == -2) {
-        const char *v = getenv("TUROK_NATIVE_LITOVERRIDE");
-        s_o = (v && v[0]) ? atoi(v) : -1;
-        if (s_o >= 0) fprintf(stderr, "[tgfx_gl] u_lit FORCED to %d (TUROK_NATIVE_LITOVERRIDE)\n", s_o);
-    }
-    return s_o;
-}
+/* Fragment-shader constants (the shader keeps the matching uniforms): shade gain 1, alpha-edge
+ * threshold 0.19 (the RDP's TEX_EDGE coverage rule). UVs are always quantised (u_texQ); lit and fog
+ * truncation are off. */
+#define TGFX_GL_EDGE_REF 0.19f
 /* GBI-free S2 texgen: the interpreter's live lookat axes (see tgfx_native_set_lookat).
  * `s_tg_valid` is 0 until the first native marker publishes them, and the texgen branch is
  * then skipped (the mesh's own texcoords sample, i.e. the pre-texgen behaviour). */
@@ -314,14 +192,8 @@ static GLuint build_program(void) {
         "uniform vec3 u_ambient;\n"
         "uniform vec3 u_lcoeff[8];\n"
         "uniform vec3 u_lcol[8];\n"
-        /* TUROK_NATIVE_QUANT bitmask: 1 = int shade truncation, 2 = uint8 fog truncation,
-         * 4 = 1/32-texel UV truncation (CPU sets u_texQ=0).
-         * ★ THE TRUNCATION BITS (1 = shade, 2 = fog) DEFAULT OFF and stay off: measured worse
-         * (on the S6 sky, `TUROK_NATIVE_QUANT=7` cost mae 4.00 -> 7.65 when the tile shift was still
-         * unmodelled; see docs/gbi-free/findings/s6-sky-residual-is-not-fog.md). The UV bit (4) is a
-         * different story: once the iter-55 shift fix put the RDP tile shift into tex_scale, the
-         * quantizer became the FAITHFUL function and is net-positive — it is ON by default since
-         * iter 72 (see quant_mask()). */
+        /* u_qlit / u_qfog select integer shade / fog truncation; both are always 0. The UV
+         * quantiser (u_texQ) is always on: tex_scale carries the RDP tile shift. */
         "uniform int u_qlit;\n"
         "uniform float u_shadeGain;\n"
         "uniform int u_qfog;\n"
@@ -406,9 +278,7 @@ static GLuint build_program(void) {
         "uniform float u_alphaRef;\n"
         "uniform int u_opaque;\n"
         "uniform int u_edge;\n"
-        /* TEX_EDGE discard threshold. Fast3D hard-codes 0.19 (gfx_opengl.cpp:539); it is a uniform
-         * here only because it is the surviving suspect for the `map` residual's one-pixel cutout
-         * edges (iter 91) — TUROK_NATIVE_EDGEREF overrides it, default is the reference's 0.19. */
+        /* TEX_EDGE discard threshold (TGFX_GL_EDGE_REF). */
         "uniform float u_edgeref;\n"
         "uniform int u_amask;\n"
         "uniform float u_lod;\n"
@@ -424,9 +294,7 @@ static GLuint build_program(void) {
          * draw is painted with its own mesh-id colour instead of shading, so a captured frame tells
          * you WHICH draw owns each pixel. Non-destructive (a diagnostic mode, never the default). */
         "uniform vec4 u_idc;\n"
-        /* TEMP diagnostic (TUROK_TGFX_FOGVIS=1): paint this backend's own fog factor as greyscale,
-         * the native counterpart of the GBI-side TUROK_GBI_FOGVIS, so the two factors can be
-         * diffed pixel-for-pixel. */
+        /* u_fogvis: nonzero paints the fog factor as greyscale; the host always uploads 0. */
         "uniform int u_fogvis;\n"
         "out vec4 fragColor;\n"
         "#define WRAP(x, low, high) mod((x)-(low), (high)-(low)) + (low)\n"
@@ -1022,7 +890,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
-    if (getenv("TUROK_TEX_CENSUS")) {
+    if (turokEnv(TENV_TEX_CENSUS)) {
         unsigned sum = 0;
         const unsigned char *bp = (const unsigned char *) texels;
         for (int i = 0; bp && i < w * h * 4; i++) sum = sum * 31u + bp[i];
@@ -1069,23 +937,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                                 pot ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             }
-            /* ★ PROBE (TUROK_NATIVE_MAGFILTER=nearest|<n>): the per-draw TEXTFILT bit is NOT
-             * modelled here yet (see the OPEN above), so every native draw is bilinear while the
-             * GBI arm honours G_TF_POINT. On a hugely magnified surface (the S6 sky: a 64x64 texture
-             * stretched over the whole frame) nearest-vs-bilinear is a per-pixel difference with NO
-             * spatial shift, which is exactly the residual's shape. This lever makes the native side
-             * sample like a point-filtered draw so the hypothesis is measurable. Diagnostic only. */
-            {
-                static int s_mag = -2;
-                if (s_mag == -2) {
-                    const char *e = getenv("TUROK_NATIVE_MAGFILTER");
-                    s_mag = (e && *e && *e != '0') ? 1 : 0;
-                }
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, s_mag ? GL_NEAREST : GL_LINEAR);
-                if (s_mag && getenv("TUROK_NATIVE_MINFILTER_OFF")) {
-                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-                }
-            }
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
             s_textures[id].tex = tex; s_textures[id].w = w; s_textures[id].h = h;
@@ -1124,29 +976,7 @@ void tgfx_tex_release(TGfxTex t) {
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
-/* ============================ meshes ============================
-/* ★ RESOURCE LIFECYCLE TRACE (TUROK_NATIVE_MESHTRACE=<slot>). The iter-50 measurement found
- * that three live slots hold a GL buffer whose CONTENTS are not the vertices we uploaded (the
- * readback decodes as float data — `c=0000803f` is 1.0f little-endian — and projects to a
- * screen-filling wedge), which only has one explanation: the GL buffer NAME was deleted while the
- * slot still pointed at it, so glGenBuffers handed the same name to somebody else (Fast3D's own
- * float vertex buffers). This trace prints every create / final release of one slot with the
- * generated name and the owner, so the delete-vs-use ordering is read off the timeline instead
- * of guessed. */
-static int mtrace_wanted(int slot)
-{
-    static int s_slot = -2;
-    if (s_slot == -2) { const char *v = getenv("TUROK_NATIVE_MESHTRACE");
-                        s_slot = v ? atoi(v) : -1; }
-    return s_slot >= 0 && slot == s_slot;
-}
-static void mtrace(const char *op, int slot, int refs, unsigned vbo, int nv)
-{
-    static unsigned s_seq;
-    if (!mtrace_wanted(slot)) return;
-    fprintf(stderr, "[mtrace] n=%u op=%s slot=%d h=%d refs=%d vbo=%u nv=%d\n",
-            s_seq++, op, slot, slot + 1, refs, vbo, nv);
-}
+/* ============================ meshes ============================ */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxMesh h = tgfx_mesh_lookup(content_hash);
@@ -1188,7 +1018,6 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &cre_abuf);
         glBindVertexArray(s_vao);
         glGenBuffers(1, &s_meshes[id].vbo);
-        mtrace("create", id, 1, (unsigned) s_meshes[id].vbo, nv);
         /* ★ NAME-ALIAS GUARD (iter 50): a GL buffer name that two live slots both point at means
          * one of them will delete the other's storage (and a later glGenBuffers hands that name to a
          * different subsystem, which is how a static mesh ends up uploading 168 bytes of somebody
@@ -1201,17 +1030,6 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
                         id, (unsigned) s_meshes[id].vbo, j, (unsigned long long) s_meshes[j].hash);
         glBindBuffer(GL_ARRAY_BUFFER, s_meshes[id].vbo);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v, GL_STATIC_DRAW);
-        if (mtrace_wanted(id)) {   /* does the upload land at once? (separates "bad upload" from
-                                    * "someone overwrote the name later") */
-            TGfxVtxN64 *rb = (TGfxVtxN64 *) malloc((size_t) nv * sizeof(TGfxVtxN64));
-            if (rb) {
-                const GLint e0 = (GLint) glGetError();
-                glGetBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t) nv * sizeof(TGfxVtxN64)), rb);
-                fprintf(stderr, "[mtrace]   upload verify slot=%d nv=%d match=%d glerr(pre=%d,post=%d)\n",
-                        id, nv, memcmp(rb, v, (size_t) nv * sizeof(TGfxVtxN64)) ? 0 : 1, (int) e0, (int) glGetError());
-                free(rb);
-            }
-        }
         {
             GLuint ibo = 0;
             if (ni > 0 && idx) {
@@ -1285,8 +1103,6 @@ void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     /* PD-revision 4: refcounted — see tgfx_tex_release. */
-    mtrace((s_meshes[i].refs <= 1) ? "release+free" : "release", i, s_meshes[i].refs,
-           (unsigned) s_meshes[i].vbo, s_meshes[i].nverts);
     if (--s_meshes[i].refs > 0) return;
     for (int j = 0; j < s_nmesh; j++)
         if (j != i && s_meshes[j].used && s_meshes[j].vbo && s_meshes[j].vbo == s_meshes[i].vbo)
@@ -1442,12 +1258,8 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
      * material's (255,191,0)). */
     if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
     if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
-    {
-        int ov = lit_override();
-        if (s_u_lit >= 0)
-            glUniform1i(s_u_lit, (ov >= 0) ? ov : ((m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0));
-    }
-    if (s_u_shadeGain >= 0) glUniform1f(s_u_shadeGain, shade_gain());
+    if (s_u_lit >= 0) glUniform1i(s_u_lit, (m->key.flags & TGFX_MF_LIGHTING) ? 1 : 0);
+    if (s_u_shadeGain >= 0) glUniform1f(s_u_shadeGain, 1.0f);
     /* Texgen is per-material; the coefficients are per-frame (published by the interpreter at the
      * marker) and re-uploaded here so a de-duped material cannot inherit the previous flag. */
     if (s_u_texgen >= 0)
@@ -1479,7 +1291,7 @@ static void upload_material_uniforms(const TGfxMaterial *m) {
      * de-duped material still refreshes them, and a mixed frame cannot inherit the previous
      * section's coverage rule. */
     if (s_u_edge >= 0) glUniform1i(s_u_edge, s_tex_edge);
-    if (s_u_edgeref >= 0) glUniform1f(s_u_edgeref, native_edge_ref());
+    if (s_u_edgeref >= 0) glUniform1f(s_u_edgeref, TGFX_GL_EDGE_REF);
     if (s_u_amask >= 0) glUniform1i(s_u_amask, (m->key.flags & TGFX_MF_ALPHA_MASK) ? 1 : 0);
     if (s_u_2cyc  >= 0) glUniform1i(s_u_2cyc, s_cycle_2cyc);
     if (s_u_lod >= 0) glUniform1f(s_u_lod, 0.0f);
@@ -1494,7 +1306,6 @@ static void upload_uv_uniforms(const TGfxMaterial *m, float ts, float tt) {
     float qs = m ? m->tex_q_s : 0.0f;
     float qt = m ? m->tex_q_t : 0.0f;
     float ss = ts, st = tt;
-    if (!(quant_mask() & 4)) { qs = 0.0f; qt = 0.0f; }   /* A/B: UV quantization off */
     if (qs != 0.0f) ss = ts / qs; else qs = 0.0f;        /* ss == 1/(32*width) */
     if (qt != 0.0f) st = tt / qt; else qt = 0.0f;
     if (s_u_texQ   >= 0) glUniform2f(s_u_texQ,   qs, qt);
@@ -1506,12 +1317,10 @@ static void upload_uv_uniforms(const TGfxMaterial *m, float ts, float tt) {
  * the texture size (:2079): the GL convention puts texel CENTRES at k+0.5 while an N64 fixed-point
  * texcoord addresses the texel CORNER. Turok's world always sets G_TF_BILERP (tengine.c:1408) and only
  * the 2-D path (onscrn.c:3003) uses POINT, so the native path applies the bias whenever a texture is
- * bound. Lever TUROK_NATIVE_UVBIAS=0 restores the pre-bias behaviour so it can be A/B'd in place. */
+ * bound. */
 static void uv_bias_for(const TGfxMaterial *m, float *bs, float *bt) {
-    static int s_on = -1;
     *bs = 0.0f; *bt = 0.0f;
-    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_UVBIAS"); s_on = (v && v[0] == '0') ? 0 : 1; }
-    if (!s_on || !m || m->tex == TGFX_NULL) return;
+    if (!m || m->tex == TGFX_NULL) return;
     {   int ti = (int) m->tex - 1;
         if (ti >= 0 && ti < s_ntex && s_textures[ti].used && s_textures[ti].w > 0 && s_textures[ti].h > 0) {
             *bs = 0.5f / (float) s_textures[ti].w;
@@ -1534,18 +1343,14 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
     if (s_u_texScale >= 0) glUniform2f(s_u_texScale, texscale_s, texscale_t);
     upload_uv_uniforms(m, texscale_s, texscale_t);
     upload_uv_bias(m);
-    if (s_u_qlit >= 0) glUniform1i(s_u_qlit, (quant_mask() & 1) ? 1 : 0);
-    if (s_u_qfog >= 0) glUniform1i(s_u_qfog, (quant_mask() & 2) ? 1 : 0);
+    if (s_u_qlit >= 0) glUniform1i(s_u_qlit, 0);
+    if (s_u_qfog >= 0) glUniform1i(s_u_qfog, 0);
     if (s_u_useTex >= 0) glUniform1i(s_u_useTex, use_tex);
     if (m) {
         if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
         if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
     }
-    {   /* TEMP diagnostic: TUROK_TGFX_FOGVIS=1 -> fragment output is this backend's fog factor. */
-        static int s_on = -1;
-        if (s_on < 0) s_on = getenv("TUROK_TGFX_FOGVIS") ? 1 : 0;
-        if (s_u_fogvis >= 0) glUniform1i(s_u_fogvis, s_on);
-    }
+    if (s_u_fogvis >= 0) glUniform1i(s_u_fogvis, 0);
     /* Fog is applied exactly where the interpreter applies it: the section's material says
      * "no shade-alpha fog fold" (TGFX_MF_FOG) AND the display list has G_FOG set right now. Fast3D
      * computes per-vertex fog ONLY under `rsp.geometry_mode & G_FOG` (gfx_pc.cpp:1622); with the bit
@@ -1554,31 +1359,13 @@ static void set_frame_uniforms(const TGfxMaterial *m, float texscale_s, float te
      * GBI factor is 0 over the whole near/mid ground band while the ungated native path mixed
      * 0.10-0.28 of the fog colour in - the band's blue over-tint. */
     int fog = (m && (m->key.flags & TGFX_MF_FOG) && s_geom_fog && s_draw_fog) ? 1 : 0;
-    {   /* TUROK_NATIVE_FOGGATE=0 restores the ungated behaviour (A/B the fix). */
-        static int s_gate = -1;
-        if (s_gate < 0) { const char *v = getenv("TUROK_NATIVE_FOGGATE");
-                          s_gate = (v && v[0] == '0') ? 0 : 1; }
-        if (!s_gate) fog = (m && (m->key.flags & TGFX_MF_FOG)) ? 1 : 0;
-    }
-    {   /* TEMP diagnostic: TUROK_TGFX_NOFOG=1 disables fog on the native path to separate a
-         * transform bug from a fog-factor bug (both show as a uniform fog-coloured frame). */
-        static int s_nofog = -1;
-        if (s_nofog < 0) s_nofog = getenv("TUROK_TGFX_NOFOG") ? 1 : 0;
-        if (s_nofog) fog = 0;
-    }
     if (s_u_alphaRef >= 0) glUniform1f(s_u_alphaRef, s_alphaRef);
     if (s_u_opaque >= 0) glUniform1i(s_u_opaque, s_opaque);
     if (s_u_useFog >= 0) glUniform1i(s_u_useFog, fog);
     if (fog) {
         /* Fast3D: d->fog = clamp(z/w * fog_mul + fog_offset, 0, 255) with the RAW G_MOVEMEM values
          * (fog_mul = 128000/(max-min), fog_offset = (500-min)*256/(max-min)); the shader mirrors this. */
-        /* TEMP diagnostic (TUROK_TGFX_FOGSCALE=k): scale the native fog multiplier only, to measure
-         * the RATIO between the native and the GBI fog factor when the two paths disagree on a
-         * distance-gradient surface (a 2x error and a 1.05x error mean different bugs). */
-        static float s_fogscale = -1.0f;
-        if (s_fogscale < 0.0f) { const char *v = getenv("TUROK_TGFX_FOGSCALE");
-                                s_fogscale = v ? (float) atof(v) : 1.0f; if (s_fogscale <= 0.0f) s_fogscale = 1.0f; }
-        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, (float) s_fog_mul * s_fogscale);
+        if (s_u_fogMul >= 0) glUniform1f(s_u_fogMul, (float) s_fog_mul);
         if (s_u_fogOff >= 0) glUniform1f(s_u_fogOff, (float) s_fog_off);
         if (s_u_fogColor >= 0) glUniform4f(s_u_fogColor, s_fog_rgba[0] / 255.0f, s_fog_rgba[1] / 255.0f, s_fog_rgba[2] / 255.0f, 1.0f);
     }
@@ -1638,14 +1425,6 @@ void tgfx_bind_material(const TGfxMaterial *m) {
                             (pot && !no_mip) ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         }
-        /* Diagnostic sampler levers — applied HERE because this is the call that owns the state
-         * (a create-time write is overwritten by the per-draw block above). Defaults are inert. */
-        if (native_mag_point()) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        {   int mo = native_min_off();
-            if (mo == 1)      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            else if (mo == 2) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); }
-        {   float b = native_mip_bias();
-            if (b != 0.0f) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, b); }
     }
     if (s_u_tex >= 0) { glUseProgram(s_prog); glUniform1i(s_u_tex, 0); }
     /* SECOND TEXTURE UNIT (TGFX_MF_TEX1): bind the material's tile1 to unit 1 with the same wrap /
@@ -1712,68 +1491,16 @@ int tgfx_native_draw_supported(void) { return 1; }
  * without every game call site changing again. */
 int tgfx_native_seam_supported(uint32_t seam) { (void) seam; return 1; }
 
-/* TEMP diagnostic (TUROK_NATIVE_BOXLOG=1): print every native draw whose object AABB projects to a
- * LARGE screen area, with the material key, so a giant wedge/shard can be traced to the mesh that
- * produced it. Reports NDC bbox (x/y in [-1,1] = on screen) + the min w over the corners. */
-static void boxlog_draw(int i, const TGfxMaterial *mat, const float *mp)
-{
-    static int s_on = -1; static int s_n = 0;
-    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, wmin = 1e30f;
-    if (s_on < 0) s_on = getenv("TUROK_NATIVE_BOXLOG") ? 1 : 0;
-    if (!s_on || !mp || s_n > 6000) return;
-    for (int c = 0; c < 8; c++) {
-        const float p[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
-                             (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
-                             (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
-        const float x = p[0]*mp[0] + p[1]*mp[4] + p[2]*mp[8]  + mp[12];
-        const float y = p[0]*mp[1] + p[1]*mp[5] + p[2]*mp[9]  + mp[13];
-        const float w = p[0]*mp[3] + p[1]*mp[7] + p[2]*mp[11] + mp[15];
-        if (w < wmin) wmin = w;
-        if (w > 1e-6f) { float nx = x / w, ny = y / w;
-            if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
-            if (ny < y0) y0 = ny; if (ny > y1) y1 = ny; }
-    }
-    if (s_on) {
-        /* ★ FOG PARITY: Turok's fog is `clamp(z/w * fog_mul + fog_offset, 0, 255)` and its
-         * (mul, off) are ~(25600, -25344), i.e. `mul*(z/w - 0.99)`. The factor is therefore a
-         * HYPER-SENSITIVE function of z/w near 1 (Δz/w of 1e-3 = 25 fog units = 10 %), so a
-         * sub-percent difference in the decoded projection/modelview shows up as a big colour
-         * shift on a distance-gradient surface. Print the mesh's own factor range next to the
-         * NDC box so it can be compared with TUROK_FOGLOG's interpreter-side range. */
-        float f0 = 1e9f, f1 = -1e9f, zw0 = 1e9f, zw1 = -1e9f;
-        if (mp && s_meshes[i].verts) {
-            for (int k = 0; k < s_meshes[i].nverts; k++) {
-                const TGfxVtxN64 *v = &s_meshes[i].verts[k];
-                const float pz = (float)v->x*mp[2] + (float)v->y*mp[6] + (float)v->z*mp[10] + mp[14];
-                const float pw = (float)v->x*mp[3] + (float)v->y*mp[7] + (float)v->z*mp[11] + mp[15];
-                if (pw <= 1e-6f) continue;
-                const float zw = pz / pw;
-                const float f  = zw * (float)s_fog_mul + (float)s_fog_off;
-                if (zw < zw0) zw0 = zw; if (zw > zw1) zw1 = zw;
-                if (f  < f0)  f0  = f;  if (f  > f1)  f1  = f;
-            }
-        }
-        s_n++;
-        fprintf(stderr, "[box] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u ndc=(%.2f..%.2f, %.2f..%.2f) wmin=%.3f zw=(%.6f..%.6f) fog=(%.1f..%.1f)\n",
-                i, (int)s_meshes[i].index_count / 3,
-                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
-                mat ? mat->key.flags : 0u, mat ? mat->tex : 0u,
-                (double)x0, (double)x1, (double)y0, (double)y1, (double)wmin,
-                (double)zw0, (double)zw1, (double)f0, (double)f1);
-    }
-}
-
 /* ★ Per-mesh draw log (TUROK_NATIVE_MESHLOG="8,224"): one line per native draw of the listed
  * mesh INDICES (0-based; the handle is index+1) with the frame, the draw ordinal within the frame,
  * the APPLIED depth state and the transformed AABB. Written for the inter-seam questions a pixel
  * diff cannot answer — e.g. "does enabling seam X change another seam's draw at all, and how?"
- * (findings/s7-shadow-seam-breaks-under-native-world.md). Unlike ALPHALOG it filters, so it does
- * not hit the 4000-line cap while still showing every frame. */
+ * (findings/s7-shadow-seam-breaks-under-native-world.md). */
 static int meshlog_wanted(int i)
 {
     static char s_list[256]; static int s_on = -1;
     char buf[256], *p;
-    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_MESHLOG");
+    if (s_on < 0) { const char *v = turokEnv(TENV_NATIVE_MESHLOG);
                     s_on = 0; if (v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; } }
     if (!s_on) return 0;
     snprintf(buf, sizeof buf, "%s", s_list);
@@ -1794,7 +1521,7 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
     if (!meshlog_wanted(i) || !mp) return;
     {
         extern unsigned tgfx_native_frame_no(void);
-        if (s_frame == -2) { const char *v = getenv("TUROK_NATIVE_MESHLOG_FRAME");
+        if (s_frame == -2) { const char *v = turokEnv(TENV_NATIVE_MESHLOG_FRAME);
                              s_frame = (v && *v) ? atoi(v) : -1; }
         if (s_frame >= 0 && (int) tgfx_native_frame_no() != s_frame) return;
         {   static int s_lastfr = -1;
@@ -1929,15 +1656,15 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
 /* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF=1). Paint every native draw with its MESH
  * HANDLE encoded in the colour, with blending disabled and depth writes forced on, so a captured
  * frame is a "who drew this pixel" map. It answers the question the pixel diff cannot: when a
- * region of the native frame is wrong, which draw owns it? Pair it with TUROK_NATIVE_BOXLOG=1,
- * which prints that handle's material (cc/rm/flags/tex) — the two together localise a fidelity
- * defect to one material without ablation (and without the hole an ablation always leaves).
+ * region of the native frame is wrong, which draw owns it? Pair it with
+ * TUROK_NATIVE_MESHLOG, which prints that handle's material (cc/rm/flags/tex); together they
+ * localise a fidelity defect to one material without ablation.
  * Encoding: R = handle & 0xff, G = handle >> 8, B = 160 (a constant, so an un-attributable pixel
  * reads as background and not as handle 0). */
 static int idbuf_on(void)
 {
     static int s_on = -1;
-    if (s_on < 0) s_on = getenv("TUROK_NATIVE_IDBUF") ? 1 : 0;
+    if (s_on < 0) s_on = turokEnv(TENV_NATIVE_IDBUF) ? 1 : 0;
     return s_on;
 }
 
@@ -1953,7 +1680,7 @@ static int idbuf_on(void)
  *   - SKIPMESH/ONLYMESH (handle ablations) identify a *set* of draws but leave a hole, and a
  *     handle comparison is invalid across arms (mesh handles are creation-order dependent — see
  *     findings/s7-shadow-seam-breaks-under-native-world.md §45);
- *   - MESHLOG/BOXLOG print a draw's material and projected AABB, which bounds what it *can* cover
+ *   - MESHLOG prints a draw's material and projected AABB, which bounds what it *can* cover
  *     but not what it *did*.
  * This probe answers the only question that settles a residual: WHICH DRAW WROTE THIS PIXEL, in
  * draw order, with nothing projected. It is 1 glReadPixels per draw (a pipeline sync) so it is
@@ -1971,12 +1698,12 @@ static void pixwatch_init(void)
     const char *v;
     if (watch_on >= 0) return;
     watch_on = 0;
-    v = getenv("TUROK_NATIVE_WATCH");
+    v = turokEnv(TENV_NATIVE_WATCH);
     if (!v || !v[0]) return;
     if (sscanf(v, "%d,%d", &watch_x, &watch_y) != 2) return;
-    if ((v = getenv("TUROK_NATIVE_WATCH_FRAME")) && *v) watch_frame = atoi(v);
-    if ((v = getenv("TUROK_NATIVE_WATCH_SIZE")) && *v) sscanf(v, "%dx%d", &watch_w, &watch_h);
-    if ((v = getenv("TUROK_NATIVE_WATCH_ALL")) && *v) watch_cov_all = (*v != '0');
+    if ((v = turokEnv(TENV_NATIVE_WATCH_FRAME)) && *v) watch_frame = atoi(v);
+    if ((v = turokEnv(TENV_NATIVE_WATCH_SIZE)) && *v) sscanf(v, "%dx%d", &watch_w, &watch_h);
+    if ((v = turokEnv(TENV_NATIVE_WATCH_ALL)) && *v) watch_cov_all = (*v != '0');
     watch_on = 1;
     fprintf(stderr, "[watch] armed px=(%d,%d) frame=%d size=%dx%d\n",
             watch_x, watch_y, watch_frame, watch_w, watch_h);
@@ -1986,9 +1713,9 @@ typedef struct { float x, y, z, w, u, v; unsigned char c[4]; } ClipVtx;
 /* the clipped fan for the draw in progress (set by tgfx_draw_mesh_mvp, consumed by its GL block) */
 static ClipVtx *s_clipv;
 static int      s_nclip;
-/* iter 88: the SAME fan, kept past the draw so the pixel watch can ask which triangle covered the
- * watched pixel. With TUROK_NATIVE_NEARCLIP/pre-projection the submitted geometry is the CPU fan,
- * not mesh+mvp, so a coverage test that recomputed from the mesh would test geometry GL never saw. */
+/* The same fan, kept past the draw so the pixel watch can ask which triangle covered the watched
+ * pixel. With near clipping and pre-projection the submitted geometry is the CPU fan, not mesh+mvp,
+ * so a coverage test that recomputed from the mesh would test geometry GL never saw. */
 static ClipVtx *s_wclipv;
 static int      s_wnclip;
 
@@ -2257,7 +1984,7 @@ static int mesh_skipped(int i)
 {
     static char s_skip[512], s_only[512]; static int s_on = -1;
     if (s_on < 0) {
-        const char *v = getenv("TUROK_NATIVE_SKIPMESH"), *o = getenv("TUROK_NATIVE_ONLYMESH");
+        const char *v = turokEnv(TENV_NATIVE_SKIPMESH), *o = turokEnv(TENV_NATIVE_ONLYMESH);
         snprintf(s_skip, sizeof s_skip, "%s", v ? v : "");
         snprintf(s_only, sizeof s_only, "%s", o ? o : "");
         s_on = 1;
@@ -2265,58 +1992,6 @@ static int mesh_skipped(int i)
     if (s_only[0]) return !mesh_list_has(s_only, i);
     if (s_skip[0]) return mesh_list_has(s_skip, i);
     return 0;
-}
-
-/* GBI-free S2 alpha audit (TUROK_NATIVE_ALPHALOG=1): one line per native draw with the
- * material key, the PRIM/env alphas of the material, the decoded texel-alpha range of the
- * bound texture, and the render-state decisions the backend will apply. Answers "is this
- * draw's coverage transparency supplied by the texture, by PRIM alpha, or by neither?" */
-static void alphalog_draw(int i, const TGfxMaterial *mat, const float *mp)
-{
-    static int s_on = -1; static long s_n = 0;
-    if (s_on < 0) s_on = getenv("TUROK_NATIVE_ALPHALOG") ? 1 : 0;
-    if (!s_on) return;
-    if (s_n++ > 4000) return;
-    {
-        int amin = -1, amax = -1, tw = 0, th = 0;
-        float fogc = -1.0f;
-        if (mat && mat->tex != TGFX_NULL) {
-            int ti = (int) mat->tex - 1;
-            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
-                amin = s_textures[ti].amin; amax = s_textures[ti].amax;
-                tw = s_textures[ti].w; th = s_textures[ti].h;
-            }
-        }
-        if (mp && i >= 0 && i < s_nmesh) {   /* fog factor range over the AABB corners (shader v_fog) */
-            float fmn = 1e30f, fmx = -1e30f;
-            for (int c = 0; c < 8; c++) {
-                const float q[3] = { (c & 1) ? s_meshes[i].mx[0] : s_meshes[i].mn[0],
-                                     (c & 2) ? s_meshes[i].mx[1] : s_meshes[i].mn[1],
-                                     (c & 4) ? s_meshes[i].mx[2] : s_meshes[i].mn[2] };
-                const float z = q[0]*mp[2] + q[1]*mp[6] + q[2]*mp[10] + mp[14];
-                const float w = q[0]*mp[3] + q[1]*mp[7] + q[2]*mp[11] + mp[15];
-                if (w > 1e-6f) { float f = z / w * (float) s_fog_mul + (float) s_fog_off;
-                                 if (f < 0) f = 0; if (f > 255) f = 255;
-                                 if (f < fmn) fmn = f; if (f > fmx) fmx = f; }
-            }
-            if (fmn <= fmx) fogc = (fmn + fmx) * 0.5f;
-        }
-        fprintf(stderr, "[alpha] mesh=%d tris=%d cc=%u rm=%u fl=%08x tex=%u %dx%d texA=%d..%d"
-                        " prim=%u,%u,%u,%u env=%u,%u,%u,%u opaque=%d ref=%.2f edge=%d amask=%d useTex=%d"
-                        " fogMul=%d fogOff=%d fogA=%.0f fogCol=%u,%u,%u\n",
-                i, (int) s_meshes[i].index_count / 3,
-                mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
-                mat ? mat->key.flags : 0u, mat ? mat->tex : 0u, tw, th, amin, amax,
-                mat ? mat->prim[0] : 0, mat ? mat->prim[1] : 0,
-                mat ? mat->prim[2] : 0, mat ? mat->prim[3] : 0,
-                mat ? mat->env[0] : 0, mat ? mat->env[1] : 0,
-                mat ? mat->env[2] : 0, mat ? mat->env[3] : 0,
-                s_opaque, (double) s_alphaRef, s_tex_edge,
-                (mat && (mat->key.flags & TGFX_MF_ALPHA_MASK)) ? 1 : 0,
-                mat && mat->tex != TGFX_NULL ? 1 : 0,
-                (int) s_fog_mul, (int) s_fog_off, (double) fogc,
-                (unsigned) s_fog_rgba[0], (unsigned) s_fog_rgba[1], (unsigned) s_fog_rgba[2]);
-    }
 }
 
 /* ============================ PD-revision 3 consumer: the CPU near-clip ============================
@@ -2422,7 +2097,7 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
     /* Fast3D's per-vertex UV truncation (gfx_pc.cpp:1524) must also hold on the clipped path,
      * which computes uv on the CPU: u = floor(s*q)/(32*width) instead of s*tex_scale. */
-    const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+    const float qs = mat ? mat->tex_q_s : 0.0f, qt = mat ? mat->tex_q_t : 0.0f;
     const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
     float biasS, biasT;
 
@@ -2495,12 +2170,7 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
  *
  * This is also the shape the PICA backend needs (it already transforms on the CPU) and it is what
  * the CPU near-clipper consumes, so it removes a duplicate transform rather than adding one.
- * `TUROK_NATIVE_PREPROJ=0` restores the object-space + MVP submission (the A/B lever). */
-static int preproject_enabled(void) {
-    static int s_on = -1;
-    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_PREPROJ"); s_on = (v && v[0] == '0') ? 0 : 1; }
-    return s_on;
-}
+ */
 
 /* Transform + expand a mesh to a pre-projected vertex list (index order preserved, NO clipping).
  * The transform and the uv maths are the same expressions build_clipped uses above. */
@@ -2511,7 +2181,7 @@ static int build_projected(int i, const TGfxMaterial *mat, const float *mp, Clip
     GlMesh *gm = &s_meshes[i];
     const int nv = gm->nverts, ni = gm->nindices;
     const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
-    const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+    const float qs = mat ? mat->tex_q_s : 0.0f, qt = mat ? mat->tex_q_t : 0.0f;
     const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
     float biasS, biasT;
 
@@ -2550,26 +2220,8 @@ static int build_projected(int i, const TGfxMaterial *mat, const float *mp, Clip
     return ni;
 }
 
-/* ===================== PD-revision 3, PC side: depth-clamp beats the CPU clip =====================
- * ★ MEASURED (w0/frame120, mask s1,s2, EGL 640x480). The CPU near-clip (PD-revision 3) exists for the
- * PICA, which has NO `GL_DEPTH_CLAMP` — there, a triangle straddling the eye plane projects a garbage
- * vertex and the GPU hard-clips it, so the triangle must be CUT on the plane first. Desktop GL is the
- * opposite: `gfx_opengl.cpp:1130` enables `GL_DEPTH_CLAMP` for Fast3D and the native path shares that
- * context, so GL renders a straddling triangle correctly WITHOUT any cut — which is exactly what the
- * GBI arm we are diffing against does. Cutting it on PC therefore makes the native path differ from
- * its own reference for no reason: the cut changes BOTH the covered area AND the depth slope, and the
- * later geometry the interpreter lets through then fails the depth test. Measured on the exact draw:
- * staged record #8 = mesh 7 (18 tris, cc=12 rm=9 fl=0x5, `wmin = -153.8`, the near-straddling ground
- * plane) is the ONLY draw that paints the w0 residual band (`RANGE=0,8` alone already reproduces the
- * band's blue at 68.8 vs the reference 46.9), while `ONLYMESH` on that same mesh is pixel-perfect
- * precisely because Fast3D's later geometry then covers it.
- * So: the clip is a per-BACKEND capability, not a policy. GL = 0 (submit the triangles untouched, the
- * same bytes Fast3D submits), PICA = 1. `TUROK_NATIVE_NEARCLIP=1` forces it back on for A/B. */
-static int near_clip_enabled(void) {
-    static int s_on = -1;
-    if (s_on < 0) { const char *v = getenv("TUROK_NATIVE_NEARCLIP"); s_on = (v && v[0] == '0') ? 0 : 1; }   /* DEFAULT ON = today's behaviour; =0 is the A/B lever */
-    return s_on;
-}
+/* Near-plane handling in tgfx_draw_mesh_mvp: a mesh entirely behind the eye is dropped and a
+ * straddling one is cut on the plane by the CPU (build_clipped), as the PICA backend must. */
 
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
@@ -2577,13 +2229,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (!s_prog) return;
     if (mesh_skipped(i)) return;
     watch_proj = 0;
-    if (i >= 0 && i < s_nmesh && s_meshes[i].used) boxlog_draw(i, mat, mp);
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
     /* The interpreter's per-draw depth decision, applied per DRAW (not per bind) — see
      * tgfx_set_depth_state in turok_gfx.h. The bind path's depth guess from the render-mode id is
      * then overridden by the reference's own answer (ZMODE/Z_BUFFER are not expressible there). */
     apply_depth_state();
-    alphalog_draw(i, mat, mp);          /* after bind: reports THIS material's applied state */
     meshlog_draw(i, mat, mp);           /* filtered per-mesh/per-draw trace, with the depth state */
     /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
      * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
@@ -2606,7 +2256,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     /* PD-revision 3: classify against the eye plane BEFORE touching the GPU. BEHIND is invisible
      * (drop it - at warp 6000 that was 35 of 126 draws), STRADDLE must be clipped. */
-    if (near_clip_enabled()) {
+    {
         const int near_state = tgfx_mesh_near_state(m, mp);
         ClipVtx *clipv = NULL;
         int nclip = 0;
@@ -2625,7 +2275,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         }
         s_clipv = clipv; s_nclip = nclip;
     }
-    if (s_nclip < 3 && preproject_enabled() && mp && s_meshes[i].ibo) {
+    if (s_nclip < 3 && mp && s_meshes[i].ibo) {
         /* DEPTH PARITY (build_projected above): project on the CPU with the interpreter's own
          * expression and submit clip-space under an identity MVP, so a depth tie against another
          * draw resolves the same way on both paths. */
@@ -2755,7 +2405,7 @@ static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, co
     extern unsigned tgfx_native_frame_no(void);
     static int s_on = -1; static int s_n = 0; static long s_frame = -1; static int s_open = 0;
     if (s_on < 0) {
-        s_on = getenv("TUROK_NATIVE_DYNLOG") ? 1 : 0;
+        s_on = turokEnv(TENV_NATIVE_DYNLOG) ? 1 : 0;
         /* ★ FRAME-GATE THE CENSUS (2026-11-30). The old hard cap of 40 lines covered only the FIRST 40
          * dynamic draws of the whole run — i.e. the first few frames — so a question of the form
          * "what does the CAPTURE frame stage?" was unanswerable from this log (the same "the
@@ -2763,7 +2413,7 @@ static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, co
          * accumulator reset). TUROK_NATIVE_DYNFRAME=<n> logs ONLY frame n, uncapped; unset keeps the
          * first-40 behaviour for the per-draw debugging use. */
         /* "N"  = only frame N;  "N-" = frame N and every frame after (a sweep in ONE run). */
-        { const char *fs = getenv("TUROK_NATIVE_DYNFRAME");
+        { const char *fs = turokEnv(TENV_NATIVE_DYNFRAME);
           if (fs) { char *end = NULL; s_frame = strtol(fs, &end, 10); s_open = (end && *end == '-'); } }
     }
     if (!s_on || !mp) return;
@@ -2958,11 +2608,11 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     /* A TEXGEN dynamic draw is left on the object-space path: its uv comes from the vertex NORMAL
      * and the live lookat axes, and TGfxVtxDyn carries only a colour (no normal), so the CPU cannot
      * reproduce the shader's TEXGEN branch. */
-    if (preproject_enabled() && !ndc && mp
+    if (!ndc && mp
         && !(mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid)) {
         static ClipVtx *s_dclip; static int s_dcap;
         const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
-        const float qs = (mat && (quant_mask() & 4)) ? mat->tex_q_s : 0.0f, qt = (mat && (quant_mask() & 4)) ? mat->tex_q_t : 0.0f;
+        const float qs = mat ? mat->tex_q_s : 0.0f, qt = mat ? mat->tex_q_t : 0.0f;
         const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
         float biasS, biasT;
         uv_bias_for(mat, &biasS, &biasT);
