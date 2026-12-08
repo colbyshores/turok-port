@@ -331,6 +331,21 @@ static void k_setvol(uint16_t flags, int16_t v, int16_t t, int16_t r) {
  * Decode each packed Acmd by hand (the synth built w0/w1 in native order on the host, so no
  * byte-swap). `out`/`nSamples` are unused: the final A_SAVEBUFF carries the real DRAM output
  * pointer (info->data), so the mix lands there directly. */
+/* exp/synth-core1 instrument: per-opcode wall time of the mix (3DS system tick), enabled by
+ * turokAudioMixerProfile(1) (cfg `audio_prof`). Off = one predictable branch per command. */
+#ifdef PLATFORM_3DS
+extern unsigned long long svcGetSystemTick(void);
+#endif
+static int s_prof;
+static unsigned long long s_prof_t[16];
+static unsigned s_prof_n[16];
+void turokAudioMixerProfile(int on) { s_prof = on; }
+void turokAudioMixerProfileTake(unsigned long long t[16], unsigned n[16])
+{
+    int k;
+    for (k = 0; k < 16; k++) { t[k] = s_prof_t[k]; n[k] = s_prof_n[k]; s_prof_t[k] = 0; s_prof_n[k] = 0; }
+}
+
 void turokAudioMixer(Acmd *list, s32 len, s16 *out, s32 nSamples) {
     static int  s_dump = -1;
     static long s_calls = 0, s_op[16];
@@ -341,6 +356,9 @@ void turokAudioMixer(Acmd *list, s32 len, s16 *out, s32 nSamples) {
         uint32_t w0 = list[i].words.w0;
         uint32_t w1 = list[i].words.w1;
         uint8_t  op = (uint8_t)(w0 >> 24);
+#ifdef PLATFORM_3DS
+        unsigned long long pt0 = s_prof ? svcGetSystemTick() : 0;
+#endif
         if (s_dump && op < 16) s_op[op]++;
         switch (op) {
         case A_SEGMENT:   break;                                    /* seg 0 identity */
@@ -368,6 +386,9 @@ void turokAudioMixer(Acmd *list, s32 len, s16 *out, s32 nSamples) {
         case A_POLEF:     break;   /* reverb low-pass — AL_FX_NONE, not emitted (stub) */
         default:          break;
         }
+#ifdef PLATFORM_3DS
+        if (s_prof) { s_prof_t[op & 15] += svcGetSystemTick() - pt0; s_prof_n[op & 15]++; }
+#endif
     }
     if (s_dump && (++s_calls % 50) == 0)
         fprintf(stderr, "[amix] %ld fr: ADPCM=%ld RESAMP=%ld ENVMIX=%ld MIX=%ld | inpk=%d gain=%d voldry=%d\n",

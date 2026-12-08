@@ -146,6 +146,9 @@ static struct {
 } sAst;
 static int sCore = -1;                        /* the core the audio thread actually runs on */
 static int sMixUnlocked = 0;                  /* cfg synth_unlock_mix, latched at thread start */
+static int sProf = 0;                         /* cfg audio_prof: per-opcode mix profile in the [audio] line */
+extern void turokAudioMixerProfile(int on);
+extern void turokAudioMixerProfileTake(unsigned long long t[16], unsigned n[16]);
 
 void audioSynthLock(void)
 {
@@ -288,6 +291,14 @@ static void audioThreadMain(void *arg)
                             (unsigned)(sAst.mix / sAst.frames / us), (unsigned)(sAst.mixMax / us),
                             (unsigned)(sAst.holdMax / us), sAst.waitN,
                             (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
+                if (sProf) {   /* per-opcode mix cost, us per synthesized frame (A_* numbering: PR/abi.h) */
+                    unsigned long long pt[16]; unsigned pn[16]; char b[256]; int k, o = 0;
+                    turokAudioMixerProfileTake(pt, pn);
+                    for (k = 0; k < 16 && o < (int)sizeof b - 32; k++)
+                        if (pn[k]) o += snprintf(b + o, sizeof b - o, " op%d=%uus/%u", k,
+                                                 (unsigned)(pt[k] / us / sAst.frames), pn[k] / sAst.frames);
+                    plat3dsLogv("[audio] mixprof per frame:%s", b);
+                }
                 memset(&sAst, 0, sizeof sAst);
                 sAst.t0 = now;
             }
@@ -306,6 +317,7 @@ void audioThreadStart(void)
     if (sActive) return;
     RecursiveLock_Init(&sSynthLock);
     { extern int g_cfg_synth_unlock_mix; sMixUnlocked = g_cfg_synth_unlock_mix ? 1 : 0; }
+    { extern int g_cfg_audio_prof; sProf = g_cfg_audio_prof ? 1 : 0; turokAudioMixerProfile(sProf); }
     sQuit = 0;
 
     APT_CheckNew3DS(&isN3ds);
@@ -315,9 +327,11 @@ void audioThreadStart(void)
      * (needs APT_SetAppCpuTimeLimit). Fall back to the app core if the requested core refuses. */
     core = isN3ds ? 2 : 1;
     if (core == 1) {
-        Result r = APT_SetAppCpuTimeLimit(30);
+        extern int g_cfg_audio_core1_pct;
+        u32 pct = (g_cfg_audio_core1_pct >= 5 && g_cfg_audio_core1_pct <= 80) ? (u32) g_cfg_audio_core1_pct : 30u;
+        Result r = APT_SetAppCpuTimeLimit(pct);
         extern void plat3dsLogv(const char*, ...);
-        plat3dsLogv("[audio] APT_SetAppCpuTimeLimit(30) rc=0x%08lx", (unsigned long) r);
+        plat3dsLogv("[audio] APT_SetAppCpuTimeLimit(%lu) rc=0x%08lx", (unsigned long) pct, (unsigned long) r);
     }
 
     sThread = threadCreate(audioThreadMain, NULL, 256 * 1024, prio, core, false);
