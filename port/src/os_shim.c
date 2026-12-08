@@ -352,6 +352,9 @@ void osViSwapBuffer(void *frameBuf)
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */
     g_turok_hb++;                /* heartbeat: the audio-thread watchdog reads this to detect a stall */
+#ifdef PLATFORM_3DS
+    { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
+#endif
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
     { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
 #endif
