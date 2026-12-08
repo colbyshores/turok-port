@@ -1,8 +1,9 @@
 # Turok: Dinosaur Hunter — PC / Nintendo 3DS Port
 
-A work-in-progress port of *Turok: Dinosaur Hunter* (Nintendo 64, 1997) to PC and
+A playable port of *Turok: Dinosaur Hunter* (Nintendo 64, 1997) to PC and
 Nintendo 3DS, built from the original Iguana/Acclaim engine source rather than a
-decompilation or ROM hack.
+decompilation or ROM hack. The full game is playable; updates and fixes
+continue to land.
 
 The current renderer is a **state-driven native renderer**. The game builds an
 ordered native draw stream, which is replayed by an OpenGL backend on PC and a
@@ -12,9 +13,9 @@ used by current builds.
 > **Source only — no game data is included.** You must supply your own legally
 > obtained game data. See **Required files** below.
 
-## Current status
+## Status
 
-- Boots from the legal screen into gameplay on PC and Nintendo 3DS.
+- Playable from the legal screen through the campaign on PC and Nintendo 3DS.
 - Stereoscopic 3D on 3DS, controlled by the physical 3D slider; New 3DS CPU
   speedup is requested at startup.
 - Original game logic, animation, AI, collision, music, sound effects, options,
@@ -23,7 +24,7 @@ used by current builds.
   same game and native draw stream through its Citro3D backend.
 - Normal areas generally run at the 3DS build's 30 fps present cap. Dense
   scenes — especially the opening temple cinematic and enemy-heavy areas — can
-  still drop below that. Performance work is ongoing.
+  still drop below that. Performance tuning continues.
 - External HD texture packs are **not supported yet**. Texture residency and
   level-load warming are the next planned work; see **Roadmap**.
 
