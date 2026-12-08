@@ -277,6 +277,12 @@ release-3dsx: $(OUTPUT).elf $(CIA_DIR)/icon.smdh $(CIA_ROMFS)/baserom.us.v12.z64
 # Force a clean build so no stale diagnostic .o files (e.g. a TUROK_DIAG_APPINIT build)
 # survive into a shipped artifact — same guard rationale as forsaken's `release`.
 release:
+ifeq ($(TUROK_HW_HARNESS),1)
+	$(error TUROK_HW_HARNESS must never ship: a release build must not self-quit or chain-load)
+endif
+ifdef TUROK_AUTOQUIT
+	$(error TUROK_AUTOQUIT must never ship)
+endif
 	@echo "[release] clean build for a fresh, diagnostic-free tree..."
 	@$(MAKE) -f Makefile.3ds clean
 	@echo "[release] building self-contained CIA + 3dsx (retail ROM bundled)..."

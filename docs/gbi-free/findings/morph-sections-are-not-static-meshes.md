@@ -3,7 +3,7 @@ title: "Morph nodes (nParts >= 3) are not static meshes — the S1 VBO is stale 
 type: finding
 status: active
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-12-05
 source: ralph
 confidence: high
 project: turok
@@ -65,11 +65,48 @@ being morphed.
 ## Implications
 - **Sentinel for "can this section be a static mesh?"** — anything reachable by an in-place vertex
   rewrite must be excluded or made dynamic. In Turok the only in-place `Vtx` writer is
-  `CGeometry__Morph`, so `nParts >= 3` is a complete test today; if another writer appears, extend
-  the test rather than the comment.
-- The perf follow-up (not done) is `tgfx_mesh_update_verts()`: morph nodes are small (a portal is
-  a handful of sections), so the correct shape is "rebuild/re-upload the destination section's VBO
-  when `m_cMorph` changes" rather than a permanent GBI fallback. Worth doing only if a portal ever
-  shows up in a perf profile.
+  `CGeometry__Morph`. The test is "is this section a `CGeometry__Morph` destination?" — **not**
+  `nParts >= 3` alone, which also selects switchable-model parts (see Resolution); if another writer
+  appears, extend the test rather than the comment.
+- `tgfx_mesh_update_verts()` is now implemented (see Resolution): `CGeometry__Morph` re-uploads the
+  destination section's live Vtx array and refreshes its object-space AABB. This replaces both the
+  permanent GBI fallback and the earlier "skip every `nParts >= 3` node" over-correction.
 - Related: `TGfxMesh` content-hash dedup means a stale mesh could also be *shared* with a
-  correctly-built section; excluding the build avoids seeding such a hash entry.
+  correctly-built section; multi-part sections are therefore salted per section (see Resolution).
+
+## Resolution (iter 35)
+
+**The earlier fix was over-broad.** `nParts >= 3` is not only CGeometry__Morph's gate — it is also how
+`AI_OBJECT_CHARACTER_HUMAN1` ("only human with switchable models") and the player select a PART
+through `CGameObjectInstance__GetModelIndex`, and every such part is a complete static model. The
+old "do not build a mesh for `nParts >= 3`" rule therefore left switchable-model limbs/hands and the
+water mesh unmapped. The port never emits the section's Gfx DL in the `PLATFORM_PORT` build (it is
+not merely gated by `TUROK_GBI_DL=0`), so there was no fallback and they drew nothing.
+
+The fix:
+- Build a native mesh for **every** part (`CGeometry__Decompress`), salting the dedup hash per
+  section so a morph destination cannot alias a frame-source part's mesh.
+- `CGeometry__Morph` calls `tgfx_mesh_update_verts()` on the destination section's mesh after each
+  in-place blend. GL (`tgfx_gl.c`) does a `glBufferSubData`; C3D (`tgfx_c3d.c`) memcpy's into the
+  retained linearAlloc vertex copy that the draw expands per vertex (the BufInfo is build-once and
+  is not today's draw source; a revived BufInfo path would need `GSPGPU_FlushDataCache`). Both
+  refresh the object-space AABB used by the near-clipper.
+
+Evidence (EGL 640x480, `TUROK_GBI_DL=0`, A/B lever `TUROK_NATIVE_MORPHFIX=0` = old skip):
+- `TUROK_NATIVE_MULTIPARTLOG=1` at warp 0: fix-off builds **0** multi-part sections / **0** morph
+  updates; fix-on builds **34** sections and performs live morph updates every frame (mesh 194,
+  36 verts).
+- The scenes used for the earlier census (w0, w6000 frame 120) are pixel-identical between arms —
+  their multi-part geometry is off-screen at spawn, exactly as this finding predicted.
+- A warp×yaw sweep found the geometry on screen at warp 3000 / yaw 1.571: fix-on adds a 66-pixel
+  thin object that fix-off omits, and changes **nothing** in every other sampled cell (no
+  regression). Full-frame validation of a large portal is still limited by the fixed headless camera.
+
+**Open before hw-soak:** building every part turns each `nParts >= 3` section into a retained C3D
+`linearAlloc` mesh (~188 morph sections plus humanoid switchable parts). Measure the linear heap with
+the `[tgfx3ds] seam live … total=KB` instrument before a hardware run; the build still compiles, but
+the device budget is unmeasured. Full visual confirmation of the humanoid/hand/large-portal cases is
+still blocked by the fixed headless camera.
+
+Both changed TUs compile for PC (`tools/build_port.sh`) and 3DS (`make -f Makefile.3ds`); the C3D
+vertex update has not been exercised on hardware.

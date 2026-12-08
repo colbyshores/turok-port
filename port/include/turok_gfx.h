@@ -391,7 +391,6 @@ void turok_native_walk_matrix_n64(int flags, const void *mtx);  /* decode + feed
 void turok_native_walk_lights1(const void *lights1);            /* gSPSetLights1 feed, DL=0 */
 void turok_native_walk_lookat_pair(const void *la);             /* gSPLookAt feed, DL=0 */
 void turok_native_walk_pop(void);
-void turok_native_walk_reset(void);
 /* The light count (the RSP's NUMLIGHT word — it COUNTS the ambient) and the light records (the
  * RSP's MOVEMEM, which carries the record's address and is copied at walk time). */
 void turok_native_walk_num_lights(int n);
@@ -400,27 +399,13 @@ void turok_native_walk_lookat(int index, const void *data);
 /* Publish the light state for the draw that is about to happen: the interpreter's own layout and
  * its own coefficient expression, applied to the native modelview stack. */
 void turok_native_publish_lights(void);
-/* Todo 8: fog/combiner/depth/aspect — the last interpreter-published state at the S2 marker.
- * Same takeover pattern as the lights above: the walk feeds the native path its OWN copies
- * (fog word from G_MW_FOG, fog colour from the SETFOGCOLOR handler, geometry/other modes
- * from their mode handlers, aspect operands from gfx_update_aspect_mode), and
- * turok_native_publish_state() applies the interpreter's OWN expressions to those copies
- * and calls the same backend setters (tgfx_set_fog / set_geom_fog / set_draw_fog /
- * set_cycle_2cyc / set_depth_state / tgfx_native_set_aspect). The interpreter then publishes
- * nothing for the native path at the marker; its rsp/rdp values remain only as the state
- * oracle's reference side. Values are the RSP's (see gbi.h), restated locally in
- * tgfx_common.c so this header stays free of N64 headers. */
-void turok_native_walk_fog(int16_t mul, int16_t offset);
-void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+/* Mode feeds for the funnel mirrors the migrated draw sites inherit: `render_mode` keeps the
+ * exact last render-mode word, `geometry_mode` maintains the G_FOG/G_ZBUFFER mirrors. The
+ * explicit per-draw state is supplied by each site from its OWN ops; these feeds no longer
+ * publish backend state. Values are the RSP's (see gbi.h), restated locally in tgfx_common.c
+ * so this header stays free of N64 headers. */
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
-void turok_native_walk_other_mode(uint32_t h, uint32_t l);
 void turok_native_walk_render_mode(uint32_t combined);   /* c0|c1 of gDPSetRenderMode */
-void turok_native_walk_cycle_type(uint32_t cyc);         /* G_CYC_* pre-shifted word */
-void turok_native_walk_fog_position(int min, int max);   /* gSPFogPosition(min,max) */
-void turok_native_walk_depth_source(int prim);           /* gDPSetDepthSource */
-void turok_native_walk_aspect(float ofs, float scale, float ratio);
-void turok_native_walk_aspect_fb(int fb_active);
-void turok_native_publish_state(void);
 /* The interpreter cleared its coefficient cache at this point; the native path's cache must be
  * cleared at the same points (gfx_pc.cpp's gfx_sp_vertex and the S2 marker). */
 void turok_native_lit_cache_cleared(void);
@@ -483,12 +468,17 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
+int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
 void    tgfx_tex_release(TGfxTex t);
 
 /* ---------- static meshes ---------- */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash);
 TGfxMesh tgfx_mesh_lookup(uint64_t content_hash);
 void     tgfx_mesh_release(TGfxMesh m);
+/* Morph nodes rewrite their destination section's Vtx array in place every frame
+ * (CGeometry__Morph). Re-upload the live array and refresh the object-space AABB so the
+ * near-clip path sees the current pose. `nv` must equal the count the mesh was created with. */
+void     tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
 void     tgfx_draw_mesh(TGfxMesh m);
 
@@ -525,6 +515,7 @@ void tgfx_owner_begin(const void *owner);   /* tag subsequent create calls with 
 void tgfx_owner_end(void);
 void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
 int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
+int  tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle);  /* adopt under an explicit owner, restoring the current one */
 int  tgfx_owner_selftest(void);   /* TUROK_NATIVE_OWNERTEST=1: falsifiable ownership contract */
 void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak probe) */
 
@@ -547,11 +538,17 @@ void     tgfx_mat_invalidate(void);
  * draw dedup-skips a write it needs (this was the gray-world bug). Choose the NARROWEST drop:
  * re-issuing an unchanged C3D_SetTexEnv is the documented PICA opaque-alpha quirk the TEV
  * dedup exists to avoid.
- *   tgfx_mat_invalidate_depth() — depth compare/write-mask + map only (mid-frame viewmodel
+ *   tgfx_mat_invalidate_depth() - depth compare/write-mask + map only (mid-frame viewmodel
  *                                 clear); leaves the TEV stage shadow untouched.
- *   tgfx_mat_invalidate_cull()  — cull only (setupPipeline's per-frame C3D_CullFace(NONE));
- *                                 no-op at the default cull, matters under `natcull`. */
+ *   tgfx_mat_invalidate_cull()  - cull only (setupPipeline's per-frame C3D_CullFace(NONE));
+ *                                 no-op at default cull, matters under `natcull` (from master 4501be4). */
 void     tgfx_mat_invalidate_depth(void);
+void     tgfx_c3d_texbind_invalidate(void);   /* drop the unit-0 texture-bind dedup shadow */
+void     tgfx_c3d_program_bind_native(void);  /* select the native program only if it is not already selected */
+void     tgfx_c3d_program_note_compat(void);  /* the compatibility program was selected by the replay/backend */
+int      tgfx_c3d_program_is_native(void);    /* current program ownership, for replay transitions */
+/* Cull-only drop for a per-frame direct C3D_CullFace (setupPipeline). Forces the next native draw to
+ * re-emit cull without touching the TEV/depth/blend shadows. */
 void     tgfx_mat_invalidate_cull(void);
 void     tgfx_note_pipeline_lost(void);
 
@@ -561,9 +558,9 @@ void     tgfx_note_pipeline_lost(void);
  * native draw issued from CGeometry__DrawSection (build phase) is WIPED by that clear, and
  * one issued after gfx_run lands on top of the HUD. Fix: DrawSection STAGES the draw and
  * emits a gDPNoOpTag marker in the section's display-list slot; when Fast3D walks the marker
- * it calls tgfx_native_replay() with its LIVE MP matrix (rsp.MP_matrix), so the native draw
- * executes in exact DL order with the correct transform — no dependence on the game-fed
- * matrix mirror. The staged list is per-frame; tgfx_native_end_frame() clears it AFTER the
+ * it calls tgfx_native_replay() with the marker index; the replay draws with the MP captured
+ * for that record at STAGE time, so the native draw executes in exact DL order with the
+ * correct transform — no dependence on the game-fed matrix mirror. The staged list is per-frame; tgfx_native_end_frame() clears it AFTER the
  * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7 / §41.2.
  * Do NOT move that rewind to start-of-frame: once the C3D stereo replay reads the list
  * twice during end_frame, resetting before the replay completes frees slots still in use.
@@ -650,7 +647,49 @@ void     tgfx_c3d_tex0_tev(void);
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */
-uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat);  /* -> idx+1, 0 = failed */
+/* ★ Explicit per-draw state (T1): the fog/combiner/depth/aspect values a staged draw owns.
+ * Filled by the call site and carried in the record, so a staged draw does not depend on any
+ * mutable global walk copy. Every draw staging entry point requires it. */
+typedef struct {
+    uint8_t  fog[4];
+    int16_t  fmul, foff;
+    uint8_t  gf, df, cy2;
+    uint8_t  dt, du, dc, dsp, zm;
+    float    ao, asc, arat;
+    int      afb;
+} TGfxDrawState;
+
+/* Frame-owned explicit state (T2 option A): tengine initialises it with the frame's initial RSP
+ * state and updates it wherever it drives the frame's fog / cycle type / depth source. Migrated
+ * draw sites start from this base and override only the fields their own ops set, so they never
+ * read inherited walk state. `tgfx_drawstate_apply_rendermode` decodes one gDPSetRenderMode
+ * word (c0|c1) into the blend-alpha-fog / Z-update / Z-compare / Z-mode fields, mirroring the
+ * interpreter's SETOTHERMODE_L + gfx_compute_depth_state. */
+void tgfx_drawstate_frame_init(void);   /* identity + G_ZBUFFER + 1-cycle (rspinit_dl)          */
+void tgfx_drawstate_frame_fog(uint8_t r, uint8_t g, uint8_t b, int gf);
+void tgfx_drawstate_frame_fog_position(int min, int max);   /* gSPFogPosition arithmetic */
+void tgfx_drawstate_frame_cycle(uint32_t cyc);         /* G_CYC_* pre-shifted word            */
+void tgfx_drawstate_frame_depth_source(int prim);      /* gDPSetDepthSource                   */
+const TGfxDrawState *tgfx_drawstate_get_frame(void);
+/* The exact word of the most recent render-mode emit, tracked globally in
+ * turok_native_walk_render_mode. A draw site that inherits its render mode (emitted by
+ * another TU or earlier in its own) decodes df/du/dc/zm from this instead of re-reading
+ * inherited state — valid only while NO render-mode emit runs between the emit it needs and
+ * its stage. */
+uint32_t tgfx_drawstate_last_rendermode(void);
+/* Funnel mirrors of the geometry-mode bits (G_FOG / G_ZBUFFER), maintained inside
+ * turok_native_walk_geometry_mode. A draw site that inherits its geometry state reads these
+ * instead of re-reading inherited state — same no-intervening-emit rule as the render-mode mirror. */
+int tgfx_drawstate_last_geomfog(void);
+int tgfx_drawstate_last_zbuf(void);
+void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word);
+
+/* Explicit-state entry points: the record is filled from the caller's `st` and never reads
+ * inherited state. */
+uint32_t tgfx_native_stage_state(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st);
+uint32_t tgfx_native_stage_dyn_state(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                                     int prim, const TGfxDrawState *st);
+uint32_t tgfx_native_stage_tint_state(const uint8_t rgba[4], const TGfxDrawState *st);
 /* TUROK_NATIVE_ONLYMESH="a,b" filter: returns 0 (-> fall back to the GBI path for this section)
  * for meshes not listed, so a single mesh's native draw can be A/B-ed against the interpreter's
  * rendering of the SAME mesh with the rest of the frame held identical. 1 = selected/unset. */
@@ -734,24 +773,16 @@ enum { TGFX_NEAR_IN = 0, TGFX_NEAR_STRADDLE = 1, TGFX_NEAR_BEHIND = 2 };
 extern const unsigned char g_turok_cc_selectors[TGFX_CC_COUNT][16];
 void     tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp);
 
-/* ★ S6/S8 — the DYNAMIC sibling of tgfx_native_stage(). A world-space triangle fan that changes
+/* ★ S6/S8 — the DYNAMIC staging entry point. A world-space triangle fan that changes
  * every frame (Turok's sky fan, and later particles/fx) cannot ride a content-hashed static
  * mesh, so it is staged as COPIES of float vertices in a per-frame pool and replayed at its
- * NOOP marker with the interpreter's LIVE MVP — the same ordering + transform contract as S2
- * (a draw issued from the DL BUILD phase has no MVP yet; see tgfx_native_stage).
+ * NOOP marker with the MP captured at STAGE time — the same ordering + transform contract as S2
+ * (a draw issued from the DL BUILD phase has no live MVP at replay; see tgfx_native_stage_state).
  * Positions are WORLD space (the sky's modelview is the identity `mtx_identity`), colours are
  * the per-vertex shade (TGfxVtxDyn.rgba == N64 vtx cn), and `prim` is a TGfxPrim. */
-uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, int prim);
 /* Backend half of the above (called from tgfx_native_replay). */
 void     tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int prim);
-
-/* ★ S13 — the fullscreen tint (`CEngineApp__RenderTint`, tengine.c). Builds and stages the ONE
- * record the tint needs (a whole-viewport PRIMITIVE quad, alpha-blended, depth off) and returns
- * its 1-based stage index (0 = not staged); the CALLER emits the marker next to the DL, exactly
- * like every other staged consumer. Rides tgfx_native_stage_dyn, so no backend work is added:
- * the QUADS_NDC replay already renders screen-space verts under an identity MVP. */
-uint32_t tgfx_native_stage_tint(const uint8_t rgba[4]);
 
 /* ---------- dynamic geometry (particles, fx, HUD) ---------- */
 /* TGFX_PRIM_LINES (S11): an EVEN-length list of independent SEGMENTS (v[0]-v[1], v[2]-v[3], …),

@@ -1110,6 +1110,10 @@ TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
         if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
     return TGFX_NULL;
 }
+int tgfx_tex_alive(TGfxTex h) {
+    int i = (int) h - 1;
+    return i >= 0 && i < s_ntex && s_textures[i].used;
+}
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
@@ -1250,6 +1254,32 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
     for (int i = 0; i < s_nmesh; i++)
         if (s_meshes[i].used && s_meshes[i].hash == content_hash) return (TGfxMesh)(i + 1);
     return TGFX_NULL;
+}
+/* Morph destination sections (CGeometry__Morph) blend new positions/normals into the live Vtx
+ * array each frame. Refresh the static VBO in place and the CPU copy/AABB the near-clipper uses.
+ * Same context discipline as create: Fast3D owns the bindings at rest (MIXED-MODE HAZARD #2). */
+void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
+    int i = (int)m - 1;
+    if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
+    if (!v || nv <= 0 || nv != s_meshes[i].nverts || !s_meshes[i].verts) return;
+    {
+        GLint cre_vao = 0, cre_abuf = 0;
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cre_vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &cre_abuf);
+        glBindVertexArray(s_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
+        glBufferSubData(GL_ARRAY_BUFFER, 0,
+                        (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxN64)), v);
+        glBindVertexArray((GLuint) cre_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, (GLuint) cre_abuf);
+    }
+    memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
+    { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
+      for (int j = 0; j < nv; j++) {
+          const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
+          for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+      }
+      for (int k = 0; k < 3; k++) { s_meshes[i].mn[k] = mn[k]; s_meshes[i].mx[k] = mx[k]; } }
 }
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
@@ -1403,6 +1433,15 @@ static void attribs_dyn(void) {
  * when tgfx_bind_material() de-dups the material key and skips the rest. */
 static void upload_material_uniforms(const TGfxMaterial *m) {
     if (!m) return;
+    /* prim/env are per-MATERIAL, not per-key: two materials can share the dedup key
+     * (combine/render/flags + tex + scales) while carrying different prim/env colours,
+     * and tgfx_bind_material() only uploads them (in set_frame_uniforms) when the bind
+     * is not de-duped. Uploading here — on every draw — keeps a de-duped draw from
+     * inheriting the previous draw's prim/env (measured: title logo bevels and the
+     * fx6000 boss arena shaded x0.59 by a stale prim (150,113,0) in place of the
+     * material's (255,191,0)). */
+    if (s_u_prim >= 0) glUniform4f(s_u_prim, m->prim[0] / 255.0f, m->prim[1] / 255.0f, m->prim[2] / 255.0f, m->prim[3] / 255.0f);
+    if (s_u_env  >= 0) glUniform4f(s_u_env,  m->env[0] / 255.0f,  m->env[1] / 255.0f,  m->env[2] / 255.0f,  m->env[3] / 255.0f);
     {
         int ov = lit_override();
         if (s_u_lit >= 0)
@@ -2699,7 +2738,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     pixwatch_draw('M', i, mat, mp);
 }
 
-/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn() and replayed by
+/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn_state() and replayed by
  * the interpreter at its NOOP marker, so it lands at its DL position with the LIVE MVP (same
  * contract as tgfx_draw_mesh_mvp — see the ordering note in turok_gfx.h). The sky fan is the
  * first user: 12 world-space triangles, modelview identity, per-vertex shade carrying the
@@ -2858,7 +2897,9 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     ClipVtx *dclip = NULL;
     int ndclip = 0;
     if (!s_inited) tgfx_init();
-    if (!s_prog || v == NULL || nv < 3) return;
+    if (!s_prog || v == NULL) return;
+    if (prim == TGFX_PRIM_LINES) { if (nv < 2) return; }
+    else if (nv < 3) return;
     watch_proj = 0;
     if (mat) tgfx_bind_material(mat);
     apply_depth_state();

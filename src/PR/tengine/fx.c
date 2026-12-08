@@ -832,7 +832,35 @@ static void FxSwooshFlush(Gfx **ppDLP, TGfxMaterial *pmat)
 {
 	if (s_fxSwooshN >= 3)
 	{
-		UINT32 idx = tgfx_native_stage_dyn(s_fxSwooshStage, s_fxSwooshN, pmat, TGFX_PRIM_TRIS) ;
+		/* T4: the swoosh owns its draw state. Every state op that reaches this stage is the
+		 * prologue in CFxSystem__Draw (fx.c:1453-1456) — cycle, render mode and geometry mode
+		 * are all fed there and NOTHING between it and this stage emits another one, so each
+		 * field below is derived from those own ops, not from the frame base's cycle/fog gate. */
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		/* fog rgb + fmul/foff, aspect (ao/asc/arat/afb) and dsp: frame-owned. tengine's fog
+		 * block (tengine.c:1521-1527) and its two G_ZS_PRIM feeds are the only writers of
+		 * those on the walk side and every one of them has a frame mirror. */
+		/* df/du/dc/zm: decoded from the render-mode word THIS SITE feeds
+		 * (turok_native_walk_render_mode(G_RM_AA_ZB_XLU_SURF|G_RM_AA_ZB_XLU_SURF2), fx.c:1454)
+		 * — the swoosh emits its own render mode, so the literal is the exact word the walk
+		 * holds here (the funnel mirror agrees by construction). */
+		tgfx_drawstate_apply_rendermode(&ds, (uint32_t)(G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2));
+		/* gf: the prologue's ClearGeometryMode clears G_FOG (fx.c:1455) and its SetGeometryMode
+		 * re-asserts only SHADE|SHADING_SMOOTH (fx.c:1456), so the ribbon draws UNFOGGED. */
+		ds.gf = 0;
+		/* cy2: the reference prologue op was G_CYC_1CYCLE (its native walk feed was removed in
+		 * T6; fx.c:1453 is the geometry clear that followed it) → 1-cycle, cy2 = 0. The frame
+		 * base cannot supply this: under USE_FOG tengine leaves it at 2CYCLE
+		 * (tengine.c:1081/1151). */
+		ds.cy2 = 0;
+		/* dt: the walk's depth-test expression with this site's own cycle —
+		 * (zbuf || zs_prim) && cycle∈{0,1}; the trailing && 1 IS that cycle guard, true because
+		 * the prologue feeds 1CYCLE. G_ZBUFFER is INHERITED (the prologue's clear does not
+		 * touch it) so it comes from the geometry funnel mirror; dsp is the frame mirror's. */
+		ds.dt = ((tgfx_drawstate_last_zbuf() || ds.dsp) && 1) ? 1 : 0;
+
+		UINT32 idx = tgfx_native_stage_dyn_state(s_fxSwooshStage, s_fxSwooshN, pmat, TGFX_PRIM_TRIS, &ds) ;
 		if (idx != 0)
 		{
 			s_fxSwooshStatVerts += s_fxSwooshN ;
@@ -1419,6 +1447,13 @@ void CFxSystem__Draw(CFxSystem *pThis, Gfx **ppDLP)
 	current_render_mode  = G_RM_AA_ZB_XLU_SURF__G_RM_AA_ZB_XLU_SURF2 ;
 	current_combine_mode = G_CC_SHADE__G_CC_SHADE ;
 	CTextureLoader__InvalidateTextureCache();
+	/* ★ S9 STATE HALF: e718ccc removed the swoosh prologue's RenderMode + geometry
+	 * emit with the =1 branches; the two assignments above keep the MATERIAL right. The
+	 * staged ribbon's explicit state is built from these same ops at the stage site, and
+	 * the walk calls below keep the inherited funnel mirrors exact (S7 pattern, 36b1d65). */
+	turok_native_walk_render_mode((uint32_t) (G_RM_AA_ZB_XLU_SURF | G_RM_AA_ZB_XLU_SURF2));
+	turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG), 0u);
+	turok_native_walk_geometry_mode(0u, (uint32_t) (G_SHADE | G_SHADING_SMOOTH));
 
 	// Update and draw those nice swooshes
 	CFxSystem__DrawSwooshes(pThis, ppDLP) ;

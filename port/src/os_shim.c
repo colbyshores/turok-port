@@ -201,6 +201,9 @@ void osSpTaskStartGo(OSTask *t)
 {
     if (t && t->t.type == M_GFXTASK) {
         g_turok_phase = "gfx_run";              /* watchdog: in the F3DEX interpreter */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+        { extern void plat3dsHwMarkGfx(void); plat3dsHwMarkGfx(); }
+#endif
         turokGfxRun(t->t.data_ptr);             /* interpret this frame's display list */
         g_turok_phase = "gfx_done";
     }
@@ -219,6 +222,55 @@ extern void turokGfxEndFrame(void);                  /* present the rendered fra
 extern void turokGfxStartFrame(void);                /* open the next frame */
 void osViSwapBuffer(void *frameBuf)
 {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
+#endif
+#ifdef PLATFORM_3DS
+    /* Present-interval diagnostic (cfg diagperf 1, off by default): a 240-entry ring of
+     * wall-clock present intervals (osGetTime is CPU-clock independent), summarised to
+     * boot.log every 120 presents. For profiling a retail console where the harness
+     * [hwtime] buckets do not exist; one osGetTime + ring write per present. */
+    { extern int g_cfg_diagperf;
+      if (g_cfg_diagperf) {
+          /* Sliding histogram (1 ms buckets, saturating at 511) instead of a
+           * per-report sort: O(1) per present, O(512) per report, and the exact
+           * window max is tracked separately. The first logger version sorted
+           * 240 samples (28K comparisons) and then did a synchronous SD write
+           * whose cost landed in the NEXT interval - it manufactured the spike
+           * it reported every 120 frames (review L4). The report now also
+           * re-reads the clock after writing, so its own cost is excluded from
+           * the following interval rather than attributed to the game. */
+          static unsigned long long s_last; static unsigned s_ring[240];
+          static unsigned s_hist[512]; static int s_n, s_head, s_since; static unsigned s_winmax;
+          unsigned long long now = osGetTime();
+          if (s_last) {
+              unsigned iv = (unsigned)(now - s_last);
+              if (s_n == 240) s_hist[s_ring[s_head % 240] > 511 ? 511 : s_ring[s_head % 240]]--;
+              else s_n++;
+              s_ring[s_head % 240] = iv; s_head++;
+              s_hist[iv > 511 ? 511 : iv]++;
+              if (iv > s_winmax) s_winmax = iv;
+              if (++s_since >= 120) {
+                  int i, cum = 0, p50 = 0, p95 = 0, c33 = 0, c50 = 0, c100 = 0;
+                  s_since = 0;
+                  for (i = 0; i < 512; i++) {
+                      cum += (int) s_hist[i];
+                      if (i > 33) c33 += (int) s_hist[i];
+                      if (i > 50) c50 += (int) s_hist[i];
+                      if (i > 100) c100 += (int) s_hist[i];
+                      if (!p50 && cum > s_n / 2) p50 = i;
+                      if (!p95 && cum > (s_n * 95) / 100) p95 = i;
+                  }
+                  { FILE *f = fopen("sdmc:/3ds/turok/boot.log", "a");
+                    if (f) { fprintf(f, "[diagperf] last%d p50=%dms p95=%dms max=%ums >33ms=%d >50ms=%d >100ms=%d\n",
+                                     s_n, p50, p95, s_winmax, c33, c50, c100); fclose(f); } }
+                  s_winmax = 0;
+                  now = osGetTime();   /* exclude this report's own cost from the next interval */
+              }
+          }
+          s_last = now;
+      } }
+#endif
 #ifdef PLATFORM_PORT
     /* PORT (headless audio testing): optional present-rate PACING. Headless (EGL) frames are driven
      * HERE (not the osRecvMesg pump), and run UNBOUNDED by default (fast bounded captures). The audio
@@ -300,6 +352,12 @@ void osViSwapBuffer(void *frameBuf)
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */
     g_turok_hb++;                /* heartbeat: the audio-thread watchdog reads this to detect a stall */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
+#endif
+#ifdef PLATFORM_3DS
+    { extern void plat3dsBootLogFrame(void); plat3dsBootLogFrame(); }  /* commit batched SD handle */
+#endif
 }
 s32  osDpSetNextBuffer(void *p, u64 sz)              { (void)p;(void)sz; return 0; }
 

@@ -1958,6 +1958,13 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 		CMtxF__RotateY(mf_particle_facescreen_yaxis, GetApp()->m_RotY) ;
 
 
+		/* ★ STATE HALF: e718ccc removed CParticleSystem__Draw's ClearGeometryMode(
+		 * LIGHTING|CULL_BACK|TEXTURE_GEN) with the =1 branches. Each particle's explicit
+		 * state is built from these ops; this walk call keeps the inherited geometry
+		 * funnel mirror exact. FOG is intentionally NOT cleared here — the reference
+		 * inherited it (S7 pattern, 36b1d65). */
+		turok_native_walk_geometry_mode((uint32_t) (G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN), 0u);
+
 		pParticle = pThis->m_pDrawHead;
 		while (pParticle)
 		{
@@ -2635,7 +2642,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	 * replayed at its NOOP marker with the interpreter's live MP = the orientation matrix that the
 	 * gSPMatrix below loads. */
 	BOOL			particleNative;
-	TGfxMaterial	pmat;
+	TGfxMaterial	pmat = { 0 };   /* every field semantic; tex1/padding start null, never stack residue */
 	TGfxVtxDyn		pv[6];
 	uint32_t		pidx;
 #endif
@@ -2986,7 +2993,41 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 			pmat.tex_q_s     = (float) multU / 65536.0f;
 			pmat.tex_q_t     = (float) multV / 65536.0f;
 
-			pidx = tgfx_native_stage_dyn(pv, 6, &pmat, TGFX_PRIM_TRIS);
+			/* T4: the billboard owns its draw state. The state that reaches this stage is the
+			 * prologue in CParticleSystem__Draw (particle.c:1966: the geometry clear; its
+			 * cycle-type walk feed was removed in T6 — the REFERENCE op there was G_CYC_1CYCLE,
+			 * which cy2 below encodes) plus this particle's own CGeometry__SetRenderMode decision
+			 * above; nothing between them feeds render/geometry state (CTextureLoader__LoadTexture
+			 * feeds none), so each field is derived from those ops. */
+			{
+				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+				/* fog rgb + fmul/foff, aspect (ao/asc/arat/afb) and dsp: frame-owned — tengine's
+				 * fog block (tengine.c:1521-1527) and its two G_ZS_PRIM feeds are the only
+				 * writers of those on the walk side and every one has a frame mirror. */
+				/* df/du/dc/zm: INHERITED, decoded from the funnel mirror. The decision above
+				 * routes through CGeometry__SetRenderMode (particle.c:2787-2835), which
+				 * TRANSLATES the requested pair before emitting, so the request word is not the
+				 * walk word; the mirror holds the exact resolved word of the last emit, which is
+				 * still this particle's. */
+				tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
+				/* gf: INHERITED on purpose — the prologue's geometry clear drops only
+				 * LIGHTING|CULL_BACK|TEXTURE_GEN and deliberately leaves G_FOG as the reference
+				 * inherited (particle.c:1961-1967), so the funnel mirror IS this site's answer. */
+				ds.gf = tgfx_drawstate_last_geomfog();
+				/* cy2: the prologue feeds G_CYC_1CYCLE (particle.c:1966) → 1-cycle, cy2 = 0. The
+				 * frame base cannot supply it: under USE_FOG tengine leaves it at 2CYCLE
+				 * (tengine.c:1081/1151), and the sky's own 1CYCLE feed is unmirrored. */
+				ds.cy2 = 0;
+				/* dt: the walk's depth-test expression at this site's own cycle —
+				 * (zbuf || zs_prim) && cycle∈{0,1}; the trailing && 1 IS that cycle guard, true
+				 * because the prologue feeds 1CYCLE. G_ZBUFFER is INHERITED (the prologue's
+				 * clear does not touch it) so it comes from the geometry funnel mirror; dsp is
+				 * the frame mirror's. */
+				ds.dt = ((tgfx_drawstate_last_zbuf() || ds.dsp) && 1) ? 1 : 0;
+
+				pidx = tgfx_native_stage_dyn_state(pv, 6, &pmat, TGFX_PRIM_TRIS, &ds);
+			}
 		}
 		if (pidx != 0)
 		{

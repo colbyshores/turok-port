@@ -18,7 +18,7 @@
 #define TUROK_TEXFILTER(pp, v)  ((void)0)
 #define TUROK_TEXPERSP(pp, v)   ((void)0)
 #define TUROK_PIPE_SYNC(pp)     ((void)0)
-#define TUROK_CYCLE(pp, c)      turok_native_walk_cycle_type((uint32_t)(c))
+#define TUROK_CYCLE(pp, c)      ((void)0)
 #else
 #define TUROK_TEXFILTER(pp, v)  gDPSetTextureFilter((*(pp))++, (v))
 #define TUROK_TEXPERSP(pp, v)   gDPSetTexturePersp((*(pp))++, (v))
@@ -3536,7 +3536,40 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	 * uniform. The 2-D quad has no integer-UV quantizer (measured inert, iter 82), so zero is
 	 * both correct and required. */
 	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
-	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+
+	/* T5: this quad OWNS its draw state. The frame base supplies only the fields tengine
+	 * mirrors (fog colour/mul/offset, aspect triple, depth source); the rest is derived from
+	 * the 2-D prologue's own ops. */
+	{
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		/* df/du/dc/zm: INHERITED render mode, decoded from the LIVE funnel mirror at stage time.
+		 * This stager serves several prologues whose resolved words differ — InitFontDraw :2668
+		 * (G_RM_XLU_SURF|G_RM_XLU_SURF2, geometry.c:701-704) and Init16BitDraw :3714
+		 * (G_RM_PASS|G_RM_XLU_SURF2, geometry.c:723-726), plus draws that reach this site through
+		 * their own intervening CGeometry__SetRenderMode emit (COnScreen__DrawSun's disc and
+		 * CParticleSystem's lens flares :1372/:1417 via G_RM_PASS__G_RM_CLD_SURF2, and
+		 * InitWeaponSelectDraw :1584 via G_RM_CLD_SURF__G_RM_CLD_SURF2). The site does NOT rely on
+		 * "no intervening emit": it decodes whatever word is live at the stage, which is by
+		 * construction the word the walk holds. Every word reachable here decodes to
+		 * df=du=dc=zm=0 (no fog blend, no Z compare/update, ZMODE_OPA). */
+		tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
+		/* cy2: the reference op on every path that stages here was G_CYC_2CYCLE (InitFontDraw
+		 * :2666 / Init16BitDraw :3712; those walk feeds were removed in T6 and the
+		 * intervening-emitting draws feed no cycle of their own) -> cy2=1. */
+		ds.cy2 = 1;
+		/* dt: gfx_compute_depth_state at the site's own cycle (raw index 1 -> the cycle gate
+		 * passes) with the live G_ZBUFFER bit and the frame's depth source — no 2-D op emits
+		 * either. */
+		ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
+		/* gf: no path that stages here emits a geometry-mode op of its own, so G_FOG is
+		 * inherited from whatever the last emitter left — read the walk's live bit through
+		 * the funnel mirror rather than the frame base (whose gf is the frame fog-gate, not
+		 * the live mode). */
+		ds.gf = (uint8_t) tgfx_drawstate_last_geomfog();
+
+		idx = tgfx_native_stage_dyn_state(v, 4, &mat, TGFX_PRIM_QUADS_NDC, &ds);
+	}
 	if (idx == 0)
 		return 0;
 	return 1;
@@ -3634,7 +3667,31 @@ static int onbox_stage(Gfx **ppDLP, INT32 x1, INT32 y1, INT32 x2, INT32 y2,
 	mat.tex_scale_s = 1.0f; mat.tex_scale_t = 1.0f;
 	mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
 
-	idx = tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+	/* T5: this fill OWNS its draw state (same frame-base rule as on16_stage_uv: the frame
+	 * supplies fog colour/mul/offset, aspect and depth source only; the rest is decoded from
+	 * the prologue's own ops). */
+	{
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		/* df/du/dc/zm: COnScreen__InitBoxDraw's OWN render-mode feed (:2210, resolved to
+		 * G_RM_XLU_SURF|G_RM_XLU_SURF2 by CGeometry__SetRenderMode, geometry.c:701-704) is the
+		 * last emit before every DrawBox/DrawBoxOutLine fill; read it through the funnel
+		 * mirror so the decode follows whichever prologue actually ran (XLU_SURF: no fog
+		 * blend, no Z compare, no Z update, ZMODE_OPA). */
+		tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
+		/* cy2: InitBoxDraw's reference cycle op (:2208, TUROK_CYCLE — the walk feed itself was
+		 * removed in T6) is G_CYC_1CYCLE (raw index 0) -> cy2=0, not the frame base's (the
+		 * 2-cycle font/16-bit feeds are unmirrored). */
+		ds.cy2 = 0;
+		/* dt: gfx_compute_depth_state at the site's own cycle (0 -> gate passes) with the live
+		 * G_ZBUFFER bit and the frame's depth source — the box emits neither. */
+		ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
+		/* gf: InitBoxDraw emits no geometry-mode op, so G_FOG is inherited — read the walk's
+		 * live bit through the funnel mirror. */
+		ds.gf = (uint8_t) tgfx_drawstate_last_geomfog();
+
+		idx = tgfx_native_stage_dyn_state(v, 4, &mat, TGFX_PRIM_QUADS_NDC, &ds);
+	}
 	if (idx == 0)
 		return 0;
 	return 1;

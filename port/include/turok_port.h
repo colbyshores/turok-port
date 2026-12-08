@@ -51,6 +51,8 @@
  * it must be DEFINED on every target — the real call on 3DS, a no-op on PC and N64. */
 #ifdef PLATFORM_3DS
 extern void plat3dsBootLog(const char *);
+extern void plat3dsHeapProbe(const char *tag);
+extern unsigned int plat3dsHeapLargestFree(void);
 #define TUROK_TRACE(s) plat3dsBootLog(s)
 /* Bug B: the camera warp zoom, published to the Citro3D backend (gfx_citro3d buildTransform
  * applies it in clip space instead of the N64 oversized viewport the PICA can't render). */

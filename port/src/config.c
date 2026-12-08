@@ -38,6 +38,11 @@ int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index a
                                         Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
                                         same game state, so mae/bad_pct have the same meaning they do on PC.
                                         turok.cfg `capture_frame <n>`. */
+int   g_cfg_fakeinput    = 0;        /* QA instrument: synthetic controller input on 3DS, the cfg twin of
+                                        PC's TUROK_FAKEINPUT (input.c). Modes mirror input.c exactly
+                                        (1 = drift forward, 2 = forward+turn, 3 = C-up forward,
+                                        5 = forward+fire, 6 = fire, 7 = patrol, 8/10 = map walk,
+                                        9 = pause). Default 0 = real HID, inert in play. */
 int   g_cfg_forcemap     = 0;        /* GBI-free A/B instrument: 1 = hold the automap open (MapToggle) so an S11
                                         parity capture has the map on screen. The 3DS harness injects no HID, so
                                         without this the device arm cannot produce the `map` A/B row at all --
@@ -60,6 +65,13 @@ int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU re
                                          GBI/Fast3D world walk — i.e. the game-sim floor that the
                                          Old 3DS feasibility verdict is judged against. 0 = OFF
                                          (default). turok.cfg key: `renderstub 1`. */
+int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval summaries to boot.log (off by default; set on a test console only). turok.cfg `diagperf`. */
+int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
+                                         (bbox/owner/shade walks, binding census) while keeping the
+                                         lifecycle boot.log. The census already banked its findings;
+                                         this is the pace instrument for the soak (the census costs
+                                         ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
+                                         turok.cfg key: `nocensus 1`. */
 int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE known magenta triangle through the
                                         native Citro3D program/BufInfo/AttrInfo path at the end of every frame;
                                         2 = draw a full-screen TEXTURED quad instead (REPLACE(TEXTURE0) over an
@@ -129,6 +141,8 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
+int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
+int   g_cfg_mpflip       = 0;        /* TEMPORARY gray-world A/B: 1 = compose MP as proj*modelview instead of modelview*proj. turok.cfg `mpflip`. */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
  * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
@@ -311,7 +325,6 @@ int   g_cfg_nativeshade = 0;         /* turok.cfg `nativeshade <0|1>` — 3DS-6 
                                         the lighting/shade computation; if it stays ~0.85 at an unchanged
                                         `mae` profile the owner sits downstream of the shade (combiner
                                         constant or fetch), and the next lever is `nativestagepass`. */
-
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
  * Storage of the raw TOKENS (the source of truth, persisted in turok.cfg). config.c is SDL-free, so it only
@@ -609,6 +622,7 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
         else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
+        else if (!strcmp(key, "fakeinput"))        g_cfg_fakeinput    = (int)val;
         else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
         else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
@@ -617,6 +631,8 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "bake_mesh"))         g_cfg_bake_mesh    = (int)val ? 1 : 0;
         else if (!strcmp(key, "bake_swz"))          g_cfg_bake_swz     = (int)val ? 1 : 0;
         else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
+        else if (!strcmp(key, "diagperf"))          g_cfg_diagperf     = (int)val ? 1 : 0;
+        else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
         else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
         else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
         else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
@@ -649,6 +665,8 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "nearclip"))          g_cfg_nearclip     = (float)val;
         else if (!strcmp(key, "memlog"))            g_cfg_memlog       = (int)val ? 1 : 0;
         else if (!strcmp(key, "fogclamp"))          g_cfg_fogclamp     = (int)val;
+        else if (!strcmp(key, "natfog"))            g_cfg_natfog       = (int)val;
+        else if (!strcmp(key, "mpflip"))            g_cfg_mpflip       = (int)val ? 1 : 0;
     }
     fclose(f);
 
@@ -664,6 +682,8 @@ void turokConfigLoad(void)
     /* Clamp the fog stage cap to 0..6. 0 = no TEV fog at all (all FogLut); 6 = stock. */
     if (g_cfg_fogclamp > 6) g_cfg_fogclamp = 6;
     if (g_cfg_fogclamp < 0) g_cfg_fogclamp = 0;
+    if (g_cfg_natfog < 0) g_cfg_natfog = 0;
+    if (g_cfg_natfog > 2) g_cfg_natfog = 2;
 
     g_turok_walk_mode = g_cfg_walk_default;   /* seed the run/walk toggle from the saved default */
     fprintf(stderr, "[config] loaded '%s' (sens=%.2f invert=%d walk=%d win=%dx%d)\n",
@@ -672,6 +692,7 @@ void turokConfigLoad(void)
     fprintf(stderr, "[input] %d binds active, fire=%s forward=%s jump=%s\n",
             (int)BIND_MAX, g_cfg_bind[BIND_FIRE][0], g_cfg_bind[BIND_FORWARD][0], g_cfg_bind[BIND_JUMP][0]);
 #endif
+
 }
 
 /* Write the current settings back to disk (called by the options menu when a setting changes).
@@ -699,6 +720,7 @@ void turokConfigSave(void)
     fprintf(f, "warp %d\n",                g_cfg_warp);
     fprintf(f, "debug %d\n",               g_cfg_debug);
     fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
+    fprintf(f, "fakeinput %d\n",          g_cfg_fakeinput);
     fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
@@ -707,6 +729,8 @@ void turokConfigSave(void)
     fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
     fprintf(f, "bake_swz %d\n",            g_cfg_bake_swz);
     fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
+    fprintf(f, "diagperf %d\n",            g_cfg_diagperf);
+    fprintf(f, "nocensus %d\n",            g_cfg_nocensus);
     fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
     fprintf(f, "natcull %d\n",             g_cfg_natcull);
     fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
@@ -735,6 +759,8 @@ void turokConfigSave(void)
     fprintf(f, "nearclip %.4f\n",          g_cfg_nearclip);
     fprintf(f, "memlog %d\n",              g_cfg_memlog);
     fprintf(f, "fogclamp %d\n",            g_cfg_fogclamp);
+    fprintf(f, "natfog %d\n",              g_cfg_natfog);
+    fprintf(f, "mpflip %d\n",                g_cfg_mpflip);
     fprintf(f, "native %s\n",              g_cfg_native);
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     {   int i;

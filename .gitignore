@@ -128,3 +128,7 @@ __pycache__/
 # committed copy would be a stale second source of truth. The capture tool writes the same
 # reference every time.
 docs/gbi-free/statetrace/
+
+# --- hardware authorisation gate (owner-created; see tools/hw_guard.sh) ---
+# ONLY Cole creates run-data/HARDWARE_ALLOWED. Never commit it; it is a local gate.
+run-data/

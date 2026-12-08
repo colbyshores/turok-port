@@ -76,7 +76,7 @@ void tgfx_native_announce(void)
         extern int  g_cfg_nativemip;   /* 3DS-6: the mip-chain knob (config.c, turok.cfg `nativemip`) */
         /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
          * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
-         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S5|S7) means the world,
+         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S6|S7) means the world,
          * shadows and node transforms are native and the sky/HUD/particles/map are not. Without this
          * number a `native all` arm on the device looks like four silent regressions. */
         unsigned sup = 0;
@@ -444,6 +444,16 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
     return 1;
 }
 
+int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
+{
+    const void *saved = s_cur_owner;
+    int first;
+    s_cur_owner = owner;
+    first = tgfx_owner_adopt(kind, handle);
+    s_cur_owner = saved;
+    return first;
+}
+
 void tgfx_owner_release(const void *owner)
 {
     int i, kept = 0, n = 0;
@@ -734,19 +744,6 @@ void turok_native_walk_pop(void)
      * the group that follows a pop.) */
 }
 
-/* Reset the native stack to the frame's base level — the native counterpart of the
- * interpreter's `gfx_sp_reset` (which sets its stack SIZE to 1 and leaves the base's CONTENT
- * alone, because the RSP's base survives across frames). */
-void turok_native_walk_reset(void)
-{
-    s_nmtx_depth = 0;
-    /* ★ A RESET INVALIDATES THE CACHED COEFFICIENTS. The interpreter's `gfx_sp_reset` sets
-     * `lights_changed = true` (gfx_pc.cpp:4211), so the coefficients are recomputed after a reset.
-     * The native stack must do the same, or it keeps coefficients keyed to the PREVIOUS run's
-     * modelview while the interpreter has recomputed them. */
-    s_nat_mtx_dirty = 1;
-}
-
 /* The native modelview stack's current depth (the RSP's level index). */
 int turok_native_mtx_depth(void) { return s_nmtx_depth; }
 
@@ -937,7 +934,6 @@ void turok_native_publish_lights(void)
  *   ZMODE_DEC 0xc00, cycle field shift 20 (1CYCLE=0, 2CYCLE=1), G_BL_CLR_FOG 3, G_BL_A_FOG 1. */
 #define TUROK_G_ZBUFFER   0x00000001u
 #define TUROK_G_FOG       0x00010000u
-#define TUROK_G_ZS_PRIM   (1u << 2)
 #define TUROK_Z_CMP       0x10u
 #define TUROK_Z_UPD       0x20u
 #define TUROK_ZMODE_DEC   0xc00u
@@ -945,64 +941,30 @@ void turok_native_publish_lights(void)
 #define TUROK_BL_CLR_FOG  3u
 #define TUROK_BL_A_FOG    1u
 
-static uint8_t  s_nat_fog_col[4] = { 0, 0, 0, 255 };
-static int16_t  s_nat_fog_mul = 0, s_nat_fog_off = 0;
 static uint32_t s_nat_geom_mode = 0;
-static uint32_t s_nat_other_h = 0, s_nat_other_l = 0;
-static float    s_nat_aspect_ofs = 0.0f, s_nat_aspect_scale = 1.0f, s_nat_aspect_ratio = 1.0f;
-static int      s_nat_aspect_fb = 0;
+static uint32_t s_last_rm;   /* exact word of the most recent render-mode emit (T3 prep) */
+static int      s_last_gf;   /* funnel mirrors of the geometry-mode G_FOG / G_ZBUFFER bits */
+static int      s_last_zbuf;
 
-void turok_native_walk_fog(int16_t mul, int16_t offset) { s_nat_fog_mul = mul; s_nat_fog_off = offset; }
-void turok_native_walk_fog_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
-{ s_nat_fog_col[0] = r; s_nat_fog_col[1] = g; s_nat_fog_col[2] = b; s_nat_fog_col[3] = a; }
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set)
-{ s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set; }
-void turok_native_walk_other_mode(uint32_t h, uint32_t l) { s_nat_other_h = h; s_nat_other_l = l; }
-void turok_native_walk_cycle_type(uint32_t cyc)
-{ s_nat_other_h = (s_nat_other_h & ~(3u << TUROK_CYCLE_SHIFT)) | (cyc & (3u << TUROK_CYCLE_SHIFT)); }
-void turok_native_walk_fog_position(int min, int max)
 {
-    /* gSPFogPosition's moveword arithmetic, verbatim (gbi.h:2704). */
-    if (max == min) return;
-    turok_native_walk_fog((int16_t)(128000 / (max - min)),
-                          (int16_t)(((500 - min) * 256) / (max - min)));
+    s_nat_geom_mode = (s_nat_geom_mode & ~clear) | set;
+    /* T3 prep: funnel mirrors for the two geometry bits a migrated draw site needs when it
+     * INHERITS its geometry state (e.g. the sky's GEOM_CLR(G_FOG) reaching the particle/fx
+     * sites). Exact by construction — every geometry emit routes through here. */
+    s_last_gf    = (s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0;
+    s_last_zbuf  = (s_nat_geom_mode & TUROK_G_ZBUFFER) ? 1 : 0;
 }
-void turok_native_walk_depth_source(int prim)
-{ if (prim) s_nat_other_l |= TUROK_G_ZS_PRIM; else s_nat_other_l &= ~TUROK_G_ZS_PRIM; }
 void turok_native_walk_render_mode(uint32_t combined)
 {
-    /* gDPSetRenderMode through the interpreter's SETOTHERMODE_L handler, verbatim:
-     * mask = ((1<<29)-1)<<3 (G_MDSFT_RENDERMODE), value ORed unshifted (probed:
-     * w0=b900031d w1=combined -> other_mode_l=combined). */
-    s_nat_other_l = (s_nat_other_l & ~(((1u << 29) - 1u) << 3)) | combined;
-}
-void turok_native_walk_aspect(float ofs, float scale, float ratio)
-{ s_nat_aspect_ofs = ofs; s_nat_aspect_scale = scale; if (ratio != 0.0f) s_nat_aspect_ratio = ratio; }
-void turok_native_walk_aspect_fb(int fb_active) { s_nat_aspect_fb = fb_active ? 1 : 0; }
-
-/* Publish fog/combiner/depth/aspect for the draw about to happen: the interpreter's OWN
- * expressions (gfx_pc.cpp marker block + gfx_compute_depth_state), applied to the native
- * copies above, through the same backend setters the interpreter used. */
-void turok_native_publish_state(void)
-{
-    unsigned char fog[4] = { s_nat_fog_col[0], s_nat_fog_col[1], s_nat_fog_col[2], 255 };
-    uint32_t cycle = (s_nat_other_h >> TUROK_CYCLE_SHIFT) & 3u;
-    int dt, du, dc, dsp; uint32_t zm;
-    tgfx_set_fog(fog, s_nat_fog_mul, s_nat_fog_off);
-    tgfx_set_geom_fog((s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0);
-    tgfx_set_draw_fog((((s_nat_other_l >> 30) == TUROK_BL_CLR_FOG) ||
-                       ((s_nat_other_l >> 26) == TUROK_BL_A_FOG)) ? 1 : 0);
-    tgfx_set_cycle_2cyc((cycle == 1u) ? 1 : 0);
-    /* gfx_compute_depth_state, verbatim on the native copies. */
-    dt = (((s_nat_geom_mode & TUROK_G_ZBUFFER) == TUROK_G_ZBUFFER ||
-           (s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) &&
-          (cycle == 0u || cycle == 1u)) ? 1 : 0;
-    du = ((s_nat_other_l & TUROK_Z_UPD) == TUROK_Z_UPD) ? 1 : 0;
-    dc = ((s_nat_other_l & TUROK_Z_CMP) == TUROK_Z_CMP) ? 1 : 0;
-    dsp = ((s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) ? 1 : 0;
-    zm = s_nat_other_l & TUROK_ZMODE_DEC;
-    tgfx_set_depth_state(dt, du, dc, dsp, (TGfxZMode)(zm >> 10));
-    tgfx_native_set_aspect(s_nat_aspect_ofs, s_nat_aspect_scale, s_nat_aspect_ratio, s_nat_aspect_fb);
+    /* T3 prep: the exact word every render-mode emit fed, kept as a global mirror so a
+     * draw site that INHERITS its render mode (one emitted by another TU, or earlier in
+     * this TU) can decode its own df/du/dc/zm via tgfx_drawstate_apply_rendermode without
+     * reading any inherited walk state. geometry.c's TU-local s_native_staged_rm stays: it is the
+     * per-site provenance for sites that emit right before staging. A migrated site may
+     * rely on the global mirror only while NO render-mode emit executes between the emit
+     * whose word it needs and its stage. */
+    s_last_rm = combined;
 }
 
 /* The interpreter cleared its coefficient cache here (gfx_sp_vertex), so the native path's cache
@@ -1028,15 +990,20 @@ int turok_native_state_owned(void)
 typedef struct {
     TGfxMesh mesh;      /* static section mesh (S1/S2), or TGFX_NULL for a dynamic draw (S6/S8) */
     TGfxMaterial mat;
-    const TGfxVtxDyn *dyn;   /* per-frame pool copy; NULL = use `mesh` */
+    int dyn_off;   /* vertex offset into s_dynpool for a dynamic draw; -1 = use `mesh`.
+                    * An OFFSET, never a pointer: the pool reallocs as it grows, and a
+                    * pointer stored here would dangle for every record staged before a
+                    * growth (host probe: staging 3 dyn quads across one relocation left
+                    * 2 of 3 records addressing retired storage). Resolved at replay. */
     int ndyn, prim;
     uint8_t kind;       /* TGFX_STAGE_DRAW, or TGFX_STAGE_DEPTH_CLEAR (S4 mid-frame z reset) */
-    /* The MP captured at WALK TIME: modelview * projection in the INTERPRETER's flat layout, so the
-     * bytes are identical to the `rsp.MP_matrix` the interpreter hands over (verified
-     * element-by-element). The native modelview stack is fed by the display-list WALK, so its top IS
-     * this draw's modelview at the marker — which is the only timing that agrees with the
-     * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation,
-     * so a per-draw recomputation would NOT agree with it). */
+    /* The MP captured at STAGE (DL-build) time: modelview * projection in the INTERPRETER's flat
+     * layout, so the bytes are identical to the `rsp.MP_matrix` the interpreter hands over
+     * (verified element-by-element). The native modelview stack's top is this draw's modelview
+     * while the draw is staged, and replay draws with this captured matrix — not a live stack read.
+     * That stage-time timing is the one that agrees with the interpreter (the coefficients are a
+     * CACHE, keyed to the modelview at the last invalidation, so a per-draw recomputation at replay
+     * would NOT agree with it). */
     float    mp[16];
     /* Todo 8/9: fog/combiner/depth/aspect CAPTURED AT STAGE TIME from the native copies.
      * Used only in TUROK_GBI_DL=0 builds, where game sites feed the native copies directly
@@ -1055,35 +1022,131 @@ typedef struct {
     float    la_coeff[2][3];
 } TGfxNativeDraw;
 
-/* Snapshot the current native fog/combiner/depth/aspect state into a staged record,
- * applying the same expressions turok_native_publish_state() publishes live. */
-static void turok_native_capture_state(TGfxNativeDraw *d)
+/* Frame-owned explicit state. tengine calls frame_init() with the frame's initial RSP state
+ * (rspinit_dl: G_ZBUFFER, 1-cycle) and mirrors every frame-level feed it drives (fog, cycle,
+ * depth source).
+ *
+ * INVARIANT (T2, updated T6): the base is valid at a stage site only while every frame-level
+ * feed executed since frame_init that touches fog/cycle/depth-source has a frame mirror. That
+ * is TRUE TODAY for the two world-pass sites in geometry.c by call-graph ordering — scene.c
+ * stages terrain/objects/shadows BEFORE the sky's reference 1CYCLE op (its walk feed was
+ * removed in T6), and the weapon z-clear re-aligns 2CYCLE (tengine.c) after the particle/fx
+ * feeds — and the mirror is complete in tengine.c itself. It is NOT a global property: the
+ * map/pause/fx/particle/onscrn sites derive cy2/dt/gf from their OWN ops (map clears
+ * G_ZBUFFER and runs 1-cycle; the sky runs 1-cycle)
+ * instead of trusting this base. */
+static TGfxDrawState s_frame_state;
+static uint32_t      s_frame_cycle;   /* raw 2-bit G_CYC_* index */
+static int           s_frame_zbuf = 1;
+
+static void turok_frame_recalc(void)
 {
-    uint32_t cycle = (s_nat_other_h >> TUROK_CYCLE_SHIFT) & 3u;
-    d->st_fog[0] = s_nat_fog_col[0]; d->st_fog[1] = s_nat_fog_col[1];
-    d->st_fog[2] = s_nat_fog_col[2]; d->st_fog[3] = 255;
-    d->st_fmul = s_nat_fog_mul; d->st_foff = s_nat_fog_off;
-    d->st_gf = (s_nat_geom_mode & TUROK_G_FOG) ? 1 : 0;
-    d->st_df = (((s_nat_other_l >> 30) == TUROK_BL_CLR_FOG) ||
-                ((s_nat_other_l >> 26) == TUROK_BL_A_FOG)) ? 1 : 0;
-    d->st_cy2 = (cycle == 1u) ? 1 : 0;
-    d->st_dt = (((s_nat_geom_mode & TUROK_G_ZBUFFER) == TUROK_G_ZBUFFER ||
-                 (s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) &&
-                (cycle == 0u || cycle == 1u)) ? 1 : 0;
-    d->st_du = ((s_nat_other_l & TUROK_Z_UPD) == TUROK_Z_UPD) ? 1 : 0;
-    d->st_dc = ((s_nat_other_l & TUROK_Z_CMP) == TUROK_Z_CMP) ? 1 : 0;
-    d->st_dsp = ((s_nat_other_l & TUROK_G_ZS_PRIM) == TUROK_G_ZS_PRIM) ? 1 : 0;
-    d->st_zm = (uint8_t)((s_nat_other_l & TUROK_ZMODE_DEC) >> 10);
-    d->st_ao = s_nat_aspect_ofs; d->st_asc = s_nat_aspect_scale;
-    d->st_arat = s_nat_aspect_ratio; d->st_afb = s_nat_aspect_fb;
-    /* Publish (advancing the coefficient cache exactly as the marker would) and
-     * snapshot what was published, so replay draws with THIS draw's lights. */
+    s_frame_state.cy2 = (s_frame_cycle == 1u) ? 1 : 0;
+    /* G6 note: the reference depth predicate (gfx_pc.cpp:1740, retained worktree copy) is
+     * (zbuf||dsp) with NO cycle restriction — its `(other_mode_h & G_CYC_1CYCLE)==G_CYC_1CYCLE`
+     * disjunct is vacuously true because G_CYC_1CYCLE==0. The cycle gate below is therefore a
+     * deliberate extra restriction that is UNREACHABLE today: every explicit-state draw stages
+     * at cycle raw 0/1, and after T6 no walker can move the frame cycle to FILL/COPY. If a
+     * future site stages under FILL/COPY, drop the gate to match the reference. */
+    s_frame_state.dt  = (((s_frame_zbuf || s_frame_state.dsp)) &&
+                         (s_frame_cycle == 0u || s_frame_cycle == 1u)) ? 1 : 0;
+}
+
+void tgfx_drawstate_frame_init(void)
+{
+    /* rdpinit_dl resets NO depth source (guiltless-sidewalk/dlists.c:40-59), so the
+     * ZS_PIXEL bit persists across frames once the viscvg cheats set it (tengine.c's two
+     * G_ZS_PRIM feeds are the only writers and nothing ever clears it). The frame base must
+     * persist the same way or the explicit records would say dsp=0 for every frame after a
+     * cheat (adversarial review MINOR-1). */
+    int dsp = s_frame_state.dsp;
+    memset(&s_frame_state, 0, sizeof s_frame_state);
+    s_frame_state.fog[3] = 255;
+    s_frame_state.asc = 1.0f;
+    s_frame_state.arat = 1.0f;
+    s_frame_state.dsp = dsp;
+    s_frame_cycle = 0u;   /* G_CYC_1CYCLE */
+    s_frame_zbuf = 1;     /* rspinit_dl sets G_ZBUFFER */
+    turok_frame_recalc();
+}
+
+void tgfx_drawstate_frame_fog(uint8_t r, uint8_t g, uint8_t b, int gf)
+{
+    s_frame_state.fog[0] = r; s_frame_state.fog[1] = g; s_frame_state.fog[2] = b;
+    s_frame_state.fog[3] = 255;
+    s_frame_state.gf = gf ? 1 : 0;
+}
+
+void tgfx_drawstate_frame_fog_position(int min, int max)
+{
+    /* gSPFogPosition's moveword arithmetic, verbatim (gbi.h:2704). The max == min early-out
+     * leaves the previous fog position in force, whereas the retired interpreter's
+     * gSPFogPosition would have divided by zero. */
+    if (max == min) return;
+    s_frame_state.fmul = (int16_t)(128000 / (max - min));
+    s_frame_state.foff = (int16_t)(((500 - min) * 256) / (max - min));
+}
+
+void tgfx_drawstate_frame_cycle(uint32_t cyc)
+{
+    s_frame_cycle = (cyc >> TUROK_CYCLE_SHIFT) & 3u;
+    turok_frame_recalc();
+}
+
+void tgfx_drawstate_frame_depth_source(int prim)
+{
+    s_frame_state.dsp = prim ? 1 : 0;
+    turok_frame_recalc();
+}
+
+const TGfxDrawState *tgfx_drawstate_get_frame(void) { return &s_frame_state; }
+
+/* The exact word of the most recent render-mode emit (see the note in
+ * turok_native_walk_render_mode). Initial value 0 matches the RSP's reset other_mode_l. */
+uint32_t tgfx_drawstate_last_rendermode(void) { return s_last_rm; }
+/* Funnel mirrors of the walk's geometry-mode G_FOG / G_ZBUFFER bits (see the note in
+ * turok_native_walk_geometry_mode). rspinit_dl's Set(G_ZBUFFER) rides the funnel, so the
+ * zbuf mirror reads 1 from the first frame on. */
+int tgfx_drawstate_last_geomfog(void) { return s_last_gf; }
+int tgfx_drawstate_last_zbuf(void) { return s_last_zbuf; }
+
+void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word)
+{
+    if (s == NULL) return;
+    s->df = (((word >> 30) == TUROK_BL_CLR_FOG) ||
+             ((word >> 26) == TUROK_BL_A_FOG)) ? 1 : 0;
+    s->du = ((word & TUROK_Z_UPD) == TUROK_Z_UPD) ? 1 : 0;
+    s->dc = ((word & TUROK_Z_CMP) == TUROK_Z_CMP) ? 1 : 0;
+    s->zm = (uint8_t)((word & TUROK_ZMODE_DEC) >> 10);
+}
+
+/* Fill a staged record's fog/combiner/depth/aspect fields from the explicit per-draw state. */
+static void turok_native_fill_state(TGfxNativeDraw *d, const TGfxDrawState *st)
+{
+    memcpy(d->st_fog, st->fog, sizeof d->st_fog);
+    d->st_fmul = st->fmul; d->st_foff = st->foff;
+    d->st_gf = st->gf; d->st_df = st->df; d->st_cy2 = st->cy2;
+    d->st_dt = st->dt; d->st_du = st->du; d->st_dc = st->dc;
+    d->st_dsp = st->dsp; d->st_zm = st->zm;
+    d->st_ao = st->ao; d->st_asc = st->asc; d->st_arat = st->arat; d->st_afb = st->afb;
+}
+
+/* Publish (advancing the coefficient cache exactly as the marker would) and snapshot what was
+ * published, so replay draws with THIS draw's lights. Skipping it would drift the cache timing. */
+static void turok_native_capture_lights(TGfxNativeDraw *d)
+{
     turok_native_publish_lights();
     d->lit_n = s_nat_pub_n;
     memcpy(d->lit_coeff, s_nat_pub_coeff, sizeof d->lit_coeff);
     memcpy(d->lit_col, s_nat_pub_col, sizeof d->lit_col);
     d->la_en = s_nat_pub_lookat_enabled;
     memcpy(d->la_coeff, s_nat_pub_lookat, sizeof d->la_coeff);
+}
+
+static void turok_native_capture_state(TGfxNativeDraw *d, const TGfxDrawState *st)
+{
+    turok_native_fill_state(d, st);
+    turok_native_capture_lights(d);
 }
 
 /* The staging list is not only draws: the mid-frame depth reset (`CEngineApp__ClearZBuffer`) has
@@ -1095,9 +1158,31 @@ static void turok_native_capture_state(TGfxNativeDraw *d)
 #define TGFX_STAGE_DRAW        0
 #define TGFX_STAGE_DEPTH_CLEAR 1
 
-#define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload */
-static TGfxNativeDraw s_native_draws[TGFX_NATIVE_MAX_DRAWS];
-static uint32_t       s_native_count;
+#define TGFX_NATIVE_MAX_DRAWS 65534   /* index+1 must fit the 16-bit tag payload (hard sanity ceiling) */
+/* The staging table grows geometrically from 512 records instead of reserving the
+ * ceiling statically: 65534 x 312B was 19.50 MiB of BSS reserved before the heap
+ * split, on every boot, for a high-water real frames never approach (temple
+ * cinematic ~600 draws). Records are addressed by index everywhere (staging,
+ * replay watermark, replay), never by held pointer across a stage call, so a
+ * realloc move is safe: growth copies the records and every later access
+ * re-indexes. Forsaken applied the same worst-case-static-storage removal to
+ * its per-level texture groups/model headers. */
+static TGfxNativeDraw *s_native_draws;
+static int             s_native_cap;
+static uint32_t        s_native_count;
+static int native_draws_ensure(int need) {
+    int nc;
+    TGfxNativeDraw *nd;
+    if (need <= s_native_cap) return 1;
+    if (need > TGFX_NATIVE_MAX_DRAWS) return 0;
+    nc = s_native_cap ? s_native_cap : 512;
+    while (nc < need) nc *= 2;
+    if (nc > TGFX_NATIVE_MAX_DRAWS) nc = TGFX_NATIVE_MAX_DRAWS;
+    nd = (TGfxNativeDraw *) realloc(s_native_draws, (size_t) nc * sizeof(TGfxNativeDraw));
+    if (!nd) return 0;
+    s_native_draws = nd; s_native_cap = nc;
+    return 1;
+}
 static uint32_t       s_replay_watermark;   /* DL=0 finale: draws already replayed this frame */
 
 /* Vertex pool for the dynamic staged draws. Owned by the staging list, so it rewinds with it
@@ -1349,35 +1434,49 @@ int tgfx_native_mesh_selected(TGfxMesh m)
     return 0;
 }
 
-uint32_t tgfx_native_stage(TGfxMesh m, const TGfxMaterial *mat)
+static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st)
 {
-    if (m == TGFX_NULL || mat == NULL) return 0;
+    if (m == TGFX_NULL || mat == NULL || st == NULL) return 0;
     if (!tgfx_native_mesh_selected(m)) return 0;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     s_native_draws[s_native_count].mesh = m;
     s_native_draws[s_native_count].mat  = *mat;
-    s_native_draws[s_native_count].dyn  = NULL;
+    s_native_draws[s_native_count].dyn_off = -1;
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-    turok_native_capture_state(&s_native_draws[s_native_count]);
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      turok_native_capture_state(&s_native_draws[s_native_count], st);
+      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
+    turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-    /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT WALK TIME, NOT AT STAGE TIME: the
-     * native modelview stack is fed by the display-list walk, so the stack's top only becomes this
-     * draw's modelview when the walk reaches the draw. (A build-time capture measured a frame
-     * STALE modelview — the RSP reads a matrix's contents when the list is walked, and the game
-     * rebuilds its matrices every frame.) The walk-time capture happens in tgfx_native_replay. */
+#endif
+    /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT STAGE (DL-BUILD) TIME, NOT AT REPLAY
+     * TIME: the native modelview stack's top is this draw's modelview while the draw is being
+     * staged, and replay only restores the captured values in stream order. */
     return ++s_native_count;   /* 1-based so 0 can mean "no draw" */
+}
+
+uint32_t tgfx_native_stage_state(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st)
+{
+    return turok_native_stage_impl(m, mat, st);
 }
 
 /* S6/S8: stage a per-frame dynamic draw (sky fan today, particles/fx later). The vertices are
  * COPIED into the frame pool, so a caller may keep reusing its own scratch buffer while the
- * rest of the display list is built. Returns idx+1 like tgfx_native_stage (0 = failed). */
-uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, int prim)
+ * rest of the display list is built. Returns idx+1 like the other stage entry points (0 = failed). */
+static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                                            int prim, const TGfxDrawState *st)
 {
     uint32_t idx;
-    if (v == NULL || mat == NULL || nv < 3) return 0;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (v == NULL || mat == NULL || st == NULL) return 0;
+    if (prim == TGFX_PRIM_LINES) { if (nv < 2) return 0; }
+    else if (nv < 3) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     if (s_dynn + nv > s_dyncap) {
         int nc = (s_dynn + nv) * 2;
         TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_dynpool, (size_t) nc * sizeof(*nd));
@@ -1387,15 +1486,29 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
     memcpy(&s_dynpool[s_dynn], v, (size_t) nv * sizeof(TGfxVtxDyn));
     s_native_draws[s_native_count].mesh = TGFX_NULL;
     s_native_draws[s_native_count].mat  = *mat;
-    s_native_draws[s_native_count].dyn  = &s_dynpool[s_dynn];
+    s_native_draws[s_native_count].dyn_off = s_dynn;
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-    turok_native_capture_state(&s_native_draws[s_native_count]);
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      turok_native_capture_state(&s_native_draws[s_native_count], st);
+      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
+    turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
+#endif
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
+}
+
+uint32_t tgfx_native_stage_dyn_state(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
+                                     int prim, const TGfxDrawState *st)
+{
+    return turok_native_stage_dyn_impl(v, nv, mat, prim, st);
 }
 
 /* S4 — the mid-frame depth reset, as a staged OP. `CEngineApp__ClearZBuffer` records the rect
@@ -1406,12 +1519,13 @@ uint32_t tgfx_native_stage_dyn(const TGfxVtxDyn *v, int nv, const TGfxMaterial *
 uint32_t tgfx_native_stage_depth_clear(void)
 {
     TGfxNativeDraw *d;
-    if (s_native_count >= TGFX_NATIVE_MAX_DRAWS) return 0;
+    if (!native_draws_ensure((int) s_native_count + 1)) return 0;
     d = &s_native_draws[s_native_count];
     memset(d, 0, sizeof *d);
     d->mesh = TGFX_NULL;
+    d->dyn_off = -1;
     d->kind = TGFX_STAGE_DEPTH_CLEAR;
-    return ++s_native_count;   /* 1-based, same contract as tgfx_native_stage */
+    return ++s_native_count;   /* 1-based, same contract as the draw entry points */
 }
 
 /* ★★ S13 — the fullscreen tint. `CEngineApp__RenderTint` emits
@@ -1423,7 +1537,7 @@ uint32_t tgfx_native_stage_depth_clear(void)
  * reference tint covers the letterbox/pillarbox area too and the two arms must agree there.
  * STAGED, not immediate: the tint is emitted from the DL BUILD phase, mid-frame, so it must replay
  * at its marker — calling a draw now would paint it under the world it is supposed to fade. */
-uint32_t tgfx_native_stage_tint(const uint8_t rgba[4])
+uint32_t tgfx_native_stage_tint_state(const uint8_t rgba[4], const TGfxDrawState *st)
 {
     TGfxVtxDyn   v[4];
     TGfxMaterial mat;
@@ -1450,7 +1564,7 @@ uint32_t tgfx_native_stage_tint(const uint8_t rgba[4])
     /* MUST be initialised even though QUADS_NDC never quantises: upload_uv_uniforms() reads
      * tex_q_* unconditionally for the bound material (see the same note in on16_stage_uv). */
     mat.tex_q_s     = 0.0f; mat.tex_q_t     = 0.0f;
-    return tgfx_native_stage_dyn(v, 4, &mat, TGFX_PRIM_QUADS_NDC);
+    return tgfx_native_stage_dyn_state(v, 4, &mat, TGFX_PRIM_QUADS_NDC, st);
 }
 
 /* TEMP diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
@@ -1467,7 +1581,7 @@ static void rng_parse(void)
 
 /* Finale (DL=0): replay every staged draw in stage order — the staged list IS the
  * native ordered command stream, so no display list and no marker walk are needed.
- * Lights are published before each replay, exactly as the marker handler did.
+ * Each record carries the lights captured at its own stage time.
  * The game submits several gfx tasks per frame, so replay only the draws staged
  * since the last task (a watermark), exactly as markers replayed once each. */
 void tgfx_native_replay_all(void)
@@ -1490,16 +1604,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * by replay time its top is not this draw's modelview. The `mp` argument is kept only so the
      * call site (and the =1 reference arm) is unchanged. */
     const float *mp = mp_unused;
-    /* ★ THE MP IS THE NATIVE STACK'S, COMPOSED AT WALK TIME. The native stack is fed by the
-     * display-list walk (the same walk the interpreter drives), so its top IS the modelview that
-     * applies to this draw — and the composed MP is the same flat bytes the interpreter hands
-     * over. Taking the native one is what makes the native renderer independent of the
-     * interpreter for its TRANSFORM. */
-    /* ★ THE MP IS THE NATIVE STACK'S, COMPOSED AT WALK TIME. The native stack is fed by the
-     * display-list walk (the same walk the interpreter drives), so its top IS the modelview that
-     * applies to this draw — and the composed MP is the same flat bytes the interpreter hands
-     * over. Taking the native one is what makes the native renderer independent of the
-     * interpreter for its TRANSFORM. */
     if (idx >= 1 && idx <= s_native_count) {
         /* DL=0: the record's mp was captured at STAGE time from the build-fed stack. */
         mp = s_native_draws[idx - 1].mp;
@@ -1519,6 +1623,11 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
     if (idx == 0 || idx > s_native_count) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
+    /* ★ P0.2 RENDER STUB, NATIVE PATH. The three Fast3D-backend stub sites do not
+     * cover this path (cycle F: stub on/off gave identical gfx — a null experiment).
+     * Suppress ALL GPU-side work here — state apply, texture bind/upload, VBO fill,
+     * C3D draws — while staging, state records and the game sim keep running. */
+    { extern int g_cfg_renderstub; if (g_cfg_renderstub) return; }
     {
         static int s_dbg = -1; static int s_n = 0;
         if (s_dbg < 0) s_dbg = getenv("TUROK_NATIVE_DBG") ? 1 : 0;
@@ -1592,10 +1701,28 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         if (!s_suppress) tgfx_clear_depth_apply();
         return;
     }
-    if (s_native_draws[idx - 1].dyn != NULL) {
-        tgfx_draw_dyn_mvp(s_native_draws[idx - 1].dyn, s_native_draws[idx - 1].ndyn,
+    if (s_native_draws[idx - 1].dyn_off >= 0) {
+        /* Resolve the pool address HERE, at consumption: the pool may have been
+         * reallocated any number of times since this record was staged. */
+        const TGfxVtxDyn *dv = &s_dynpool[s_native_draws[idx - 1].dyn_off];
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+        { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+          unsigned long long t0 = plat3dsTick();
+          tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
+                            &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
+          plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
+        tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
                           &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
+#endif
         return;
     }
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
+      unsigned long long t0 = plat3dsTick();
+      tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
+      plat3dsHwStageAdd(plat3dsTick() - t0); }
+#else
     tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
+#endif
 }

@@ -946,17 +946,18 @@ void CEngineApp__GetFogColor(CEngineApp *pThis, BYTE *pR, BYTE *pG, BYTE *pB)
  * `CEngineApp__ClearZBuffer`'s fill is a DIFFERENT seam — the mid-frame z reset the first-person
  * weapon depends on. It is gated too, but by its own transport (a staged clear op replayed at its
  * marker; see the comment over that function) rather than by the frame owner. */
-/* Todo 9: frame-setup state emits feed the native copies at DL=0 (stream order is
- * build order here); PipeSync/FullSync and the dither/filter/blend/prim-depth words
- * have no native reader and are gated out. Fill rectangles stay (their transports
- * are gated separately, per-function). */
+/* Todo 9: frame-setup state emits. The native path now updates the frame-owned explicit state
+ * directly (tgfx_drawstate_frame_*), so cycle/fog-position/fog-colour/depth-source emits are
+ * gated out here; geometry still feeds the native funnel mirrors (G_FOG/G_ZBUFFER), and
+ * PipeSync/FullSync and the dither/filter/blend/prim-depth words have no native reader. Fill
+ * rectangles stay (their transports are gated separately, per-function). */
 #ifdef PLATFORM_PORT
 #define TUROK_PIPE_SYNC(p)        ((void)0)
-#define TUROK_CYCLE(p, c)         turok_native_walk_cycle_type((uint32_t)(c))
-#define TUROK_FOG_POS(p, a, b)    turok_native_walk_fog_position((int)(a), (int)(b))
-#define TUROK_FOG_COLOR(p, r,g,b,a) turok_native_walk_fog_color((uint8_t)(r), (uint8_t)(g), (uint8_t)(b), (uint8_t)(a))
+#define TUROK_CYCLE(p, c)         ((void)0)
+#define TUROK_FOG_POS(p, a, b)    ((void)0)
+#define TUROK_FOG_COLOR(p, r,g,b,a) ((void)0)
 #define TUROK_GEOM_SET(p, m)      turok_native_walk_geometry_mode(0u, (uint32_t)(m))
-#define TUROK_DEPTH_SRC(p, v)     turok_native_walk_depth_source((v) == G_ZS_PRIM ? 1 : 0)
+#define TUROK_DEPTH_SRC(p, v)     ((void)0)
 #define TUROK_TEXFILTER(p, v)     ((void)0)
 #define TUROK_CDITHER(p, v)       ((void)0)
 #define TUROK_ADITHER(p, v)       ((void)0)
@@ -1078,8 +1079,10 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 
 #ifdef USE_FOG
    TUROK_CYCLE(pThis->m_pDLP, G_CYC_2CYCLE);
+   tgfx_drawstate_frame_cycle((uint32_t) G_CYC_2CYCLE);
 #else
 	TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 #endif
 }
 
@@ -1146,8 +1149,10 @@ void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 
 #ifdef USE_FOG
    TUROK_CYCLE(pThis->m_pDLP, G_CYC_2CYCLE);
+   tgfx_drawstate_frame_cycle((uint32_t) G_CYC_2CYCLE);
 #else
 	TUROK_CYCLE(pThis->m_pDLP, G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 #endif
 
 //	TUROK_PIPE_SYNC(pThis->m_pDLP);
@@ -1516,9 +1521,11 @@ void CEngineApp__SetupDraw(CEngineApp *pThis)
 
 	//TUROK_FOG_POS(pThis->m_pDLP, 992, 1000);
 	TUROK_FOG_POS(pThis->m_pDLP, (unsigned short) pThis->m_FogStart, 1000);
+	tgfx_drawstate_frame_fog_position((int)(unsigned short) pThis->m_FogStart, 1000);
 
 	CEngineApp__GetFogColor(pThis, &r, &g, &b);
    TUROK_FOG_COLOR(pThis->m_pDLP, r, g, b, 255);
+	tgfx_drawstate_frame_fog((uint8_t) r, (uint8_t) g, (uint8_t) b, 1);
 	}
 #ifdef PLATFORM_PORT
 	}
@@ -1695,7 +1702,7 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		/* ★ P5 classification — the one OPEN P5 item in this file. A 7-emit full-screen 2D fill
 		 * (blend colour white, prim depth max, G_ZS_PRIM, G_RM_VISCVG) under
 		 * CHEATFLAG_PENANDINKMODE; same family as S13's tint (CEngineApp__RenderTint) but with NO
-		 * native transport — `tgfx_native_stage_tint` stages a CLD_SURF alpha blend, this pass is a
+		 * native transport — `tgfx_native_stage_tint_state` stages a CLD_SURF alpha blend, this pass is a
 		 * VISCVG fill with its own prim depth and depth source, so it cannot ride that stage without
 		 * a new TGfxRender preset. Today the INTERPRETER is its transport at every TUROK_NATIVE
 		 * mask. Do not gate it until that preset exists (gating would silently delete the cheat
@@ -1705,6 +1712,8 @@ void CEngineApp__DrawTITLE(CEngineApp *pThis)
 		TUROK_BLEND_COLOR(pThis->m_pDLP, 255, 255, 255, 255);
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		tgfx_drawstate_frame_depth_source(1);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
 	}
 
@@ -1783,6 +1792,8 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 		TUROK_BLEND_COLOR(pThis->m_pDLP, 255, 255, 255, 255);
 		TUROK_PRIM_DEPTH(pThis->m_pDLP, 0xffff, 0xffff);
 		TUROK_DEPTH_SRC(pThis->m_pDLP, G_ZS_PRIM);
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		tgfx_drawstate_frame_depth_source(1);
 		CGeometry__SetRenderMode(&pThis->m_pDLP, G_RM_VISCVG__G_RM_VISCVG2);
 	}
 
@@ -2118,7 +2129,38 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	 * or the stage pool is full, so this is a clean A/B against the interpreter. */
 	if ((g_turok_native & TGFX_SEAM_S13) && tgfx_native_seam_supported(TGFX_SEAM_S13))
 	{
-		uint32_t idx = tgfx_native_stage_tint(Color);
+		/* ★ S13 STATE HALF: e718ccc removed RenderTint's CGeometry__SetRenderMode(
+		 * G_RM_CLD_SURF) with the =1 branches (the combine/prim live on in the staged
+		 * material). The full-screen fade gets its cycle from the frame mirror below and
+		 * its render-mode fields from the CLD_SURF word this site owns; the walk call keeps
+		 * the inherited render-mode funnel mirror exact. Geometry is left alone: the
+		 * reference tint changed none, so it keeps the inherited G_FOG. */
+		tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
+		turok_native_walk_render_mode((uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
+
+		/* T5: the tint OWNS its draw state. The frame base supplies only what tengine mirrors
+		 * — fog colour/mul/offset (:1522-1527), the aspect triple and the depth source; the
+		 * cycle is the site's own 1-cycle feed above and the render-mode fields come from the
+		 * CLD_SURF word below. */
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+		uint32_t		idx;
+
+		/* df/du/dc/zm: the render mode THIS site emitted 2 lines above, decoded verbatim
+		 * (CLD_SURF: no fog blend, no Z compare, no Z update, ZMODE_OPA). */
+		tgfx_drawstate_apply_rendermode(&ds, (uint32_t) (G_RM_CLD_SURF | G_RM_CLD_SURF2));
+		/* cy2: the site's own cycle emit above is G_CYC_1CYCLE (raw index 0) -> cy2 = 0. */
+		ds.cy2 = 0;
+		/* dt: gfx_compute_depth_state at the site's own cycle (0 -> the cycle gate passes)
+		 * with the live G_ZBUFFER bit and the frame's depth source — the tint emits neither. */
+		ds.dt = (tgfx_drawstate_last_zbuf() || ds.dsp) ? 1 : 0;
+		/* gf: VERIFIED inherited — the S13 state half above emits no geometry-mode op (only
+		 * the frame cycle mirror + render mode, and the reference tint changed none either),
+		 * so the draw keeps the G_FOG the world left behind; read the live bit through the
+		 * funnel mirror instead of the frame base (whose gf is the frame fog-gate, not the
+		 * live mode). */
+		ds.gf = (uint8_t) tgfx_drawstate_last_geomfog();
+
+		idx = tgfx_native_stage_tint_state(Color, &ds);
 		if (idx != 0)
 		{
 			return;
@@ -3210,6 +3252,7 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	turok_native_walk_geometry_mode(0xffffffffu, 0u);
 	turok_native_walk_geometry_mode(0u, (uint32_t) G_ZBUFFER);
 	turok_native_walk_lights1(&thelight);
+	tgfx_drawstate_frame_init();
 	if (microcode_version == MICROCODE_LOW_PRECISION)
 		TUROK_GEOM_SET(pThis->m_pDLP, G_CLIPPING);
 
@@ -3217,7 +3260,7 @@ void CEngineApp__InitDisplayLists(CEngineApp *pThis)
 	/* rdpinit_dl's only native-consumed state: the 1-cycle type. Its scissor is
 	 * mirrored by the camera's S4 path; the texture/combinekey words have no
 	 * native reader. */
-	turok_native_walk_cycle_type((uint32_t) G_CYC_1CYCLE);
+	tgfx_drawstate_frame_cycle((uint32_t) G_CYC_1CYCLE);
 }
 
 
@@ -4508,7 +4551,14 @@ void CEngineApp__Main(CEngineApp *pThis)
 						if (nDisplayLists)
 						{
 							nDisplayLists--;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+							{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimAdd(unsigned long long);
+							  unsigned long long t0 = plat3dsTick();
+							  CEngineApp__UpdateGAME(pThis) ;
+							  plat3dsHwSimAdd(plat3dsTick() - t0); }
+#else
 							CEngineApp__UpdateGAME(pThis) ;
+#endif
 							CEngineApp__UpdateFade(pThis) ;
 						}
 						break;
@@ -4624,7 +4674,14 @@ void CEngineApp__Main(CEngineApp *pThis)
 						rmonPrintf("%x: RCP task complete\n", pFrameData);
 #endif
 						//nDisplayLists++;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+						{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimBAdd(unsigned long long);
+						  unsigned long long t0 = plat3dsTick();
+						  CEngineApp__UpdateGAME(pThis) ;
+						  plat3dsHwSimBAdd(plat3dsTick() - t0); }
+#else
 						CEngineApp__UpdateGAME(pThis) ;
+#endif
 						CEngineApp__UpdateFade(pThis) ;
 
 						if (pThis->m_Mode == MODE_GALLERY)
@@ -4935,6 +4992,9 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 
 void CEngineApp__UpdateGAME(CEngineApp *pThis)
 {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern void plat3dsHwMarkUpdate(void); plat3dsHwMarkUpdate(); }
+#endif
 #ifdef PLATFORM_PORT
 	/* render-interpolation state: the player's true pos+yaw at the last two logic ticks. The render draws
 	 * the player (and thus the camera that follows it + the 1st-person weapon) at lerp(prev,cur,alpha) so
@@ -4958,9 +5018,19 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * player's collision. (The Collision3 entry guard still covers the same-frame window before this.) */
 	{ CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
 	  if (_pl && PORT_REGION_BAD(_pl->ah.ih.m_pCurrentRegion)) {
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimRegAdd(unsigned long long);
+	      unsigned long long t0 = plat3dsTick();
+	      TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
+	      _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
+	      TUROK_TRACE("A: per-frame re-acquire done");
+	      plat3dsHwSimRegAdd(plat3dsTick() - t0); }
+#else
 	    TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
 	    _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
-	    TUROK_TRACE("A: per-frame re-acquire done"); } }
+	    TUROK_TRACE("A: per-frame re-acquire done");
+#endif
+	  } }
 #endif
 
 #ifdef PLATFORM_PORT
@@ -5094,7 +5164,22 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 	// Update turok
 	if ((pThis->m_bPause==FALSE) && (pThis->m_Warp == WARP_NOT_WARPING) && (pThis->m_Death == DEATH_NOT_DIEING) &&(pThis->m_bTraining ==FALSE))
-		CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+	#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimTurokAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+	  plat3dsHwSimTurokAdd(plat3dsTick() - t0);
+	  { extern void plat3dsBootLog(const char *);
+	    CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
+	    if (_pl && (game_frame_number % 120) == 0) { char cb[192];
+	      snprintf(cb, sizeof cb, "[campos] f=%d ppos=(%.1f,%.1f,%.1f) cam=(%.1f,%.1f,%.1f) mode=%d rotY=%.3f",
+		(int)game_frame_number, _pl->ah.ih.m_vPos.x, _pl->ah.ih.m_vPos.y, _pl->ah.ih.m_vPos.z,
+		pThis->m_Camera.m_vPos.x, pThis->m_Camera.m_vPos.y, pThis->m_Camera.m_vPos.z,
+		(int)pThis->m_Camera.m_Mode, (double)_pl->m_RotY);
+	      plat3dsBootLog(cb); } } }
+#else
+	CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+#endif
 
 #ifdef PLATFORM_PORT
 	/* PC/3DS mouse-look (HELD, not spring): the SDL2/hid backend feeds per-frame look deltas in radians
@@ -5251,8 +5336,17 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 #endif
 
+	/* 3DS harness: simC (camera: follow + collision update). */
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimCamAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  CEngineApp__SetCameraToTurok(pThis);
+	  CCamera__Update(&pThis->m_Camera) ;
+	  plat3dsHwSimCamAdd(plat3dsTick() - t0); }
+#else
 	CEngineApp__SetCameraToTurok(pThis);
 	CCamera__Update(&pThis->m_Camera) ;
+#endif
 #ifdef PLATFORM_PORT
 	/* PORT (death fall-through fix, corrected): the death/resurrect cinematic respawns the player but leaves
 	 * m_pCurrentRegion pointing at a VALID-but-WRONG region — one whose pointer passes PORT_REGION_BAD yet
@@ -5288,10 +5382,20 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	CEngineApp__UpdateCameraAttributes(pThis);
 
 
-	// Start tasks
+	// Start tasks (harness simG: NOTE scSendCommand runs turokGfxRun synchronously,
+	// so this nests replay+end; true pre-render logic = simB - replay - end)
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimGfxAdd(unsigned long long);
+	  unsigned long long t0 = plat3dsTick();
+	  pFrameData = CEngineApp__CreateGraphicsTask(pThis);
+	  pFrameData->m_nPredictFields = nNextFields;
+	  CEngineApp__SendGraphicsTask(pThis, pFrameData);
+	  plat3dsHwSimGfxAdd(plat3dsTick() - t0); }
+#else
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;
 	CEngineApp__SendGraphicsTask(pThis, pFrameData);
+#endif
 
 #ifdef PLATFORM_PORT
 	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render */
@@ -5311,7 +5415,14 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * N64/3DS 30Hz (the 3DS locks fps=tick=30, which is exactly why it's clean). Hold the synthLock across the
 	 * alCSP* / event-queue mutations vs the audio thread. On render-only frames (FPS>TICK) skip entirely. */
 	{ extern void audioSynthLock(void); extern void audioSynthUnlock(void); extern void DoSeqFades(void); extern int g_turok_logic_tick;
+#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
+	  if (g_turok_logic_tick) { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimMusAdd(unsigned long long);
+	    unsigned long long t0 = plat3dsTick();
+	    audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock();
+	    plat3dsHwSimMusAdd(plat3dsTick() - t0); } }
+#else
 	  if (g_turok_logic_tick) { audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock(); } }
+#endif
 #else
 	UpdateSeq();
 #endif

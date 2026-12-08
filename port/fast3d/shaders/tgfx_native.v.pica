@@ -172,6 +172,13 @@
 			add r9.y, uvx[0].w, r9.y
 		.end
 	.end
+	; PICA's V-origin is opposite GL's for the same uploaded texels, so a draw whose texcoords
+	; match GL samples the texture upside-down here. The proven-correct 3DS GBI route applies
+	; `1.0 - v` (gfx_citro3d.cpp:2371) while uploading texels straight; fold the SAME flip in
+	; after r9 is fully built so the ordinary / quant / texgen lanes all match that route.
+	; (constant in the source1 slot; tgneg/onevec negate idiom per lines 246-247.)
+	mul r9.y, tgneg.y, r9.y          ; -v
+	add r9.y, onevec.y, r9.y         ; 1-v  (== GBI's `1.0f - V`)
 	mov outtc0, r9
 	mov outtc1, r9
 
@@ -265,6 +272,18 @@
 			; the raw pair, this arm needs the folded one, which is why the fold lives in the upload.)
 			rcp r7.x, r0.w                   ; 1/w
 			mul r7.x, r0.z, r7.x             ; z/w (PICA range; fogv is pre-scaled, see the block comment)
+			; ★ A vertex BEHIND the eye (w < 0) carries the NEAR-PLANE ratio (-1), not its
+			; mirrored z/w: the hardware clipper generates the near-plane fragment, and its
+			; fog factor interpolates from this vertex — a mirrored ratio (the pre-fix
+			; expression) poisons a band along every near-plane straddle (the walking
+			; blue-band class), while -1 is exactly the factor the CPU clipper computes
+			; for the vertex it generates there. Front vertices (ratio in [-1, 0] by
+			; construction) are untouched: b = (w < 0), ratio' = ratio*(1-b) - b.
+			slt r7.y, r0.w, zerovec.x        ; b = (w < 0)
+			mul r7.z, tgneg.x, r7.y          ; -b
+			add r7.w, onevec.x, r7.z         ; 1-b
+			mul r7.x, r7.x, r7.w             ; ratio*(1-b)
+			add r7.x, r7.z, r7.x             ; ratio' = behind ? -1 : ratio
 			mul r7.x, fogv[0].x, r7.x        ; * fog_mul
 			add r7.x, fogv[0].y, r7.x        ; + fog_off
 			max r7.x, zerovec.x, r7.x

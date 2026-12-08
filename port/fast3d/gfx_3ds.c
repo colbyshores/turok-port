@@ -93,27 +93,71 @@ static void gfx_3ds_init(const struct GfxWindowInitSettings *settings) {
     // addresses and the GPU's display transfer overwrites them with the screen
     // image — a hardware-only corruption (emulators don't model the overlap).
     // (Rosetta: the Forsaken 3DS port hit and fixed exactly this.)
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] gfxInit: enter"); }
     gfxInit(GSP_BGR8_OES, GSP_BGR8_OES, true);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] gfxInit: done"); }
     gfxSet3D(true); // enable the stereo display; per-frame we toggle via gfxSet3D
-    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 4);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: enter"); }
+    /* Command-buffer sizing is the stereo crash bound. Citro3d accumulates a whole eye
+     * replay into one GPU command segment, and C3D_FrameSplit only SUBDIVIDES that buffer
+     * at the current offset (measured: a split at 112054 of 119120 words left a 7056-word
+     * remainder for the next segment). Stereo therefore needs the TOTAL of both eyes'
+     * commands inside one allocation: ~112K words/eye on the legal screen (measured
+     * segOff at cmd 290), ~230K/eye in the dense temple cinematic. *4 gave a ~119K-word
+     * segment — one eye — which is why stereo died in GPUCMD_Add (Luma dumps 00000045/46:
+     * svcBreak at GPUCMD_AddInternal from replayRange) while mono passed. *16 gives a
+     * ~500K-word segment; both eyes fit with headroom, and the mid-replay backstop splits
+     * never fire (0 measured across legal + temple stereo cycles). Cost: +3MB of linear
+     * heap (linFree after tex init 4087KB -> 1015KB), the budget the texture arena shares —
+     * watched via the MEM log line; no texture upload failures at this size. */
+    if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 16)) {
+        extern void plat3dsBootLog(const char *);
+        plat3dsBootLog("[tgfx3ds] C3D_Init FAILED at the x16 command-buffer size");
+    }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] C3D_Init: done"); }
 
     // Top screen GPU framebuffers are 240 wide x 400 tall (portrait). We render
     // rotated (see the vertex-shader transform). Depth+stencil per target.
-    sTopLeft  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    /* DIAGNOSTIC ORDER: the BOTTOM target is created FIRST. The bottom screen is not the stereo
+     * top and is always powered, so if the bottom target succeeds and the TOP one hangs, the
+     * blocker is the top-screen path (the display being blanked / the stereo top), not the
+     * allocation itself. The heap has room (linFree > want), so exhaustion is already ruled out. */
+    { extern void plat3dsBootLog(const char *); char b[160];
+      snprintf(b, sizeof b, "[tgfx3ds] RT create: enter linFree=%u want=%u",
+               (unsigned) linearSpaceFree(),
+               (unsigned)(240*400*4 + 240*400*4 + 240*320*4 + 240*320*4));
+      plat3dsBootLog(b); }
     sBottom   = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: bottom done"); }
+    sTopLeft  = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: topL done"); }
+    sTopRight = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] RT create: topR done"); }
 
-    C3D_RenderTargetSetOutput(sTopLeft,  GFX_TOP,    GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
-    C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
+    /* DIAGNOSTIC: the display-transfer setup is bracketed. C3D_RenderTargetSetOutput drives the
+     * GPU's display transfer for a screen; on a console whose top screen is BLANKED (the ATM
+     * reports lid closed_blanked) the top screen's transfer may never signal completion. The
+     * bottom screen is always powered, so it is set first: if the bottom completes and a top one
+     * hangs, the blocker is the blanked top screen's display transfer, not the allocation. */
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: bottom enter"); }
     C3D_RenderTargetSetOutput(sBottom,   GFX_BOTTOM, GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: bottom done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topL enter"); }
+    C3D_RenderTargetSetOutput(sTopLeft,  GFX_TOP,    GFX_LEFT,  DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topL done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topR enter"); }
+    C3D_RenderTargetSetOutput(sTopRight, GFX_TOP,    GFX_RIGHT, DISPLAY_TRANSFER_FLAGS);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] setoutput: topR done"); }
 
-    BK_TR(BK_TR_TARGET, "RTs created topL=%p topR=%p bottom=%p%s",
-          (void *)sTopLeft, (void *)sTopRight, (void *)sBottom,
-          (!sTopLeft || !sTopRight || !sBottom) ? " NULL!" : "");
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: RTs created"); }
 
     // Power off the unused bottom-screen backlight (battery), and keep it off across sleep/wake.
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: backlight enter"); }
     lcd_backlight_apply();
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: backlight done"); }
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: aptHook enter"); }
     aptHook(&s_lcd_hook, lcd_apt_hook, NULL);
+    { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] init: aptHook done"); }
 }
 
 static void gfx_3ds_close(void) {

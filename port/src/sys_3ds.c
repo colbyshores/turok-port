@@ -12,10 +12,15 @@
  */
 #ifdef PLATFORM_3DS
 #include <3ds.h>
+#include <malloc.h>
+#include <reent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include "net3ds_log.h"
+
+void plat3dsBootLog(const char *msg);
 
 /* 2 MB; overrides libctru's WEAK 32 KB default. */
 unsigned int __stacksize__ = 2 * 1024 * 1024;
@@ -35,37 +40,112 @@ extern char* fake_heap_start;
 extern char* fake_heap_end;
 extern u32 __ctru_heap, __ctru_heap_size, __ctru_linear_heap, __ctru_linear_heap_size;
 
+/* ★ BOOT-TIME HEAP-SPLIT TELEMETRY. __system_allocateHeaps runs before any filesystem or socket
+ * exists, so it cannot log. It records the split here and gfx_citro3d_init prints it as `[heap] ...`
+ * once the log channel is up. This is what found the 3DS boot hang: it printed linBase=0x00000000,
+ * i.e. the linear heap had never been mapped at all. Keep it — a wrong split is otherwise invisible
+ * until the GPU writes over the code segment. */
+u32 g_heapAvail, g_heapUsable, g_heapLinWant, g_heapLin, g_heapLinTries;
+u32 g_heapLinBase, g_heapMain, g_heapMainSize, g_heapAppBase;
+
 void __system_allocateHeaps(void)   /* strong -> overrides libctru's weak default */
 {
     u32 avail = osGetMemRegionFree(MEMREGION_APPLICATION) & ~0xFFFu;
+    /* No osGetMemRegionAddress in this libctru; the address of this very function is the honest
+     * proxy for "where the image's .text actually landed". */
+    g_heapAppBase = (u32)(uintptr_t)&__system_allocateHeaps;
+    g_heapAvail = avail;
 
-    const u32 SAFETY   = 16u * 1024u * 1024u;  /* FCRAM left UNMAPPED for kernel thread-TLS + shared-mem maps */
+    /* FCRAM left UNMAPPED for kernel thread-TLS + shared-mem maps. It used to be a FLAT 16 MB, which
+     * is fine on a New 3DS (~124 MB) and ruinous on an Old 3DS: measured on the appliance, `avail`
+     * there is ~25 MB after this ~40 MB image, and a flat 16 MB margin tripped the `avail/2` branch
+     * below and starved the GPU heap.
+     * ★ Clamped, not stepped. An earlier revision used `avail >= 48MB ? 16MB : avail/8`, which is
+     * NON-MONOTONIC: at avail=47 MB the margin was ~5.9 MB and at 48 MB it jumped to 16 MB, so the
+     * linear heap LOST ~9 MB as the region grew. A tier cliff is the same class of bug as the flat
+     * constant that caused this hang, so the margin now rises smoothly and saturates. */
+    u32 SAFETY = (avail / 8u) & ~0xFFFu;
+    if (SAFETY < (2u << 20)) SAFETY = (2u << 20);
+    if (SAFETY > (16u << 20)) SAFETY = (16u << 20);
     /* ★ OG-3DS (regular 64MB) has a much smaller `avail` than a New 3DS (124MB), so its GPU/linear heap is
      * tight even with the lomem 16-bit textures. Trim the main-heap reserve on OG to hand the linear heap
      * more room; main only holds audio banks + misc malloc (~5MB; the big game pools are static BSS), so
-     * 10MB is plenty. On a New 3DS the linear heap hits LIN_CAP first, so the larger reserve is unchanged. */
-    const u32 MAIN_RSV = (avail < (80u << 20)) ? (10u * 1024u * 1024u) : (16u * 1024u * 1024u);
+     * 10MB is plenty. On a New 3DS the linear heap hits LIN_CAP first, so the larger reserve is unchanged.
+     * ★ Ramped, not stepped. The old `avail < 80MB ? 10MB : 16MB` made the linear heap SHRINK as the region
+     * grew (avail 79MB -> lin 56MB capped; 80MB -> lin 54MB). Same cliff class as the SAFETY bug below. */
+    u32 MAIN_RSV = (avail / 8u) & ~0xFFFu;
+    if (MAIN_RSV < (10u * 1024u * 1024u)) MAIN_RSV = (10u * 1024u * 1024u);
+    if (MAIN_RSV > (16u * 1024u * 1024u)) MAIN_RSV = (16u * 1024u * 1024u);
     const u32 LIN_CAP  = 56u * 1024u * 1024u;  /* ★ GPU/LINEAR heap = where Citro3D textures live (gfx_citro3d's "scratch ram").
                                                 * Was 24 MB (a conservative cap from the boot investigation — but the ACTUAL boot
                                                 * fix was the memset override, not heap headroom). 24 MB is too small for a
                                                 * texture-heavy area's working set -> C3D_TexInit OOMs -> stale/garbage texture
                                                 * slots = the "texture corruption after a while". Give it the lion's share. */
 
-    u32 usable = (avail > SAFETY + (16u << 20)) ? (avail - SAFETY) : (avail / 2u);
-    /* Hand the GPU/linear heap everything past a small main-heap reserve, capped at LIN_CAP. */
-    u32 lin = (usable > MAIN_RSV) ? (usable - MAIN_RSV) : (usable / 2u);
+    u32 usable = (avail > SAFETY + (2u << 20)) ? (avail - SAFETY) : (avail / 2u);
+    /* Hand the GPU/linear heap everything past a small main-heap reserve, capped at LIN_CAP.
+     * ★ The reserve is clamped to half of `usable`, which is what makes this continuous. The old
+     * `usable > MAIN_RSV ? usable - MAIN_RSV : usable/2` had a cliff: at usable = 10MB with a 10MB
+     * reserve it took the `usable/2` branch and gave lin 5MB, but at usable = 10MB + 4KB it took the
+     * other branch and gave lin 4KB — a 1280x drop for one extra page. Reserving at most half keeps
+     * the two branches meeting, so `lin` never steps. */
+    u32 main_rsv = (MAIN_RSV < usable / 2u) ? MAIN_RSV : (usable / 2u);
+    u32 lin = usable - main_rsv;
     if (lin > LIN_CAP) lin = LIN_CAP;
     lin &= ~0xFFFu;
+    /* Fail closed on a zero-size linear heap. Without this, a degenerate `avail` could hand
+     * svcControlMemory a size of 0, and if that "succeeds" the port boots with a 0-byte GPU heap —
+     * the same silent, unexplainable failure this function is now written to refuse. */
+    if (lin == 0u) svcBreak(USERBREAK_PANIC);
 
-    /* allocate the LINEAR (GPU) heap first; shrink-and-retry so it's robust on any memory tier */
-    while (lin >= (4u << 20) &&
-           R_FAILED(svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE)))
-        lin = (lin - (2u << 20)) & ~0xFFFu;
+    /* ★★ THE 3DS BOOT HANG (measured on the Old 3DS appliance, 2026-12-05).
+     * The old shape was `while (lin >= 4MB && R_FAILED(svcControlMemory(...)))`. When the computed
+     * `lin` came out BELOW 4 MB the body never ran: svcControlMemory was never called,
+     * __ctru_linear_heap stayed 0, and libctru initialised the linear pool at VA 0x00000000 with
+     * that size. Every linearAlloc then handed back an address inside the program's own image.
+     * ★ The arithmetic confirms itself twice, which is what makes this a diagnosis and not a story:
+     * citro3d's first allocation is its command buffer, C3D_DEFAULT_CMDBUF_SIZE*4 = 0x40000*4 =
+     * 0x100000. From a pool based at 0 that single allocation (a) leaves the next free address at
+     * EXACTLY 0x00100000 — which is what the probe returned and what C3D_TexInit was handed — and
+     * (b) leaves linearSpaceFree() at 2,695,168 - 1,048,576 = EXACTLY the 1,646,592 the log shows.
+     * Two independent numbers predicted, both exact.
+     * ★ What is NOT established: that overwriting those 256 bytes hung the CPU specifically. There
+     * is no fault handler on this target, so a data abort and a spin are equally silent, and the
+     * page at 0x100000 also holds live ABI words and the head of __udivsi3. The write is bracketed
+     * to the stop; the mechanism inside it is not pinned.
+     * ★ Attribution, stated precisely. TWO changes here each independently remove the base-0 condition,
+     * and the logs cannot separate them: raising `lin` above the old 4MB floor (adaptive SAFETY) makes
+     * the OLD loop call svcControlMemory on its first pass, and always-attempting the mapping makes the
+     * new code call it even at the old 2.69MB size. The after-run log shows tries=0, i.e. the first
+     * attempt succeeded, so it proves nothing about which one mattered. What is NOT causal is the
+     * tripwire: it catches, it does not fix. What SAFETY alone buys beyond the mapping is a heap big
+     * enough to use — 12MB instead of the 2.69MB that always-attempt alone would have mapped. */
+    g_heapUsable = usable;
+    g_heapLinWant = lin;
+    Result linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
+    /* Halve on retry. This guarantees termination (strictly decreasing, with an explicit no-progress
+     * break) and guarantees 1 MiB is reached whenever `lin` starts above 1 MiB. It does NOT guarantee
+     * the largest workable size is found: halving assumes success is monotonic in size, so a size
+     * between two halvings (e.g. 40MB between 56 and 28) is never tried. That is accepted — the retry
+     * is a safety net, not a search. */
+    while (R_FAILED(linRes) && lin > (1u << 20)) {
+        u32 next = (lin / 2u) & ~0xFFFu;
+        if (next < (1u << 20)) next = (1u << 20);
+        if (next == lin) break;                       /* no progress possible — do not spin */
+        g_heapLinTries++;
+        lin = next;
+        linRes = svcControlMemory(&__ctru_linear_heap, 0, 0, lin, MEMOP_ALLOC_LINEAR, MEMPERM_READWRITE);
+    }
+    if (R_FAILED(linRes)) svcBreak(USERBREAK_PANIC);   /* no linear heap => no GPU, do not continue */
     __ctru_linear_heap_size = lin;
+    g_heapLin = lin;
+    g_heapLinBase = (u32)__ctru_linear_heap;
 
     /* main (malloc) heap = the rest of `usable` (NOT all of `avail` — that's the whole point) */
     __ctru_heap = OS_HEAP_AREA_BEGIN;
     __ctru_heap_size = (usable - lin) & ~0xFFFu;
+    g_heapMain = (u32)__ctru_heap;
+    g_heapMainSize = (u32)__ctru_heap_size;
     u32 tmp = 0;
     if (R_FAILED(svcControlMemory(&tmp, __ctru_heap, 0, __ctru_heap_size, MEMOP_ALLOC, MEMPERM_READWRITE)))
         svcBreak(USERBREAK_PANIC);   /* can't run without a main heap */
@@ -112,6 +192,58 @@ void __appInit(void)
 #define TUROK_BOOTLOG_DIR  "sdmc:/3ds/turok"
 #define TUROK_BOOTLOG_PATH "sdmc:/3ds/turok/boot.log"
 
+/* ---- MDK-style main-heap probe -------------------------------------------------------------
+ * Turok's existing MEM heartbeat mostly describes the GPU/linear heap. It cannot distinguish
+ * "bytes free" from "a block large enough for the next allocation is available", which is the
+ * distinction that matters when a level/front-end transition fragments the newlib heap. This
+ * mirrors ../mdk-sdl's heap_probe_3ds: mallinfo for arena/used/free, a high-water `peak`, a
+ * 4 KiB-resolution largest-block bisection, and linearSpaceFree for the GPU heap. Trial blocks
+ * are freed immediately under newlib's recursive allocator lock, so other threads cannot race a
+ * trial allocation. The probe is gated by the existing diagnostic switches (debug/memlog) and
+ * plat3dsBootLog applies its own debug gate as a second guard. */
+static unsigned int s_heapPeak;
+
+unsigned int plat3dsHeapLargestFree(void)
+{
+    struct _reent *r = _REENT;
+    unsigned int lo = 0;
+    unsigned int hi = (unsigned int) envGetHeapSize();
+
+    if (hi == 0) return 0;
+    __malloc_lock(r);
+    while (hi - lo > 4096u) {
+        unsigned int mid = lo + (hi - lo) / 2u;
+        void *trial = _malloc_r(r, mid);
+        if (trial) {
+            _free_r(r, trial);
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    __malloc_unlock(r);
+    return lo;
+}
+
+void plat3dsHeapProbe(const char *tag)
+{
+    extern int g_cfg_debug, g_cfg_memlog;
+    struct mallinfo mi;
+    unsigned int used, big;
+    char b[224];
+
+    if (!g_cfg_debug && !g_cfg_memlog) return;
+    if (!tag) tag = "?";
+    mi = mallinfo();
+    used = (unsigned int) mi.uordblks;
+    if (used > s_heapPeak) s_heapPeak = used;
+    big = plat3dsHeapLargestFree();
+    snprintf(b, sizeof b, "mem[%s]: cap=%u arena=%u used=%u free=%u big=%u peak=%u lin=%u",
+             tag, (unsigned int) envGetHeapSize(), (unsigned int) mi.arena, used,
+             (unsigned int) mi.fordblks, big, s_heapPeak, (unsigned int) linearSpaceFree());
+    plat3dsBootLog(b);
+}
+
 /* Ensure the SD data directory exists so the save (turok.pak), settings (turok.cfg) and boot.log can be
  * written. On the .3dsx the player creates sdmc:/3ds/turok themselves to drop the ROM in, but the CIA bundles
  * the ROM in RomFS, so a fresh install may never have this folder — and fopen(...,"w"/"wb") does NOT create
@@ -123,10 +255,15 @@ void plat3dsEnsureDataDir(void)
     mkdir(TUROK_BOOTLOG_DIR, 0777);
 }
 
+/* Batched-SD-handle state (file scope so both the writer and the frame-boundary
+ * commit below share one lock and one handle). */
+static FILE *s_logf = NULL;
+static LightLock s_loglock;
+static int s_loginit = 0;
+static int s_logstarted = 0;
+
 void plat3dsBootLog(const char *msg)
 {
-    static int started = 0;
-    FILE *f;
     /* Diagnostics OFF by default — a clean play build writes no boot.log / debug spam. Re-enable the
      * boot + trace logging with turok.cfg `debug 1`. (g_cfg_debug defaults 0; the few BL() lines before
      * turokConfigLoad runs are simply skipped, which is fine.) */
@@ -157,10 +294,62 @@ void plat3dsBootLog(const char *msg)
     }
 
     svcOutputDebugString(msg, (int)strlen(msg));   /* Luma3DS / Mandarine debug console */
-    if (!started) mkdir(TUROK_BOOTLOG_DIR, 0777);  /* best-effort (the ROM lives there too) */
-    f = fopen(TUROK_BOOTLOG_PATH, started ? "a" : "w");
-    if (f) { fputs(msg, f); fputc('\n', f); fflush(f); fclose(f); started = 1; }  /* per-line: survives a crash */
+    /* ★ BATCHED SD HANDLE (hw-soak cycle C: 20x fopen+fclose = 4745ms, i.e. ~237ms
+     * per line — the standing "~1-4ms" claim was off ~100x, and per-line
+     * open/write/close turned the 3DS-6 census (~200 lines/frame) into ~47s of
+     * pure logging per frame. The game was never slow; the instrument was.
+     * Keep ONE handle open across frames and flush per line: the bytes still
+     * leave libc every line (fflush). The CLOSE stays expensive (~237ms SD
+     * transaction), so it runs every 30th present, at exit, and on watchdog
+     * STALL — closing every frame hid a ~250ms/frame tax in the next frame's
+     * game bucket (found via the game-split phase histogram, not the timers).
+     * The independent audio-thread watchdog only ever holds the lock across a
+     * µs fputs, so a hung main thread can still be reported. UDP-sink semantics
+     * unchanged (when armed it still takes the SD entirely off this path). */
+    if (!s_loginit) { LightLock_Init(&s_loglock); s_loginit = 1; }
+    LightLock_Lock(&s_loglock);
+    if (!s_logf) {
+        if (!s_logstarted) mkdir(TUROK_BOOTLOG_DIR, 0777);  /* best-effort */
+        s_logf = fopen(TUROK_BOOTLOG_PATH, s_logstarted ? "a" : "w");
+        if (s_logf) s_logstarted = 1;
+    }
+    if (s_logf) { fputs(msg, s_logf); fputc('\n', s_logf); fflush(s_logf); }
+    LightLock_Unlock(&s_loglock);
 }
+
+/* Commit the batched SD handle: flush + close so bytes reach the card, and the
+ * next line reopens in append mode. Idempotent; safe from any thread. */
+void plat3dsBootLogCommit(void)
+{
+    if (!s_loginit) return;
+    LightLock_Lock(&s_loglock);
+    if (s_logf) { fflush(s_logf); fclose(s_logf); s_logf = NULL; }
+    LightLock_Unlock(&s_loglock);
+}
+
+/* Frame-boundary flush for the batched SD handle above. Flush (cheap: libc ->
+ * FS) runs every frame; the CLOSE (one ~237ms SD transaction on this card)
+ * runs every 30th present plus at exit (atexit, registered once) — closing
+ * every frame turned the close into a ~250ms/frame tax hiding in the next
+ * frame's game bucket. A main-thread hang between presents leaves the handle
+ * open; the watchdog (audio thread) forces a commit with its STALL line, so
+ * a hang is always on the card. Crash window: at most the uncommitted tail
+ * (the fault itself is captured separately in turok_crash.log).
+ * Called from osViSwapBuffer (os_shim.c) after the present, 3DS only. */
+void plat3dsBootLogFrame(void)
+{
+    extern int g_cfg_debug;
+    static unsigned n = 0;
+    static int atexit_done = 0;
+    if (!g_cfg_debug) return;
+    if (!s_loginit) return;
+    if (!atexit_done) { atexit(plat3dsBootLogCommit); atexit_done = 1; }
+    LightLock_Lock(&s_loglock);
+    if (s_logf) fflush(s_logf);
+    LightLock_Unlock(&s_loglock);
+    if ((++n % 30) == 0) plat3dsBootLogCommit();
+}
+
 
 /* Arm the UDP telemetry sink. Call from main() AFTER libctru init and after turokConfigLoad (so the
  * `debug` gate is known). MUST NOT be called earlier: socInit needs the heap and the soc:U service,

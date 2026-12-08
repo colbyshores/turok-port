@@ -36,10 +36,11 @@
 
 /* Todo 9: scene state emits. ClipRatio words have no interpreter handler at all
  * (no G_MW_CLIP case) and no native reader; PipeSync/TextureFilter/TexturePersp
- * likewise. Cycle/geometry feed the native copies at DL=0. */
+ * likewise. Geometry feeds the native funnel mirrors at DL=0, so migrated sites
+ * can inherit G_FOG/G_ZBUFFER. */
 #ifdef PLATFORM_PORT
 #define TUROK_PIPE_SYNC(p)     ((void)0)
-#define TUROK_CYCLE(p, c)      turok_native_walk_cycle_type((uint32_t)(c))
+#define TUROK_CYCLE(p, c)      ((void)0)
 #define TUROK_CLIP(p, r)       ((void)0)
 #define TUROK_TEXFILTER(p, v)  ((void)0)
 #define TUROK_TEXPERSP(p, v)   ((void)0)
@@ -3956,7 +3957,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 #ifdef PLATFORM_PORT
 	/* GBI-free S6: the fan below is rebuilt every frame from the frustum corners, so it cannot
 	 * ride S1's content-hashed static mesh. Accumulate the same 3 vertices per side and stage ONE
-	 * dynamic draw (tgfx_native_stage_dyn) replayed at a NOOP marker — see findings/
+	 * dynamic draw (tgfx_native_stage_dyn_state) replayed at a NOOP marker — see findings/
 	 * dynamic-staged-draw-transport.md for why the marker (not a direct call) is required. */
 	TGfxVtxDyn				skyDyn[2*SKY_LEVELS*4*3];
 	int						nSkyDyn = 0, vd;
@@ -4391,6 +4392,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 	{
 		extern TGfxTex	g_turok_native_tex;
 		TGfxMaterial	mat;
+		TGfxDrawState	ds;
 		DWORD			multU, multV;
 		float			texW, texH, shiftScale;
 		uint32_t		idx;
@@ -4427,7 +4429,28 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 		mat.tex_q_s     = (float) multU / 65536.0f * shiftScale;
 		mat.tex_q_t     = (float) multV / 65536.0f * shiftScale;
 
-		idx = tgfx_native_stage_dyn(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS);
+		/* T3: this draw owns its state. The frame base supplies fog colour/mul/off, the aspect
+		 * triple and dsp (the depth-source bit the frame feeds track); the sky's own state block
+		 * above supplies the rest. */
+		ds = *tgfx_drawstate_get_frame();
+		/* cy2: the sky's reference cycle op at the G_FOG clear above was G_CYC_1CYCLE (its
+		 * TUROK_CYCLE walk feed was removed in T6) -> index 0 -> off. */
+		ds.cy2 = 0;
+		/* df/du/dc/zm: the sky's own CGeometry__SetRenderMode immediately after the clear. The
+		 * mirror holds the RESOLVED emit word (geometry.c translates the ZB_CLD_SURF request to
+		 * G_RM_PASS|G_RM_ZB_CLD_SURF2, and QUACKMODE swaps the tail to ZB_OPA_SURF2), which is
+		 * exactly the word the walk holds. No render-mode emit runs between that call and this
+		 * stage (the fan loop only fills vertices; the only later mode emits are geometry), so
+		 * the global mirror still holds the sky's word. */
+		tgfx_drawstate_apply_rendermode(&ds, tgfx_drawstate_last_rendermode());
+		/* gf: the sky's own TUROK_GEOM_CLR(G_FOG) above cleared it -> 0. The GEOM_CLR/SET pair that
+		 * follows at the texture-format switch does not touch G_FOG, so the funnel mirror stays 0. */
+		ds.gf = tgfx_drawstate_last_geomfog() ? 1 : 0;
+		/* dt = ((zbuf || dsp) && cycle in {0,1}) ? 1 : 0; cycle is 0 (1-cycle) and zbuf is
+		 * rspinit_dl's G_ZBUFFER (the sky never clears it) -> 1 regardless of dsp. */
+		ds.dt = ((tgfx_drawstate_last_zbuf() != 0) || (ds.dsp != 0)) ? 1 : 0;
+
+		idx = tgfx_native_stage_dyn_state(skyDyn, nSkyDyn, &mat, TGFX_PRIM_TRIS, &ds);
 		if (idx != 0)
 		{
 			{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*);

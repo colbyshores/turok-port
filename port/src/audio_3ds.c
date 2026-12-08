@@ -184,8 +184,38 @@ static void audioWatchdogTick(void)
     if (!fired && lastHb != 0xFFFFFFFFu && (now - lastChangeTick) > (u64)SYSCLOCK_ARM11 * 3ULL) {
         plat3dsLogv("WATCHDOG STALL: main thread hung in phase=%s after frame hb=%u (~3s no progress)",
                     g_turok_phase ? g_turok_phase : "?", hb);
+        { extern void plat3dsBootLogCommit(void); plat3dsBootLogCommit(); }
         fired = 1;
     }
+#ifdef TUROK_HW_HARNESS
+    /* P0.2 phase histogram (exp/game-split): sample the main-thread phase every
+     * audio tick (~2ms) and report the distribution every ~30s. Splits the
+     * game bucket (present->task) into sim ("game") vs staging ("stage",
+     * DrawPart subtrees) vs the rest — the interleave the tick brackets
+     * cannot separate. Volume: ~3 lines per 90s run. */
+    {   static unsigned long n_game, n_stage, n_gfx, n_done, n_present, n_other, n_tot;
+        static u64 rep0 = 0; static unsigned hb0 = 0;
+        const char *ph = g_turok_phase ? g_turok_phase : "?";
+        if (ph[0] == 'g' && ph[1] == 'a') n_game++;
+        else if (ph[0] == 's' && ph[1] == 't') n_stage++;
+        else if (ph[0] == 'g' && ph[1] == 'f' && ph[4] == 'r') n_gfx++;
+        else if (ph[0] == 'g' && ph[1] == 'f') n_done++;
+        else if (ph[0] == 'p') n_present++;
+        else n_other++;
+        /* NOTE: this "2ms" tick actually runs a full synth mix per iteration, so
+         * ticks land far slower than 2ms on Old 3DS — the report carries its own
+         * wall clock (repMs) and present count, which prices the synth itself. */
+        if (++n_tot >= 1500) {
+            char b[192]; u64 dt = rep0 ? now - rep0 : 0;
+            snprintf(b, sizeof b, "[hwphase] ticks=%lu repMs=%llu hb=%u->%u game=%lu stage=%lu gfx=%lu done=%lu present=%lu other=%lu",
+                     n_tot, (unsigned long long)(dt / (SYSCLOCK_ARM11 / 1000ULL)), hb0, hb,
+                     n_game, n_stage, n_gfx, n_done, n_present, n_other);
+            plat3dsLogv("%s", b);
+            n_game = n_stage = n_gfx = n_done = n_present = n_other = n_tot = 0;
+            rep0 = now; hb0 = hb;
+        }
+    }
+#endif
 }
 
 static void audioThreadMain(void *arg)
