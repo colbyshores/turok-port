@@ -156,14 +156,28 @@ on PC.
   - switching on: the originals stand in until the HD copy lands.
 - **Fallback.** Any texture without a pack entry is the original. The pack key is
   `turokNativeTexKey`, the identity of the original input (§2). One index serves both platforms.
-- **Formats per platform**, built from one lossless master pack (PNG):
+- **Formats per platform**, all derived from one lossless **4K master pack** (PNG, textures up to
+  4096²). This is the Forsaken precedent: a community 4K pack was the master, and the 3DS got a
+  512² ETC1 derivative (`forsaken/tools/texture/regen_hd_textures_4k.sh`).
 
-| Platform | Opaque | With alpha | Container | Notes |
-|---|---|---|---|---|
-| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | `.t3x` from `tex3ds -z none`, packed into one file | §4 rules (mip cap, bleed, POT pad) |
-| PC (preferred) | BC7 (8 bpp) | BC7 (8 bpp) | KTX2 | GL 4.2 / `ARB_texture_compression_bptc`; best quality per byte |
-| PC (compat) | BC1 (4 bpp) | BC3 (8 bpp) | KTX2 or DDS | universal S3TC, when BPTC is missing |
-| PC (fallback) | RGBA8 from the PNG master | — | PNG | always works, including OSMesa/llvmpipe (BPTC support there is unverified) |
+| Platform | Opaque | With alpha | Max size | Container | Notes |
+|---|---|---|---|---|---|
+| 3DS | ETC1 (4 bpp) | ETC1A4 (8 bpp) | 512² | `.t3x` from `tex3ds -z none`, packed into one file | §4 rules: bleed, POT pad, non-square mip cap at the 16-texel short side |
+| PC | BC7 (8 bpp) | BC7 (8 bpp) | 4096² + full mip chain | KTX2 | Offline build; anisotropic filtering on |
+| PC fallback | RGBA8 from PNG | RGBA8 from PNG | small packs only | PNG | For a GPU without BPTC and the headless OSMesa test renderer |
+
+- **Why PC can't use PNG at 4K:**
+
+| One 4096² texture | Size |
+|---|---|
+| RGBA8 with mips | ≈ 85 MiB (hundreds of textures per level = tens of GB) |
+| BC7 with mips | ≈ 21 MiB |
+
+  Decoding a 4096² PNG also costs roughly 0.5 s or more of CPU each. So the PC loads prebuilt BC7.
+  Even at BC7, all-4K means several GB per level, so streaming and a VRAM budget are required at 4K.
+- **PC quality option:** Original / 1K / 2K / 4K. The loader skips the top mip levels of the same
+  KTX2 file at upload, so one shipped pack serves every setting and low-VRAM machines need no
+  second pack. A residency budget (bytes priced at the uploaded format) drives the asset worker.
 
 - **Build step:** `tools/` produces both platform packs plus a shared manifest (key, dims, format,
   offset, length) from the PNG master. The Phase-5b bake (`tgfx_texbake`) is the file-format
