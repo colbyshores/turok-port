@@ -1,30 +1,26 @@
 /* === 08_draw_dyn.inc -- part of tgfx_gl.c (SINGLE TRANSLATION UNIT). ===
- * Dynamic-draw log, line expansion, tgfx_draw_dyn_mvp, dynamic geometry, 2-D quads and render-target stubs.
+ * Dynamic-draw log, line expansion, tgfx_draw_dyn_mvp, dynamic geometry, 2-D quads and render-target
+ * stubs.
  * Not a header; the include order in the host file is load-bearing. */
-/* ★ S6/S8 consumer: a per-frame dynamic draw staged by tgfx_native_stage_dyn_state() and replayed by
- * the interpreter at its NOOP marker, so it lands at its DL position with the LIVE MVP (same
- * contract as tgfx_draw_mesh_mvp — see the ordering note in turok_gfx.h). The sky fan is the
- * first user: 12 world-space triangles, modelview identity, per-vertex shade carrying the
- * authored opacity in cn[3]. Everything below mirrors the static path (material bind, per-DRAW
- * depth state, context hand-back) minus the near-clip/IBO half, which a dynamic fan cannot use. */
-/* TEMP diagnostic (TUROK_NATIVE_DYNLOG=1): one line per dynamic (sky/particle) draw with the
- * material key, its texture's decoded dims/alpha range, the render/depth state the two paths will
- * apply, and the CPU-projected NDC box + z/w range of its vertices. Answers whether a dynamic
- * draw is (a) sampling the right texture, (b) covered by the wrong alpha, or (c) landing at the
- * wrong depth (i.e. it should have been depth-rejected against the world the GBI path rejects it
- * against). */
+/* A per-frame dynamic draw staged by tgfx_native_stage_dyn_state() and replayed at its NOOP
+ * marker, so it lands at its display-list position with the live MVP (same contract as
+ * tgfx_draw_mesh_mvp; see the ordering note in turok_gfx.h). The sky fan is the first user: 12
+ * world-space triangles, modelview identity, per-vertex shade carrying the authored opacity in
+ * cn[3]. It mirrors the static path (material bind, per-draw depth state, context hand-back)
+ * minus the near-clip and IBO half, which a dynamic fan cannot use.
+ * (vault: turok/findings/dynamic-staged-draw-transport) */
+/* Dynamic-draw log (TUROK_NATIVE_DYNLOG=1): one line per dynamic (sky/particle) draw with the
+ * material key, its texture's decoded dims and alpha range, the render and depth state, and the
+ * CPU-projected NDC box and z/w range of its vertices. Shows whether a dynamic draw samples the
+ * right texture, is covered by the right alpha, and lands at the right depth. */
 static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, const float *mp)
 {
     extern unsigned tgfx_native_frame_no(void);
     static int s_on = -1; static int s_n = 0; static long s_frame = -1; static int s_open = 0;
     if (s_on < 0) {
         s_on = turokEnv(TENV_NATIVE_DYNLOG) ? 1 : 0;
-        /* ★ FRAME-GATE THE CENSUS (2026-11-30). The old hard cap of 40 lines covered only the FIRST 40
-         * dynamic draws of the whole run — i.e. the first few frames — so a question of the form
-         * "what does the CAPTURE frame stage?" was unanswerable from this log (the same "the
-         * instrument cannot reach the frame being asserted about" defect as iter 87's per-triangle
-         * accumulator reset). TUROK_NATIVE_DYNFRAME=<n> logs ONLY frame n, uncapped; unset keeps the
-         * first-40 behaviour for the per-draw debugging use. */
+        /* Frame gate: TUROK_NATIVE_DYNFRAME=<n> logs only frame n, uncapped ("N-" = frame N and every
+         * frame after). Unset, the log keeps the first 40 draws of the run. */
         /* "N"  = only frame N;  "N-" = frame N and every frame after (a sweep in ONE run). */
         { const char *fs = turokEnv(TENV_NATIVE_DYNFRAME);
           if (fs) { char *end = NULL; s_frame = strtol(fs, &end, 10); s_open = (end && *end == '-'); } }
@@ -77,18 +73,17 @@ static void dynlog_draw(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat, co
     }
 }
 
-/* ★ S11 automap: the map is drawn with the gspL3DEX line microcode (`gSPLine3D`, map.c:784/823/901
- * …), which the RDP rasterises as a SCREEN-SPACE segment of width (1.5 + wd/2) N64 pixels. So the
- * reference image comes from the interpreter's own expansion, gfx_sp_line3d
- * (port/fast3d/gfx_pc.cpp:2221-2262): each segment becomes a quad whose corners are the two PROJECTED
- * endpoints offset perpendicular to the segment, in screen-pixel space, by half its width. The
- * expansion cannot happen at the emit site — the map's MVP is only live at the marker replay — so it
- * happens here with the same formula, and the quad is submitted in NDC with an identity MVP (x/y/z
- * already divided by w). The map clears G_ZBUFFER (depth test off), so the depth interpolation order
- * (clip vs NDC) is unobservable here.
- * `wd` is 0 at every Turok call site, so the width is the constant 1.5 N64 px, scaled with the viewport
- * height exactly like the reference ((1.5 + wd/2) * 0.5 * height/240).
- * Returns the number of vertices written (a multiple of 3), 0 = nothing to draw. */
+/* Automap lines: the map is drawn with the gspL3DEX line microcode (`gSPLine3D`), which the RDP
+ * rasterises as a screen-space segment of width (1.5 + wd/2) N64 pixels. Each segment becomes
+ * a quad whose corners are the two projected endpoints offset perpendicular to the segment, in
+ * screen-pixel space, by half its width. The expansion cannot happen at the emit site (the
+ * map's MVP is only live at the marker replay), so it happens here and the quad is submitted
+ * in NDC under an identity MVP (x/y/z already divided by w). The map clears G_ZBUFFER, so the
+ * depth interpolation order (clip vs NDC) is unobservable.
+ * wd is 0 at every Turok call site, so the width is the constant 1.5 N64 px scaled with the
+ * viewport height: (1.5 + wd/2) * 0.5 * height/240.
+ * Returns the number of vertices written (a multiple of 3); 0 = nothing to draw.
+ * (vault: turok/findings/s11-automap-line-seam) */
 static TGfxVtxDyn *s_lnv; static int s_lncap;
 static int expand_lines_ndc(const TGfxVtxDyn *v, int nv, const float *mp)
 {
@@ -107,12 +102,10 @@ static int expand_lines_ndc(const TGfxVtxDyn *v, int nv, const float *mp)
     for (i = 0; i + 1 < nv; i += 2) {
         const TGfxVtxDyn *ea = &v[i], *eb = &v[i + 1];
         float ax, ay, az, aw, bx, by, bz, bw, dx, dy, len, nx, ny;
-        /* ★ The four corners MUST live in their own array, not in s_lnv[n..n+3]: the fan-out below
-         * writes s_lnv[n..n+5], so an aliased q would have q[3] overwritten by the k=3 write
-         * (s_lnv[n+3] = q[tri[3]] = q[1]) BEFORE the k=4 read of q[3], collapsing the reference's
-         * second triangle (1,3,2) into (1,1,2) — a degenerate no-area triangle. Every segment then
-         * rasterised as HALF its quad, which is why the automap's lines came out ~1px wide instead
-         * of 3 and the player marker's solid wedge came out hollow (the S11 A/B residual). */
+        /* The four corners live in their own array, not in s_lnv[n..n+3]: the fan-out below writes
+         * s_lnv[n..n+5], so an aliased q would have q[3] overwritten by the k=3 write before the k=4
+         * read, turning the second triangle (1,3,2) into the degenerate (1,1,2) and halving every
+         * segment's quad. */
         TGfxVtxDyn q[4];
         static const float sgn[4] = { 1.0f, -1.0f, 1.0f, -1.0f };
         static const int   tri[6] = { 0, 1, 2, 1, 3, 2 };   /* the reference's two triangles */
@@ -179,29 +172,24 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     if (s_u_texgen >= 0)
         glUniform1i(s_u_texgen, ((mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0));
     if (prim == TGFX_PRIM_QUADS_NDC) {
-        /* S10: the caller's 4 verts ARE the quad, in screen space. Same device as the S11 line
-         * expansion: identity MVP, unit UV scale, and no culling (a 2D quad has no facing). The
-         * depth/blend behaviour comes from the material's render id (TGFX_RM_*_2D turns depth
-         * off), exactly as the immediate tgfx_2d_* path does. */
+        /* The caller's 4 verts are the quad, in screen space. Same device as the line expansion:
+         * identity MVP, unit UV scale, no culling (a 2D quad has no facing). Depth and blend come from
+         * the material's render id (TGFX_RM_*_2D turns depth off), as in the immediate tgfx_2d_* path. */
         glDisable(GL_CULL_FACE);
         if (s_u_mvp >= 0) { float id[16]; mat_identity(id); glUniformMatrix4fv(s_u_mvp, 1, GL_FALSE, id); }
         if (s_u_texScale >= 0) glUniform2f(s_u_texScale, 1.0f, 1.0f);
         upload_uv_uniforms(mat, 1.0f, 1.0f);
-        /* NO HALF-TEXEL BIAS: the interpreter applies its `u += 0.5f` corner->centre correction
-         * only to NON-rect draws (gfx_pc.cpp:2135-2145, both the `*0.5f` and the `+0.5f` sit
-         * inside `if (!is_rect)`), so a texrect — which is what every 2-D quad here is a native
-         * copy of — samples the texel CORNER, not the centre. upload_uv_bias() ran for the bound
-         * material and would shift the whole quad half a texel, which on the HUD's 1-pixel font
-         * strokes is a visible ripple. */
+        /* No half-texel bias: the RDP's corner-to-centre correction applies only to non-rect draws, so a
+         * texrect (which every 2-D quad here is) samples the texel corner. upload_uv_bias() would shift
+         * the quad half a texel, a visible ripple on the HUD's 1-pixel font strokes. */
         if (s_u_uvBias >= 0) glUniform2f(s_u_uvBias, 0.0f, 0.0f);
         prim = TGFX_PRIM_STRIP;   /* 4 verts -> the tail's GL_TRIANGLE_STRIP mapping */
         ndc = 1;
     }
     if (prim == TGFX_PRIM_LINES) {
-        /* S11: expand the segments to screen-space quads here, then submit them in NDC under an
-         * identity MVP (the same device the CPU near-clip path uses for its clip-space vertices).
-         * Culling is disabled because a segment's quad has no meaningful facing — the interpreter
-         * clears G_CULL_BOTH around its own line quads for the same reason (gfx_pc.cpp:2254). */
+        /* Expand the segments to screen-space quads, then submit them in NDC under an identity MVP (the
+         * device the near-clip path uses for clip-space vertices). Culling is disabled because a
+         * segment's quad has no meaningful facing. */
         lines = expand_lines_ndc(v, nv, mp);
         if (lines < 3) return;
         v = s_lnv; nv = lines;
@@ -212,12 +200,11 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         upload_uv_uniforms(NULL, 1.0f, 1.0f);
         ndc = 1;
     }
-    /* DEPTH PARITY (see build_projected above). A dyn draw can TIE in depth with a world mesh
-     * draw — the `map` residual was exactly that (D-1 vs mesh 101, both z/w = 0.995425) — and the
-     * tie is decided by how each path computed that depth. Project here with the interpreter's own
-     * float expression and submit clip-space under an identity MVP so both paths hand the
-     * rasteriser the identical 4 floats. Skipped when the caller already supplied NDC (the 2-D
-     * quad and line expansions above), which carry their own identity-MVP convention. */
+    /* Pre-projection (see build_projected): a dynamic draw can tie in depth with a world mesh draw,
+     * and the tie is decided by how the depth was computed. Project here with the engine's float
+     * expression and submit clip space under an identity MVP. Skipped when the caller already
+     * supplied NDC (the 2-D quad and line expansions above), which carry their own identity-MVP
+     * convention. */
     /* A TEXGEN dynamic draw is left on the object-space path: its uv comes from the vertex NORMAL
      * and the live lookat axes, and TGfxVtxDyn carries only a colour (no normal), so the CPU cannot
      * reproduce the shader's TEXGEN branch. */
@@ -238,8 +225,9 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
             for (int k = 0; k < nv; k++) {
                 const TGfxVtxDyn *q = &v[k];
                 ClipVtx *o = &s_dclip[k];
-                /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters), then the
-                 * reference's X aspect adjustment — see aspect_adjust_x above. */
+                /* The association of the sum matters: `ob . MP[:,c]` as written, then the X aspect
+                 *   adjustment
+                 * (see aspect_adjust_x above). */
                 o->x = q->x * mp[0] + q->y * mp[4] + q->z * mp[8]  + mp[12];
                 o->y = q->x * mp[1] + q->y * mp[5] + q->z * mp[9]  + mp[13];
                 o->z = q->x * mp[2] + q->y * mp[6] + q->z * mp[10] + mp[14];

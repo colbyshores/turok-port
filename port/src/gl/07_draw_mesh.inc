@@ -1,21 +1,17 @@
 /* === 07_draw_mesh.inc -- part of tgfx_gl.c (SINGLE TRANSLATION UNIT). ===
  * The CPU near clip, pre-projection and tgfx_draw_mesh_mvp.
  * Not a header; the include order in the host file is load-bearing. */
-/* ============================ PD-revision 3 consumer: the CPU near-clip ============================
- * ★ THE BUG THIS FIXES (measured, not theorised). A world section whose vertices cross the eye plane
- * (w <= 0) cannot be submitted to GL/PICA as an indexed triangle list: the GPU's clip/cull is defined
- * on the homogeneous volume and a behind-the-eye vertex projects to a "point at infinity", so the two
- * front vertices plus it rasterise as a huge wedge sweeping the whole screen. At warp 0 the worst such
- * section was mesh handle 8 (18 tris, cc=12 rm=9, fogged opaque): its projected AABB is the full screen
- * width with `wmin = -153.8`, and drawing it natively changed 108 481 px of a 640x480 frame - a
- * full-width grey band over sky the interpreter leaves alone. So: on a STRADDLE the triangles are cut
- * on the SAME plane the interpreter cuts them on (TGFX_NEAR_GB, tgfx_clip_near_tri's predicate) and the
- * cut vertices carry interpolated uv/colour; on BEHIND the draw is dropped outright.
- *
- * The clipped vertices go out as CLIP-space positions with the real w and an identity MVP (the vertex
- * stage then does both the perspective divide and the fog factor on the same z/w the interpreter uses),
- * which is why the shader's a_pos is a vec4 and why u_texScale is forced to 1 on this path (the uv is
- * pre-multiplied here). */
+/* ============================ CPU near clip ============================
+ * A world section whose vertices cross the eye plane (w <= 0) cannot be submitted to GL or PICA
+ * as an indexed triangle list: a behind-the-eye vertex projects to a point at infinity and the
+ * two front vertices plus it rasterise as a wedge across the whole screen (mesh handle 8 at
+ * warp 0, wmin = -153.8, changed 108,481 px of a 640x480 frame). On STRADDLE the triangles are
+ * cut on the plane tgfx_clip_near_tri uses (TGFX_NEAR_GB) and the cut vertices carry
+ * interpolated uv and colour; on BEHIND the draw is dropped.
+ * The clipped vertices go out as clip-space positions with the real w under an identity MVP, so
+ * the vertex stage does the perspective divide and the fog factor on the same z/w. That is why
+ * a_pos is a vec4 and why u_texScale is forced to 1 on this path (the uv is pre-multiplied).
+ * (vault: turok/findings/pd-revision-3-native-near-clip) */
 
 static void attribs_clip(void) {
     glEnableVertexAttribArray(0); glEnableVertexAttribArray(1); glEnableVertexAttribArray(2);
@@ -62,30 +58,25 @@ static int clipv_tri(const ClipVtx in[3], ClipVtx out[4])
     return (np >= 3) ? np : 0;
 }
 
-/* CPU-side uv for one vertex: the vertex shader's three branches, in C. Both the near-clip path
- * and the pre-projection path need it because BOTH submit pre-scaled uv under u_texScale = 1 —
- * and both must therefore also clear u_texgen for the draw, or the shader's TEXGEN branch (which
- * ignores the attribute entirely) recomputes uv from the live lookat axes with the WRONG scale.
- * ★ That gap was live: with pre-projection on, the world's pass-2 self-illum mesh (TGFX_MF_TEXGEN,
- * flags 0xf) sampled `(d+1)/4` instead of `(d+1)/4 * tex_scale` and its pixel came out (28,29,25)
- * where the reference has (62,52,36). */
+/* CPU-side uv for one vertex: the vertex shader's three branches, in C. The near-clip and
+ * pre-projection paths both submit pre-scaled uv under u_texScale = 1, so both must also clear
+ * u_texgen for the draw; otherwise the shader's TEXGEN branch (which ignores the attribute)
+ * recomputes uv from the live look-at axes with the wrong scale. */
 static void clipv_uv(ClipVtx *o, const TGfxVtxN64 *v, const TGfxMaterial *mat,
                      float ts, float tt, float qs, float qt, float steps, float stept,
                      float biasS, float biasT)
 {
     if (mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) {
-        /* mirror the shader: dot(RAW int8 normal, lookat axis) / 127, clamp, (d+1)/4 * tex_scale
-         * (gfx_pc.cpp:1560-1602 for the reference, tgfx_gl.c's VS for the shader form).
-         * ★ iter 88: `* 65536` for the same reason as the shader — the TEXGEN path has no `>>16`,
-         * so the `/65536` baked into tex_scale must be undone here (see the VS comment). */
+        /* Mirrors the shader: dot(raw int8 normal, look-at axis) / 127, clamp, (d+1)/4 * tex_scale.
+         * `* 65536` for the same reason as in the shader: the texgen path has no `>>16`, so the /65536
+         * baked into tex_scale is undone here. */
         const float n0 = (float) v->cn.nrm[0], n1 = (float) v->cn.nrm[1], n2 = (float) v->cn.nrm[2];
         float d0 = (n0 * s_lookat[0][0] + n1 * s_lookat[0][1] + n2 * s_lookat[0][2]) / 127.0f;
         float d1 = (n0 * s_lookat[1][0] + n1 * s_lookat[1][1] + n2 * s_lookat[1][2]) / 127.0f;
         if (d0 < -1.0f) d0 = -1.0f; else if (d0 > 1.0f) d0 = 1.0f;
         if (d1 < -1.0f) d1 = -1.0f; else if (d1 > 1.0f) d1 = 1.0f;
-        /* ★ the reference's linear-filter half-texel also applies to the generated uv: it adds
-         * `u += 0.5` in U units BEFORE the /width normalisation (gfx_pc.cpp:2187-2191), i.e. a
-         * `0.5/texW` bias on the normalised coordinate — `biasS/biasT` are exactly that. */
+        /* The half-texel offset also applies to the generated uv: 0.5 in U units before the /width
+         * normalisation, i.e. a 0.5/texW bias on the normalised coordinate (biasS/biasT). */
         o->u = (d0 + 1.0f) * 0.25f * ts * 65536.0f + biasS;
         o->v = (d1 + 1.0f) * 0.25f * tt * 65536.0f + biasT;
         return;
@@ -102,8 +93,8 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     GlMesh *gm = &s_meshes[i];
     int nv = gm->nverts, ni = gm->nindices, t, nout = 0;
     const float ts = mat ? mat->tex_scale_s : 0.0f, tt = mat ? mat->tex_scale_t : 0.0f;
-    /* Fast3D's per-vertex UV truncation (gfx_pc.cpp:1524) must also hold on the clipped path,
-     * which computes uv on the CPU: u = floor(s*q)/(32*width) instead of s*tex_scale. */
+    /* The per-vertex UV truncation must also hold on the clipped path, which computes uv on the CPU:
+     * u = floor(s*q)/(32*width) instead of s*tex_scale. */
     const float qs = mat ? mat->tex_q_s : 0.0f, qt = mat ? mat->tex_q_t : 0.0f;
     const float steps = (qs != 0.0f) ? ts / qs : ts, stept = (qt != 0.0f) ? tt / qt : tt;
     float biasS, biasT;
@@ -120,8 +111,8 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         const TGfxVtxN64 *v = &gm->verts[k];
         const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
         ClipVtx *o = &s_tv[k];
-        /* P1 depth parity: apply the interpreter's own X aspect adjustment before clipping, so the
-         * clip and the depth are computed on the identical x the reference stores. */
+        /* Apply the X aspect adjustment before clipping, so clip and depth are computed on the same x
+         * the transform stores. */
         o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
@@ -149,10 +140,10 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
         }
         if (np != 1) continue;
         np = clipv_tri(in, cl);
-        /* ★ FAN, do not append the polygon: a 4-vertex (quad) clip result must become two
-         * triangles. Appending 4 vertices into a GL_TRIANGLES list drops half the quad AND
-         * shifts every following triangle's vertex alignment by one, so the remainder of a
-         * straddling mesh rasterises as garbage (tgfx_clip_fan_indices, turok_gfx.h). */
+        /* Fan, do not append the polygon: a 4-vertex (quad) clip result must become two triangles.
+         * Appending 4 vertices to a GL_TRIANGLES list drops half the quad and shifts every following
+         * triangle's vertex alignment by one (tgfx_clip_fan_indices, turok_gfx.h).
+         * (vault: turok/findings/near-clip-quad-fan-triangle-list-alignment) */
         nf = tgfx_clip_fan_indices(np, idx);
         for (int k = 0; k < nf; k++) s_out[nout++] = cl[idx[k]];
     }
@@ -160,24 +151,16 @@ static int build_clipped(int i, const TGfxMaterial *mat, const float *mp, ClipVt
     return nout;
 }
 
-/* ===================== DEPTH PARITY: submit the interpreter's own clip floats =====================
- * ★ MEASURED (docs/gbi-free/findings/p1-map-residual-is-a-depth-tie-not-a-shade-defect.md, iter 63):
- * the `map` residual is TWO draws landing at the SAME depth — the world's second pass (mesh 101,
- * cc=6) and a dynamic draw (D-1, cc=33) both z/w = 0.995425 to six digits — and that tie is decided
- * by ULPs, because the interpreter projects on the CPU (gfx_pc.cpp:1494-1497, a fixed `ob·MP[:,c]`
- * float expression) while the native path hands GL the MVP and lets GL evaluate the same product
- * with its own rounding. Whichever lands marginally smaller wins, so the SAME authored content
- * resolves differently on the two paths — a defect no combiner/blend/LOD work can reach.
- *
- * The cure is to compute the position HERE with the interpreter's exact expression and hand GL the
- * result as a pre-projected clip-space vec4 under an identity MVP: the vertex shader's
- * `u_mvp * a_pos` is then the identity (0*x + a), so gl_Position, the perspective divide, the fog
- * factor (p.z/p.w) and the depth written at every pixel are bit-identical to the reference's. A
- * non-tie pixel cannot change — the same numbers go to the same rasteriser.
- *
- * This is also the shape the PICA backend needs (it already transforms on the CPU) and it is what
- * the CPU near-clipper consumes, so it removes a duplicate transform rather than adding one.
- */
+/* ============================ Pre-projection ============================
+ * Two draws can land at the same depth (the world's second pass and a dynamic draw, both z/w =
+ * 0.995425 to six digits) and the tie is decided by ULPs. The engine projects on the CPU with a
+ * fixed `ob . MP[:,c]` float expression; letting GL evaluate the MVP product rounds
+ * differently, so the same content resolves differently. Computing the position here with the
+ * engine's expression and handing GL a pre-projected clip-space vec4 under an identity MVP
+ * makes `u_mvp * a_pos` the identity, so gl_Position, the perspective divide, the fog factor
+ * and the written depth are bit-identical to the CPU values. A non-tie pixel cannot change.
+ * This is also the shape the PICA backend needs and what the CPU near clipper consumes.
+ * (vault: turok/findings/p1-depth-parity-preprojection) */
 
 /* Transform + expand a mesh to a pre-projected vertex list (index order preserved, NO clipping).
  * The transform and the uv maths are the same expressions build_clipped uses above. */
@@ -208,8 +191,8 @@ static int build_projected(int i, const TGfxMaterial *mat, const float *mp, Clip
         const TGfxVtxN64 *v = &gm->verts[k];
         const float px = (float) v->x, py = (float) v->y, pz = (float) v->z;
         ClipVtx *o = &s_tv[k];
-        /* gfx_pc.cpp:1494-1497 verbatim (the association of the sum matters), then the reference's
-         * own X aspect adjustment (gfx_pc.cpp:1458) — x = (ofs*w + x) * scale / ratio. */
+        /* The association of the sum matters: `ob . MP[:,c]` as written, then the X aspect adjustment
+         * x = (ofs*w + x) * scale / ratio. */
         o->x = px * mp[0] + py * mp[4] + pz * mp[8]  + mp[12];
         o->y = px * mp[1] + py * mp[5] + pz * mp[9]  + mp[13];
         o->z = px * mp[2] + py * mp[6] + pz * mp[10] + mp[14];
@@ -237,13 +220,13 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     if (mesh_skipped(i)) return;
     watch_proj = 0;
     if (mat) tgfx_bind_material(mat);   /* render state + texture + prim/env (dedups on key) */
-    /* The interpreter's per-draw depth decision, applied per DRAW (not per bind) — see
-     * tgfx_set_depth_state in turok_gfx.h. The bind path's depth guess from the render-mode id is
-     * then overridden by the reference's own answer (ZMODE/Z_BUFFER are not expressible there). */
+    /* The per-draw depth decision is applied per draw, not per bind (see tgfx_set_depth_state in
+     * turok_gfx.h); it overrides the bind path's depth guess from the render-mode id, since
+     * ZMODE and Z_BUFFER are not expressible there. */
     apply_depth_state();
     meshlog_draw(i, mat, mp);           /* filtered per-mesh/per-draw trace, with the depth state */
-    /* PD-revision 1: only rebind the program if Fast3D left its own bound (tgfx_note_pipeline_lost).
-     * bind_material above already (re)bound it via set_frame_uniforms unless it de-duped. */
+    /* Rebind the program only if another renderer left its own bound (tgfx_note_pipeline_lost);
+     * bind_material already rebound it via set_frame_uniforms unless it de-duped. */
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
     if (idbuf_on()) {
         /* the ID pass must be a painter's algorithm: no blending (it would mix the codes) and
@@ -261,8 +244,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     /* Re-upload even when bind() de-duped: the light/fog state is per FRAME, not per key. */
     upload_material_uniforms(mat);
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
-    /* PD-revision 3: classify against the eye plane BEFORE touching the GPU. BEHIND is invisible
-     * (drop it - at warp 6000 that was 35 of 126 draws), STRADDLE must be clipped. */
+    /* Classify against the eye plane before touching the GPU. BEHIND is invisible and dropped (35
+     * of 126 draws at warp 6000); STRADDLE must be clipped. */
     {
         const int near_state = tgfx_mesh_near_state(m, mp);
         ClipVtx *clipv = NULL;
@@ -283,9 +266,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         s_clipv = clipv; s_nclip = nclip;
     }
     if (s_nclip < 3 && mp && s_meshes[i].ibo) {
-        /* DEPTH PARITY (build_projected above): project on the CPU with the interpreter's own
-         * expression and submit clip-space under an identity MVP, so a depth tie against another
-         * draw resolves the same way on both paths. */
+        /* Pre-projection (build_projected): project on the CPU and submit clip space under an identity
+         * MVP, so a depth tie against another draw resolves by the same numbers. */
         ClipVtx *clipv = NULL;
         const int np = build_projected(i, mat, mp, &clipv);
         if (np >= 3) {
@@ -308,15 +290,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         if (s_u_texgen >= 0)
             glUniform1i(s_u_texgen, ((mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0));
     }
-    /* ★ THE MIXED-MODE HAZARD (TUROK_NATIVE_ONLYMESH proved it): Fast3D's GL backend binds its VAO
-     * ONCE and uploads the vertex attribute pointers when each shader program is created
-     * (gfx_opengl.cpp:94 `gfx_opengl_vertex_array_set_attribs`, :1088 `glBindVertexArray(opengl_vao)`);
-     * its draws never re-bind it. If the native path leaves VAO 0 (or its own s_vao) bound, EVERY
-     * later Fast3D draw in the frame has no attribute state and silently emits nothing — measured:
-     * one native mesh staged + the rest on the GBI path = a fully BLACK world, while all-native
-     * looked fine. So the native draw must give the context back exactly as it found it, the same
-     * contract PD enforces with cmdStateInvalidate (../perfect_dark/port/fast3d/gfx_citro3d.cpp).
-     * Save/restore covers any interpreter VAO, not just this port's. */
+    /* The native draw gives the context back as it found it: it saves and restores the VAO,
+     * array-buffer binding, scissor and cull state. Another renderer's VAO binding persists across
+     * its draws, so leaving ours bound would leave its later draws without attribute state and
+     * they would emit nothing (a fully black world).
+     * (vault: turok/findings/native-gl-state-ownership-and-per-mesh-ab) */
     {
         GLint prev_vao = 0, prev_abuf = 0, box[4];
         GLboolean prev_sc, prev_cull;
@@ -324,26 +302,18 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abuf);
         glGetIntegerv(GL_SCISSOR_BOX, box);
         prev_sc = glIsEnabled(GL_SCISSOR_TEST);
-        /* GBI-free S4: own the clip rect (the stored rect equals what Fast3D would apply, so
-         * Fast3D's own shadow stays in sync and it re-asserts its state before its next draw). */
+        /* Own the clip rect: apply the stored viewport and scissor for this draw. */
         if (s_vp[2] > 0 && s_vp[3] > 0) glViewport(s_vp[0], s_vp[1], s_vp[2], s_vp[3]);
         if (s_sc[2] > 0 && s_sc[3] > 0) { glEnable(GL_SCISSOR_TEST); glScissor(s_sc[0], s_sc[1], s_sc[2], s_sc[3]); }
         else glDisable(GL_SCISSOR_TEST);
-        /* BACK-FACE CULLING (reference parity). The mesh builder publishes TGFX_MF_CULL_BACK
-         * from the section's MATERIAL_TWO_SIDED bit (geometry.c:850-852 -> turok_gfx.h:199), and
-         * until this change NOTHING consumed it: the native path drew every triangle double sided
-         * while the reference culls per `rsp.geometry_mode & G_CULL_BOTH` (gfx_pc.cpp:1911-1945).
-         * A back face the GBI drops therefore lands as real pixels here -- dark, unlit, and IN
-         * FRONT of whatever the GBI shows through (measured on `map` at px (183,18): the reference
-         * resolves a texture-gen surface at z24=3200782870 while the native arm resolved a foliage
-         * cutout at z24=1619378018).
-         *
-         * WINDING: the reference tests in NDC -- `cross = (v1-v2)x(v3-v2)` on the /w coordinates,
-         * dropping `cross >= 0` for G_CULL_BACK. The clip->window transform flips y, which negates
-         * that cross, so the faces the GBI keeps are CCW-positive in window space == GL's DEFAULT
-         * front face. So ENABLE + GL_BACK + GL_CCW reproduces the reference's test without touching
-         * the vertex order. Measured, not assumed: GL_CW and GL_FRONT were built and A/B'd too
-         * (docs/gbi-free/findings/p1-cull-back-is-published-and-never-consumed.md \u00a74). */
+        /* Back-face culling: the mesh builder publishes TGFX_MF_CULL_BACK from the section's
+         * MATERIAL_TWO_SIDED bit. The RDP culls per `geometry_mode & G_CULL_BOTH`, testing in NDC
+         * `cross = (v1-v2)x(v3-v2)` on the /w coordinates and dropping `cross >= 0` for G_CULL_BACK.
+         * The clip-to-window transform flips y, which negates that cross, so the faces kept are
+         * CCW-positive in window space, which is GL's default front face. ENABLE + GL_BACK + GL_CCW
+         * reproduces the test without touching the vertex order; GL_CW and GL_FRONT were A/B'd and
+         * rejected.
+         * (vault: turok/findings/p1-cull-back-is-published-and-never-consumed) */
         prev_cull = glIsEnabled(GL_CULL_FACE);
         if (mat && (mat->key.flags & TGFX_MF_CULL_BACK)) {
             glEnable(GL_CULL_FACE);
@@ -354,7 +324,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         }
         glBindVertexArray(s_vao);
         if (s_nclip >= 3) {
-            /* PD-revision 3 consumer: the CPU-clipped fan, straight from the dynamic VBO. */
+            /* the CPU-clipped fan, straight from the dynamic VBO */
             glBindBuffer(GL_ARRAY_BUFFER, s_dyn_vbo);
             glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t) s_nclip * sizeof(ClipVtx)), s_clipv, GL_STREAM_DRAW);
             attribs_clip();
@@ -367,14 +337,13 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
                 glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
             }
         }
-        s_wclipv = s_clipv; s_wnclip = s_nclip;   /* iter 88: pixwatch_cover reads what was SUBMITTED */
+        s_wclipv = s_clipv; s_wnclip = s_nclip;   /* pixwatch_cover reads what was submitted */
         s_clipv = NULL; s_nclip = 0;
-        /* iter 99: list the covering triangle(s) of EVERY mesh drawn on the watch frame (see
-         * pixwatch_covall). The union over the frame is the candidate set the pixel's depth stack
-         * is built from, in draw order — the missing half of the reference-vs-native comparison.
-         * `fl`/`amask`/`edge` are printed with it because the interesting case is a mesh whose
-         * covering fragment leaves NO trace (no colour, no depth): that is a discard, and the only
-         * two discard rules are the alpha threshold and the edge rule. */
+        /* List the covering triangles of every mesh drawn on the watch frame (see pixwatch_covall). The
+         * union over the frame is the candidate set the pixel's depth stack is built from, in draw
+         * order. fl/amask/edge are printed too: a mesh whose covering fragment leaves no trace (no
+         * colour, no depth) was discarded, and the only discard rules are the alpha threshold and the
+         * edge rule. */
         if (pixwatch_covall()) {
             fprintf(stderr, "[coverall] M%d cc=%u rm=%u fl=%08x amask=%d edge=%d ref=%.3f dst=%d,%d,%d,%d,%d\n",
                     i + 1, mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u,
@@ -386,8 +355,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
         /* hand the context back (VAO restore also restores the element-buffer binding) */
         glScissor(box[0], box[1], box[2], box[3]);
         if (prev_sc) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
-        /* hand the cull state back too: Fast3D never enables GL_CULL_FACE (it culls by not
-         * submitting), so leaving ours on would silently drop ITS back faces. */
+        /* hand the cull state back too: other renderers cull by not submitting, so leaving
+         * GL_CULL_FACE on would drop their back faces */
         if (prev_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
         glBindVertexArray((GLuint) prev_vao);
         glBindBuffer(GL_ARRAY_BUFFER, (GLuint) prev_abuf);

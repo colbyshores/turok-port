@@ -1,11 +1,12 @@
 /* === 06_diag.inc -- part of tgfx_gl.c (SINGLE TRANSLATION UNIT). ===
- * Native draw capability answers and the host instruments: mesh log, id buffer, pixel watch, mesh select.
+ * Native draw capability answers and the host instruments: mesh log, id buffer, pixel watch, mesh
+ * select.
  * Not a header; the include order in the host file is load-bearing. */
-/* ============================ native draw transport (S2) ============================
- * Render one staged world section using an MVP supplied by the interpreter (Fast3D's live
- * rsp.MP_matrix). mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]); uploaded
- * with GL_FALSE (column-major) so GLSL sees M[c][r] == MP[c][r] and out[r] = Σ_c MP[c][r]*v[c]
- * — bit-for-bit the same clip-space vertex Fast3D computes (see findings/game-fed-transform-seam). */
+/* Native draw transport: renders one staged world section with an MVP supplied by the engine
+ * (the live MP matrix). mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]);
+ * uploaded with GL_FALSE (column-major) so GLSL sees M[c][r] == MP[c][r] and
+ * out[r] = sum_c MP[c][r]*v[c], the same clip-space vertex the RSP computes.
+ * (vault: turok/findings/game-fed-transform-seam) */
 int tgfx_native_draw_supported(void) { return 1; }
 /* One GL transport serves every seam here (PC acceptance is `tools/golden_capture.sh` over the
  * golden scenes at `TUROK_NATIVE=all`), so the per-path query is the constant. Kept as a real
@@ -13,11 +14,10 @@ int tgfx_native_draw_supported(void) { return 1; }
  * without every game call site changing again. */
 int tgfx_native_seam_supported(uint32_t seam) { (void) seam; return 1; }
 
-/* ★ Per-mesh draw log (TUROK_NATIVE_MESHLOG="8,224"): one line per native draw of the listed
- * mesh INDICES (0-based; the handle is index+1) with the frame, the draw ordinal within the frame,
- * the APPLIED depth state and the transformed AABB. Written for the inter-seam questions a pixel
- * diff cannot answer — e.g. "does enabling seam X change another seam's draw at all, and how?"
- * (findings/s7-shadow-seam-breaks-under-native-world.md). */
+/* Per-mesh draw log (TUROK_NATIVE_MESHLOG="8,224"): one line per native draw of the listed mesh
+ * indices (0-based; the handle is index+1) with the frame, the draw ordinal within the frame,
+ * the applied depth state and the transformed AABB.
+ * (vault: turok/findings/s7-shadow-seam-breaks-under-native-world) */
 static int meshlog_wanted(int i)
 {
     static char s_list[256]; static int s_on = -1;
@@ -33,12 +33,10 @@ static int meshlog_wanted(int i)
 static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
 {
     static unsigned s_draw, s_framesdraw;
-    /* ★ FRAME GATE (finding p1-third-paint-binds-a-different-texture.md §5, probe #2):
-     * `s_draw` is CUMULATIVE across the whole run, so a filtered MESHLOG row cannot be aligned with
-     * a frame-gated probe (the watch fires at frame N; MESHLOG counts from 0).
-     * TUROK_NATIVE_MESHLOG_FRAME=<n> restricts the rows to that native frame ordinal (the same
-     * counter `tgfx_native_frame_no()` the watch uses), and prints the IN-FRAME ordinal `f#` so two
-     * rows of one frame can be compared in order. */
+    /* Frame gate: s_draw counts across the whole run, so a filtered MESHLOG row cannot be aligned
+     * with a frame-gated probe (the watch fires at frame N). TUROK_NATIVE_MESHLOG_FRAME=<n>
+     * restricts the rows to that native frame ordinal (the counter tgfx_native_frame_no() the watch
+     * uses) and prints the in-frame ordinal `f#` so two rows of one frame can be compared in order. */
     static int s_frame = -2;
     if (!meshlog_wanted(i) || !mp) return;
     {
@@ -66,16 +64,13 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
                 if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
                 if (z / w > zw1) zw1 = z / w; }
         }
-        /* ★ CROSS-CHECK THE AABB AGAINST THE DATA THE GPU ACTUALLY GETS (iter 50). The iter-49
-         * measurement left the frame contradicting its own attribution: slot 224 owns 32 718 wedge
-         * px while its cached AABB projects to a 2-px sliver. Three independent readings split that
-         * contradiction: (a) the AABB recomputed from `verts` NOW (a stale/clobbered mn/mx would
-         * differ), (b) the NDC box of the REAL vertices (`verts`), which is a bound on what the
-         * draw can cover only if it matches (a), and (c) whether the VBO GL holds is the same bytes
-         * as `verts` (a recycled/overwritten buffer name would paint another mesh's geometry while
-         * every CPU-side reading stays small), (d) any index >= nv (GL reads past the buffer).
-         * NB the whole point is that these are INDEPENDENT of the slot-numbered instruments
-         * (IDBUF/SKIPMESH agree with each other by construction). */
+        /* Cross-check of the AABB against the data the GPU receives. Four independent readings:
+         * (a) the AABB recomputed from `verts` now (a stale mn/mx would differ), (b) the NDC box of
+         * the real vertices, a bound on what the draw can cover only if it matches (a), (c) whether
+         * the GL VBO holds the same bytes as `verts` (a recycled buffer name would paint another
+         * mesh's geometry), (d) any index >= nv (GL reads past the buffer). These do not depend on
+         * slot numbers, unlike IDBUF and SKIPMESH.
+         * (vault: turok/findings/s7-wedge-is-a-foreign-vbo-upload) */
         float rmn[3], rmx[3], vx0 = 1e30f, vx1 = -1e30f, vy0 = 1e30f, vy1 = -1e30f;
         int vbehind = 0, maxidx = -1, nbadidx = 0, vbodiff = -1, bmatch = -1, vbo_size = -1;
         float bx0 = 1e30f, bx1 = -1e30f, by0 = 1e30f, by1 = -1e30f;
@@ -175,14 +170,13 @@ static void meshlog_draw(int i, const TGfxMaterial *mat, const float *mp)
     }
 }
 
-/* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF=1). Paint every native draw with its MESH
- * HANDLE encoded in the colour, with blending disabled and depth writes forced on, so a captured
- * frame is a "who drew this pixel" map. It answers the question the pixel diff cannot: when a
- * region of the native frame is wrong, which draw owns it? Pair it with
- * TUROK_NATIVE_MESHLOG, which prints that handle's material (cc/rm/flags/tex); together they
- * localise a fidelity defect to one material without ablation.
- * Encoding: R = handle & 0xff, G = handle >> 8, B = 160 (a constant, so an un-attributable pixel
- * reads as background and not as handle 0). */
+/* Draw-ID attribution (TUROK_NATIVE_IDBUF=1): paints every native draw with its mesh handle
+ * encoded in the colour, blending off and depth writes forced on, giving a 'who drew this
+ * pixel' map. Pair it with TUROK_NATIVE_MESHLOG, which prints that handle's material
+ * (cc/rm/flags/tex).
+ * Encoding: R = handle & 0xff, G = handle >> 8, B = 160 (a constant, so an un-attributable
+ * pixel reads as background and not as handle 0).
+ * (vault: turok/findings/draw-id-attribution-and-fog-factor-maps) */
 static int idbuf_on(void)
 {
     static int s_on = -1;
@@ -190,24 +184,16 @@ static int idbuf_on(void)
     return s_on;
 }
 
-/* ★ PIXEL-WATCH probe (TUROK_NATIVE_WATCH="x,y" [+ _WATCH_FRAME=N, default 200, and
- * _WATCH_SIZE=WxH]): after EVERY draw of ONE frame, read one pixel back and log the draw that
- * CHANGED it — kind (M = staged mesh, D = dynamic), handle, cc/rm/tex, and the before/after RGBA.
- *
- * WHY IT EXISTS. The three existing attribution instruments all report *some* projection of the
- * frame and each has a blind spot the other cannot cover:
- *   - IDBUF paints the whole frame with handle ids, but it forces depth-writes ON and blending
- *     OFF, so a draw that runs with the depth test DISABLED (or depth-write off) is hidden behind
- *     the frontmost depth winner and never shows up as the owner;
- *   - SKIPMESH/ONLYMESH (handle ablations) identify a *set* of draws but leave a hole, and a
- *     handle comparison is invalid across arms (mesh handles are creation-order dependent — see
- *     findings/s7-shadow-seam-breaks-under-native-world.md §45);
- *   - MESHLOG prints a draw's material and projected AABB, which bounds what it *can* cover
- *     but not what it *did*.
- * This probe answers the only question that settles a residual: WHICH DRAW WROTE THIS PIXEL, in
- * draw order, with nothing projected. It is 1 glReadPixels per draw (a pipeline sync) so it is
- * gated by env var AND by frame number — never enabled in a normal run.
- * Cost when armed: ~5.8k readbacks for the watched frame, i.e. seconds, not minutes. */
+/* Pixel-watch probe (TUROK_NATIVE_WATCH="x,y" [+ _WATCH_FRAME=N, default 200, and
+ * _WATCH_SIZE=WxH]): after every draw of one frame, reads one pixel back and logs the draw
+ * that changed it: kind (M = staged mesh, D = dynamic), handle, cc/rm/tex and the before and
+ * after RGBA.
+ * It covers what the other attribution instruments cannot: IDBUF forces depth writes on and
+ * blending off, hiding a draw that runs with the depth test disabled; SKIPMESH/ONLYMESH
+ * identify a set of draws but leave a hole, and handles depend on creation order; MESHLOG
+ * bounds what a draw can cover, not what it did.
+ * One glReadPixels per draw (a pipeline sync), so it is gated by env var and frame number.
+ * (vault: turok/findings/gbi-arm-pixel-watch-owner-colour-differs) */
 static int watch_on = -1, watch_x, watch_y, watch_frame = 200, watch_w = 640, watch_h = 480;
 static int watch_nlog;
 static int watch_proj;              /* this draw took a clip/pre-projection path */
@@ -241,25 +227,12 @@ static int      s_nclip;
 static ClipVtx *s_wclipv;
 static int      s_wnclip;
 
-/* ★ iter 88 — THE COVERING-TRIANGLE PROBE (the probe iter 87 named).
- *
- * The two arms have only ever been compared as POPULATIONS: the reference's `[gbiwatch]` prints the
- * barycentric weights of every triangle of a *batch* that contains the pixel, and the native watch
- * prints the whole *mesh*'s uv span. A span over two different populations cannot be compared —
- * Fast3D splits one section mesh into multiple G_VTX-sized batches (the two_wire DL loads ≤32 verts
- * at a time), so "the reference U∈[48..967] and the native U∈[-511..319] are disjoint" (iter 87)
- * is an artefact of the populations, not yet a fact about a texel fetch.
- *
- * This prints, for the covering triangles of the mesh the native arm is about to draw, exactly the
- * reference's datum AND the one it is missing: the barycentric weights plus the PERSPECTIVE-CORRECT
- * interpolated NORMALISED uv (`Σλ·uv/w / Σλ·1/w`) — the two floats the sampler actually consumes.
- * If the reference and the native arm print the same uv at the same pixel, the fetch inputs agree
- * and the residual is inside the texel decode; if they differ, the difference IS the residual's
- * cause and its magnitude says whether it is a partition or a staging bug.
- *
- * Uses the SAME expression the reference uses (gfx_opengl.cpp gfx_opengl_gbiwatch: window coords
- * from clip via the live GL viewport, half-pixel centre, 1e-3 edge slack, perspective-correct z),
- * so a disagreement is a difference in the submitted vertices, not in the probe. */
+/* Covering-triangle probe: for the triangles of the mesh about to be drawn that cover the
+ * watched pixel, prints the barycentric weights and the perspective-correct interpolated
+ * normalised uv (sum(l*uv/w) / sum(l/w)), the two floats the sampler consumes. Window coords
+ * come from clip via the live GL viewport, with half-pixel centre, 1e-3 edge slack and
+ * perspective-correct z. If the fetch inputs are right, a residual lies in the texel decode;
+ * if not, the staging is wrong. */
 static void pixwatch_cover(const GlMesh *g, int i, const TGfxMaterial *mat, const float *mp)
 {
     if (!g || !g->verts || !g->indices || !mat || !mp) return;
@@ -350,12 +323,10 @@ static void pixwatch_cover(const GlMesh *g, int i, const TGfxMaterial *mat, cons
     }
 }
 
-/* iter 99: is the COVER-ALL probe armed for this frame? The per-draw colour/depth trace in
- * pixwatch_draw answers "which draw PAINTED the pixel"; this answers "which draws COVERED it at
- * all", which is a different question whenever the reference arm is blocked by a fragment that
- * leaves the colour alone (an alpha-0 layer under Z_UPD still writes depth and still rejects the
- * layers behind it). Armed separately (TUROK_NATIVE_WATCH_ALL=1) because it prints one block per
- * covering mesh instead of one per change. */
+/* Whether the cover-all probe is armed for this frame (TUROK_NATIVE_WATCH_ALL=1). The per-draw
+ * trace in pixwatch_draw says which draw painted the pixel; this says which draws covered it at
+ * all, which differs when a fragment leaves the colour alone but still writes depth (an alpha-0
+ * layer under Z_UPD rejects the layers behind it). Prints one block per covering mesh. */
 static int pixwatch_covall(void)
 {
     extern unsigned tgfx_native_frame_no(void);
@@ -400,11 +371,9 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat, const floa
          * signature (coarse mip = flat colour), which is what a missing/different texture also
          * looks like - so both are reported on one line. */
         float s0 = 0, s1 = 0, t0 = 0, t1 = 0;
-        /* iter 87: the SAME two numbers the reference's `[gbiwatch] mat ... sc= U=` prints —
-         * `sc` is the staged tex_scale*65536 (the gSPTexture scale, since geometry.c:831 stores
-         * m_MultU/65536) and `U` is q->s*tex_q_s, the staged twin of the interpreter's
-         * (tc*sc)>>16 (tgfx_gl.c:1746 shows the full product the sampler consumes). Comparing
-         * them separates "the staging scale is wrong" from "the staged texcoords are wrong". */
+        /* sc is the staged tex_scale*65536 (the gSPTexture scale; geometry.c stores m_MultU/65536) and
+         * U is q->s*tex_q_s, the staged (tc*sc)>>16. Comparing them separates a wrong staging scale
+         * from wrong staged texcoords. */
         float q0 = 0, q1 = 0, p0 = 0, p1 = 0;
         if (kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].verts && s_meshes[id - 1].indices) {
             const GlMesh *g = &s_meshes[id - 1];
@@ -421,11 +390,8 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat, const floa
             }
         }
         { GLint dfn = 0; glGetIntegerv(GL_DEPTH_FUNC, &dfn);
-        /* ★ prim/env in the SAME RGBA8 form the reference arm prints (finding
-         * p1-third-paint-binds-a-different-texture.md §5, probe #1): the two arms' cc/rm share no
-         * key space, so prim/env and the texture identity are the only directly comparable
-         * material fields — and prim ALPHA is a blend input, which a "different texel" reading has
-         * to exclude before it can be believed. */
+        /* prim/env in RGBA8 form: prim alpha is a blend input, which a 'different texel' reading has to
+         * exclude before it can be believed. */
         fprintf(stderr, "[watch] #%d %c%d cc=%u rm=%u cyc=%d prim=%02x%02x%02x%02x env=%02x%02x%02x%02x fl=%08x tex=%u(%dx%d h=%llx ts=%.6g,%.6g q=%.6g,%.6g uv=%.2f..%.2f,%.2f..%.2f z=%.6f z24=%u%s) fogCol=%u,%u,%u fogMul=%d fogOff=%d fogOn=%d dst=%d,%d,%d,%d,%d glf=0x%x off=%d proj=%d %s -> (%u,%u,%u,%u)\n",
                 watch_nlog++, kind, id,
                 mat ? mat->key.combine : 0u, mat ? mat->key.render : 0u, s_cycle_2cyc,
@@ -444,18 +410,14 @@ static void pixwatch_draw(char kind, int id, const TGfxMaterial *mat, const floa
                 s_depth_test, s_depth_update, s_depth_compare, s_depth_src_prim, (int) s_zmode,
                 (unsigned) dfn, (int) glIsEnabled(GL_POLYGON_OFFSET_FILL), watch_proj,
                 have ? "was" : "init", px[0], px[1], px[2], px[3]);
-        /* iter 88: WHICH uv branch this material's draw can take. The reference gates texgen on
-         * `geometry_mode & G_TEXTURE_GEN` (gfx_pc.cpp:1679) and computes u from the NORMAL; the
-         * native clip path gates it on `key.flags & TGFX_MF_TEXGEN` AND `s_tg_valid`
-         * (tgfx_gl.c:2086). If those disagree the two arms fetch different texels from the SAME
-         * three vertices — which is exactly what the covering-triangle probe now measures. */
+        /* Which uv branch this draw can take: the native clip path gates texgen on
+         * `key.flags & TGFX_MF_TEXGEN` and `s_tg_valid`. */
         fprintf(stderr, "[watch]   uvbranch tgflag=%d tgvalid=%d mattexgen=%d\n",
                 (mat && (mat->key.flags & TGFX_MF_TEXGEN)) ? 1 : 0, s_tg_valid,
                 (mat && (mat->key.flags & TGFX_MF_TEXGEN) && s_tg_valid) ? 1 : 0);
         if (kind == 'M' && id >= 1 && id <= s_nmesh && s_meshes[id - 1].used)
             pixwatch_cover(&s_meshes[id - 1], id - 1, mat, mp);
-        /* iter 87: the fetch inputs in the reference's units (`sc=` uint16 gSPTexture scale,
-         * `U=` the (tc*sc)>>16 span), so the two arms' UV stages can be diffed numerically. */
+        /* the fetch inputs: `sc=` the uint16 gSPTexture scale, `U=` the (tc*sc)>>16 span */
         if (mat)
             fprintf(stderr, "[watch]   uvfetch sc=%d,%d U=%.2f..%.2f,%.2f..%.2f (q=%g,%g)\n",
                     (int) (mat->tex_q_s * 65536.0f + (mat->tex_q_s < 0 ? -0.5f : 0.5f)),

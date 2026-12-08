@@ -1,12 +1,13 @@
 /* === 04_resources.inc -- part of tgfx_gl.c (SINGLE TRANSLATION UNIT). ===
- * Texture and mesh objects: create, lookup, update, release, resource stats and the near-plane classifier.
+ * Texture and mesh objects: create, lookup, update, release, resource stats and the near-plane
+ * classifier.
  * Not a header; the include order in the host file is load-bearing. */
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
-        /* PD-revision 4: dedup hit = another owner on the same GPU object. */
+        /* dedup hit: another owner of the same GPU object */
         if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
             s_textures[(int)h2 - 1].refs++;
         return h2;
@@ -17,8 +18,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
         for (int i = 0; bp && i < w * h * 4; i++) sum = sum * 31u + bp[i];
         fprintf(stderr, "[texcensus] create w=%d h=%d fmt=%d hash=%llx sum=%08x\n", w, h, (int)fmt, (unsigned long long)content_hash, sum);
     }
-    /* SKELETON: upload as RGBA8 / 16-bit luminance from the resolved bytes; the exact
-     * RGBA16/IA8/I8 decode is S2's texture-loader seam. */
+    /* Uploads RGBA8 / 16-bit luminance from the resolved bytes; the RGBA16/IA8/I8 decode belongs to
+     * the texture loader. */
     {
         int id = -1;
         for (int i = 0; i < s_ntex; i++) if (!s_textures[i].used) { id = i; break; }
@@ -38,16 +39,12 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             GLint ifmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_R8 : GL_RGBA8;
             GLenum efmt = (fmt == TGFX_TF_IA8 || fmt == TGFX_TF_I8) ? GL_RED : GL_RGBA;
             glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, efmt, GL_UNSIGNED_BYTE, texels);
-            /* RDP LOD parity. The GBI path (port/fast3d/gfx_opengl.cpp:725 + :746-758) uploads
-             * mipmaps and samples with GL_LINEAR_MIPMAP_LINEAR under its default config
-             * (current_filter_mode = FILTER_LINEAR, current_mipmap_filter_mode = MIPMAP_LINEAR,
-             * :64-65), because the N64 RDP picks a mip level from screen-space derivatives. With
-             * only level 0 + GL_LINEAR the native path aliased every minified surface (rocks/ground
-             * at range read as texture noise), which is what the A/B showed as a speckled
-             * high-diff field over the textured geometry. Mirror the reference policy.
-             * ★ OPEN: the per-draw TEXTFILT bit (other_mode_h & (3<<G_MDSFT_TEXTFILT) == G_TF_POINT,
-             * gfx_pc.cpp:1952) selects GL_NEAREST on the GBI path; TGfxMaterialKey has no filter
-             * field yet, so a point-sampled draw still gets bilinear here. */
+            /* RDP LOD parity: the RDP picks a mip level from screen-space derivatives, so the texture gets a
+             * mip chain and GL_LINEAR_MIPMAP_LINEAR minification. With level 0 and GL_LINEAR only, every
+             * minified surface aliases (ground at range reads as texture noise).
+             * Not modelled: the per-draw TEXTFILT bit (G_TF_POINT) selects GL_NEAREST on the N64;
+             * TGfxMaterialKey has no filter field, so a point-sampled draw still gets bilinear here.
+             * (vault: turok/findings/native-texture-lod-parity) */
             glGenerateMipmap(GL_TEXTURE_2D);
             /* Guard the sampler to POT textures: a non-POT/odd size would leave the mip chain
              * incomplete and GL then returns (0,0,0,1) for every sample of that texture — a
@@ -90,8 +87,8 @@ int tgfx_tex_alive(TGfxTex h) {
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;
-    /* PD-revision 4: one owner going away must not destroy an object another live block
-     * still references (content-hash dedup shares the GPU object). */
+    /* One owner going away must not destroy an object another live block still references
+     * (content-hash dedup shares the GPU object). */
     if (--s_textures[i].refs > 0) return;
     glDeleteTextures(1, &s_textures[i].tex);
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
@@ -102,14 +99,14 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
     if (!s_inited) tgfx_init();
     TGfxMesh h = tgfx_mesh_lookup(content_hash);
     if (h != TGFX_NULL) {
-        /* PD-revision 4: dedup hit = another owner on the same GPU buffers. */
+        /* dedup hit: another owner of the same GPU buffers */
         if (tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t) h))
             s_meshes[(int)h - 1].refs++;
         return h;
     }
     {
-/* PD-revision 4: reuse a freed slot instead of only ever appending, so an evict/reload
- * cycle (the cart cache relocates by design) does not grow this table without bound. */
+/* Reuse a freed slot instead of only appending, so an evict/reload cycle (the cart cache
+ * relocates by design) does not grow this table without bound. */
         int id = -1;
         for (int i = 0; i < s_nmesh; i++) if (!s_meshes[i].used) { id = i; break; }
         if (id < 0) {
@@ -122,28 +119,21 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             id = s_nmesh++;
         }
         memset(&s_meshes[id], 0, sizeof(s_meshes[id]));
-        /* ★ MIXED-MODE HAZARD #2 (iter 50): Fast3D uploads its interleaved vertex stream with
-         * `glBufferData(GL_ARRAY_BUFFER, ...)` on **whichever buffer is currently bound**
-         * (port/fast3d/gfx_opengl.cpp:897); it binds `opengl_vbo` once at init
-         * (port/fast3d/gfx_opengl.cpp:1119-1120) and never rebinds. So a mesh CREATED mid-frame (the
-         * cart cache streams a block during play) used to leave OUR static VBO bound, and the
-         * interpreter's next upload overwrote it with its float vertex stream: the section then
-         * rasterised foreign geometry (measured at warp 8000 / slot 224 — the buffer read back as
-         * 168 bytes of floats, `c=0000803f` = 1.0f, a screen-filling 32 718-px fog wedge, while
-         * every CPU-side reading of that mesh stayed a 2-px sliver). The draw path already hands the
-         * context back exactly as it found it (see tgfx_draw_mesh_mvp); the CREATE path must too.
-         * Binding our own VAO around the IBO creation also keeps Fast3D's VAO element binding
-         * untouched (ELEMENT_ARRAY_BUFFER is VAO state). */
+        /* Save and restore the VAO and array-buffer bindings around the create: a mesh created mid-frame
+         * (the cart cache streams blocks during play) must not leave the static VBO bound for another
+         * renderer's next glBufferData, which would overwrite it with foreign vertices and draw a
+         * screen-filling wedge. The draw path hands the context back as found (see
+         * tgfx_draw_mesh_mvp); the create path does too. Binding our own VAO around the IBO creation
+         * also leaves the other VAO's element binding untouched (ELEMENT_ARRAY_BUFFER is VAO state).
+         * (vault: turok/findings/s7-wedge-is-a-foreign-vbo-upload) */
         GLint cre_vao = 0, cre_abuf = 0;
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &cre_vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &cre_abuf);
         glBindVertexArray(s_vao);
         glGenBuffers(1, &s_meshes[id].vbo);
-        /* ★ NAME-ALIAS GUARD (iter 50): a GL buffer name that two live slots both point at means
-         * one of them will delete the other's storage (and a later glGenBuffers hands that name to a
-         * different subsystem, which is how a static mesh ends up uploading 168 bytes of somebody
-         * else's float vertices into the slot that draws a screen-filling wedge). Cheap enough to
-         * leave on: s_nmesh is a few hundred and this runs once per create. */
+        /* Name-alias guard: a GL buffer name held by two live slots means one of them will delete the
+         * other's storage, and a later glGenBuffers hands that name to a different user. Cheap enough
+         * to leave on: s_nmesh is a few hundred and this runs once per create. */
         for (int j = 0; j < s_nmesh; j++)
             if (j != id && s_meshes[j].used && s_meshes[j].vbo &&
                 s_meshes[j].vbo == s_meshes[id].vbo)
@@ -166,7 +156,7 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
         s_meshes[id].hash = content_hash;
         s_meshes[id].used = 1;
         s_meshes[id].refs = 1;
-        /* PD-revision 3: keep the CPU copy for the near-clip path (see the GlMesh comment). */
+        /* keep the CPU copy for the near-clip path (see the GlMesh comment) */
         s_meshes[id].verts = (TGfxVtxN64 *)malloc((size_t)nv * sizeof(TGfxVtxN64));
         s_meshes[id].nverts = s_meshes[id].verts ? nv : 0;
         if (s_meshes[id].verts) memcpy(s_meshes[id].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
@@ -176,8 +166,8 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             if (s_meshes[id].indices) { memcpy(s_meshes[id].indices, idx, (size_t)ni * sizeof(uint16_t));
                                         s_meshes[id].nindices = ni; }
         }
-        /* PD-revision 3: object-space AABB (only the vertices the index list actually references are
-         * needed, but the whole array bounds them too and is cheaper). */
+        /* object-space AABB (only vertices the index list references are needed, but bounding the whole
+         * array is cheaper and still correct) */
         { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
           for (int i = 0; i < nv; i++) {
               const float p[3] = { (float)v[i].x, (float)v[i].y, (float)v[i].z };
@@ -194,9 +184,9 @@ TGfxMesh tgfx_mesh_lookup(uint64_t content_hash) {
         if (s_meshes[i].used && s_meshes[i].hash == content_hash) return (TGfxMesh)(i + 1);
     return TGFX_NULL;
 }
-/* Morph destination sections (CGeometry__Morph) blend new positions/normals into the live Vtx
- * array each frame. Refresh the static VBO in place and the CPU copy/AABB the near-clipper uses.
- * Same context discipline as create: Fast3D owns the bindings at rest (MIXED-MODE HAZARD #2). */
+/* Morph destination sections (CGeometry__Morph) blend new positions and normals into the live
+ * Vtx array each frame. Refresh the static VBO in place, and the CPU copy and AABB the
+ * near clipper uses, under the same context discipline as create. */
 void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
     int i = (int)m - 1;
     if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
@@ -223,7 +213,7 @@ void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
 void tgfx_mesh_release(TGfxMesh m) {
     int i = (int)m - 1;
     if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
-    /* PD-revision 4: refcounted — see tgfx_tex_release. */
+    /* refcounted, see tgfx_tex_release */
     if (--s_meshes[i].refs > 0) return;
     for (int j = 0; j < s_nmesh; j++)
         if (j != i && s_meshes[j].used && s_meshes[j].vbo && s_meshes[j].vbo == s_meshes[i].vbo)
@@ -237,7 +227,7 @@ void tgfx_mesh_release(TGfxMesh m) {
     free(s_meshes[i].indices);  s_meshes[i].indices = NULL;  s_meshes[i].nindices = 0;
 }
 
-/* PD-revision 4 leak probe (TUROK_NATIVE_RESLOG=1): live handle counts. */
+/* leak probe (TUROK_NATIVE_RESLOG=1): live handle counts */
 void tgfx_resource_stats(int *mesh_live, int *tex_live) {
     int m = 0, t = 0, i;
     for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) m++;
@@ -246,8 +236,8 @@ void tgfx_resource_stats(int *mesh_live, int *tex_live) {
     if (tex_live)  *tex_live = t;
 }
 
-/* PD-revision 3: classify a mesh against the eye plane (see turok_gfx.h). Column-major mp, the
- * same layout the draw submits, so the classification is in the draw's own clip space. */
+/* Classify a mesh against the eye plane (see turok_gfx.h). mp is column-major, the layout the
+ * draw submits, so the classification is in the draw's own clip space. */
 int tgfx_mesh_near_state(TGfxMesh m, const float *mp) {
     int i = (int)m - 1, nIn = 0, nOut = 0;
     if (mp == NULL || i < 0 || i >= s_nmesh || !s_meshes[i].used) return TGFX_NEAR_IN;

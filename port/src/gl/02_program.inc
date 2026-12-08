@@ -15,12 +15,11 @@ static GLuint compile(GLenum type, const char *src) {
 }
 
 static GLuint build_program(void) {
-    /* GBI-free S2 shader. The vertex stage reproduces Fast3D's SHADE: when the material is LIT,
-     * a_color.rgb holds the N64 normal (int8, [-128,127]) and the interpreter-supplied light
-     * coefficients are dotted against it exactly as gfx_sp_vertex does; otherwise a_color is the
-     * vertex colour. The fragment stage is a full 2-cycle N64 combiner evaluator driven by the
-     * 16 selectors in g_turok_cc_selectors, matching Fast3D's gfx_generate_cc formula
-     * (a-b)*c+d with its WRAP/clamp, then fog + alpha test. */
+    /* Vertex stage: when the material is LIT, a_color.rgb holds the N64 normal (int8, [-128,127])
+     * and the engine-supplied light coefficients are dotted against it; otherwise a_color is the
+     * vertex colour. Fragment stage: a full 2-cycle N64 combiner evaluator driven by the 16
+     * selectors in g_turok_cc_selectors, computing (a-b)*c+d with the RDP's wrap/clamp, then fog and
+     * the alpha rules. */
     static const char *VS =
         "#version 130\n"
         /* a_pos is vec4: the static/dyn paths supply 3 components (w defaults to 1), while the
@@ -32,21 +31,19 @@ static GLuint build_program(void) {
         "in vec4 a_color;\n"
         "uniform mat4 u_mvp;\n"
         "uniform vec2 u_texScale;\n"
-        /* PER-VERTEX UV QUANTIZATION (Fast3D gfx_pc.cpp:1524: U = (tc*factor)>>16, then /32/width).
-         * u_texQ = factor/65536 (integer texel units per raw s,t), u_uvStep = 1/(32*width). With
-         * u_texQ == 0 the quantizer is off and the plain float scale applies. */
+        /* Per-vertex UV quantisation: U = (tc*factor)>>16, then /32/width. u_texQ = factor/65536
+         * (integer texel units per raw s,t), u_uvStep = 1/(32*width). With u_texQ == 0 the quantiser
+         * is off and the plain float scale applies. */
         "uniform vec2 u_texQ;\n"
         "uniform vec2 u_uvStep;\n"
-        /* HALF-TEXEL CENTRE OFFSET. Fast3D adds `u += 0.5f; v += 0.5f;` to every non-rect draw
-         * whose TEXTFILT is not G_TF_POINT, BEFORE dividing by the texture size
-         * (port/fast3d/gfx_pc.cpp:2072-2075 + :2079) — the GL convention that a texel's CENTRE is
-         * at k+0.5 while the N64 fixed-point texcoord addresses the texel CORNER. Omitting it
-         * shifts every sample by half a texel; on minified/stretched surfaces (the sky, which is a
-         * tiny tiling texture stretched over the whole band) that reads as a systematic small
-         * error. Set per bind from the BOUND texture's size: (0.5/w, 0.5/h). */
+        /* Half-texel centre offset: the RDP adds 0.5 to u and v of every non-rect draw whose TEXTFILT
+         * is not G_TF_POINT before dividing by the texture size, because a GL texel centre is at k+0.5
+         * while an N64 fixed-point texcoord addresses the texel corner. Set per bind from the bound
+         * texture's size: (0.5/w, 0.5/h).
+         * (vault: turok/findings/half-texel-uv-centre-offset) */
         "uniform vec2 u_uvBias;\n"
-        /* TEXGEN (reflection map): the interpreter's lookat axes, already transformed by the live
-         * modelview + normalized (gfx_pc.cpp calculate_normal_dir). */
+        /* Texgen (reflection map): the look-at axes, already transformed by the live modelview and
+         *   normalised. */
         "uniform int u_texgen;\n"
         "uniform vec3 u_lookat[2];\n"
         "uniform float u_fogMul, u_fogOff;\n"
@@ -72,10 +69,9 @@ static GLuint build_program(void) {
         "  vec3 nrm = a_color.rgb * 255.0;\n"
         "  nrm -= 256.0 * step(128.0, nrm);\n"
         "  if (u_lit == 1) {\n"
-        /* Fast3D accumulates the SHADE in an INT and truncates per light (gfx_pc.cpp:1541-1554):
-         * `int r = ambient_col; r += intensity*col;` -> (int) truncation to whole 1/255 steps after
-         * every light, then clamped. Reproduce it in 0..255 units or the native shade runs up to
-         * ~nl+1 levels BRIGHTER than the reference (float accumulation, round-to-nearest). */
+        /* The RDP accumulates the shade in an int and truncates after every light: `int r = ambient;
+         * r += intensity*col`, clamped. Reproduce it in 0..255 units, or the shade runs up to nl+1
+         * levels brighter (float accumulation rounds to nearest). */
         "    vec3 s = (u_qlit == 1) ? floor(u_ambient * 255.0 + 0.5) : (u_ambient * 255.0);\n"
         "    for (int i = 0; i < 8; i++) {\n"
         "      if (i >= u_nlights) break;\n"
@@ -87,24 +83,14 @@ static GLuint build_program(void) {
         "  } else {\n"
         "    v_color = a_color;\n"
         "  }\n"
-        /* TEXGEN (MATERIAL_REFLECT_MAP): mirror the interpreter verbatim (gfx_pc.cpp:1560-1602) -
-         * dot the RAW int8 normal against the transformed lookat axis, /127, clamp, then
-         * (d+1)/4 (G_TEXTURE_GEN; Turok never sets G_TEXTURE_GEN_LINEAR, geometry.c:1256) and
-         * scale by the material tex_scale, which already carries the reflect-map
-         * `1<<(6+widthShift)` override from geometry.c:646-651 (mirrored at geometry.c:822-827).
-         *
-         * ★★ iter 88 — THE `* 65536` IS NOT OPTIONAL (it is the whole `map`/`particles`/`w6000`
-         * residual). tex_scale is `(multU/65536)/32/texW` (geometry.c:829-831): the `/65536` is
-         * there because the ORDINARY texcoord path gets that factor for free, from
-         * `(tc*sc)>>16` in the interpreter (gfx_pc.cpp:1524 / gfx_sp_vertex). The TEXGEN path has
-         * NO `>>16` — it is literally `U = (int32)(dotx * texture_scaling_factor.s)` with
-         * `texture_scaling_factor.s == multU` (gfx_pc.cpp:1710-1717) — so the reflect-map uv must
-         * be scaled by `multU`, i.e. by `tex_scale * 65536`, not by tex_scale.
-         * MEASURED (map, frame 200, px 320,300, same covering triangle on both arms — identical
-         * NDC to 1e-5, identical barycentrics, identical depth 671.009244541): the reference
-         * interpolates uv=0.854419,0.577403 and the native arm uv=0.000013,0.000009 — a factor of
-         * 65536 with the reflect map sampling the texel at (0,0) instead of (27,18), which is why
-         * the map surface read as a uniform ~0.54 same-hue scale (iter 86). */
+        /* Texgen (MATERIAL_REFLECT_MAP): dot the raw int8 normal against the transformed look-at axis,
+         * /127, clamp, then (d+1)/4 (G_TEXTURE_GEN; Turok never sets G_TEXTURE_GEN_LINEAR), and scale by
+         * the material tex_scale, which carries the reflect-map `1<<(6+widthShift)` override.
+         * The `* 65536` is required: tex_scale is `(multU/65536)/32/texW`, and the ordinary texcoord
+         * path gets the /65536 back from the `(tc*sc)>>16` of the vertex load. The texgen path has no
+         * >>16 (U = (int32)(dotx * multU)), so its uv is scaled by `tex_scale * 65536`. Without it the
+         * reflect map samples texel (0,0).
+         * (vault: turok/findings/p1-texgen-uv-floor-is-a-missing-65536-and-its-half-texel-bias) */
         "  if (u_texgen == 1) {\n"
         "    float dx = clamp(dot(nrm, u_lookat[0]) / 127.0, -1.0, 1.0);\n"
         "    float dy = clamp(dot(nrm, u_lookat[1]) / 127.0, -1.0, 1.0);\n"
@@ -115,9 +101,8 @@ static GLuint build_program(void) {
         "    v_uv = a_uv * u_texScale + u_uvBias;\n"
         "  }\n"
         "  vec4 p = u_mvp * a_pos;\n"
-        /* Fast3D stores the fog factor in a uint8_t: d->fog = (uint8)clamp(z*winv*mul+off,0,255)
-         * (gfx_pc.cpp:1645-1653), so the reference TRUNCATES to 1/255 before interpolating. Also
-         * mirror its negative-w guard (winv = INT16_MAX), gfx_pc.cpp:1636-1641. */
+        /* The fog factor is a uint8: (uint8)clamp(z*winv*mul+off, 0, 255), truncated to 1/255 before
+         * interpolation. A negative w gives winv = INT16_MAX. */
         "  float fg = clamp(p.z / p.w * u_fogMul + u_fogOff, 0.0, 255.0);\n"
         "  if (u_qfog == 1) fg = floor(fg);\n"
         "  v_fog = fg / 255.0;\n"
@@ -148,15 +133,14 @@ static GLuint build_program(void) {
         "uniform float u_lod;\n"
         "uniform float u_primlod;\n"
         "uniform int u_cc[16];\n"
-        /* CYCLE: Turok's world is G_CYC_1CYCLE (dlists.c:42), and the interpreter only emits the
-         * cycle-2 combiner when the draw is 2-cycle (gfx_opengl.cpp:504 loops c < opt_2cyc?2:1).
-         * Running cycle 2 unconditionally multiplied the cycle-1 result by a SECOND cycle the
-         * reference never evaluates, for every mode whose cycle 2 is not PASS2 (e.g. mode 12
-         * TRILERP__MODULATERGB2 = TEXEL0*SHADE). Published per draw by the interpreter. */
+        /* Cycle: Turok's world is G_CYC_1CYCLE, and the cycle-2 combiner runs only when the draw is
+         * 2-cycle. Running it unconditionally would multiply the cycle-1 result by a second cycle for
+         * every mode whose cycle 2 is not PASS2 (e.g. mode 12 TRILERP__MODULATERGB2 = TEXEL0*SHADE).
+         * Published per draw. */
         "uniform int u_2cyc;\n"
-        /* GBI-free S2 draw-ID attribution (TUROK_NATIVE_IDBUF): when .a > 0.5 every fragment of this
-         * draw is painted with its own mesh-id colour instead of shading, so a captured frame tells
-         * you WHICH draw owns each pixel. Non-destructive (a diagnostic mode, never the default). */
+        /* Draw-ID attribution (TUROK_NATIVE_IDBUF): when .a > 0.5 every fragment of the draw is painted
+         * with its mesh-id colour instead of shading, so a captured frame shows which draw owns each
+         * pixel. A diagnostic mode, never the default. */
         "uniform vec4 u_idc;\n"
         /* u_fogvis: nonzero paints the fog factor as greyscale; the host always uploads 0. */
         "uniform int u_fogvis;\n"
@@ -208,7 +192,7 @@ static GLuint build_program(void) {
         "  vec4 t0 = (u_useTex == 1) ? texture(u_tex, v_uv) : vec4(1.0);\n"
         "  vec4 t1 = (u_useTex1 == 1) ? texture(u_tex1, v_uv) : t0;\n"   /* TEXEL1: a real second tile when bound, else TEXEL0 (TRILERP collapses) */
         "  vec4 c0 = cc_cycle(ivec4(u_cc[0],u_cc[1],u_cc[2],u_cc[3]), ivec4(u_cc[4],u_cc[5],u_cc[6],u_cc[7]), t0,t1,u_prim,u_env,v_color,vec4(0.0));\n"
-        /* Fast3D wraps BETWEEN cycles only, and skips cycle 2 entirely for G_CYC_1CYCLE. */
+        /* The RDP wraps between cycles only and skips cycle 2 for G_CYC_1CYCLE. */
         "  vec4 c;\n"
         "  if (u_2cyc == 1) {\n"
         "    c0 = WRAP(c0, -1.01, 1.01);\n"
@@ -218,15 +202,11 @@ static GLuint build_program(void) {
         "  }\n"
         "  c = WRAP(c, -0.51, 1.51);\n"
         "  c = clamp(c, 0.0, 1.0);\n"
-        "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full CFB alpha, like Fast3D */
-        /* TEX_EDGE (CVG_X_ALPHA). ★ CORRECTED: Fast3D's rule tests the COMBINER OUTPUT alpha, not
-         * the raw texel — `texel` at that point in the generated fragment shader IS the evaluated
-         * combiner result (port/fast3d/gfx_opengl.cpp:497-520 assigns `texel = <cc formula>`), and
-         * the test is `if (texel.a > 0.19) texel.a = 1.0; else discard;` (:524-526). A previous
-         * iteration had changed this to the raw texel on the strength of that snippet alone; that
-         * was a misread of the anchor (and was inert anyway, see s_tex_edge's note).
-         * ALPHA THRESHOLD (G_AC_THRESHOLD, the MATERIAL_MASK path) then discards on < 8/256 of the
-         * same value; Fast3D's order is edge -> threshold -> output (:524-543). */
+        "  if (u_opaque == 1) c.a = 1.0;\n"   /* opaque world: full framebuffer alpha */
+        /* TEX_EDGE (CVG_X_ALPHA) tests the combiner output alpha (not the raw texel): `if (a > 0.19)
+         * a = 1.0; else discard;`. The alpha threshold (G_AC_THRESHOLD, the MATERIAL_MASK path) then
+         * discards on < 8/256 of the same value. Order: edge, threshold, output.
+         * (vault: turok/findings/tex-edge-rule-corrected) */
         "  if (u_edge == 1) { if (c.a > u_edgeref) c.a = 1.0; else discard; }\n"
         "  if (u_amask == 1 && c.a < 8.0 / 256.0) discard;\n"
         "  if (u_alphaRef > 0.0 && c.a < u_alphaRef) discard;\n"
@@ -328,7 +308,7 @@ void tgfx_shutdown(void) {
     s_inited = 0;
 }
 
-/* Fast3D owns the GL context and the frame; nothing to do here. */
+/* The window backend owns the GL context and the frame; nothing to do here. */
 void tgfx_begin_frame(void) { if (!s_inited) tgfx_init(); }
-void tgfx_end_frame(void) { /* present is Fast3D's gfx_end_frame */ }
+void tgfx_end_frame(void) { /* presentation belongs to the window backend */ }
 void tgfx_set_eye(int eye) { s_cur_eye = eye; }
