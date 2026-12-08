@@ -46,7 +46,21 @@
 #define DUMMY_VOICE_ID			99
 #define DEBUG_TRACE				1
 //#define MAX_UPDATES             64
+#ifdef PLATFORM_PORT
+/* PORT: size the synth's ALParam pool for the event backlog, not for the N64's 30Hz cadence.
+ * Every sndp/CSP event the synth handles in one alAudioFrame becomes an ALParam (alSynSetVol/Pan/
+ * Pitch/StartVoice...) that stays allocated until the envmixer consumes it. The game thread posts
+ * per-voice vol/pan/pitch events once per GAME frame and the synth drains them once per audio tick,
+ * so the burst a tick must absorb scales with (game fps / audio rate) and is bounded only by the
+ * event queues (MAX_EVENTS = 512 each). With 128, a burst (peak ~220 measured) exhausted the pool;
+ * alSynStartVoice's ALFailIf then silently dropped the START while the sound player still marked the
+ * voice AL_PLAYING, so the next queued SET_VOLUME pulled a decoder that never got a wavetable ->
+ * alAdpcmPull NULL-table deref (fault_addr 0x10) on the audio thread. 1024 covers the 512-event
+ * queue plus a PLAY burst and fits the audio heap (~28KB more; ~17KB spare). */
+#define MAX_UPDATES           1024
+#else
 #define MAX_UPDATES           128
+#endif
 //#define MAX_EVENTS            64
 //#define MAX_EVENTS            128
 #define MAX_EVENTS            512  /* port: large margin so CSP evtq never overflows → no spin */
