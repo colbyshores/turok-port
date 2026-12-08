@@ -132,6 +132,40 @@ recorded, >= 250 samples, compared with the item-1 baseline taken on the same da
 
 ---
 
+## 0.5 Results ledger (Old 3DS appliance, stereo on; updated as items land)
+
+**Method.** Timedemo: fps 0, tick 0, realstep 0, fakeinput 7, harness logging to RAM. The same
+binary repeats frame for frame: paired cpu diff 0.00 ms, sd 0.46. Items are compared on paired
+present numbers whose draw and vertex counts are identical.
+- **Pixel A/B uses a standing camera** (fakeinput 0, capture_frame 600). The scripted walk is
+  clocked by synthesized retraces, so builds of different speed take slightly different walks.
+- **Warp 3000 frame content shifts** whenever an item changes memory use. There, compare per-draw
+  fits, not paired frames.
+
+| Item | Verdict | cpu Δ/frame (paired, warp 2000 unless noted) | Proof |
+|---|---|---|---|
+| 3 MATREG-LOOKUP | merged | −0.88 ms (stage −1.10) | 161,492 lookups, 0 mismatches |
+| 5–7 TXIDC/TEXLOOKUP/OWNER O(1) | merged | −0.47 ms | 327,680 checks, 0 mismatches |
+| 8+14 HUD/FONT caches | merged | −0.21 ms (hud 0.46→0.11) | 20,480 checks, 0 mismatches |
+| 22 DEBRIS + 31 MATH-ERRNO | merged | −0.11 ms | host identical; bl sqrtf 20→0 |
+| 23 RESETAGE | merged | −0.19 ms (warp 3000) | warp 3000 frames identical |
+| 4 VBO-RETAIN | merged | −1.51 ms (stage −34%) | 256 draws memcmp 0; standing capture identical; 512 KB linear |
+| 17 VIEWPORT-DEDUP | **rejected** | +0.1 ms on eye submit | no gain |
+| 21 INLINE | **rejected** | +0.40 ms (warp 3000) | identical but slower: I-cache (16 KB, L2 off) |
+| 18 CAPTURE-LEAN | **rejected** | +0.38 ms (warp 2000), +0.70 (warp 3000) | interning costs more than the copy |
+| 13 NEARESTREGION | parked | n/a (not hit by the timedemo walks) | 789k host self-test queries, 0 mismatches |
+
+All merged items together, before item 4 (paired, warp 2000): cpu 17.23 → 14.83 ms (−2.40);
+frames ≤ 17 ms 186 → 259 of 549. In 60 fps mode the cpu-per-draw fit is ~280 µs, down from ~368.
+
+**Lesson recorded.** On the Old 3DS, code-size growth in hot paths costs measurable time (items 17
+and 21, and about +0.1 ms in end/eye on several items), and so do per-draw hash/lookup layers that
+replace a cheap copy (item 18). Prefer deleting work to adding indirection.
+
+**Audio blocker for 60 fps (item 32).** In fps 60 + tick 30 the software mix runs at 16–19 ms per
+16.7 ms audio frame with underruns, on the base build too. The cause is libaudio splitting voices
+at every parameter update. Item 32 (hardware voices) is required before 60 fps becomes the default.
+
 ## 1. The 30 items, ranked
 
 Order = expected Old-3DS CPU ms removed from the frames that miss (heavy views and spikes) plus
