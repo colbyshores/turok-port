@@ -80,6 +80,9 @@ ALMicroTime _sndpVoiceHandler(void *node)
         switch (sndp->nextEvent.type) {
             case (AL_SNDP_API_EVT):
                 evt.common.type = AL_SNDP_API_EVT;
+                evt.common.state = 0;   /* was uninitialized: stack residue equal to a sound's state made
+                                         * _removeEvents drop this self-perpetuating event, and the handler
+                                         * then spun forever on an empty queue */
                 alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, sndp->frameTime);
                 break;
 
