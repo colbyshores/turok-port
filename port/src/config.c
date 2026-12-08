@@ -38,7 +38,6 @@ int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index a
                                         Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
                                         same game state, so mae/bad_pct have the same meaning they do on PC.
                                         turok.cfg `capture_frame <n>`. */
-int   g_cfg_hudcache_check = 0;    /* DIAGNOSTIC, REMOVE AFTER APPLIANCE PROOF (perf items 8/14). Parsed only; deliberately NOT written by turokConfigSave. 1 = re-run the full HUD/font texture path on every front-cache hit and compare (turok.cfg `hudcache_check`) */
 int   g_cfg_fakeinput    = 0;        /* QA instrument: synthetic controller input on 3DS, the cfg twin of
                                         PC's TUROK_FAKEINPUT (input.c). Modes mirror input.c exactly
                                         (1 = drift forward, 2 = forward+turn, 3 = C-up forward,
@@ -633,8 +632,6 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
         else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
         else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
-        /* diagnostic, parse-only (not saved); remove after appliance proof */
-        else if (!strcmp(key, "hudcache_check"))   g_cfg_hudcache_check = (int)val ? 1 : 0;
         else if (!strcmp(key, "fakeinput"))        g_cfg_fakeinput    = (int)val;
         else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
         else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
