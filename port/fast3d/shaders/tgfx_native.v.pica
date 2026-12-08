@@ -80,6 +80,10 @@
                     ; texel alone, so a boot can ask whether the frame residual is the SHADE LANE or
                     ; something downstream of it (combiner constant / fetch). OFF in every play build:
                     ; default false, and a `bool` uniform defaults to false at draw time.
+.fvec eye[1]        ; (0, 0, dz, dw): the right eye's stereo shear as a delta on the clip y the mvp
+                    ; produced; set once per eye pass, never per draw, so one recorded command list
+                    ; serves both eyes. All zero except while the right eye replays the left eye's list.
+.bool eye3d         ; true for a 3-D draw; false for a screen-space 2-D draw, which has no parallax
 
 ; ---------------- constants ----------------
 .constf inv255(0.003921569, 0.003921569, 0.003921569, 0.003921569) ; 1/255: u8 attr -> 0..1
@@ -110,6 +114,12 @@
 	dp4 r0.y, mvp[1], inpos
 	dp4 r0.z, mvp[2], inpos
 	dp4 r0.w, mvp[3], inpos
+	; The per-eye transform differs between eyes only in clip-y row's z and w terms (rows z and w
+	; are pass-through), so y_right = y_left + dz*z + dw*w. With eye = 0 the add is exact.
+	ifu eye3d
+		dp4 r5.x, eye[0], r0
+		add r0.y, r0.y, r5.x
+	.end
 	mov outpos, r0
 
 	; ---------- cn -> int8 normal (only when a NORMAL is what cn holds) ----------
