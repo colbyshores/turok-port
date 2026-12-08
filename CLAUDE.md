@@ -641,6 +641,160 @@ with `|| true`, but the harness may block/auto-background a bare long `sleep`.**
 or a reboot for a hard wedge. Never `rm -rf /tmp/.mount_mandar*` while one is live.
 
 
+## 9c. ARM11 / Old 3DS platform rules (adopted from T2K)
+
+Rule IDs (R1–R11, T1/T2, P1–P6) are T2K's, from `/mnt/nas/Development/t2k/AGENTS.md`
+(rev 2026-10-14, amended 2026-10-19), so they can be cross-referenced; `mdk-sdl` and
+`forsaken` carry the same contract in their own `AGENTS.md`. The C++ "C with classes" half of T2K
+is deliberately NOT adopted: Turok is C (`src/PR/tengine/` + `port/`). T2K's gate scripts
+(`tools/runner/gates_vfp.py`, `audit_*.py`) are not ported here, so everything below is **review +
+hardware validation** until a gate exists; do not claim a rule "passed" from a build alone.
+
+**Turok context.** The game logic is original N64 C full of float math that must stay behaviorally
+identical; the 3DS build is devkitARM `-march=armv6k -mtune=mpcore -mfloat-abi=hard -O2`
+(`Makefile.3ds`), and the audio thread runs on core 1 (`port/src/audio_3ds.c`). The Old 3DS
+(ARM11 MPCore, VFP11/VFPv2, 16 KB L1I + 16 KB L1D, no hardware integer divider) is the target.
+**Policy and hardware fact are different:** these rules are conservative regression rules for this
+engine, not proof that every prohibited construct is slow. Record console, clock, cache settings and
+stereoscopic mode for every measurement; a New-3DS-boosted run is not an Old-3DS pass.
+
+### Hot path (T2K §2)
+
+A function/loop body is HOT if it runs per frame AND is in the top 15 of a captured profile, OR runs
+>= 256 times per frame, OR is annotated `/* @hotpath */`. **The hot set comes from a current profile,
+never from memory**; a function that entered the top 15 since the last capture is newly in scope.
+Init, level load, menus, asset decode/swap, parsing and teardown are COLD: do not "clean them up" to
+satisfy hot-only rules. R2-R9 and R11 are hot-only; R1, R10, T1/T2 and P1-P6 are not.
+
+### MUST (build-blocking)
+
+- **R1 — FPSCR FZ (bit 24) + DN (bit 25) on every float thread.** Applies hot or cold. libctru's
+  `initThreadVars()` sets both on supported entry paths; verify the linked version and the actual
+  thread entry, never assume (main-thread state is no evidence for a worker). Establish/read back at
+  entry of every new float-touching thread and keep a rationale comment (decay can reach subnormals;
+  FZ/DN are the chosen numerical mode; FPSCR is per-thread). Unexplained FPSCR asm is a finding. FZ/DN
+  change numerics: never toggle mid-gameplay. Today the audio thread reads FPSCR back at entry
+  (`audioThreadMain`, `audio_3ds.c`; libaudio's env/pitch BUILD math uses floats there); a new worker
+  or a main-thread check must follow the same pattern.
+- **R2 — No float->int conversion in a hot loop body** (casts, `lroundf`, float-derived array index).
+  Hoist invariant conversions, keep integer domains integer. Not every `vcvt` is float->int; inspect
+  generated code; never integerize a continuous quantity just to satisfy a scan.
+- **R3 — No float comparison driving control flow in a hot loop** (`vcmp` + `vmrs`). New occurrences
+  are restricted pending profiling and a fidelity review. Ported gameplay predicates (collision/hit
+  windows, AI thresholds) are the protected set: pin them (`@vfp-exempt R3`), do not "fix" them.
+- **R4 — No `double` in hot paths.** Use `float` and `f`-suffixed literals; `(float)M_PI * k` not
+  `(float)(M_PI * k)`. Beware macros that hide promotion (Citro3D angle macros, `M_TAU`): recheck
+  headers and generated code, a text scan clears nothing. Mechanics-gated `double` in ported game math
+  is a standing exemption — a ULP shift can change gameplay; do not retype it without a fidelity check.
+- **R5 — Loop counters and indices MUST be integer.**
+- **R6 — No libm transcendentals in hot paths.** Trig goes through one LUT path shared by every
+  target; no `#ifdef __3DS__` LUT/libm fork (a host harness must prove the 3DS arithmetic). Do not use
+  `__builtin_floorf` for range reduction (VFPv2 has no float floor; it lowers to `bl floorf`; inspect
+  on a new toolchain). Init the table from every entry point before first use or every call returns 0.
+- **R10 — Build flags follow the devkitPro baseline and are verified.** `ARCH := -march=armv6k
+  -mtune=mpcore -mfloat-abi=hard -mtp=soft` MUST reach compile AND link (check effective commands, not
+  just the `ARCH` line). Keep `-mtp=soft` (thread-pointer helper, unrelated to the float ABI). Do not
+  add `-ffast-math`/`-Ofast`, and do not add `-fsingle-precision-constant` globally: the tree was
+  written against default double literals, so it silently changes ported float math. T2K keeps
+  `-fno-math-errno` (lets `sqrtf` lower to `vsqrt.f32`); `Makefile.3ds` does not set it today, so
+  adding it is a measured change, and code must not depend on `errno` from math functions. Optimization
+  level or flag changes need a clean build, disassembly of an affected function, and a hardware capture.
+
+### Temperature-independent (apply in COLD paths too)
+
+- **T1 — Solve, don't search.** Do not iterate toward a value with a closed form (linear/invertible in
+  the unknown); iterative search hides its termination in a step size.
+- **T2 — No float comparison in a LOOP CONDITION**, at any temperature. `while (x > lim) x -= step;`
+  is a termination hazard; use an integer iteration count or solve it (T1). Narrower than R3.
+- **Standing exemption — bounded normalisation.** Angle/hue wraps like `while (a > 180.0f) a -= 360.0f;`
+  read as T1/T2 violations but run one or two iterations on near-range input, and a closed form
+  (`fmod`) is not bit-identical to repeated subtraction. Pin `@vfp-exempt T1`/`T2`, do not rewrite.
+  The rules are for code being WRITTEN, not a licence to rewrite ported math that already works.
+
+### SHOULD
+
+- **R7** — Hardware `vdiv`/`vsqrt` exist; hoist a reciprocal out of the loop rather than dividing per
+  element. Do not table them; a Quake-style fast invsqrt is slower on VFPv2 (T2K cites Forsaken).
+- **R8** — Fixed-point domains must not implicitly promote back to float mid-loop.
+- **R9** — Stay inside the 32 single-precision VFP registers; doubles and long live ranges spill.
+  Count generated loads/stores, not source variables.
+- **R11 — No integer divide/modulo by a RUNTIME value in a hot loop.** The ARM11 has no integer divide
+  instruction; runtime `/` and `%` call `__aeabi_idiv`/`__aeabi_idivmod` (plus spills). A
+  compile-time-constant divisor is not automatically a finding. `((x % n) + n) % n` is two helper
+  calls; where the value is proven within `-n <= v < 2n`, `if (v < 0) v += n; else if (v >= n) v -= n;`
+  is an exact identity — prove the bound per site. RNG range reduction is the usual hot offender.
+  T2K's `audit_r11_idiv.py` is a screen, not a proof; a hit is a candidate to confirm in a profile.
+
+### Exemptions (T2K §5)
+
+Inline only, this grammar, no paraphrases (a pin records a reviewed reason — pixels, hit tests,
+rounding, asset bytes, measured trade-off — it is not a TODO; do not strip pins to "clean up"; do not
+add hot-only pins to cold code):
+
+```
+/* @vfp-exempt R<id>[,R<id>...] — <reason>. measured <cost-or-n/a>. Verified <YYYY-MM-DD>. */
+```
+
+Do not rewrite an exempted gameplay predicate without a new measured Old-3DS capture showing a win
+AND a fidelity verdict that the hit set is unchanged.
+
+### Explicit non-rules (T2K §7)
+
+Do not report: an integer loop counter driving float math in the body; mixed int/float in one
+function when the hot loop stays in one domain; ordinary float math in COLD code as a hot-path finding;
+float comparisons outside loops as R3/T2; hot-only findings in code meeting none of the three hot
+criteria. Do not: measure New-clocked and call it Old; treat a green `.3dsx` as a perf pass (Old 3DS,
+looked-at frame).
+
+### Scope (adapted from T2K §8)
+
+In scope: C compiled into the 3DS build — `src/PR/tengine/` game code and the 3DS/port TUs under
+`port/` (what `Makefile.3ds` builds). Out of scope: PC-only backends and host tooling, `tools/`,
+vendored third-party code.
+
+### P1–P6 — 3DS platform requirements (T2K §11; correctness, applies cold too)
+
+- **P1 Lifecycle.** Service `aptMainLoop()` regularly and exit when it returns false; never block it
+  on a worker or replace it with an unconditional loop. Use `aptHook` for app-specific suspend/resume;
+  do not advance gameplay by wall-clock time spent suspended (rebase the frame timer on resume).
+  Release only successfully acquired resources, in dependency order; stop producers before destroying
+  what they use. A startup failure must not jump into cleanup of uninitialized state.
+- **P2 Citro3D ownership.** One documented owner of Citro3D state; workers prepare data but never
+  mutate shared GPU state concurrently, and GPU calls do not move between threads casually. Draw only
+  after a successful `C3D_FrameBegin`, pair each with one `C3D_FrameEnd`, select the intended target
+  before issuing commands. Preserve both-eye targets/slider; gameplay advances once per simulation
+  step, never once per eye.
+- **P3 GPU completion / cache / pacing.** Keep submitted buffers and textures valid until the GPU is
+  done; the completion boundary goes BEFORE CPU reuse (waiting later cannot repair an earlier
+  overwrite). CPU-thread ownership, cache visibility and GPU completion are three separate
+  obligations; a lock or flush is not a GPU fence. Citro3D waits in `C3D_FrameBegin` and
+  `C3D_FrameEnd(0)` flushes linear memory — preserve unless an alternative is measured. No redundant
+  VBlank waits, manual swaps, per-draw waits or cache flushes; measure CPU prep, GPU work and wait
+  time separately (wait is not CPU math).
+- **P4 Workers and shutdown.** Document ownership/lifetime of data shared between simulation,
+  rendering, audio and I/O; use supported locks/events/atomics with an explicit handoff (`volatile` is
+  not synchronization). Do not busy-spin for routine work or hold a shared lock across slow I/O or a GPU
+  wait that the other side needs to make progress; keep queues within a stated memory budget. On
+  shutdown signal workers, unblock their waits, and confirm completion (join joinable libctru threads)
+  before freeing shared data. New float workers get R1. **Do not raise thread count, priority,
+  affinity or stack size as an unmeasured performance fix.** Respect the stack you were given: no
+  recursion or large locals on a worker without sizing against its actual `threadCreate` stack (audio
+  thread: 256 KB, `audio_3ds.c`).
+- **P5 RomFS/SD/streaming.** Check open/read/write/close results; tell a complete asset from a short
+  read and a successful save from a failed write/close; missing assets, failed mounts and full storage
+  need a defined error path, not an unbounded retry in the frame loop. Keep unpredictable blocking
+  I/O, asset decode, directory scans and verbose logging out of frame-critical work unless a measured
+  exception is documented. Preload small assets; stream large data with a bounded buffer. Loading
+  changes must preserve asset bytes and current audio/gameplay behavior.
+- **P6 Evidence.** Build/math change: clean build commands, tool versions, relevant disassembly, fidelity
+  check, comparable hardware capture. Rendering/sync: busy-scene pacing, both-eye/slider, buffer reuse
+  under load, clean teardown. Lifecycle/workers: HOME return, lid sleep/wake, repeated pause/resume,
+  clean exit, no stuck waits or duplicate workers. Filesystem/streaming: missing/read-error handling,
+  save failures, streaming under load. Record hardware, scene, clock/cache, build revision and stereo
+  mode; if Old-3DS hardware was unavailable say so. A documentation-only change is not a perf pass.
+
+---
+
 ## 10. Port edits to game source (keep this log honest)
 
 The full append-only edit log (2026-07 through 2026-08) is archived in the Obsidian vault at
