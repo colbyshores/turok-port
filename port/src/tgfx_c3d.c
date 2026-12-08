@@ -3123,7 +3123,6 @@ typedef struct { uint32_t hash; int ref_chain; C3dMatPlan plan; TGfxMaterial mat
 static uint32_t *s_matreg_tab;
 static unsigned  s_matreg_mask;       /* table size - 1 */
 static int       s_matreg_last = -1;  /* registry index the previous draw resolved to */
-static unsigned  s_matreg_chk_calls, s_matreg_chk_mism;
 /* The registry grows geometrically instead of dropping draws at a fixed cap.
  * The old static 256-entry cap silently omitted every draw whose frozen state
  * was the 257th distinct one in a frame (the temple logs' 'NO PLAN matcount=256'
@@ -3281,12 +3280,6 @@ void tgfx_c3d_native_frame_reset(void)
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
     if (s_matreg_tab) memset(s_matreg_tab, 0, (size_t) (s_matreg_mask + 1) * sizeof(uint32_t));
     s_matreg_last = -1;
-    { extern int g_cfg_matreg_check;
-      if (g_cfg_matreg_check && (s_own_frames % 300) == 0) {
-          char lb[96];
-          snprintf(lb, sizeof lb, "[tgfx3ds] matreg_check calls=%u mismatches=%u", s_matreg_chk_calls, s_matreg_chk_mism);
-          plat3dsBootLog(lb);
-      } }
     s_nat_cut = s_nat_zc = s_nat_mask = s_nat_atoff = 0;
     s_near_skip = 0; s_near_strad = 0;
     /* iter 157: the instrument's own clock/caps share the frame boundary with everything above, so the
@@ -3302,7 +3295,7 @@ void tgfx_c3d_native_frame_reset(void)
     gfx_citro3d_fog_population_reset();
 }
 
-/* ---- item 3 (MATREG-LOOKUP): confirm / old scan / table maintenance ---- */
+/* ---- item 3 (MATREG-LOOKUP): confirm / fallback scan / table maintenance ---- */
 _Static_assert((sizeof(C3dMatPlan) & 3) == 0 && (sizeof(TGfxMaterial) & 3) == 0 && (sizeof(C3dLitSet) & 3) == 0,
                "matreg hash walks 32-bit words");
 static int c3d_matreg_slot = -1;   /* empty slot the probe ended on (valid only until the next insert/grow) */
@@ -3313,9 +3306,8 @@ static int c3d_matreg_confirm(const C3dNatMat *o, const C3dNatMat *c)
         && memcmp(&o->mat, &c->mat, sizeof c->mat) == 0
         && memcmp(&o->lit, &c->lit, sizeof c->lit) == 0;
 }
-/* The old behaviour: first match in insertion order, linear (also the NULL-table fallback and the
- * `matreg_check` reference). */
-static int c3d_matreg_scan_old(const C3dNatMat *c)
+/* Linear first-match scan; used only when the lookup table could not be allocated. */
+static int c3d_matreg_scan_fallback(const C3dNatMat *c)
 {
     int i;
     for (i = 0; i < s_nat_mat_count; i++)
@@ -3474,7 +3466,6 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
             cand.hash = matreg_finish(hh, (uint32_t) cand.ref_chain);
         }
         {
-            extern int g_cfg_matreg_check;
             unsigned slot = 0, tag = cand.hash >> 16;
             int found_empty = 0;
             /* 1. the entry the previous draw resolved to */
@@ -3494,20 +3485,7 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
                     slot = (slot + 1) & s_matreg_mask;
                 }
             } else
-                hit = c3d_matreg_scan_old(&cand);
-            if (g_cfg_matreg_check) {
-                int oh = c3d_matreg_scan_old(&cand);
-                s_matreg_chk_calls++;
-                if (oh != hit) {
-                    s_matreg_chk_mism++;
-                    if (s_matreg_chk_mism <= 8) {
-                        char lb[128];
-                        snprintf(lb, sizeof lb, "[tgfx3ds] matreg MISMATCH new=%d old=%d count=%d",
-                                 hit, oh, s_nat_mat_count);
-                        plat3dsBootLog(lb);
-                    }
-                }
-            }
+                hit = c3d_matreg_scan_fallback(&cand);
             c3d_matreg_slot = found_empty ? (int) slot : -1;
         }
         if (hit >= 0) {
