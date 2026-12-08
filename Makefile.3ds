@@ -99,6 +99,11 @@ MATHFLAGS := -fno-math-errno
 CBASE   := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu11 -fcommon -fno-strict-aliasing -fwrapv -fno-short-enums $(MATHFLAGS)
 CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-exceptions $(MATHFLAGS)
 
+# VERIFY_CFLAGS: set only by tools/verify_identical.sh (pins __LINE__/__FILE__ so a cleanup can be
+# proven object-identical). It changes codegen inputs, so `release` refuses it.
+CBASE   += $(VERIFY_CFLAGS)
+CXXBASE += $(VERIFY_CFLAGS)
+
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
@@ -286,6 +291,9 @@ ifeq ($(TUROK_HW_HARNESS),1)
 endif
 ifdef TUROK_AUTOQUIT
 	$(error TUROK_AUTOQUIT must never ship)
+endif
+ifneq ($(strip $(VERIFY_CFLAGS)),)
+	$(error VERIFY_CFLAGS must never ship: it is for tools/verify_identical.sh only)
 endif
 	@echo "[release] clean build for a fresh, diagnostic-free tree..."
 	@$(MAKE) -f Makefile.3ds clean

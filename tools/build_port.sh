@@ -44,6 +44,14 @@ case "$MODE" in
   ubsan) OPT="-O1 -fno-omit-frame-pointer"; SAN="-fsanitize=alignment" ;;  # ARM11 alignment pre-flight (recover-mode; lists all sites)
 esac
 
+# VERIFY_CFLAGS: verification builds only (tools/verify_identical.sh sets TUROK_VERIFY_BUILD=1 with it).
+# It pins __LINE__/__FILE__ so a cleanup can be proven object-identical; it must never reach a shipped
+# binary, so any other build refuses it.
+if [ -n "${VERIFY_CFLAGS:-}" ] && [ "${TUROK_VERIFY_BUILD:-}" != 1 ]; then
+  echo "build_port.sh: VERIFY_CFLAGS is only accepted from tools/verify_identical.sh" >&2; exit 1
+fi
+OPT="$OPT ${VERIFY_CFLAGS:-}"
+
 # TUROK_GBI_DL is pinned 0 (see port/include/turok_port.h): the =1 interpreter was
 # deleted, so every build is the native renderer.
 GAME_D="-DPLATFORM_PORT=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=0"
