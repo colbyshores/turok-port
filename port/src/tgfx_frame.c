@@ -1,12 +1,7 @@
-/*
- * tgfx_frame.c — DL=0 (native-only) frame glue for PC, replacing gfx_pc.cpp's
- * frame-open/present half. The interpreter half of gfx_pc is dead in a native
- * build (the game emits no display list and turokGfxRun never walks one), so a
- * native-only PC link drops gfx_pc/gfx_cc entirely and takes its frame
- * lifecycle from here: window/rendering API init, the per-frame target bind +
- * clear + native frame-clear wash, and the present. DL=1 builds and the 3DS
- * keep gfx_pc (this TU is empty there).
- */
+/* tgfx_frame.c -- frame glue for PC: window and rendering-API init, the per-frame target bind +
+ * clear + native frame-clear wash, and the present. The game emits no display list and
+ * turokGfxRun walks none, so this is the whole frame lifecycle. The 3DS builds its own
+ * (this TU is empty there). */
 #include "turok_port.h"
 
 
@@ -89,14 +84,13 @@ void gfx_start_frame(void)
     s_frame_open_done = 0;
 }
 
-/* The frame-open act gfx_run used to perform (target bind + clear + the native
- * frame-clear wash), called from turokGfxRun in place of any display-list walk. */
+/* The frame-open act: target bind, clear and the native frame-clear wash, called from
+ * turokGfxRun. */
 void tgfx_native_frame_open(void)
 {
     int first = !s_frame_open_done;
     if (first) {
-        /* The window manager's frame begin (binds/creates the render target on
-         * headless backends); gfx_run used to call it before the walk. */
+        /* The window manager's frame begin (binds or creates the render target on headless backends). */
         if (!s_wapi->start_frame()) return;
         s_rapi->update_framebuffer_parameters(0, gfx_current_window_dimensions.width,
                                               gfx_current_window_dimensions.height, 1, false, true, true,
@@ -137,8 +131,8 @@ void gfx_end_frame(void)
     s_rapi->finish_render();
 }
 
-/* Viewport/scissor conversion (was gfx_pc.cpp's, via its shared adjust):
- * game space is 320x240, scaled to the current dimensions, Y flipped. */
+/* Viewport/scissor conversion: game space is 320x240, scaled to the current dimensions,
+ * Y flipped. */
 static void tgfx_adjust_rect(int *x, int *y, int *w, int *h)
 {
     float rx = (float) gfx_current_dimensions.width / 320.0f;
@@ -165,8 +159,8 @@ void turok_gfx_scissor_rect(int ulx, int uly, int lrx, int lry, int out[4])
     tgfx_adjust_rect(&out[0], &out[1], &out[2], &out[3]);
 }
 
-/* gfx_opengl's per-draw probe globals (defined by the interpreter in DL=1
- * builds; inert zeroes here — no interpreter state exists to probe). */
+/* Per-draw probe globals read by the GL backend; always zero here (no display-list state
+ * exists to probe). */
 unsigned long long g_gbiflush_cc, g_gbiflush_cm;
 unsigned int g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env;
 unsigned int g_gbiflush_cyc;
@@ -187,8 +181,8 @@ size_t g_turok_tris;
  * tgfx_native_frame_open() + the staged replay instead. Kept for the API. */
 void gfx_run(Gfx *commands) { (void) commands; }
 
-/* Fast3D texture-cache / framebuffer seam stubs: the native texture cache is
- * the HAL's own (tgfx_tex_*), and native draws own their targets. */
+/* Texture-cache and framebuffer seam stubs: the native texture cache is the HAL's own
+ * (tgfx_tex_*), and native draws own their targets. */
 void gfx_set_mipmap_filter(enum MipmapFilteringMode mode) { (void) mode; }
 void gfx_texture_cache_clear(void) { }
 void gfx_texture_cache_delete(const uint8_t *orig_addr) { (void) orig_addr; }
