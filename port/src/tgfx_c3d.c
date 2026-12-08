@@ -94,6 +94,9 @@ typedef struct {
  * Never written after the flush; freed only through the retire list, drained once C3D_FrameBegin(SYNCDRAW)
  * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight. */
 #define C3D_RET_RESERVE_KB 4096   /* keep at least this much linear heap free for textures */
+#define C3D_RET_BUDGET_KB  2048   /* hard cap on retained expansions: a long session crossing levels retained
+                                   * ~6.7 MB and starved texture uploads (objects vanished); the timedemo win
+                                   * needs ~0.5 MB. Past the cap a mesh takes the streaming path. */
 extern int g_cfg_debug;
 extern uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern uint32_t gfx_citro3d_lin_first(const void *p);
@@ -111,7 +114,8 @@ static void c3d_ret_log(const char *why) {
 static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     size_t bytes = (size_t)ni * 40 + 40;
     uint32_t pad, first; void *raw; float *p;
-    if ((size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) { s_ret_refused++; return NULL; }
+    if (s_ret_live_b + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
+        (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) { s_ret_refused++; return NULL; }
     raw = linearAlloc(bytes);
     if (!raw) { s_ret_fail++; return NULL; }
     pad = gfx_citro3d_lin_pad(raw);
@@ -206,6 +210,14 @@ typedef struct {
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
+/* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
+ * (freed after the next C3D_FrameBegin, so nothing in flight is touched). Those meshes fall back to the
+ * streaming path on their next draw; the texture retries a few frames later into the freed space. */
+static void c3d_ret_shed(void) {
+    int i;
+    for (i = 0; i < s_nmesh; i++)
+        if (s_meshes[i].used && s_meshes[i].exp_raw) c3d_exp_drop(&s_meshes[i]);
+}
 static C3dTex  *s_textures; static int s_ntex, s_captex;
 /* TEXLOOKUP-O1: content-hash registry index (tgfx_hashidx.h; 8 KB heads + 13 B/slot, grown with
  * the slot table). Linked at the one create point where a slot becomes used, unlinked at release,
@@ -1019,6 +1031,7 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
                  * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
                 static int s_oom_logged;
                 if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
+                c3d_ret_shed();
                 return 0;
             }
             c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
