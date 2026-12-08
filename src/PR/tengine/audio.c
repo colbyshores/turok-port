@@ -13,7 +13,7 @@
 #include "scaling.h"
 #include "snddefs.h"
 #include "tmove.h"
-#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+#ifdef PLATFORM_PORT
 #include "turok_audiodiag.h"
 #endif
 
@@ -179,9 +179,7 @@ void initAudio(void)
       }
       if (seqbankPtr && seqtbl) {
          turokBnkfNew(seqbankPtr, seqtbl);
-#ifndef PLATFORM_3DS
          turokAudioBankRegister(TUROK_BANK_SEQ, seqbankPtr, seqtbl);
-#endif
       }
    }
 #else
@@ -295,9 +293,7 @@ void initAudio(void)
 		}
 		if (AW.SndPlayerList.sfxBankPtr && sfxtbl) {
 			turokBnkfNew((ALBankFile *) AW.SndPlayerList.sfxBankPtr, sfxtbl);
-#ifndef PLATFORM_3DS
 			turokAudioBankRegister(TUROK_BANK_SFX, AW.SndPlayerList.sfxBankPtr, sfxtbl);
-#endif
 		}
 	}
 #else

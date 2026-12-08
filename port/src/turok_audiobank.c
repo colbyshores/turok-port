@@ -21,9 +21,7 @@
 #include <string.h>
 #include <PR/ultratypes.h>
 #include <PR/libaudio.h>
-#ifndef PLATFORM_3DS
 #include "turok_audiodiag.h"
-#endif
 
 #define BSW16(x) ((s16)__builtin_bswap16((u16)(x)))
 #define BSW32(x) ((s32)__builtin_bswap32((u32)(x)))
@@ -204,7 +202,6 @@ void turokCSeqHeaderSwap(u8 *ptr)
  * No-op resolves the link; reverb plays dry until a real implementation is ported. */
 void alReverbSetType(void *fx, int fxid, int rate) { (void)fx; (void)fxid; (void)rate; }
 
-#ifndef PLATFORM_3DS
 /* ---- bank registry: lets host tooling name a wave by (bank, offset in the sample table) ----
  * A wave's `base` is a host pointer into the loaded .tbl, so it differs per run and per platform;
  * its offset inside that table is the stable identity (see turok_audiodiag.h). */
@@ -249,4 +246,3 @@ int turokAudioWaveInfo(const struct ALWaveTable_s *wt, TurokWaveInfo *out)
     }
     return 1;
 }
-#endif /* !PLATFORM_3DS */

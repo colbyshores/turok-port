@@ -13,9 +13,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "turok_audiodiag.h"
+
+#ifdef PLATFORM_3DS
+extern void plat3dsLogv(const char *, ...);
+extern const char *turokRomPath(void);          /* mounts romfs: as a side effect */
+extern void *linearAlloc(size_t size);          /* the pack must be DSP-visible (linear) memory */
+extern void  linearFree(void *p);
+#define VLOG(...) plat3dsLogv(__VA_ARGS__)
+#else
 #include <unistd.h>
 #include <limits.h>
-#include "turok_audiodiag.h"
+#define VLOG(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
+#endif
 
 extern int g_cfg_audio_voices;
 
@@ -24,6 +34,13 @@ int g_turokVoiceActive = 0;
 static TurokVoicePack s_pack;
 static long           s_unresolved;     /* starts whose wave the pack lacks (played silent) */
 
+#ifdef PLATFORM_3DS
+/* The pack ships in the RomFS; a dev .3dsx (no RomFS) reads it from the SD card. */
+static const char *const k_packPaths[] = { "romfs:/voices.pak", "sdmc:/3ds/turok/voices.pak" };
+
+static void *packAlloc(size_t n) { return linearAlloc(n); }
+static void  packFree(void *p) { linearFree(p); }
+#else
 /* The pack file: TUROK_VOICEPACK, else voices.pak beside the executable. */
 static int packPath(char *out, size_t cap)
 {
@@ -43,6 +60,10 @@ static int packPath(char *out, size_t cap)
     return 1;
 }
 
+static void *packAlloc(size_t n) { return malloc(n); }
+static void  packFree(void *p) { free(p); }
+#endif
+
 static void *readFile(const char *path, size_t *size)
 {
     FILE *f = fopen(path, "rb");
@@ -51,39 +72,64 @@ static void *readFile(const char *path, size_t *size)
 
     if (!f) return NULL;
     if (fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) > 0 && fseek(f, 0, SEEK_SET) == 0 &&
-        (buf = malloc((size_t)len)) != NULL) {
+        (buf = packAlloc((size_t)len)) != NULL) {
         if (fread(buf, 1, (size_t)len, f) == (size_t)len) *size = (size_t)len;
-        else { free(buf); buf = NULL; }
+        else { packFree(buf); buf = NULL; }
     }
     fclose(f);
     return buf;
 }
 
+/* Find and read the pack; returns its image (and the path it came from), or NULL. */
+static void *loadPack(char *path, size_t cap, size_t *size)
+{
+    void *image = NULL;
+#ifdef PLATFORM_3DS
+    size_t i;
+
+    (void)turokRomPath();       /* mount the RomFS before trying it */
+    for (i = 0; i < sizeof k_packPaths / sizeof k_packPaths[0] && !image; i++) {
+        snprintf(path, cap, "%s", k_packPaths[i]);
+        image = readFile(path, size);
+    }
+#else
+    if (packPath(path, cap)) image = readFile(path, size);
+#endif
+    return image;
+}
+
+/* Runs on the game's main thread (initAudio), before the audio thread may drive the synth. */
 void turokVoiceSetup(int outputRate)
 {
-    char path[PATH_MAX + 16];
+    char path[512];
     void *image;
     size_t size = 0;
     int rc;
 
     if (!g_cfg_audio_voices || g_turokVoiceActive) return;
-    if (!packPath(path, sizeof path) || !(image = readFile(path, &size))) {
-        fprintf(stderr, "[voice] audio_voices 1 but no voice pack (TUROK_VOICEPACK or voices.pak beside the binary); using the software mixer\n");
+    if (!(image = loadPack(path, sizeof path, &size))) {
+        VLOG("[voice] audio_voices 1 but no voice pack (voices.pak); using the software mixer");
         return;
     }
     if ((rc = turokVoicePackOpen(&s_pack, image, size)) != 0) {
-        fprintf(stderr, "[voice] %s: malformed voice pack (%d); using the software mixer\n", path, rc);
-        free(image);
+        VLOG("[voice] %s: malformed voice pack (%d); using the software mixer", path, rc);
+        packFree(image);
         return;
     }
     if (turokVoiceInit(&s_pack, outputRate) != 0) {
-        fprintf(stderr, "[voice] backend init failed; using the software mixer\n");
-        free(image);
+        VLOG("[voice] backend init failed; using the software mixer");
+        packFree(image);
         return;
     }
     g_turokVoiceActive = 1;
-    fprintf(stderr, "[voice] %u samples from %s; the synthesizer drives voices through the software backend\n",
-            s_pack.count, path);
+    VLOG("[voice] %u samples (%u KB) from %s; the synthesizer drives voices through the %s backend",
+         s_pack.count, (unsigned)(size / 1024), path,
+#ifdef PLATFORM_3DS
+         "ndsp"
+#else
+         "software"
+#endif
+         );
 }
 
 const TurokVoiceSample *turokVoiceResolve(const struct ALWaveTable_s *wave)
@@ -95,15 +141,9 @@ const TurokVoiceSample *turokVoiceResolve(const struct ALWaveTable_s *wave)
     if (turokAudioWaveInfo(wave, &w))
         s = turokVoicePackFind(&s_pack, (uint32_t)w.bank, w.tblOffset, w.nsamples, w.loopStart, w.loopEnd, w.loopCount);
     if (!s && s_unresolved++ < 8)
-        fprintf(stderr, "[voice] wave not in the voice pack (bank %d offset 0x%x, %u samples): silent\n",
-                w.bank, w.tblOffset, w.nsamples);
+        VLOG("[voice] wave not in the voice pack (bank %d offset 0x%x, %u samples): silent",
+             w.bank, w.tblOffset, w.nsamples);
     return s;
 }
 
-#else  /* no voice backend in this build: the mode can never switch on */
-
-int g_turokVoiceActive = 0;
-void turokVoiceSetup(int outputRate) { (void)outputRate; }
-void turokVoiceFrame(int nSamples) { (void)nSamples; }   /* never called: g_turokVoiceActive stays 0 */
-
-#endif
+#endif /* TUROK_VOICES */

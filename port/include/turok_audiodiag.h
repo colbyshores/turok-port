@@ -1,9 +1,10 @@
 /*
- * turok_audiodiag.h - host-only audio diagnostics: the sound-bank registry, the synth's voice/wave
- * statistics (TUROK_VOICESTATS) and the wave dump that feeds the voice pack (TUROK_WAVEDUMP).
+ * turok_audiodiag.h - the sound-bank registry (which wave is which, by bank and table offset; used by the
+ * voice pack on every platform) and the host-only diagnostics: the synth's voice/wave statistics
+ * (TUROK_VOICESTATS) and the wave dump that feeds the voice pack (TUROK_WAVEDUMP).
  *
- * All of it is dormant unless its environment variable is set, so a default run is unchanged.
- * None of it is compiled on the 3DS (no getenv, no host tooling).
+ * The diagnostics are dormant unless their environment variable is set, so a default run is unchanged,
+ * and are not compiled on the 3DS (no getenv, no host tooling).
  */
 #ifndef TUROK_AUDIODIAG_H
 #define TUROK_AUDIODIAG_H

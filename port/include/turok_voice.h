@@ -10,7 +10,8 @@
  *   backend         file             plays the voices with
  *   software        voice_soft.c     a CPU model: DSP-ADPCM decode, the N64 4-tap resampler, a gain
  *                                    ramp; returns the mixed buses for the reverb pass (PC)
- *   hardware        (3DS, ndsp)      one DSP channel per voice
+ *   hardware        voice_3ds.c      one ndsp channel per voice (3DS); the CPU keeps only the reverb: the
+ *                                    software engine renders the effects bus for the voices that send to it
  *
  * Both play the one shared pack (turok_voicepack.h), so the PC tests the data the 3DS plays. The
  * calls map 1:1 onto an ndsp channel:
@@ -34,7 +35,8 @@
  *  - A voice whose sample has played out stays allocated and silent until turokVoiceStop().
  *  - The software backend renders into the buses returned by turokVoiceBus(); the pointers are fixed
  *    for the life of the backend and a frame's contents are valid until the next turokVoiceFrame().
- *    A hardware backend has no buses (the dry signal never reaches the CPU); turokVoiceBus() is NULL.
+ *    The hardware backend's buses have no dry signal (dryL, dryR are NULL: the DSP plays it); the effects
+ *    bus is the software render of the voices that send to the reverb.
  */
 #ifndef TUROK_VOICE_H
 #define TUROK_VOICE_H
@@ -47,10 +49,8 @@ typedef struct TurokVoiceSample TurokVoiceSample;
 typedef struct TurokVoicePack   TurokVoicePack;
 struct ALWaveTable_s;
 
-/* A voice backend exists in this build. (The 3DS gains one with the ndsp backend.) */
-#if !defined(PLATFORM_3DS)
+/* A voice backend exists in this build (the software one on the PC, ndsp on the 3DS). */
 #define TUROK_VOICES 1
-#endif
 
 #define TUROK_VOICE_MAX         32      /* the synthesizer's physical voices (maxPVoices) */
 #define TUROK_VOICE_BUS_SAMPLES 1024    /* the largest frame the software buses hold */
@@ -60,7 +60,8 @@ typedef struct {
     float aux[2];       /* effects send, left and right */
 } TurokVoiceMix;
 
-/* The mixed signal of one frame (software backend). All four are TUROK_VOICE_BUS_SAMPLES long. */
+/* The mixed signal of one frame. All four are TUROK_VOICE_BUS_SAMPLES long; dryL/dryR are NULL when the
+ * dry signal is played elsewhere (hardware backend). */
 typedef struct {
     int16_t *dryL, *dryR;
     int16_t *auxL, *auxR;
@@ -87,5 +88,20 @@ void turokVoiceSetMix(int voice, const TurokVoiceMix *mix);
 void turokVoiceStop(int voice);
 void turokVoiceFrame(int nSamples);
 const TurokVoiceBus *turokVoiceBus(void);
+
+#ifdef PLATFORM_3DS
+/* Hardware backend statistics over a window (for the [audio] report); turokVoiceTakeWindow() returns them
+ * and starts a new window. Audio thread only. */
+typedef struct {
+    unsigned frames;
+    unsigned voicesSum, voicesPeak;         /* synth voices playing a sample */
+    unsigned channelsSum, channelsPeak;     /* ndsp channels in use */
+    unsigned auxSum, auxPeak;               /* voices the CPU renders for the reverb */
+    unsigned steals, dropped, full;         /* voices stolen, voices left unheard, frames with every channel busy */
+    unsigned commitUs, commitMaxUs;         /* ndsp commit (stops, starts, parameter pushes) per window / worst frame */
+    unsigned auxRenderUs;                   /* the software effects-bus render, per window */
+} TurokVoiceWindow;
+void turokVoiceTakeWindow(TurokVoiceWindow *w);
+#endif
 
 #endif

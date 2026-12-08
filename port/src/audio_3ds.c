@@ -17,6 +17,7 @@
 #include <PR/ultratypes.h>
 #include "audio.h"
 #include "turok_audiojob.h"   /* exp/synth-core1: BUILD/MIX split */
+#include "turok_voice.h"      /* AUDIO-HW: hardware voices; the report reads their window */
 
 #define OUTPUT_RATE_HZ     22050.0f
 /* 8 buffers * the 368-sample (NUM_FIELDS=1) Turok synth frame = ~134ms of ring at 22050 Hz. PD ships 4,
@@ -26,6 +27,10 @@
 #define NUM_WAVE_BUFFERS   8
 #define WAVE_BUFFER_BYTES  (4 * 1024)         /* one synth frame is 1472 B (368 stereo S16) — 4 KB is plenty */
 #define AUDIO_QUEUE_LIMIT  4096               /* secondary cap; ringHasFree() is the real back-pressure */
+/* Hardware voices (audio_voices 1): the stream carries only the reverb return, but the DSP plays the dry voices
+ * the moment the control pass commits them, so the stream's queue is also how far the reverb lags the dry sound.
+ * Keep it to 3 synth frames (~50 ms); the audio thread is cheap now, so it needs no deeper slack. */
+#define VOICE_RING_SAMPLES (3 * 368)
 
 extern int  turok_audio_ready;                /* set at end of initAudio — gate before the synth exists */
 extern void turokAudioManagerFrame(void);     /* audiomgr.c — synth one frame -> audioSetNextBuffer */
@@ -52,6 +57,9 @@ s32 audioGetBytesBuffered(void)
 }
 
 s32 audioGetSamplesBuffered(void) { return audioGetBytesBuffered() / 4; }
+
+/* ndsp is open (the voice backend plays on ndsp channels 1..23, beside this file's stream on channel 0) */
+int audio3dsNdspReady(void) { return sReady; }
 
 s32 audioInit(void)
 {
@@ -157,8 +165,8 @@ static u32 sFpscr;
  * per present): measured on the Old 3DS, the boot.log SD write took 15-266 ms and the audio thread's
  * longest stall tracked it (152->158, 244->252, 266->274 ms) - the instrument itself drained the DSP
  * ring. A one-slot mailbox: the audio thread drops a line if the previous one was not taken yet. */
-static char sRep[2][320];
-static volatile int sRepReady[2];
+static char sRep[3][320];
+static volatile int sRepReady[3];
 static int sMixUnlocked = 0;                  /* cfg synth_unlock_mix, latched at thread start */
 static int sProf = 0;                         /* cfg audio_prof: per-opcode mix profile in the [audio] line */
 extern void turokAudioMixerProfile(int on);
@@ -169,7 +177,7 @@ void audioFlushReport(void)
 {
     extern void plat3dsLogv(const char*, ...);
     int k;
-    for (k = 0; k < 2; k++)
+    for (k = 0; k < 3; k++)
         if (sRepReady[k]) { __sync_synchronize(); plat3dsLogv("%s", sRep[k]); sRepReady[k] = 0; }
 }
 
@@ -209,6 +217,7 @@ static void audio_synth_frame(void)
 static int ringHasFree(void)
 {
     if (!sReady) return 0;
+    if (g_turokVoiceActive && audioGetSamplesBuffered() >= VOICE_RING_SAMPLES) return 0;
     return sWaveBufs[sCurBuf].status == NDSP_WBUF_DONE ||
            sWaveBufs[sCurBuf].status == NDSP_WBUF_FREE;
 }
@@ -323,6 +332,19 @@ static void audioThreadMain(void *arg)
                             (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)), sAst.waitN,
                             (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
                 __sync_synchronize(); sRepReady[0] = 1;
+                if (g_turokVoiceActive) {   /* hardware voices: how many, what they cost, what was stolen */
+                    TurokVoiceWindow w;
+                    unsigned f;
+                    turokVoiceTakeWindow(&w);
+                    f = w.frames ? w.frames : 1;
+                    if (!sRepReady[2]) {
+                        snprintf(sRep[2], sizeof sRep[2], "[audio] voices frames=%u voices=%u/%u ch=%u/%u steals=%u dropped=%u full=%u aux=%u/%u commit=%u/%uus auxrender=%uus",
+                                 w.frames, w.voicesSum / f, w.voicesPeak, w.channelsSum / f, w.channelsPeak,
+                                 w.steals, w.dropped, w.full, w.auxSum / f, w.auxPeak,
+                                 w.commitUs / f, w.commitMaxUs, w.auxRenderUs / f);
+                        __sync_synchronize(); sRepReady[2] = 1;
+                    }
+                }
                 if (sProf) {   /* per-opcode mix cost, us per synthesized frame (A_* numbering: PR/abi.h) */
                     unsigned long long pt[16]; unsigned pn[16]; char b[256]; int k, o = 0;
                     turokAudioMixerProfileTake(pt, pn);
