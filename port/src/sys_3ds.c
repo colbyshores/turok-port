@@ -393,7 +393,11 @@ int plat3dsCaptureTopFB(const char *path)
     FILE *f;
 
     gspWaitForVBlank();
+#ifdef TUROK_CAPTURE_RIGHT
+    fb = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, &w, &h);   /* stereo A/B build: the right eye */
+#else
     fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &w, &h);
+#endif
     if (!fb) {
         plat3dsBootLog("[capture] FAILED: gfxGetFramebuffer returned NULL");
         return -1;

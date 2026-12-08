@@ -86,6 +86,11 @@ extern "C" void tgfx_mat_invalidate_cull(void);     // ... cull only (setupPipel
 extern "C" void tgfx_c3d_texbind_invalidate(void);  // ... unit-0 texture-bind dedup shadow
 extern "C" void tgfx_c3d_program_note_compat(void); // ... native-program ownership: compatibility selected
 extern "C" int  tgfx_c3d_program_is_native(void);   // ... native-program ownership: current selection
+extern "C" int  tgfx_c3d_native_list_begin(void);   // ... drop every native shadow + select native (eye list)
+extern "C" void tgfx_c3d_native_eye(float dz, float dw); // ... the shader's per-eye clip-y delta
+// citro3d internal (base.c, citro3d 1.7.1): emit every pending state block without a draw. The eye list
+// needs it to put the per-eye target and eye delta in front of a list boundary.
+extern "C" void C3Di_UpdateContext(void);
 // ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
 // keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
 // write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
@@ -4081,6 +4086,46 @@ static void gfx_citro3d_start_frame(void) {
     // red-clear A/B: the blur sampled red fine but a cross-frame fbBlit of sGameFbTex landed black). See §7.1.2.
 }
 
+// ---------------------------------------------------------------------------
+// Stereo eye list: the right eye resubmits the left eye's GPU command list
+// ---------------------------------------------------------------------------
+// The left eye's draws are recorded as a command list of their own, bounded by splits, that reads no
+// GPU state written before it: the render target and the shader's eye delta are emitted in front of the
+// boundary, and every other state the draws read is re-sent inside the list. The two eyes' transforms
+// differ only by a clip-y term the native shader adds (tgfx_c3d_native_eye), so the right eye binds its
+// target, sets that delta and submits the same list again instead of re-running the per-draw apply.
+// TUROK_EYEREPLAY: 0 = per-draw right eye with its own transform; 1 = resubmit the left list;
+// 2 = per-draw right eye with the resubmit's math (the exactness arm for a capture A/B against 1).
+#ifndef TUROK_EYEREPLAY
+#define TUROK_EYEREPLAY 1
+#endif
+static u32 *sEyeList;       // first word of the open left-eye list
+static bool sEyeDeltaSet;   // the eye uniform holds a non-zero delta
+
+static bool eyeListOpen(void) {
+    C3Di_UpdateContext();   // target, viewport and eye delta land in front of the boundary
+    gpuWordsSampleSegment();
+    C3D_FrameSplit(0);
+    u32 size, off;
+    GPUCMD_GetBuffer(&sEyeList, &size, &off);
+    if (!tgfx_c3d_native_list_begin()) return false;
+    bindCompatProgram();    // a program switch is pending whichever program draws first
+    C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);   // the fog-unit register is re-sent inside
+    sCurFogOn = false;
+    return true;
+}
+
+// Close the left-eye list. Returns its length in words, or 0 when it cannot be resubmitted.
+static u32 eyeListClose(void) {
+    C3Di_UpdateContext();   // the range's trailing program and transform stay inside the list
+    u32 *start, *end, size, off;
+    GPUCMD_GetBuffer(&start, &size, &off);
+    gpuWordsSampleSegment();
+    C3D_FrameSplit(0);
+    GPUCMD_GetBuffer(&end, &size, &off);
+    return start == sEyeList ? (u32)(end - start) : 0;   // a split inside the range moved the base
+}
+
 // §7.1 3b — render one eye WITH the framebuffer effect via a pure FORWARD chain of C3D_FrameDrawOn
 // switches (no FrameSplit, never returning to a prior target — the only reliable mid-frame pattern on C3D;
 // the old "snapshot then return to sGameFbRT" round-trip corrupted sGameFbTex → the static twitch, and even
@@ -4189,6 +4234,11 @@ static void gfx_citro3d_end_frame(void) {
      * intent is per frame, and a frame that stored none must clear black. */
     const uint32_t clearRGBA8 = sNativeFrameClearSet ? sNativeFrameClearRGBA8 : BK_CLEAR_COLOR;
     sNativeFrameClearSet = false;
+    /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame,
+     * stereo, the direct path, and no probe (a probe's draw carries its eye transform in its matrix). */
+    bool eyeList = TUROK_EYEREPLAY && sInFrame && stereo && !useIndirect && !g_cfg_nativedrawprobe;
+    u32 eyeWords = 0;
+    if (sEyeDeltaSet) { tgfx_c3d_native_eye(0.f, 0.f); sEyeDeltaSet = false; }
     HWI_CNT(HWC_STEREO, stereo ? 1 : 0);   // INSTR
     { HWI_BEGIN(_hw_eL)                    // INSTR: left/main eye (clear + replay; includes the indirect-fb path)
     if (useIndirect) {
@@ -4196,7 +4246,9 @@ static void gfx_citro3d_end_frame(void) {
     } else {
         C3D_RenderTargetClear(left, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
         C3D_FrameDrawOn(left);
+        if (eyeList) eyeList = eyeListOpen();
         replayRange(&tf, 0, sCmdCount);
+        if (eyeList) eyeWords = eyeListClose();
     }
     HWI_END(HWB_EYEL, _hw_eL); }
 
@@ -4210,13 +4262,31 @@ static void gfx_citro3d_end_frame(void) {
         C3D_RenderTarget *right = (C3D_RenderTarget *)gfx3dsTopTarget(1);
         if (right) {
             HWI_BEGIN(_hw_eR)              // INSTR: right eye (excludes the FrameSplit above)
+            const C3D_Mtx tfL = tf;
             buildTransform(&tf, 1.f, level, g_turok_warp_zoom);
             if (useIndirect) {
                 renderEyeIndirect(right, &tf, copyIdx, false, clearRGBA8);   // re-renders the shared sGameFbTex per eye (no re-capture)
             } else {
                 C3D_RenderTargetClear(right, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
                 C3D_FrameDrawOn(right);
-                replayRange(&tf, 0, sCmdCount);
+                if (eyeWords) {
+                    /* buildTransform's eyes differ only in row 1's z and w terms. */
+                    tgfx_c3d_native_eye(tf.r[1].z - tfL.r[1].z, tf.r[1].w - tfL.r[1].w);
+                    sEyeDeltaSet = true;
+#if TUROK_EYEREPLAY == 2
+                    replayRange(&tfL, 0, sCmdCount);
+#else
+                    C3Di_UpdateContext();   // right target and eye delta in front of the list
+                    gpuWordsSampleSegment();
+                    C3D_FrameSplit(0);
+                    GX_ProcessCommandList(sEyeList, eyeWords * 4, 0);
+                    /* The GPU now holds the list's last viewport and scissor; queue a re-send so the
+                     * next draw does not trust citro3d's record of them. */
+                    C3D_SetViewport(0, 0, right->frameBuf.width, right->frameBuf.height);
+#endif
+                } else {
+                    replayRange(&tf, 0, sCmdCount);
+                }
             }
             HWI_END(HWB_EYER, _hw_eR);
         }

@@ -252,7 +252,7 @@ typedef struct {
     int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
     int fogwinv;                                  /* 3DS-6 (iter 165) lever: the reference's behind-camera
                                                      reciprocal rule in the fog factor (default false) */
-    int eye;                                      /* per-eye clip-y delta (0, 0, dz, dw); 0 outside a replay */
+    int eye;                                      /* right-eye replay clip-y delta, else zero */
     int eye3d;                                    /* bool: the draw takes the eye delta (false for 2-D) */
 } C3dNativeUniforms;
 
@@ -3781,6 +3781,21 @@ void tgfx_c3d_program_bind_native(void)
 }
 void tgfx_c3d_program_note_compat(void) { s_prog_native = 0; }
 int tgfx_c3d_program_is_native(void) { return s_prog_native; }
+
+/* Make the next native draws re-send everything they read: material state, every uniform block and
+ * the program. The stereo replay records the left eye's command list once and submits it again for
+ * the right eye, so that list must not depend on GPU state written before it. The caller selects the
+ * compatibility program next, which leaves a program switch pending whichever program draws first.
+ * Returns 0 when the native program is not ready. */
+int tgfx_c3d_native_list_begin(void)
+{
+    if (!s_nat_ready) return 0;
+    tgfx_mat_invalidate();
+    s_upl_valid = 0;
+    C3D_BindProgram(&s_nat_prog);
+    s_prog_native = 1;
+    return 1;
+}
 
 int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
