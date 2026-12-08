@@ -30,6 +30,9 @@
 #include "stdafx.h"
 #include "tengine.h"
 #include "audio.h"
+#ifdef PLATFORM_PORT
+#include "turok_audiojob.h"   /* exp/synth-core1: BUILD/MIX split */
+#endif
 
 #define AUDIO_DONE_MSG (OS_SC_LAST_MSG + 3)
 
@@ -412,28 +415,51 @@ static u32 __amHandleFrameMsg(AudioInfo *info, AudioInfo *lastInfo)
  * the synth lock so the voice-list walk is race-free vs the game thread's SFX triggers. */
 extern void audioSetNextBuffer(const s16 *buf, u32 len);
 extern void turokAudioMixer(Acmd *list, s32 len, s16 *out, s32 nSamples);
-void turokAudioManagerFrame(void)
+
+/* exp/synth-core1: the frame in its two N64 halves.
+ *   BUILD = the CPU half (alAudioFrame: sequencer/player event queues, voice allocation and
+ *           parameter updates, Acmd list) + UpdateWorldSound. This is the ONLY part that touches
+ *           state the game thread mutates, so it is the only part that needs the synth lock.
+ *   MIX   = the RSP half (turokAudioMixer interprets the finished Acmd list into PCM). It reads
+ *           the list, immutable wavetables and per-voice DSP state buffers that only the synth
+ *           (this thread) writes, and writes info->data. On the N64 the RSP ran this concurrently
+ *           with game code; here it can run outside the lock for the same reason.
+ * UpdateWorldSound moved from after the mix to the end of BUILD: it only queues synth parameter
+ * updates for the NEXT alAudioFrame, which the mixer never reads, so the order is equivalent. */
+void turokAudioManagerBuild(TurokAudioJob *job)
 {
 	AudioInfo *info = __am.audioInfo[audFrameCt % NUM_OUTPUT_BUFFERS];
-	s16       *out  = info->data;       /* REAL host pointer — the mixer writes here directly */
 	Acmd      *list = __am.ACMDList[curAcmdList];
 	Acmd      *cmdp;
-	s32        cmdLen = 0, n;
+	s32        cmdLen = 0;
 
 	info->frameSamples = frameSize;
 	if (info->frameSamples < minFrameSize)
 		info->frameSamples = minFrameSize;
 
-	cmdp = alAudioFrame(list, &cmdLen, out, info->frameSamples);
-	n = (s32)(cmdp - list);
-	if (n > 0)
-		turokAudioMixer(list, n, out, info->frameSamples);
+	job->out      = info->data;		/* REAL host pointer — the mixer writes here directly */
+	job->list     = list;
+	job->nSamples = info->frameSamples;
+	cmdp = alAudioFrame(list, &cmdLen, job->out, job->nSamples);
+	job->nCmds = (s32)(cmdp - list);
 
-	audioSetNextBuffer(out, info->frameSamples << 2);   /* stereo s16: bytes = samples * 4 */
-
-	curAcmdList ^= 1;
+	curAcmdList ^= 1;	/* the next BUILD writes the other list; this one is the job's until MIX */
 	audFrameCt++;
 	UpdateWorldSound();
+}
+
+void turokAudioManagerMix(const TurokAudioJob *job)
+{
+	if (job->nCmds > 0)
+		turokAudioMixer((Acmd *) job->list, job->nCmds, job->out, job->nSamples);
+	audioSetNextBuffer(job->out, job->nSamples << 2);   /* stereo s16: bytes = samples * 4 */
+}
+
+void turokAudioManagerFrame(void)
+{
+	TurokAudioJob job;
+	turokAudioManagerBuild(&job);
+	turokAudioManagerMix(&job);
 }
 #endif
 

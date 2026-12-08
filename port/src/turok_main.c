@@ -278,6 +278,17 @@ int main(int argc, char **argv)
     const char *cf = getenv("TUROK_CAPTURE_FRAME");
     const char *cp = getenv("TUROK_CAPTURE_PATH");
     (void)argc; (void)argv;
+#ifndef PLATFORM_3DS
+    /* exp/synth-core1: TUROK_AMIX_SELFTEST=<frames> - the optimized mixer vs the original, bit for
+     * bit (turok_amixer_selftest.c); prints PASS/FAIL and exits with the mismatch count. */
+    { const char *st = getenv("TUROK_AMIX_SELFTEST");
+      if (st) { extern int turokAudioMixerSelftest(int frames, unsigned seed);
+        int fr = atoi(st) > 0 ? atoi(st) : 400, bad = 0, s;
+        for (s = 1; s <= 8; s++) bad += turokAudioMixerSelftest(fr, 0x9E3779B9u * (unsigned) s);
+        fprintf(stderr, "[amixtest] %d seeds x %d frames x 6 voices: %d mismatching frame(s) -> %s\n",
+                8, fr, bad, bad ? "FAIL" : "PASS");
+        return bad ? 1 : 0; } }
+#endif
 
     /* Unbuffer stderr so a crash doesn't swallow the last (most diagnostic) lines —
      * release builds otherwise buffer it and lose the location on a segfault. */
