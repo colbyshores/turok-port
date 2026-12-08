@@ -88,12 +88,16 @@ WARN := -w -Wno-implicit-int -Wno-implicit-function-declaration -Wno-int-convers
         -Wno-incompatible-pointer-types -Wno-builtin-declaration-mismatch \
         -Wno-return-mismatch -Wno-declaration-missing-parameter-type
 
+# -fno-math-errno (perf item 31): nothing in Turok reads math errno; drops the 20 `bl sqrtf` errno
+# fallbacks beside the 76 inline vsqrt.f32. No float value changes (unlike -ffast-math).
+MATHFLAGS := -fno-math-errno
+
 # -fno-short-enums is CRITICAL: devkitARM ARM-EABI defaults to PACKED enums, which breaks the
 # game's -1 enum sentinels and mis-lays every struct with an enum field. -fcommon: the game
 # relies on tentative-definition merging (it's pre-C99-strict). -fwrapv/-fno-strict-aliasing
 # match the PC build's tolerance of the original IRIX code.
-CBASE   := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu11 -fcommon -fno-strict-aliasing -fwrapv -fno-short-enums
-CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-exceptions
+CBASE   := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu11 -fcommon -fno-strict-aliasing -fwrapv -fno-short-enums $(MATHFLAGS)
+CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-exceptions $(MATHFLAGS)
 
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
