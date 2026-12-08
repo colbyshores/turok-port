@@ -1,0 +1,859 @@
+# PERF_TOP30 — Old 3DS 60 fps plan (fps 60 + tick 30)
+
+Branch `perf/o3ds-60fps` @ `1594a35`, worktree `/tmp/kilo/wt_perf`. Written 2026-12-08 by the render
+analyst, merging the render-path analysis with the sim analyst's findings. Every line number below
+was read at `1594a35`; **each brief names the symbol first and the line second — re-grep the symbol
+before editing**, the tree moves.
+
+## 0. Read this first
+
+### 0.1 What the hardware says (Old 3DS appliance, warp 2000, fakeinput 7, census muted)
+
+Run B2 (fps 60 + tick 30, 265 samples) is the baseline every item is measured against.
+
+| | p10 | p50 | p90 | max |
+|---|---|---|---|---|
+| tot (present to present) | 16 | 17 | 33 | 285 |
+| game | 3 | 4 | 9 | 258 |
+| replay (includes the vblank wait) | 7 | 10 | 19 | |
+| end | 2 | 3 | 7 | 23 |
+| gpu (`C3D_GetDrawingTime`) | 4.7 | 6.7 | 9.7 | |
+| c3dcpu (`FrameBegin` return to `FrameEnd`) | 4.0 | 6.4 | 17.0 | |
+| GPU drain inside `FrameBegin(0)` | 0 | 0 | 0 | 3 |
+
+- 181/265 frames are fast (<= 17 ms): CPU work (tot - fbw) mean **10.2 ms**.
+- 76/265 frames are slow (>= 25 ms): CPU work mean **31.8 ms**. They are CPU spikes, not near-misses.
+- The GPU is finished before the next frame begins. **The problem is CPU work only.**
+- Target: CPU work reliably < ~15 ms on logic frames AND render-only frames.
+
+### 0.2 What is established, what is estimated, what was refuted
+
+Established by reading source / disassembly / host measurement:
+
+- `replay` = `turokGfxRun` = `C3D_FrameBegin(SYNCDRAW)` + record-only staging
+  (`tgfx_native_replay_all`). The real C3D submission is in `end` (`gfx_citro3d_end_frame`).
+- The fps-cap sleep (`port/src/os_shim.c:299`) sits between the `replay` and `end` marks. It is
+  inside `c3dcpu` and inside "tot - fbw", so **"CPU work" as currently computed includes any cap
+  sleep**. No field reports it today (item 1 adds `pace`).
+- `[hwtime]` logs every 10th present. With fps 60 + tick 30 logic and render-only frames alternate,
+  so the sample is (almost) always the same parity. **B2 describes one frame class only**; nobody
+  knows which (item 1 adds `lt=`).
+- Material staging hashes 736 bytes per draw with a byte-wise 64-bit FNV loop. Compiled for ARM it
+  is `ldrb/eor/lsl/mla/umull/cmp/add/bne` per byte (`tgfx_c3d.c:3406-3413`); `sizeof(C3dNatMat)` is
+  808 bytes, plan 552, material 44, light set 140 (read from the object code).
+- Host census of a standing frame (deterministic, PC GL arm, same staged list as 3DS):
+
+| warp | staged draws | unique material+state+lights | verts copied to the VBO per frame | unique indexed verts | live textures | owner ledger |
+|---|---|---|---|---|---|---|
+| 2000 | 33 | 20 | 2,817 (113 KB) | 384 | 40 | 120 |
+| 0 | 62 | 48 | 4,215 (169 KB) | 995 | — | 169 |
+| 6000 | 150 | 124 | 16,749 (670 KB) | 4,870 | 201 | 295 |
+
+Estimated (not measured on device; item 1 exists to confirm or kill them):
+
+- Per-draw staging cost ≈ 135 µs (material ≈ 60–75, VBO copy ≈ 50, capture ≈ 8). 33 draws × 135 µs
+  ≈ 4.5 ms against a measured stage p50 of 5 ms.
+- Per-draw-per-eye submit ≈ 25–35 µs.
+- All "est. gain" figures below. "light" = the ~33-draw view, "heavy" = a ~120-draw view.
+- **Working hypothesis for the slow frames:** they are heavy views (gpu is also higher in them,
+  8.9 vs 6.7), so per-draw cost × draw count is the lever. Item 1 logs draws/verts per frame so
+  this can be regressed instead of assumed.
+
+Refuted — do not implement:
+
+- **PIPE** (stage before `FrameBegin`): the measured GPU drain is 0. No benefit. Dropped.
+- **`C3D_FrameEnd(0)` whole-linear-heap flush**: real in the library, but `fe` ≈ 0 ms.
+- **Redundant C3D state writes**: already deduplicated (`tgfx_c3d.c:2394-2461`, `2832-2880`,
+  `3625-3648`).
+- **Moving CPU transform/lighting to the shader**: none is left on the CPU.
+
+Parked (not in the 30, reasons in §4): bottom-screen skip, indexed 16-byte vertices, draw
+batching, LTO, trig LUTs, `-fno-math-errno`, double removal, texture warming.
+
+### 0.3 Rules every implementer follows
+
+- One item = one commit on its own branch off `perf/o3ds-60fps`, in its own worktree. Commit message
+  carries the before/after `[hwtime]` numbers the coordinator measured. No commit without them.
+- No band-aids: fix the cost where it is created. No frame skipping, no draw dropping, no quality
+  reduction, no thread/priority/affinity changes (AGENTS.md §9c P4).
+- PC GL is the ground truth. The F3DEX interpreter must not return (`tools/check_no_fast3d.sh`).
+- Game-source edits stay behind `PLATFORM_PORT` / `PLATFORM_3DS`.
+- ARM11 rules are AGENTS.md §9c (IDs R1–R11, T1/T2, P1–P6). Briefs cite the ones they touch. Do not
+  retype ported float game math (R4 standing exemption), do not rewrite pinned predicates (R3).
+- Never contact the console. Never run `make -f Makefile.3ds` in `/tmp/kilo/wt_perf`.
+- NFS defeats `make`: build with `tools/build_port.sh` into a unique `TUROK_OUT`.
+
+### 0.4 Shared gates (briefs refer to these by name)
+
+**HOST-GATE** (every item):
+
+```sh
+cd <your worktree>
+ln -sf /mnt/nas/Development/turok/baserom.us.v12.z64 .
+ln -sf /mnt/nas/Development/turok/src/PR/cartdata.dat src/PR/cartdata.dat
+TUROK_OUT=/tmp/tbx_<ID> GFX=egl tools/build_port.sh release
+tools/check_no_fast3d.sh            # must pass
+tools/gbi_census.sh | tail -1       # must be CLEAN
+```
+
+**IDENTITY-GATE** (items that touch code the PC build compiles; proves bit-identity base vs change):
+
+```sh
+# base = perf/o3ds-60fps built the same way into /tmp/tbx_base
+tools/golden_capture.sh --no-build --bin /tmp/tbx_base/turok  --out /tmp/caps_base
+tools/golden_capture.sh --no-build --bin /tmp/tbx_<ID>/turok --out /tmp/caps_<ID>
+for s in title w0 w0-nohud w2000 w6000 w8000 pause map sun tint fx6000 particles; do
+  python3 tools/ppm_ab.py /tmp/caps_base/$s.png /tmp/caps_<ID>/$s.png   # require max_delta 0
+done
+```
+
+Base-vs-change is an identity check, not parity. Parity is the committed goldens
+(`docs/gbi-free/golden/`, gate `mae <= 2.0`, `bad_pct <= 0.5%`); it must not get worse than base.
+The open `title`/`fx6000` regression is pre-existing — compare against base, not against zero.
+Captures run `TUROK_TICK_FPS=0 TUROK_FPS=0`, so they contain **no render-only frames**; items that
+change render-only-frame behaviour additionally need **DETTICK-GATE** (item 2).
+
+**3DS-GATE** (items that touch 3DS-only code — `port/src/tgfx_c3d.c`, `port/fast3d/gfx_citro3d.cpp`,
+`port/fast3d/gfx_3ds.c`; host goldens cannot see these):
+
+```sh
+make -f Makefile.3ds            # in YOUR worktree only
+tools/ralph_emu_check.sh        # last line must be BOOT_OK
+```
+
+plus an **old==new assert mode**: keep the old computation alive behind a `turok.cfg` debug key
+for one commit, compare with the new result per call, log the first 8 mismatches with
+`plat3dsBootLog`, and remove the old path in a follow-up commit once the coordinator's run shows 0
+mismatches. Pixel identity on device is the coordinator's `capture_frame` A/B (AE 0 vs base).
+
+**APPLIANCE** (the coordinator runs it; the brief says which `[hwtime]` fields must move): Old 3DS,
+fps 60 + tick 30, warp 2000 fakeinput 7 and warp 6000 patrol, census muted, slider position
+recorded, >= 250 samples, compared with the item-1 baseline taken on the same day.
+
+---
+
+## 1. The 30 items, ranked
+
+Order = expected Old-3DS CPU ms removed from the frames that miss (heavy views and spikes) plus
+constant per-frame cost, discounted by cost and risk. Items 1–2 are instruments and go first
+because every later estimate is unconfirmed without them.
+
+### 1. INSTR — sub-bucket instrumentation, all-frame ring, frame-class flag
+
+- **Why:** `stage` and `end` are single numbers; the slow frames are unexplained; the sample is
+  parity-biased; the cap sleep is counted as CPU work (§0.2).
+- **Files:** call sites on the perf branch, all under
+  `#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)`:
+  `port/src/tgfx_c3d.c` (`tgfx_draw_mesh_mvp` :5145, :5361; `c3d_dyn_submit` :6142;
+  `tgfx_c3d_native_frame_reset` :3221), `port/fast3d/gfx_citro3d.cpp` (`replayRange` :3408–:3523;
+  `gfx_citro3d_end_frame` :4142, :4160), `port/src/os_shim.c` (:299 sleep, :389–:398 tail),
+  `port/src/tgfx_common.c` (:1449, :1494 capture),
+  `src/PR/tengine/textload.c` (`CTextureLoader__LoadTexture` :645),
+  `src/PR/tengine/onscrn.c` (`COnScreen__Draw` :854),
+  `src/PR/tengine/scene.c` (`CScene__DrawEnvironment` :3622),
+  `src/PR/tengine/romstruc.c` (`DoAI` call sites :8747, :8806; `Advance` :8815),
+  `src/PR/tengine/cart.c` (`CCartCache__BlockReceived` :1776).
+  Definitions and the `[hwtime]` line live in the harness overlay's `port/src/sys_3ds.c`
+  (`plat3dsHwPresentTick`, in the coordinator's harness tree, e.g. `/tmp/kilo/wt_hwsynth`): deliver
+  that part as a patch file, do not commit it to the perf branch.
+- **Change:**
+  1. New accumulators (ticks): `cap` (stage-time capture), `mat` (`c3d_native_stage_mat`), `vbo`
+     (`gfx_citro3d_native_queue`), `apply` (`tgfx_c3d_apply_native_draw`), `dcall`
+     (`C3D_DrawArrays`), `eyeL`, `eyeR`, `tail` (`gfx_end_frame` return to `plat3dsHwPresentTick`),
+     `pace` (time inside `port_sleep_ns` at os_shim.c:299), `ltex` (LoadTexture), `hud`
+     (`COnScreen__Draw`), `env` (`DrawEnvironment`), `ai` (DoAI), `adv` (Advance), `blk`
+     (BlockReceived, plus a count).
+  2. Counters per frame: `draws`, `dyn` (dynamic draws), `verts`, `mats` (`s_nat_mat_count` before
+     reset), `behind` (`s_near_skip`), `stereo` (0/1), `lt` (`g_turok_logic_tick`).
+  3. Record **every** frame into a RAM ring (>= 512 entries of packed u16 100-µs units, no
+     logging in the frame), and dump it on harness exit and on request. Keep the every-10th line,
+     but change the stride to a prime (7) so both frame classes are sampled.
+  4. Keep the existing `fbw`/`fe`/`gpu`/`c3dcpu` fields. Do not re-add the drain split (measured 0).
+- **Cost note:** `svcGetSystemTick` is an SVC. Per-draw brackets add a few µs per draw; use at most
+  two reads per draw per phase, and state the overhead (run with and without the per-draw
+  brackets via a `TUROK_HW_FINE` compile switch).
+- **Gain:** none; it converts every estimate below into a measurement.
+- **Parity risk:** none (harness-only, compiled out of release; `Makefile.3ds:280` already refuses a
+  release build with the harness on).
+- **Host check:** HOST-GATE; `make -f Makefile.3ds` without the harness define must produce a
+  byte-identical `.elf` text size to base (`arm-none-eabi-size`).
+- **Appliance:** new baseline B3 = B2 config with the new fields; additionally the same run at
+  `fps 0` + `tick 30` (see item 16).
+- **Deps:** none. **Size:** sonnet. **Wave:** 0.
+
+### 2. DETTICK — deterministic render-only frames on the host + state hash
+
+- **Why:** fps 60 + tick 30 makes half the frames render-only, and this project has been bitten
+  four times by render-only frames (portal-to-void, respawn loop, enemy regen, falling death). The
+  golden captures run tick 0 and contain no render-only frames, so they cannot test items 15 and
+  16 or any future interpolation change.
+- **Files:** `port/src/os_shim.c` (`turok_render_alpha` :117, tick block :305–:347),
+  `tools/` (new `tools/dettick_ab.sh`), `port/src/turok_main.c` (state-hash print).
+- **Change:** host-only env `TUROK_TICK_DIV=N`: the logic tick fires on every Nth present, and
+  `turok_render_alpha()` returns `k/N` for the k-th render-only frame — no wall clock anywhere.
+  Add `TUROK_STATEHASH=1`: at each logic tick print a CRC32 of player position/rotation, RNG seed,
+  `game_frame_number` and each active instance's position + health. `tools/dettick_ab.sh A B` runs
+  both binaries for 600 presents at `TUROK_TICK_DIV=2` on warps 0/2000/6000 and diffs the hash
+  streams and one captured frame per warp.
+- **Gain:** none directly; it is the only bit-identity proof available for render-only-frame work.
+- **Parity risk:** none (host-only, env-gated, default off).
+- **Host check:** HOST-GATE + IDENTITY-GATE (default path unchanged); run `dettick_ab.sh` base vs
+  base twice — the streams must be identical run to run, or the mode is not deterministic.
+- **Appliance:** none.
+- **Deps:** none (touches `os_shim.c`, like items 1 and 16 — land after item 1). **Size:** sonnet.
+  **Wave:** 0.
+
+### 3. MATREG-LOOKUP — make the native material lookup cheap
+
+- **Why:** `c3d_native_stage_mat` runs once per draw and is the largest estimated staging term
+  (≈ 60–75 µs/draw). Three avoidable costs: the byte-wise FNV-64 over 736 bytes (≈ 10 cycles/byte
+  ≈ 29 µs — ARMv6 has no cheap 64-bit multiply), the linear registry scan at an 808-byte stride
+  (one cache miss per probe; L1D is 16 KB and there is no L2), and three `memcmp`s over a cold
+  entry on every hit.
+- **Files:** `port/src/tgfx_c3d.c` only — `c3d_native_stage_mat` :3287–:3470 (hash :3404–:3415,
+  scan :3417–:3423), `C3dNatMat` :3116, `tgfx_c3d_native_frame_reset` :3221.
+- **Change:**
+  1. Hash 32-bit words with one 32-bit multiply per word (the three structs are `memset` to 0
+     before fill, so padding is defined; sizes are multiples of 4). The hash stays a prefilter only.
+  2. Try the entry the previous draw resolved to first.
+  3. Replace the linear scan with a per-frame open-addressing table of `uint16_t` registry indices
+     (512 slots, cleared in `tgfx_c3d_native_frame_reset`), probing on the 32-bit hash.
+  4. Keep the three `memcmp` confirms unchanged — the returned index must be the same entry the
+     old scan would have returned (first match in insertion order; assert it).
+- **Gain (est.):** ≈ 1.0 ms light, 4–6 ms heavy.
+- **Parity risk:** none if the confirm stays; registry order is unchanged because inserts still
+  append. **Proof:** old==new assert mode (run the old scan under a cfg key, compare indices).
+- **Host check:** HOST-GATE + 3DS-GATE. (3DS-only file; host goldens do not exercise it.)
+- **Appliance:** `mat` and `stage` fall; `mats` unchanged; `capture_frame` AE 0.
+- **Rules:** R11 (no runtime `%` for the table index — power-of-two mask), R5.
+- **Deps:** item 1. **Size:** sonnet. **Wave:** 1.
+
+### 4. VBO-RETAIN — stop copying static meshes into the streaming VBO every frame
+
+- **Why:** every mesh draw `memcpy`s `ni × 40` bytes of de-indexed floats into `sVbo`
+  (`gfx_citro3d.cpp:3125`): 113 KB/frame at warp 2000, 670 KB at warp 6000, all of it cache-missing
+  on both sides. The source (`C3dMesh.exp`) is already a frame-independent cache.
+- **Files:** `port/src/tgfx_c3d.c` (`tgfx_draw_mesh_mvp` :5102–:5127 and :5361; `tgfx_mesh_create`
+  :1244; `tgfx_mesh_update_verts` :1359; `tgfx_mesh_release` :1372; shutdown :319),
+  `port/fast3d/gfx_citro3d.cpp` (`VBO_MAX_VERTS` :111, `gfx_citro3d_native_queue` :3118–:3146,
+  `setupPipeline` :3682–:3691, alloc :3768).
+- **Change:**
+  1. Allocate `exp` with `linearAlloc` instead of `malloc`, expand once, and call
+     `GSPGPU_FlushDataCache(exp, bytes)` once after the expansion.
+  2. Keep exactly one BufInfo, never edited mid-frame (vault
+     `citro3d-bufinfo-edits-after-the-first-draw-are-never-sent`): register the buffer at the
+     linear heap base (`__ctru_linear_heap`) with the existing 40-byte stride and attribute
+     permutation, and draw every span with `first = (ptr - base) / 40`. Guarantee divisibility by
+     over-allocating 40 bytes and rounding the start pointer up (store both pointers; free the
+     original). `sVbo` itself gets the same treatment so streaming spans keep working.
+  3. Add a queue entry point that records a `DrawCmd` with a retained `vboOffset` and no copy.
+     Dynamic draws, depth-clear quads and the probe paths keep using the streaming region.
+  4. Lower `VBO_MAX_VERTS` to pay for the retained data (the streaming region then only holds
+     dynamic verts). Log linear-heap free before/after (`linearSpaceFree`).
+  5. On `linearAlloc` failure fall back to the existing copy path for that mesh — a slower draw,
+     never a dropped one.
+- **Gain (est.):** ≈ 1.2 ms light, 4+ ms heavy.
+- **Parity risk:** none in principle (same bytes, same order). Hardware risks: linear-heap budget;
+  the retained span must stay valid until the GPU is done (P3) — `tgfx_mesh_release` is already
+  deferred to end of frame by the owner ledger (`tgfx_owner_flush`), verify that this is still
+  true for the linear free. **Proof:** assert mode that, per draw, `memcmp`s the retained span
+  against what the copy path would have written; device `capture_frame` AE 0.
+- **Host check:** HOST-GATE + 3DS-GATE; boot warp 6000 in Mandarine and confirm no
+  `QUEUE REJECTED` / `expansion alloc FAILED` lines.
+- **Appliance:** `vbo` → near 0, `stage` falls, `verts` unchanged; MEM line `linFreeKB` stays
+  above its current minimum; 10-minute patrol soak with no texture-upload OOM.
+- **Rules:** P3 (cache visibility and GPU completion are separate obligations), P6.
+- **Deps:** item 1. Same file as items 3/9/10 but disjoint regions except `tgfx_draw_mesh_mvp`.
+  **Size:** sonnet. **Wave:** 2.
+
+### 5. TXIDC-O1 — O(1) texture-index cache lookup *(sim analyst #2a)*
+
+- **Why:** `CTextureLoader__LoadTexture` runs once per textured section per frame.
+  `turokTxidcLookup` scans 256 entries × 40 bytes linearly. Sim analyst: the three LoadTexture
+  scans together cost 0.6 ms (warp 2000) to 4 ms (warp 0) every frame.
+- **Files:** `src/PR/tengine/textload.c` only (`turokTxidcLookup` :362–:370 and its insert path).
+- **Change:** index the cache with a small open-addressing table keyed on
+  `(set, bmp, pal, w, h, fmt)`; keep the entry array, eviction order and replacement policy exactly
+  as they are (the table stores entry indices and is updated wherever an entry is written).
+- **Gain (est., sim analyst):** part of 0.6–4 ms/frame; this scan is the largest of the three.
+- **Parity risk:** none if the same entry is returned. **Proof:** assert mode — run the linear scan
+  too and compare pointers (host build, all golden scenes, 0 mismatches), then IDENTITY-GATE.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `ltex` and `game` fall on both warps.
+- **Rules:** R11 (mask, not `%`).
+- **Deps:** item 1. **Size:** sonnet. **Wave:** 1.
+
+### 6. TEXLOOKUP-O1 — O(1) `tgfx_tex_lookup` *(sim analyst #2b)*
+
+- **Why:** `tgfx_tex_create` is called per textured section per frame and resolves the content
+  hash with a linear scan of `s_textures` (120-byte stride — one cache miss per probe; 201 live
+  textures at warp 6000).
+- **Files:** `port/src/tgfx_c3d.c` only (`tgfx_tex_lookup` :1223, `tgfx_tex_create` :1097,
+  `tgfx_tex_release` :1233).
+- **Change:** maintain a hash→slot open-addressing table updated at create and release (tombstones
+  or rebuild-on-release; releases are rare). `tgfx_tex_lookup` must return the same slot the scan
+  returns (lowest index with that hash — assert it).
+- **Gain (est.):** ≈ 0.1 ms light, ≈ 2 ms at 200 textures.
+- **Parity risk:** none. **Proof:** old==new assert mode on device; 3DS-GATE.
+- **Host check:** HOST-GATE + 3DS-GATE. (The GL arm has its own lookup; leave it.)
+- **Appliance:** `ltex` falls, most at warp 6000.
+- **Deps:** item 1. Same file as item 3, disjoint region. **Size:** sonnet. **Wave:** 1.
+
+### 7. OWNER-O1 — O(1) ownership-ledger adopt *(sim analyst #2c + render)*
+
+- **Why:** `tgfx_owner_adopt` scans the whole ledger (120–295 entries) on every call. It is called
+  per textured section from `tgfx_tex_create` and again per draw from the frame-texture adopt in
+  `c3d_native_stage_mat` (`tgfx_c3d.c:3451-3463`), where the match is always at the tail, so the
+  scan is always full length. ≈ 250 calls/frame at warp 6000.
+- **Files:** `port/src/tgfx_common.c` only (`tgfx_owner_adopt` :432, `tgfx_owner_adopt_as` :447,
+  `sref_push` :412, `tgfx_owner_release` :457).
+- **Change:** add a hash set over `(owner, kind, handle)` beside the ledger array (insert in
+  `sref_push`, rebuild in `tgfx_owner_release` after it compacts). `tgfx_owner_adopt` consults the
+  set and returns the same 0/1 as today. The ledger array and its order are unchanged.
+- **Gain (est.):** ≈ 0.2 ms light, 1.5–2 ms heavy.
+- **Parity risk:** none (refcounts depend only on the 0/1 result). **Proof:**
+  `TUROK_NATIVE_OWNERTEST=1` self-test must pass; assert mode comparing with the scan on host over
+  all golden scenes; IDENTITY-GATE; `TUROK_NATIVE_RESLOG=1` live counts identical to base.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `ltex` and `mat` both fall.
+- **Deps:** item 1. **Size:** sonnet. **Wave:** 1.
+
+### 8. HUDCACHE — front cache for HUD overlay textures *(sim analyst #3)*
+
+- **Why:** `on16_tex` re-hashes both source blocks of every HUD overlay every frame with a
+  byte-wise FNV-64 (`on16_hash`, `w*h*2.5` bytes each) before it can find the already-built
+  texture. Sim analyst: 0.9–1.5 ms **every frame**, light or heavy.
+- **Files:** `src/PR/tengine/onscrn.c` only (`on16_hash` :3102–:3115, `on16_tex` :3129).
+- **Change:** a small front cache keyed on the inputs that determine the hash — `(image ptr,
+  opacity ptr, w, h, env[4])` plus a validity token proving the source bytes are unchanged (the
+  owning cart block's cache entry/generation if reachable; otherwise a cheap sampled checksum is
+  NOT acceptable — it would be a band-aid). On a front-cache hit return the stored `TGfxTex`
+  without hashing; on a miss fall through to the existing code and record the result. Do **not**
+  change `on16_hash` itself: its value is a content key shared with the texture registry.
+- **Gain (est., sim analyst):** 0.9–1.5 ms on every frame.
+- **Parity risk:** stale texture if a source block is rewritten in place under the same pointer.
+  **Proof:** assert mode — on every front-cache hit also compute `on16_hash` and require equality
+  (host, all golden scenes + a 2,000-frame `TUROK_FAKEINPUT` run with pickups/damage so the HUD
+  changes); IDENTITY-GATE (`w0`, `pause`, `tint`, `particles` carry the HUD).
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `hud` and `game` fall by a constant on every frame.
+- **Deps:** item 1. **Size:** sonnet. **Wave:** 1.
+
+### 9. MATREG-SPLIT — take lights out of the material key; cache the plan
+
+- **Why:** the registry key includes the light set, and lights are per object, so 124 of 150 draws
+  at warp 6000 create their own 808-byte entry — the "registry" deduplicates almost nothing in
+  heavy views, and `c3d_plan_build` (552-byte memset + stage planning) is redone for every draw
+  although its inputs repeat.
+- **Files:** `port/src/tgfx_c3d.c` (`C3dLitSet`/`C3dNatMat` :3108–:3116, `c3d_native_stage_mat`
+  :3287–:3470, `c3d_plan_build` :1886, `tgfx_c3d_apply_native_draw` :3584 light block),
+  `port/fast3d/gfx_citro3d.cpp` (`NatDraw` struct, `gfx_citro3d_native_queue` :3118 signature and
+  the `replayRange` call :3432/:3434).
+- **Change:**
+  1. Intern light sets in their own small per-frame table; `NatDraw` carries `matIdx` + `litIdx`.
+  2. Key the material registry on plan + material only.
+  3. Cache plans keyed on the real inputs of `c3d_plan_build`: `key.combine`, `key.render`,
+     `key.flags`, 2-cycle bit, depth test/write/compare/src-prim/zmode, fog mode, fog rgba/mul/off,
+     and the cfg values it reads (`g_cfg_nativefog*`, `g_cfg_natcull`). Per-draw `fog_alpha` is
+     applied after the cache lookup, as now.
+- **Gain (est.):** a further ≈ 0.5 ms light, 2–3 ms heavy after item 3 (fewer, smaller entries;
+  no per-draw plan build).
+- **Parity risk:** medium — the same uniforms and TEV state must reach the GPU for every draw.
+  **Proof:** assert mode that rebuilds the old combined entry per draw and compares the plan bytes,
+  the material bytes and the light arrays actually uploaded; `tgfx_c3d_mat_selftest` must pass;
+  device `capture_frame` AE 0 on warps 0/2000/6000.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `mat` falls again; `mats` drops sharply at warp 6000 (expect ~20–40, not ~124).
+- **Deps:** items 1, 3. **Size:** sonnet. **Wave:** 3.
+
+### 10. REPLAY-UNIFORMS — build the per-draw uniform block once, not once per eye
+
+- **Why:** `tgfx_c3d_apply_native_draw` runs per draw **per eye** and rebuilds `uvx`/`tgv`/`lights`
+  from scratch each time (224 bytes of memset, float work, a 144-byte `memcmp` in
+  `c3d_native_upload`), although nothing in them depends on the eye. Only the MVP does.
+- **Files:** `port/src/tgfx_c3d.c` only (`tgfx_c3d_apply_native_draw` :3584–:3915, in particular
+  :3799–:3900; `c3d_native_upload` :2827; `tgfx_c3d_apply_native_uv` :5424).
+- **Change:** compute the `uvx`/`tgv`/bools block when the material entry is created and the
+  light block when the light set is interned (item 9); at replay compare small integer ids against
+  the last uploaded ids instead of `memcmp`ing the arrays, and upload only on change. The MVP stays
+  per draw per eye. Texture size inputs (`pw`/`ph`/`us`/`vs`) are stable for a frame; resolve them
+  at stage time.
+- **Gain (est.):** 0.3–0.5 ms light, 1.5–2 ms heavy **per eye** (doubles with the slider up).
+- **Parity risk:** low. **Proof:** assert mode comparing the precomputed block with the block the
+  old code builds, for every draw of both eyes; device AE 0 in mono and stereo.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `apply`, `eyeL`, `eyeR`, `end` fall; run once with the slider down and once up.
+- **Rules:** P2 (both-eye targets preserved), R4 (no doubles introduced).
+- **Deps:** items 1, 9. **Size:** sonnet. **Wave:** 4.
+
+### 11. ASSET-WORKER — asynchronous cart-block decompression (the shared asset worker) *(sim analyst #4; owner decision)*
+
+- **Why:** `CCartCache__RequestBlock` → `CCartCache__BlockReceived` decompresses synchronously
+  inside the frame. Per the sim analyst:
+  - `CGeometry__Decompress` 6–12 ms, `UnpackRNC` 3–5, `DecompressAnim` 2, texture decompress 1.6
+    per block;
+  - 0.07–0.35 blocks per frame.
+
+  One block is most of a 60 fps frame. The 258 ms `game` outlier is this class. The N64 engine was
+  built for **asynchronous** cartridge DMA (request now, callback later), so the game already
+  tolerates late arrival; the port made it synchronous. **Owner decision (2026-12-08):** make it
+  asynchronous, and build the worker so the same one later pages in HD textures (roadmap
+  `docs/RENDER_FEATURES_ROADMAP.md` §4.1 on master).
+- **Files:** `src/PR/tengine/cart.c` (`CCartCache__RequestBlock` :1597, `BlockReceived` :1776, the
+  call at :1727), the decompress entry points it calls (`unpack.c`, `CGeometry__Decompress`,
+  `DecompressAnim`), and a new `port/src/asset_worker.{c,h}` (3DS thread; on PC a host thread or a
+  synchronous fallback behind the same API).
+- **Change (three commits):**
+  1. **Measure (needs item 1):** per event, log block type, compressed and decompressed size, `blk`
+     ticks, and whether the frame dereferences the block before it lands. Find where the engine
+     waits for a block it needs immediately (a level load, a first-sight model).
+  2. **Worker:**
+     - A single low-priority thread on **core 0**. It runs in the vblank idle time (FrameSync wait
+       p50 8 ms on fast frames).
+     - Not on core 1: the Old-3DS syscore is capped at 30% and carries the audio mix (2–9 ms of
+       each 16.7 ms there).
+     - A request queue in, a completion queue out. No lock is held across decompression (P4).
+     - Linear-heap allocations go through the existing lock (`--wrap linearAlloc`, `linheap_3ds.c`).
+       Check that newlib `malloc` is thread-safe in this build and respect the 10 MB main heap.
+     - The **main thread** runs `BlockReceived`'s publish half at one defined point per frame
+       (top of the frame pump), in **request order**, so callback order matches today's.
+     - If the frame needs a block that hasn't landed yet, wait on the worker for that block (with
+       the wait instrumented), never silently draw without it.
+     - The thread count, priority and affinity change is justified by the step-1 data, as P4
+       requires.
+  3. **Instrument:** queue depth, worker busy ms, main-thread waits and the count of blocks
+     published per frame, in `[hwtime]`.
+- **Gain (est.):** removes the block-decompress spikes (6–12 ms each) from the frame entirely,
+  where the idle time covers them. It is also the foundation for HD page-in.
+- **Parity risk:** medium. It changes **when** an asset appears (at most a frame or two of
+  pop-in, as on N64 DMA), never **what** is drawn once it is present. Determinism of the callback
+  order is preserved by publishing in request order.
+  - **Proof:** IDENTITY-GATE on the standing golden scenes (nothing in flight at capture time); a
+    host `TUROK_FAKEINPUT` walk logging each block's request frame and publish frame, showing no
+    request starves; DETTICK-GATE.
+  - The host default is synchronous mode (worker compiled but inline), so goldens stay
+    deterministic. A cfg key `assetworker` A/Bs it.
+- **Host check:** HOST-GATE + IDENTITY-GATE + a TSan run on host with the worker forced on
+  (`tools/build_port.sh` with `-fsanitize=thread`, or note why not possible).
+- **Appliance:** `blk` max and `game` max/p99 fall on the walk run, p50 unchanged; worker busy ≤ the
+  vblank idle; 0 audio underruns (the `[audio]` line); 0 C3D/linear-heap failures.
+- **Deps:** item 1 (step 1), item 2 (DETTICK). **Size:** sonnet for steps 1 and 3; step 2 is
+  threading work, so it gets a sonnet implementer plus a coordinator review before any hardware
+  run. **Wave:** 2 (step 1), 3 (steps 2–3).
+
+### 12. SEQ-PRELOAD — move music-sequence decompression off the region-crossing frame
+
+- **Why:** `docs/gbi-free/findings/combat-frame-protocol.md` Addendum 2 measured `simM` p95 = 111 ms
+  as the player crosses region boundaries: a one-time-per-tune decompress landing mid-gameplay. It
+  already has a harness bucket (`plat3dsHwSimMusAdd`, `tengine.c:5419-5424`).
+- **Files:** the sequence load path reached from `UpdateSeq` (`src/PR/tengine/tengine.c:5424`) and
+  the cart cache request it issues; level-load code that knows the level's tune set.
+- **Change:** request the level's region tunes during level load so they are resident in the cart
+  cache before play. The finding warns that the sequence state machine and the cache's eviction
+  budget are both involved: show the cache budget before/after and that preloaded tunes are not
+  evicted by the first minute of play.
+- **Gain (measured spike):** removes a ≈ 100 ms hitch per first region crossing.
+- **Parity risk:** audio timing only. **Proof:** IDENTITY-GATE (pixels unchanged); the same tune
+  starts at the same `game_frame_number` on a scripted host walk (log sequence starts).
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `simM` p95/max fall on the warp 2000 patrol run.
+- **Rules:** P5.
+- **Deps:** item 1. **Size:** sonnet. **Wave:** 3.
+
+### 13. NEARESTREGION — grid lookup instead of a 3,260-region scan *(sim analyst #6)*
+
+- **Why:** `CScene__NearestRegion` tests every region in the level linearly (sim analyst: ≈ 4 ms
+  per call). Callers include `pickup.c:1460` (every spawned pickup, i.e. combat) and the cinematic
+  camera.
+- **Files:** `src/PR/tengine/scene.c` only (`CScene__NearestRegion` :4549).
+- **Change:** use the region-block grid the engine already has (the pattern in
+  `CGameRegion__FindNextLowerRegion`, `romstruc.c:5373`) to enumerate candidate regions, then apply
+  the existing in-region / ground-height / closest test to the candidates only. If the grid query
+  finds no containing region, fall back to the full scan (the function's no-hit behaviour must not
+  change).
+- **Gain (est., sim analyst):** ≈ 4 ms per call → well under 0.1 ms.
+- **Parity risk:** gameplay — a different region for a position on a boundary. **Proof:** assert
+  mode on host: run old and new on every call and compare pointers over the golden scenes plus a
+  5,000-frame fakeinput run on warps 0/2000/6000 (0 mismatches); DETTICK-GATE state hash identical.
+  Tie-breaking (first region at equal distance) must match the scan order — iterate candidates in
+  ascending region index.
+- **Host check:** HOST-GATE + IDENTITY-GATE + the assert run.
+- **Appliance:** `game` max falls in a combat run with pickups.
+- **Rules:** R3 (the in-region float predicates are ported gameplay tests — do not touch them).
+- **Deps:** none. **Size:** sonnet. **Wave:** 1.
+
+### 14. FONTCACHE — front cache for font glyph textures *(sim analyst #5)*
+
+- **Why:** `onfont_tex2` / `COnScreen__WriteText` rebuild the glyph pixel block and hash it with a
+  byte-wise FNV-64 for every glyph drawn, every frame text is on screen. Sim analyst: 1.4–2.8 ms on
+  text frames.
+- **Files:** `src/PR/tengine/onscrn.c` only (glyph hash :3266–:3280 and :3343–:3354, `onfont_tex2`
+  call sites :2535, :2761, :2800).
+- **Change:** same shape as item 8: a front cache keyed on `(glyph tile ptr, ramp ptr, gw, gh,
+  prim rgb, env rgba)` that returns the stored texture handles before any pixel build or hash.
+  Leave the hash and the texture content untouched.
+- **Gain (est., sim analyst):** 1.4–2.8 ms on frames that draw text.
+- **Parity risk / proof:** as item 8 (assert: on a hit, the full path produces the same hash);
+  IDENTITY-GATE with `title`, `pause`, `map` (text-bearing scenes).
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `hud` falls on a run with text up (pause menu, pickup messages).
+- **Deps:** item 1; same file as item 8 — run after it. **Size:** sonnet. **Wave:** 2.
+
+### 15. SIMGATE — do not run simulation on render-only frames *(sim analyst #1)*
+
+- **Why:** on render-only frames `frame_increment` is forced to 0 (`tengine.c:5155`) but the draw
+  traversal still calls the simulation: `CGameObjectInstance__DoAI` (`romstruc.c:8747`, `:8806`),
+  `CGameObjectInstance__Advance` (`:8815`), `CScene__BuildInstanceCollisionList` (`scene.c:2674`),
+  `CScene__SendStaticEvents` (`:2744`), `CSimplePool__Advance` (`:2750`),
+  `CParticleSystem__Advance` (`:2773`), `CTMove__UpdateTurokInstance` (`tengine.c:5170`).
+  Sim analyst: 0.5–2.5 ms per render-only frame.
+- **Files:** `src/PR/tengine/romstruc.c`, `src/PR/tengine/scene.c`, `src/PR/tengine/tengine.c`.
+- **Change:** gate each call on `g_turok_logic_tick`, one call site per commit, in that order of
+  cost. A call may only be gated if running it with `frame_increment == 0` leaves the state hash
+  unchanged (item 2); if it does not, it is doing real work on render-only frames today and the
+  finding goes to the coordinator instead of being gated.
+- **Gain (est., sim analyst):** 0.5–2.5 ms on render-only frames. **It does not lower the cost of
+  logic frames**, which are the binding ones — this ranks below the per-draw items for that reason.
+- **Parity risk:** high for this codebase: exact-equality timers and position snapshots keyed to
+  `frame_increment` have broken three times. **Proof:** DETTICK-GATE — state-hash stream and the
+  captured frames identical to base at `TUROK_TICK_DIV=2` and `=4`, 600 presents, warps
+  0/2000/6000, plus a respawn and a warp in the script. IDENTITY-GATE alone proves nothing here.
+- **Host check:** HOST-GATE + IDENTITY-GATE + DETTICK-GATE.
+- **Appliance:** `ai`, `adv`, `game` fall on `lt=0` frames only; `lt=1` frames unchanged.
+- **Deps:** items 1, 2. **Size:** sonnet. **Wave:** 2.
+
+### 16. PACE — the fps-60 sleep cap and the vblank wait are two pacers *(hypothesis)*
+
+- **Why:** at `fps 60` the cap in `osViSwapBuffer` (`os_shim.c:290-303`) sleeps until 16.67 ms after
+  the previous swap point, and `C3D_FrameBegin(SYNCDRAW)` then also waits for vblank. The swap
+  point sits mid-frame (after staging). From the code: once a long frame moves the swap point late
+  in the vblank interval, the sleep holds it there on the following frames, which removes slack
+  for `end` + `game` and can push an otherwise fast frame over the vblank. The sleep is also
+  counted as CPU work in every figure so far. **This is derived from reading the code, not
+  measured.** AGENTS.md P3: no redundant vblank waits; measure wait separately from CPU.
+- **Files:** `port/src/os_shim.c` only (:282–:303).
+- **Change:**
+  1. No code: the coordinator runs `fps 0` + `tick 30` against `fps 60` + `tick 30` with item 1's
+     `pace` field. If `pace` is ~0 and the slow-frame count is equal, close this item as refuted.
+  2. If confirmed: on 3DS, when the cap is at or above the display rate, do not sleep — SYNCDRAW is
+     the pacer. Caps below the display rate (the default 30) keep the sleep.
+- **Gain:** unknown until step 1; upper bound is every follow-on slow frame.
+- **Parity risk:** none for pixels; frame pacing changes. **Proof:** DETTICK-GATE unaffected (host
+  path untouched: `PLATFORM_3DS` only); appliance present-interval histogram (`diagperf 1`).
+- **Host check:** HOST-GATE.
+- **Appliance:** `pace` → 0; count of frames >= 25 ms falls with CPU fields unchanged.
+- **Deps:** item 1. Touches `os_shim.c` (items 1, 2). **Size:** haiku for step 2. **Wave:** 1
+  (step 1 is an appliance run, no implementer).
+
+### 17. VIEWPORT-DEDUP — do not re-send an unchanged viewport/scissor per draw
+
+- **Why:** `applyViewport` calls `C3D_SetViewport` and `C3D_SetScissor` for every draw of every eye
+  (`gfx_citro3d.cpp:3408`, `:3559`). Each call runs two `f32tof24` and two `f32tof31` conversions
+  and marks the viewport and scissor dirty, so every draw re-emits ≈ 12 GPU command words. The
+  rectangle changes a handful of times per frame.
+- **Files:** `port/fast3d/gfx_citro3d.cpp` only (`applyViewport` :3042–:3080; the range start in
+  `replayRange` :3294; the depth-clear branch :3359–:3360 which sets its own viewport).
+- **Change:** shadow the last applied portrait rect + scissor; skip both calls when equal;
+  invalidate the shadow at the start of each `replayRange`, after the depth-clear branch, after
+  `C3D_FrameDrawOn`, and in `replayBottom`/`fbBlit` (every place that calls `C3D_SetViewport`
+  directly — grep them all).
+- **Gain (est.):** 0.1 ms light, 0.4 ms heavy per eye.
+- **Parity risk:** a missed invalidation draws with a stale viewport. **Proof:** assert mode (cfg
+  key that re-applies always and counts skipped-but-different events — must be 0); device AE 0
+  including the `pause` and `map` scenes and stereo.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `dcall`/`eyeL` fall slightly; the `[c3d] replay ... gpuwords=` figure falls by
+  ≈ 12 × draws.
+- **Deps:** item 1. **Size:** haiku. **Wave:** 1.
+
+### 18. CAPTURE-LEAN — stop copying the light set into every staged record
+
+- **Why:** every staged draw calls `turok_native_publish_lights` and copies 8 light coefficient
+  rows, colours and look-at axes into a 312-byte `TGfxNativeDraw`, then replay copies them back
+  through `tgfx_native_set_lights` (`tgfx_common.c:1136`, `:871`, `:1664-1671`). Most consecutive
+  draws publish an identical set.
+- **Files:** `port/src/tgfx_common.c` only (`turok_native_capture_lights` :1136,
+  `turok_native_publish_lights` :871, `TGfxNativeDraw` :990–:1023, the replay block :1664–:1671).
+- **Change:** keep a per-frame table of distinct published light sets; the record stores an index.
+  `turok_native_publish_lights` must still run at every stage (it advances the coefficient cache —
+  see the comment at :1133) but may skip the table insert when the published set equals the last.
+  Replay resolves the index and calls the same setters only when the index differs from the
+  previous draw's.
+- **Gain (est.):** 0.2 ms light, 0.8 ms heavy.
+- **Parity risk:** low; shared TU, so the PC build proves it. **Proof:** IDENTITY-GATE (max_delta
+  0 on all scenes, `w6000`/`fxglare` exercise per-object lights).
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `cap` and `stage` fall.
+- **Deps:** item 1. Same file as item 7 (disjoint regions) — schedule in a later wave.
+  **Size:** sonnet. **Wave:** 2.
+
+### 19. EARLY-BEHIND — drop behind-the-eye meshes at stage time, not at replay
+
+- **Why:** the 3DS arm drops a mesh wholly behind the eye in `tgfx_draw_mesh_mvp`
+  (`tgfx_c3d.c:5087`), after the record was captured, lights published and the replay setters run.
+  `findings/pd-revision-3-native-near-clip.md` measured 35 of 126 draws fully behind at warp 6000
+  (0 at warp 2000).
+- **Files:** `port/src/tgfx_common.c` only (`turok_native_stage_impl` :1437–:1460).
+- **Change:** after `turok_native_mtx_get_mp`, call `tgfx_mesh_near_state(m, mp)`; on
+  `TGFX_NEAR_BEHIND` return 0 without consuming a record — but still call
+  `turok_native_publish_lights()` first, because skipping it drifts the coefficient cache (comment
+  at :1133). Both backends already drop BEHIND (GL at `tgfx_gl.c:2613`, 3DS at `tgfx_c3d.c:5087`), so
+  the drawn set is unchanged. Check every caller's handling of a 0 return (`geometry.c:1703`
+  treats it as "not staged" — confirm that has no fallback draw).
+- **Gain (est.):** 0 light; 0.5–1.5 ms where a quarter of the sections are behind.
+- **Parity risk:** low. **Proof:** IDENTITY-GATE; `TUROK_NATIVE_NEARLOG=1` behind-counts equal to
+  base.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `draws` unchanged (it counts queued draws), `behind` → 0, `cap`/`stage` fall at
+  warp 6000.
+- **Deps:** item 18 (same function region). **Size:** haiku. **Wave:** 3.
+
+### 20. DYN-DIRECT — expand dynamic draws straight into the VBO
+
+- **Why:** `c3d_dyn_submit` expands each dynamic draw into a scratch buffer and then
+  `gfx_citro3d_native_queue` copies it again. Particles and HUD quads are one draw each, so combat
+  and text frames pay this per quad.
+- **Files:** `port/src/tgfx_c3d.c` (`c3d_dyn_submit` :6142–:6190),
+  `port/fast3d/gfx_citro3d.cpp` (a reserve/commit pair beside `gfx_citro3d_native_queue` :3118).
+- **Change:** reserve `nv` vertices in the streaming region, expand directly into it, then stage
+  the material against that span and commit the `DrawCmd`. If material staging fails, roll the
+  reservation back.
+- **Gain (est.):** ≈ 2–4 µs per dynamic draw; 0.1–0.3 ms in particle-heavy frames.
+- **Parity risk:** none (same bytes). **Proof:** assert mode `memcmp` vs the old scratch; device AE
+  0 on `particles`/`fx6000`.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `vbo` falls on a firing run; `dyn` unchanged.
+- **Deps:** item 4 (same queue code). **Size:** haiku. **Wave:** 4.
+
+### 21. INLINE — header-inline four hot cross-TU helpers *(sim analyst #7)*
+
+- **Why:** sim analyst call counts per frame: `CVector3__Subtract` 996 (from `volume.c:99-124`),
+  `CIndexedSet__GetAddress` 1,433, `CIndexedSet__ConstructFromRawData` 1,058,
+  `CCacheEntry__GetData` 430. Each is a few instructions behind a cross-TU call. >= 256 calls/frame
+  makes them HOT under AGENTS.md §9c.
+- **Files:** `src/PR/tengine/graphu64.c` :736 + its header, `src/PR/tengine/cart.c` :57, :121, :1162
+  + `src/PR/tengine/cart.h` :198, :224, :286.
+- **Change:** provide `static inline` definitions in the headers (keeping one out-of-line
+  definition for any address-taken use), with identical bodies. Do **not** enable LTO instead —
+  that is a flag change needing its own R10 evidence.
+- **Gain (est., sim analyst):** 0.2–0.5 ms/frame.
+- **Parity risk:** none if bodies are identical; float results could differ only if the compiler
+  contracts differently after inlining. **Proof:** IDENTITY-GATE max_delta 0 and DETTICK-GATE
+  state hash; disassemble one caller on ARM to show the call is gone (P6).
+- **Host check:** HOST-GATE + IDENTITY-GATE + a clean `make -f Makefile.3ds`.
+- **Appliance:** `game`/`env` fall slightly.
+- **Rules:** R10 (no flag change), R4.
+- **Deps:** none. Touches `cart.c`/`cart.h` (items 11, 23) — schedule apart. **Size:** sonnet.
+  **Wave:** 1.
+
+### 22. DEBRIS — remove debug-only work that runs with debugging off
+
+- **Why:** `c3d_census_patch_reset` (`tgfx_c3d.c:3266`, body :4782) clears ≈ 30 KB of census grids
+  and writes 1,920 floats every frame even when no census can run; `memset(sFbCopiedInStream)` and
+  the 60-frame blocks in `gfx_citro3d_start_frame` (`gfx_citro3d.cpp:3922`, `:3947`) sit before
+  `FrameBegin`. In harness runs (`debug 1`) `plat3dsHeapProbe` (:3950) walks the heap every 60
+  frames and pollutes the measurement it is part of.
+- **Files:** `port/src/tgfx_c3d.c` (:3221–:3286), `port/fast3d/gfx_citro3d.cpp` (:3835–:3960).
+- **Change:** run the census resets only when `g_cfg_debug && !g_cfg_nocensus`; gate the heap probe
+  on `g_cfg_memlog` alone (not `g_cfg_debug`) so a muted-census harness run does not include it.
+- **Gain (est.):** ≈ 0.1 ms/frame; removes a periodic hitch from harness data.
+- **Parity risk:** none. **Proof:** 3DS-GATE; with `debug 1` and census on, the census output for
+  a `capture_frame` is byte-identical to base.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `replay - fbw` falls by a constant; the every-60-frames spike disappears.
+- **Deps:** none. Same files as items 3/17, disjoint regions. **Size:** haiku. **Wave:** 1.
+
+### 23. RESETAGE — early-out when the entry is already at the head *(sim analyst #8)*
+
+- **Why:** `CCartCache__ResetAge` (`cart.c:1344`) relinks the entry on every touch; sim analyst:
+  ≈ 0.2 ms/frame, most calls being for an entry already at the head.
+- **Files:** `src/PR/tengine/cart.c` only.
+- **Change:** return immediately when the entry is already the list head and its age is already
+  the reset value. The list order after the call must be identical to today's.
+- **Gain (est., sim analyst):** ≈ 0.2 ms.
+- **Parity risk:** cache eviction order. **Proof:** host assert comparing the full list order
+  against the old routine on every call over the golden scenes; IDENTITY-GATE.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `game` falls slightly.
+- **Deps:** none. Same file as items 11, 21. **Size:** haiku. **Wave:** 1.
+
+### 24. MORPH-INPLACE — re-expand morph meshes in place
+
+- **Why:** `tgfx_mesh_update_verts` frees the cached expansion every frame for morphing sections
+  (`tgfx_c3d.c:1364`), so the next draw `malloc`s and re-expands, and the AABB is recomputed from
+  scratch.
+- **Files:** `port/src/tgfx_c3d.c` only (:1359–:1371, :5102–:5127).
+- **Change:** mark the expansion stale instead of freeing it; re-expand into the same block on the
+  next draw (after item 4 that block is in linear memory — flush the rewritten range). The write
+  happens at replay time, after `FrameBegin`, when the previous frame's GPU work is complete (P3).
+- **Gain (est.):** removes one malloc/free pair and its fragmentation per morph mesh per frame.
+- **Parity risk:** none. **Proof:** assert mode `memcmp` vs a fresh expansion; device AE 0 on a
+  scene with a morphing object.
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `vbo`/`stage` fall slightly in scenes with animated geometry.
+- **Deps:** item 4. **Size:** haiku. **Wave:** 4.
+
+### 25. FOGALPHA-LEAN — cheaper per-draw fog sampling
+
+- **Why:** materials planned with per-draw fog call `c3d_nat_fog_alpha` (`tgfx_c3d.c:3029`), which
+  builds a full mono transform and full MVP and then uses only rows 2 and 3, and samples up to 63
+  vertices with one `vdiv` each.
+- **Files:** `port/src/tgfx_c3d.c` only (:3029–:3060).
+- **Change:** compute only the z and w rows directly from `mp` (the mono transform is a fixed
+  permutation — fold it algebraically and show the two rows are the same floats). Keep the sample
+  set, the divide and the accumulation order exactly as they are: the result is an 8-bit constant
+  on screen and must not move.
+- **Gain (est.):** ≈ 1–2 µs per fogged draw; 0.05–0.3 ms.
+- **Parity risk:** the 8-bit `fog_alpha` must be bit-identical. **Proof:** assert mode comparing
+  old and new `fog_alpha` for every draw (0 mismatches over the device capture run).
+- **Rules:** R7 (the divide stays: it is per-sample `cz/cw`, not hoistable), R2 (the final
+  float→int stays outside the loop, as now).
+- **Host check:** HOST-GATE + 3DS-GATE.
+- **Appliance:** `mat` falls slightly.
+- **Deps:** items 3, 9 (same function neighbourhood). **Size:** haiku. **Wave:** 4.
+
+### 26. REPLAY-SETTERS — skip unchanged per-draw state setters in the staged replay
+
+- **Why:** `tgfx_native_replay` calls eight state setters and several env-flag checks for every
+  draw (`tgfx_common.c:1664-1671`, `rng_parse` :1624), although consecutive records usually carry
+  identical fog/depth/aspect state.
+- **Files:** `port/src/tgfx_common.c` only (:1600–:1730).
+- **Change:** compare the record's state block with the previous record's and call the setters
+  only on change (first draw of a frame always applies). Hoist the cached env checks out of the
+  per-draw path into `tgfx_native_replay_all`.
+- **Gain (est.):** 1–2 µs per draw; ≤ 0.2 ms.
+- **Parity risk:** low; shared TU. **Proof:** IDENTITY-GATE max_delta 0.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `replay - fbw - stage` falls slightly.
+- **Deps:** item 18 (same region). **Size:** haiku. **Wave:** 4.
+
+### 27. IDIV — remove runtime integer divides from per-section paths *(sim analyst #10)*
+
+- **Why:** the ARM11 has no integer divide instruction (R11). `geometry.c:1235-1243` divides and
+  takes two remainders per animated-texture section per frame; `hash.c:208` and `:272` take a
+  remainder by a runtime table size per lookup (twice at :272, with the hash recomputed).
+- **Files:** `src/PR/tengine/geometry.c` (:1233–:1243), `src/PR/tengine/hash.c` (:208, :272).
+- **Change:** in `hash.c` compute the bucket once and reuse it; if the table size is always a
+  power of two, prove it at construction and mask, otherwise leave the single `%`. In
+  `geometry.c` skip the divide when `m_PlaybackSpeed == 1` and the remainder when
+  `m_nBitmaps == 1` (exact identities).
+- **Gain (est., sim analyst):** ≈ 0.1 ms.
+- **Parity risk:** none (integer identities). **Proof:** IDENTITY-GATE; ARM disassembly showing
+  the `__aeabi_idivmod` calls removed (P6).
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** `drawp` falls slightly.
+- **Deps:** none. **Size:** haiku. **Wave:** 2.
+
+### 28. MEMCPY12 — fixed-size unaligned copy *(sim analyst #9)*
+
+- **Why:** `turok_memcpy_unaligned` is called with a constant 12-byte size on hot collision paths
+  (`wradcol.c:77-78`, `map.c:133-134`) and goes through a generic byte loop / library call.
+- **Files:** wherever `turok_memcpy_unaligned` is defined (grep; `port/include/turok_align.h` is
+  the documented home of the alignment accessors) — one definition.
+- **Change:** when the size is a compile-time constant, use `__builtin_memcpy` (the compiler emits
+  unaligned-safe byte/word loads for ARMv6 without `-mno-unaligned-access`). Do not introduce a
+  misaligned word load: ARM11 faults on those — run the `ubsan` build.
+- **Gain (est., sim analyst):** ≈ 0.05 ms.
+- **Parity risk:** none. **Proof:** `tools/build_port.sh ubsan` clean on warps 0/2000;
+  IDENTITY-GATE.
+- **Host check:** HOST-GATE + IDENTITY-GATE + ubsan run.
+- **Appliance:** within noise; accept on host evidence + no regression.
+- **Deps:** none. **Size:** haiku. **Wave:** 2.
+
+### 29. GETENV — cache per-call `getenv` lookups *(sim analyst #11)*
+
+- **Why:** `ai.c:1882` and `onscrn.c:1221` call `getenv` on a per-frame/per-AI path; on newlib it
+  walks the environment under a lock each time.
+- **Files:** `src/PR/tengine/ai.c` (:1882), `src/PR/tengine/onscrn.c` (:1221).
+- **Change:** read once into a function-static tri-state, as the rest of the port does.
+- **Gain (est.):** small.
+- **Parity risk:** none (the variables do not change at run time). **Proof:** IDENTITY-GATE.
+- **Host check:** HOST-GATE + IDENTITY-GATE.
+- **Appliance:** within noise.
+- **Deps:** none. `onscrn.c` is shared with items 8 and 14 (distant line). **Size:** haiku.
+  **Wave:** 3.
+
+### 30. PARTBATCH-DESIGN — measure, then design, a batched particle transport
+
+- **Why:** every particle is its own staged draw with its own material (per-particle alpha in
+  `prim[3]`, `particle.c:3029`) — its own LoadTexture, record, registry entry, VBO span and C3D
+  draw. In the combat protocol (Addendum 3, stereo) firing added ~14 ms to the median frame. Items 3–10
+  lower the per-draw cost for particles too; whether a dedicated batch is still worth its risk is
+  not knowable before item 1 reports `dyn` and per-draw cost on a firing run.
+- **Files:** none in the first step (analysis); candidates are `src/PR/tengine/particle.c`
+  :2930–:3040 and the dynamic transport in `tgfx_common.c`/`tgfx_c3d.c`/`tgfx_gl.c`.
+- **Change:** step 1 — from item-1 data on a firing run, report dynamic draws per frame and their
+  share of `stage` + `end` + `ltex` after items 3–10 have landed. Step 2 only if that share exceeds
+  ~2 ms: write a design that keeps PC GL as ground truth (alpha moved to vertex colour requires a
+  combiner change on **both** arms and a new golden for `particles`/`pflame`) and bring it back for
+  approval. No implementation in this item.
+- **Gain:** unknown by construction.
+- **Parity risk:** high if implemented; none for the measurement.
+- **Deps:** items 1, 3–10. **Size:** sonnet. **Wave:** 5.
+
+---
+
+### 31. MATH-ERRNO — `-fno-math-errno` on the 3DS build *(owner request; tail item)*
+
+- **Why:** the owner asked for it explicitly. Every inline `vsqrt.f32` (76 sites) carries a
+  compare-and-branch to one of 20 `bl sqrtf` errno fallbacks, which exist only to set `errno` on a
+  negative input. Nothing in Turok reads math `errno`: `control.c:98` is a controller-status
+  struct field, and `net3ds_log.c` handles socket errors.
+- **Change:** add `-fno-math-errno` to the 3DS C/C++ flags in `Makefile.3ds`. This is the only R10
+  build-flag change and needs R10's evidence: the real compile line, plus the `bl sqrtf` count
+  before and after (it should be 0 after).
+- **Gain (est.):** under 0.01 ms (sim analyst). Measured anyway.
+- **Parity risk:** none for results. Unlike `-ffast-math`, no float value changes. **Proof:**
+  IDENTITY-GATE on a host build with the same flag, and a `capture_frame` A/B on the appliance.
+- **Appliance:** no regression in `game`/`tot`; record whether p50 moves.
+- **Deps:** none. **Size:** haiku. **Wave:** 1 (touches only `Makefile.3ds`).
+
+## 2. Waves
+
+Within a wave no two items edit the same lines; where two items share a file the regions are
+disjoint and named. Merge order inside a wave is the item order.
+
+| Wave | Items | Shared-file notes |
+|---|---|---|
+| 0 | 1 INSTR, then 2 DETTICK; appliance baseline B3; PACE step 1 (config-only run) | 1 touches many files — land it alone, first. 2 follows (both edit `os_shim.c`). |
+| 1 | 3 MATREG-LOOKUP · 5 TXIDC-O1 · 6 TEXLOOKUP-O1 · 7 OWNER-O1 · 8 HUDCACHE · 13 NEARESTREGION · 17 VIEWPORT-DEDUP · 21 INLINE · 22 DEBRIS · 23 RESETAGE · 16 PACE step 2 (if confirmed) | `tgfx_c3d.c`: 3 (:3287–:3470), 6 (:1097–:1243), 22 (:3221–:3286). `gfx_citro3d.cpp`: 17 (:3042–:3560), 22 (:3835–:3960). `cart.c`: 21 (:57, :121, :1162) and 23 (:1344) — merge 23 after 21. |
+| 2 | 4 VBO-RETAIN · 11 ASSET-WORKER step 1 · 14 FONTCACHE · 15 SIMGATE · 18 CAPTURE-LEAN · 27 IDIV · 28 MEMCPY12 | 4 owns `tgfx_c3d.c` :1244–:1380, :5041–:5370 and `gfx_citro3d.cpp` :111, :3118–:3146, :3682–:3691. 15 owns `romstruc.c`, `scene.c` :2664–:2775, `tengine.c`. |
+| 3 | 9 MATREG-SPLIT · 11 ASSET-WORKER steps 2–3 · 12 SEQ-PRELOAD · 19 EARLY-BEHIND · 29 GETENV | 9 owns `tgfx_c3d.c` :3079–:3470 and :3584–:3915 plus `NatDraw` in `gfx_citro3d.cpp`. 12 and 15 both touch `tengine.c` — 15 is merged by then. |
+| 4 | 10 REPLAY-UNIFORMS · 20 DYN-DIRECT · 24 MORPH-INPLACE · 25 FOGALPHA-LEAN · 26 REPLAY-SETTERS | `tgfx_c3d.c`: 10 (:2822–:2896, :3584–:3915), 20 (:6142–:6190), 24 (:1359–:1371, :5102–:5127), 25 (:3029–:3060). |
+| 5 | 30 PARTBATCH-DESIGN | Needs the post-wave-4 measurements. |
+
+Re-measure on the appliance after every wave and re-rank the remaining items from the new
+sub-buckets before starting the next one.
+
+## 3. Expected outcome (estimates, to be replaced by item-1 data)
+
+| | light view | heavy view |
+|---|---|---|
+| CPU work today (measured means) | 10.2 ms | 31.8 ms |
+| Render staging: items 3, 4, 9, 18, 19 | −2.5 to −3.5 | −9 to −13 |
+| Render submit: items 10, 17 (per eye) | −0.4 to −0.6 | −2 to −2.5 |
+| Game-side per section: items 5, 6, 7, 21, 23, 27 | −0.8 to −1.2 | −3 to −6 |
+| Constant: items 8, 22 (+14 on text frames) | −1 to −1.6 | −1 to −1.6 |
+| Sum | ≈ −5 to −7 | ≈ −15 to −23 |
+
+The light view would land around 4–5 ms and the heavy view around 9–17 ms. The heavy-view range
+straddles the 15 ms target, so whether the plan is sufficient depends on numbers only item 1 can
+give — chiefly the real draw count of the slow frames and the slider position. Spike items (11,
+12, 13) are separate: they remove isolated long frames and do not change these means.
+
+## 4. Parked, with reasons
+
+- **PIPE (stage before FrameBegin):** refuted by the measured 0 ms GPU drain.
+- **Bottom-screen clear/transfer skip:** GPU-only saving; the GPU is not limiting in the measured
+  mode. Revisit only if a stereo run shows GPU drain > 0.
+- **Indexed 16-byte vertices (`C3D_DrawElements`):** cuts vertex count ≈ 7× and VBO bytes ≈ 18×,
+  but after item 4 the CPU no longer touches those bytes per frame; it needs a second attribute
+  layout and integer attributes (vault `citro3d-three-silent-pitfalls-...`). GPU-only gain.
+- **Draw batching:** bounded by draws − unique materials (≤ 13 of 33, ≤ 26 of 150), and item 4
+  removes the VBO contiguity it would need.
+- **LTO / sinf-cosf LUT / double removal** (`-fno-math-errno` is item 31 at the owner's request): sim analyst measured ≤ 0.1 ms each;
+  LUTs change gameplay (R6 forbids a 3DS-only fork), flags need R10 evidence. Not worth the risk.
+- **Texture cache warming:** already tried and retired on Old 3DS (it worked and bought nothing).
+- **Replacing the content hashes themselves** (`on16_hash`, texture/mesh content keys): they are
+  shared keys (texture registry, baked-asset lookups). Items 8 and 14 avoid computing them; they do
+  not change them.
