@@ -40,7 +40,12 @@ static void turok_memcpy_unaligned_rt(void *dst, const void *src, unsigned long 
 /* Constant-size path: __builtin_memcpy through void* parameters, so the source keeps no type
  * alignment. On ARMv6K GCC then emits single `ldr` loads (marked "unaligned") and stores into the
  * caller's aligned local, never an `ldm` from the source. The destination must be naturally
- * aligned (every call site copies into a local). Unoptimised builds fall back to the byte loop. */
+ * aligned; most call sites copy into a local. Not all do: scene.c:516 (m_WarpPoint from the byte-parsed
+ * warpPoints[]), geometry.c:2863 / 2935 (the DESTINATION is the byte-parsed geometry-info block, so the
+ * store itself may be misaligned) and wallcoll.c:30-31 (m_vPt[] from caller pointers) copy to/from real
+ * buffers. Those rely on GCC emitting single ldr/str (never ldm/stm/ldrd/strd/vldr/vstr) for a 4-byte
+ * memcpy through void*; tools/check_unaligned_stores.sh objdumps the sites and fails if that changes.
+ * Unoptimised builds fall back to the byte loop. */
 static __inline__ __attribute__((always_inline))
 void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
 {
