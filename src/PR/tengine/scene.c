@@ -2742,6 +2742,11 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 
 
 		CScene__DrawEnvironment(pThis, ppDLP);
+#ifdef PLATFORM_PORT
+		/* SIMGATE: static-instance events fire on logic ticks only. With frame_increment 0 the
+		 * constant-rate flag is false, but the every-frame events still fired on render-only frames. */
+		if (g_turok_logic_tick)
+#endif
 		CScene__SendStaticEvents(pThis);
 
 		CScene__DrawInstances(pThis, ppDLP, &usInstances);
