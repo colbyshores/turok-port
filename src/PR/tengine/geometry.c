@@ -150,6 +150,9 @@ static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
 /////////////////////////////////////////////////////////////////////////////
 
 void	CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame);
+#ifdef PLATFORM_PORT
+static void CGeometry__DrawSectionSlow(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame);
+#endif
 
 // callbacks
 void	CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget);
@@ -1304,7 +1307,7 @@ void CGeometry__RetainBegin(CGameStaticInstance *pThis)
 }
 
 /* DrawSection staged one record: remember it (idx is its 1-based record index). */
-static void turokRetainSect(CGameSection *g, const CTextureInfo *ti, int anim, uint32_t idx, int gf)
+static void turokRetainSect(CGameSection *g, int textured, int animMulti, uint32_t idx, int gf)
 {
 	RetSlot		*s = s_ret;
 	RetSect		*r;
@@ -1319,11 +1322,11 @@ static void turokRetainSect(CGameSection *g, const CTextureInfo *ti, int anim, u
 	r->tex_hash = r->tex ? tgfx_tex_hash(r->tex) : 0;
 	r->rm = s_native_staged_rm;
 	r->gf = (uint8_t) gf;
-	if (!r->mesh_hash || (ti && !r->tex_hash))
+	if (!r->mesh_hash || (textured && !r->tex_hash))
 		s->vol = 2;
-	if ((r->mat.key.flags & TGFX_MF_TEXGEN) || (ti && anim && (ti->m_nBitmaps > 1 || ti->m_nPalettes > 1)))
+	if ((r->mat.key.flags & TGFX_MF_TEXGEN) || animMulti)
 		s->vol = 1;
-	if (ti)
+	if (textured)
 		s->ce[s->nce++] = g->m_TextureLoader.m_pceTextureSet;
 }
 
@@ -1384,6 +1387,142 @@ vol:
 	RET_COUNT(4);
 }
 #endif /* PLATFORM_PORT: WORLD-RETAIN */
+
+#ifdef PLATFORM_PORT
+/* ============================================================================
+ * SECTION-FAST (docs/PERF_O3DS_60FPS_PLAN.md item 41).
+ *
+ * WORLD-RETAIN covers static instances. Everything else that draws sections (actors, simple
+ * instances, an instance WORLD-RETAIN marks volatile) re-ran CTextureLoader__RequestTextureSet /
+ * GetTextureInfo / LoadTexture, the render/combine decision tree and turokMaterialFromSection for
+ * every section every frame. This keeps, per section, what that produced: the staged (mesh, material)
+ * pair, the resolved render-mode word, G_FOG, the cart entry of the texture set, and the trackers the
+ * slow path leaves behind. A call whose inputs are unchanged re-applies them and stages through the same
+ * tgfx_native_stage_state; the retained bytes are the slow path's own output (no second implementation).
+ *
+ * Inputs (the key): the cheat bits the render-mode / lighting code reads (QUACKMODE, DISCO), "mode is
+ * MODE_GAME" and spirit time (the PRELIT lighting condition), Inter, Better, draw_transparent /
+ * draw_intersect_geometry, s_dl_ac_thresh on entry (the material publishes it), and, for a section whose
+ * texture set has more than one bitmap or palette, the texture frame (the caller's nFrame, or the
+ * animation clock when nFrame < 0). The section's own fields are fixed at decompress; the mesh handle
+ * and the texture handle are re-validated by content hash (a released or reused slot reads another
+ * hash) and tgfx_tex_alive (an evicted image: the slow path would re-upload it); the texture-set cart
+ * entry must still be allocated, uncompressed, in the hash table and at the same ROM address, and is then
+ * aged as the slow path's request/load would. fx_mode != NONE: never captured, never replayed.
+ * A section the slow path skips after loading its texture (transparent pass, intersect) is retained too
+ * (kind 2): it replays only the age reset and the colour / combine trackers.
+ * ==========================================================================*/
+#define SEC_SLOTS	512
+#define SEC_CHEATS	(CHEATFLAG_QUACKMODE | CHEATFLAG_DISCO)
+
+typedef struct {
+	const CGameSection	*owner;				/* NULL = dead slot */
+	uint32_t			k0, k1;				/* key */
+	int32_t				frame;				/* texture frame, compared only when multi */
+	TGfxMesh			mesh;
+	TGfxTex				tex;
+	uint64_t			mesh_hash, tex_hash;
+	CCacheEntry			*ce;
+	ROMAddress			*ce_addr;
+	TGfxMaterial		mat;
+	uint32_t			rm, cur_rm, cur_cc, staged_rm, geom, last_frame;
+	BYTE				prim[4], env[4];
+	uint8_t				kind;				/* 1 = staged, 2 = skipped, 0 = nothing noted */
+	uint8_t				multi, textured, gf, ac_out;
+} SecSlot;
+
+static SecSlot	*s_sec_pool;
+static uint32_t	s_sec_next;
+static SecSlot	s_sec_note;					/* what the slow path in flight produced */
+
+#if !defined(PLATFORM_3DS)
+static int		s_sec_mode = -1;			/* TUROK_SECT_CHECK: 1 = check every replay, 2 = counters */
+static unsigned	s_sec_n[6];					/* calls, hit, capture, staged hit, mismatch, miss */
+#define SEC_COUNT(i)	(s_sec_n[i]++)
+#else
+#define SEC_COUNT(i)	((void) 0)
+#endif
+
+/* The slow path reports what it did (kind 1: staged record idx; kind 2: skipped after the texture load). */
+static void turokSectNote(CGameSection *g, int kind, uint32_t idx, int gf, const CTextureInfo *ti)
+{
+	SecSlot	*n = &s_sec_note;
+
+	n->kind = 0;
+	n->textured = (ti != NULL);
+	n->multi = (ti && (ti->m_nBitmaps > 1 || ti->m_nPalettes > 1));
+	n->gf = (uint8_t) gf;
+	if (kind == 1)
+	{
+		if (!tgfx_native_staged_get(idx, &n->mesh, &n->mat))
+			return;
+		n->tex = n->mat.tex;
+		n->mesh_hash = tgfx_mesh_hash(n->mesh);
+		n->tex_hash = n->tex ? tgfx_tex_hash(n->tex) : 0;
+		n->rm = s_native_staged_rm;
+		if (!n->mesh_hash || (ti && !n->tex_hash) || (DWORD) n->mesh != g->m_tgfxMesh)
+			return;
+	}
+	n->kind = (uint8_t) kind;
+}
+
+static void turokSectTrackers(SecSlot *s)
+{
+	s->cur_rm = current_render_mode;
+	s->cur_cc = current_combine_mode;
+	s->staged_rm = s_native_staged_rm;
+	s->geom = tgfx_native_geom_mode() & RET_GEOM_MASK;
+	memcpy(s->prim, s_turokSecPrim, 4);
+	memcpy(s->env, s_turokSecEnv, 4);
+	s->ac_out = (uint8_t) s_dl_ac_thresh;
+}
+
+/* All checks first, then the slow path's side effects in its order. -1 = nothing touched, else the staged
+ * record index (0 for a skipped section). */
+static int turokSectReplay(CGameSection *g, SecSlot *s)
+{
+	int		idx = 0;
+
+	if (s->textured)
+	{
+		const CCacheEntry *e = s->ce;
+		if (e->m_Allocated != CACHEENTRY_ALLOCATED || e->m_rpAddress != s->ce_addr || e->m_Compressed || !e->m_InHashTable)
+			return -1;
+	}
+	if (s->kind == 1)
+	{
+		if ((DWORD) s->mesh != g->m_tgfxMesh || tgfx_mesh_hash(s->mesh) != s->mesh_hash)
+			return -1;
+		if (s->tex && (tgfx_tex_hash(s->tex) != s->tex_hash || !tgfx_tex_alive(s->tex)))
+			return -1;
+	}
+	if (s->textured)
+	{
+		CCacheEntry__ResetAge(s->ce);
+		g->m_TextureLoader.m_pceTextureSet = s->ce;
+		CTextureLoader__InvalidateTextureCache();
+	}
+	current_combine_mode = s->cur_cc;
+	memcpy(s_turokSecPrim, s->prim, 4);
+	memcpy(s_turokSecEnv, s->env, 4);
+	if (s->kind == 1)
+	{
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		current_render_mode = s->cur_rm;
+		s_native_staged_rm = s->staged_rm;
+		turok_native_walk_render_mode(s->staged_rm);
+		turok_native_walk_geometry_mode(RET_GEOM_MASK, s->geom);
+		tgfx_drawstate_apply_rendermode(&ds, s->rm);
+		ds.gf = s->gf;
+		idx = (int) tgfx_native_stage_state(s->mesh, &s->mat, &ds);
+		if (idx)
+			turokStageTally();
+	}
+	s_dl_ac_thresh = s->ac_out;
+	return idx;
+}
+#endif /* PLATFORM_PORT: SECTION-FAST */
 
 void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int nNode, int nPart, BOOL Inter, BOOL Better, int nFrame)
 {
@@ -1483,7 +1622,11 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 #undef HWDP_DONE
 }
 
+#ifdef PLATFORM_PORT
+static void CGeometry__DrawSectionSlow(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+#else
 void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+#endif
 {
 	void					*pbDispList;
 	CGameSection		*pGameSect;
@@ -1861,7 +2004,12 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	// Draw transparent materials?
 	if ((pGameSect->m_dwMatFlags & MATERIAL_TRANSPARENCY) && (!draw_transparent_geometry))
+	{
+#ifdef PLATFORM_PORT
+		turokSectNote(pGameSect, 2, 0, 0, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
+#endif
 		return ;
+	}
 
 	// Transparent?
 	if (		(pGameSect->m_dwMatFlags & MATERIAL_TRANSPARENCY)
@@ -1923,7 +2071,12 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			if (pGameSect->m_dwMatFlags & MATERIAL_INTERSECT)
 			{
 				if (!draw_intersect_geometry)
+				{
+#ifdef PLATFORM_PORT
+					turokSectNote(pGameSect, 2, 0, 0, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
+#endif
 					return ;
+				}
 
 				newRenderMode = G_RM_FOG_SHADE_A__G_RM_ZB_OPA_DECAL2;
 			}
@@ -2048,7 +2201,10 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 					tgfxNativeDraw = TRUE;
 					turokStageTally();
 					if (s_ret)
-						turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL, retAnim, idx, ds.gf);
+						turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet != NULL,
+										retAnim && pGameSect->m_TextureLoader.m_rpTextureSet
+										&& (textureInfo.m_nBitmaps > 1 || textureInfo.m_nPalettes > 1), idx, ds.gf);
+					turokSectNote(pGameSect, 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
 				}
 			}
 		}
@@ -2078,6 +2234,164 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	// for sparkle testing
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
 }
+
+#ifdef PLATFORM_PORT
+#if !defined(PLATFORM_3DS)
+static void turokSectReport(void)
+{
+	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u\n",
+			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4]);
+}
+#endif
+
+void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+{
+	extern int g_turok_tex_anim_frame;
+	static int		s_on = -1;
+	CGameSection	*g;
+	SecSlot			*s;
+	uint32_t		k0, k1, i, now;
+	int32_t			fe;
+	int				idx;
+#if !defined(PLATFORM_3DS)
+	uint32_t		n0 = 0, trk[5], trkNow[5];
+	uint64_t		h = 0;
+	int				checking = 0, acIn = 0;
+#endif
+
+	if (s_on < 0)
+		s_on = ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2) && !turokMatCensusEnabled()) ? 1 : 0;
+	if (!s_on || fx_mode != FXMODE_NONE)
+	{
+		CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+		return;
+	}
+	if (!s_sec_pool)
+	{
+		s_sec_pool = (SecSlot *) calloc(SEC_SLOTS, sizeof *s_sec_pool);
+#if !defined(PLATFORM_3DS)
+		{
+			const char *e = turokEnv(TENV_SECT_CHECK);
+			s_sec_mode = e ? atoi(e) : 0;
+			if (s_sec_mode)
+				atexit(turokSectReport);
+		}
+#endif
+		if (!s_sec_pool)
+		{
+			CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+			return;
+		}
+	}
+
+	g = (CGameSection *) CIndexedSet__GetBlock(pisSection, 0);
+	k0 = GetApp()->m_dwCheatFlags & SEC_CHEATS;
+	k1 = (GetApp()->m_Mode == MODE_GAME ? 1u : 0u) | (CTurokMovement.SpiritualTime > 0 ? 2u : 0u)
+		| (Inter ? 4u : 0u) | (Better ? 8u : 0u) | (draw_transparent_geometry ? 16u : 0u)
+		| (draw_intersect_geometry ? 32u : 0u) | (s_dl_ac_thresh ? 64u : 0u) | (nFrame < 0 ? 128u : 0u);
+	fe = (nFrame < 0) ? g_turok_tex_anim_frame : nFrame;
+	SEC_COUNT(0);
+
+	i = g->m_tgfxFast;
+	if (i)
+	{
+		s = &s_sec_pool[i - 1];
+		if (s->owner == g && s->k0 == k0 && s->k1 == k1 && (!s->multi || s->frame == fe))
+		{
+#if !defined(PLATFORM_3DS)
+			if (s_sec_mode == 1)
+			{	/* check: replay, remember what it staged and left behind, drop it, run the slow path */
+				n0 = tgfx_native_staged_count();
+				acIn = s_dl_ac_thresh;
+				idx = turokSectReplay(g, s);
+				if (idx >= 0)
+				{
+					h = tgfx_native_stagehash_since(n0);
+					turokRetTrackers(trk);
+					trk[0] ^= (uint32_t) s_dl_ac_thresh * 0x9E3779B1u;
+					tgfx_native_staged_rewind(n0);
+					s_dl_ac_thresh = acIn;
+					checking = 1;
+					SEC_COUNT(1);
+				}
+				goto slow;
+			}
+#endif
+			idx = turokSectReplay(g, s);
+			if (idx >= 0)
+			{
+				SEC_COUNT(1);
+				if (s->kind == 1)
+					SEC_COUNT(3);
+				if (s_ret)
+				{
+					s_ret->entered++;
+					if (idx)
+						turokRetainSect(g, s->textured, (nFrame < 0) && s->multi, (uint32_t) idx, s->gf);
+				}
+				s->last_frame = tgfx_native_frame_no();
+				return;
+			}
+		}
+		SEC_COUNT(5);
+	}
+	else
+		SEC_COUNT(5);
+#if !defined(PLATFORM_3DS)
+slow:
+#endif
+	s_sec_note.kind = 0;
+	CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+#if !defined(PLATFORM_3DS)
+	if (checking)
+	{
+		turokRetTrackers(trkNow);
+		trkNow[0] ^= (uint32_t) s_dl_ac_thresh * 0x9E3779B1u;
+		if (tgfx_native_stagehash_since(n0) != h || memcmp(trk, trkNow, sizeof trk))
+		{
+			if (s_sec_n[4]++ < 8)
+				fprintf(stderr, "[sectfast] MISMATCH f=%u records %s trackers %s kind=%d\n", tgfx_native_frame_no(),
+						tgfx_native_stagehash_since(n0) != h ? "differ" : "equal",
+						memcmp(trk, trkNow, sizeof trk) ? "differ" : "equal", (int) s_sec_note.kind);
+		}
+	}
+	if ((s_sec_mode == 2 || s_sec_mode == 1) && (s_sec_n[0] & 4095) == 4095)
+		turokSectReport();
+#endif
+	if (!s_sec_note.kind || fx_mode != FXMODE_NONE || (s_sec_note.textured && !g->m_TextureLoader.m_pceTextureSet))
+		return;
+
+	/* capture */
+	i = g->m_tgfxFast;
+	now = tgfx_native_frame_no();
+	if (i && s_sec_pool[i - 1].owner == g)
+		s = &s_sec_pool[i - 1];
+	else
+	{
+		uint32_t n;
+		for (n = 0; n < SEC_SLOTS; n++)
+		{
+			s = &s_sec_pool[(s_sec_next + n) & (SEC_SLOTS - 1)];
+			if (!s->owner || s->last_frame + 2 < now)
+				break;
+		}
+		if (n == SEC_SLOTS)
+			s = &s_sec_pool[s_sec_next & (SEC_SLOTS - 1)];
+		s_sec_next = (uint32_t) (s - s_sec_pool) + 1;
+	}
+	*s = s_sec_note;
+	s->owner = g;
+	s->k0 = k0;
+	s->k1 = k1;
+	s->frame = fe;
+	s->ce = g->m_TextureLoader.m_pceTextureSet;
+	s->ce_addr = s->textured ? s->ce->m_rpAddress : NULL;
+	s->last_frame = now;
+	turokSectTrackers(s);
+	g->m_tgfxFast = (DWORD) (s - s_sec_pool) + 1;
+	SEC_COUNT(2);
+}
+#endif /* PLATFORM_PORT: SECTION-FAST wrapper */
 
 #ifdef PLATFORM_PORT
 /* ============================================================================
@@ -2825,6 +3139,7 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 																pThis->m_pceTextureSetsIndex);
 #ifdef PLATFORM_PORT
 				pbNewGameSection->m_tgfxMesh = (DWORD) TGFX_NULL;	/* set below once the mesh is built */
+				pbNewGameSection->m_tgfxFast = 0;
 #endif
 
 					gameSectionSize = FixAlignment(sizeof(CGameSection), IS_ALIGNMENT);

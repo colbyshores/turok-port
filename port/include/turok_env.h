@@ -32,6 +32,7 @@ typedef enum TurokEnvId {
     TENV_STAGEHASH,             /* TUROK_STAGEHASH: one [stagehash] line per replayed frame (host) */
     TENV_CAPONCE_CHECK,         /* TUROK_CAPONCE_CHECK: self-check of the cached light publish and MP */
     TENV_RETAIN_CHECK,          /* TUROK_RETAIN_CHECK: 1 = WORLD-RETAIN replay-vs-slow-path check, 2 = counters (host) */
+    TENV_SECT_CHECK,            /* TUROK_SECT_CHECK: 1 = SECTION-FAST replay-vs-slow-path check, 2 = counters (host) */
     TENV_COUNT
 } TurokEnvId;
 

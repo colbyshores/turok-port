@@ -1035,6 +1035,7 @@ typedef struct CGameSection_t
 	 * CGeometry__Decompress from the polystream (0 = not built / Fast3D path).
 	 * Host-only: the N64 build keeps the struct byte-identical. */
 	DWORD				m_tgfxMesh;
+	DWORD				m_tgfxFast;						/* SECTION-FAST slot index + 1 (geometry.c), 0 = none */
 #endif
 } CGameSection;
 

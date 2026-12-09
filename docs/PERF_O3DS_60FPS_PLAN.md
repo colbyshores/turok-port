@@ -1807,6 +1807,16 @@ the STAGEHASH field hash and the trackers; `=2` prints counters only.
   `CTextureLoader__GetTextureInfo` / `RequestTextureSet` / `LoadTexture`, `turokMaterialFromSection` and the
   prim/env records; reset the texture set's age; restore the trackers as in 38 step 5; stage. It covers
   actor sections and every static instance that 38 marks volatile. Proof and assert mode as 38.
+  **Implemented (branch `perf/p2-41-sectionfast`), deviations.** `CGeometry__DrawSection` is now a wrapper over the unchanged
+  body (`CGeometry__DrawSectionSlow`), in `geometry.c` next to WORLD-RETAIN, sharing its tracker restore and
+  `turokRetainSect` (now takes plain flags instead of the texture info). The slot lives in a 512-entry pool addressed by
+  `CGameSection.m_tgfxFast` (index + 1, owner back-pointer, same scheme as 38). Key = cheat bits (QUACKMODE, DISCO), game
+  mode and spirit time, Inter, Better, draw_transparent / draw_intersect, `s_dl_ac_thresh` on entry, and the texture frame
+  only for multi-bitmap/palette sets. Two kinds: a staged section, and one the slow path skips after loading its texture
+  (transparent pass): the second replays only the age reset and colour/combine trackers. `fx_mode != NONE` always takes the
+  slow path. Check mode `TUROK_SECT_CHECK=1` (host only, compiled out of the 3DS build) replays, hashes records and trackers,
+  rewinds, runs the slow path and compares; `=2` prints the hit-rate counters.
+
 - **43 PART-LEAN** (`src/PR/tengine/particle.c`, `CParticle__Draw` :2622–:3040): consecutive particles of one
   texture frame repeat `GetTextureInfo`, `RequestTextureSet`, `LoadTexture` and the draw-state derivation.
   Keep the previous particle's results while the texture loader, the frame index and the render-mode
