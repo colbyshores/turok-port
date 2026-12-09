@@ -1684,6 +1684,9 @@ void CGameSimpleInstance__Draw(CGameSimpleInstance *pThis, Gfx **ppDLP,
 
 	if (CBoundsRect__IsOverlappingBounds(&anim_bounds_rect, &pThis->m_Bounds))
 	{
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: pickups, warps and morphs advance (and emit particles) on logic ticks only */
+#endif
 		CGameSimpleInstance__Advance(pThis);
 
 		if (    (CBoundsRect__IsOverlappingBounds(&view_bounds_rect, &pThis->m_Bounds))
