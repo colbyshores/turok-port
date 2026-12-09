@@ -250,8 +250,17 @@ $(CIA_ROMFS)/voices.pak: $(CIA_VOICEPACK)
 # turok_memcpy_unaligned call site of THIS build (exact flags plus -g) and fails on a misalignment-unsafe
 # instruction or an untriaged change (see port/include/turok_align.h). The CIA and the release 3dsx
 # depend on it; `all` (dev builds) does not. The stamp is rebuilt whenever the ELF is.
+# The citro3d pin: the right-eye command-list replay (port/fast3d/gfx_citro3d.cpp eyeListOpen/Close) calls
+# citro3d's internal C3Di_UpdateContext and relies on what it flushes, which is not public API. citro3d is
+# not vendored (libcitro3d.a comes from the devkitPro package) and exposes no version macro, so a shipped
+# artifact checks the installed package against the version that path was verified on; bump CITRO3D_PIN
+# only after re-checking the replay (left/right capture A/B on hardware).
+CITRO3D_PIN   ?= 1.7.1-2
+CITRO3D_FOUND := $(patsubst citro3d-%,%,$(notdir $(patsubst %/,%,$(dir $(wildcard $(DEVKITPRO)/pacman/var/lib/pacman/local/citro3d-*/desc)))))
 UNALIGNED_OK := $(BUILD)/unaligned_stores.ok
 $(UNALIGNED_OK): $(OUTPUT).elf tools/check_unaligned_stores.sh
+	@[ "$(CITRO3D_FOUND)" = "$(CITRO3D_PIN)" ] || { echo "[release] FAILED: citro3d $(if $(CITRO3D_FOUND),$(CITRO3D_FOUND),not found in the devkitPro package db) installed, the eye replay was verified on $(CITRO3D_PIN) (CITRO3D_PIN)"; exit 1; }
+	@echo "[release] citro3d $(CITRO3D_FOUND) (pinned $(CITRO3D_PIN))"
 	@echo "[release] ARM11 alignment gate: tools/check_unaligned_stores.sh $(BUILD)"
 	@DEVKITARM=$(DEVKITARM) tools/check_unaligned_stores.sh $(BUILD) > $(BUILD)/unaligned_stores.log 2>&1 \
 		|| { cat $(BUILD)/unaligned_stores.log; echo "[release] FAILED: misalignment-unsafe code (see above); not packaging"; exit 1; }

@@ -725,6 +725,36 @@ w8000.png      8716f863e295 8716f863e295 IDENTICAL
 16/16 IDENTICAL
 ```
 
+## citro3d version pin for the right-eye command-list replay
+
+`eyeListOpen` / `eyeListClose` (port/fast3d/gfx_citro3d.cpp) call citro3d's internal `C3Di_UpdateContext`
+to flush the render target, viewport, eye delta and pending program/transform state in front of and
+inside the recorded left-eye list, then resubmit that list for the right eye. That relies on what
+`C3Di_UpdateContext` emits, which is not public API.
+
+citro3d is **not** vendored in this tree (`lib/` holds only `ultralib`): `-lcitro3d` links the devkitPro
+package's `$(DEVKITPRO)/libctru/lib/libcitro3d.a`, and the headers come from `$(DEVKITPRO)/libctru/include`.
+The installed package, from the devkitPro pacman database:
+
+```
+$ dkp-pacman -Q citro3d libctru
+citro3d 1.7.1-2
+libctru 2.7.0-1
+$ sha1sum /opt/devkitpro/libctru/lib/libcitro3d.a
+8125347cd16c171159bca14a7aa2bad61d4786cc  /opt/devkitpro/libctru/lib/libcitro3d.a
+```
+
+citro3d exposes no version macro (no `VERSION` in `citro3d.h` or `c3d/*.h`), so a compile-time check is not
+possible. Instead the release artifacts check the installed package (Makefile.3ds, `CITRO3D_PIN ?= 1.7.1-2`,
+read from `$(DEVKITPRO)/pacman/var/lib/pacman/local/citro3d-*/desc` in the same stamp as the alignment
+gate): a CIA or release 3dsx built against any other citro3d fails with "[release] FAILED: citro3d <found>
+installed, the eye replay was verified on 1.7.1-2", so the replay cannot change under us without a
+deliberate bump of `CITRO3D_PIN` (which should come with a left/right capture A/B on hardware). Checked:
+`release-3dsx` prints "[release] citro3d 1.7.1-2 (pinned 1.7.1-2)" and builds; with `CITRO3D_PIN=1.7.2-1`
+it stops. Every appliance capture in this document was built against this installed citro3d 1.7.1-2.
+
+The 3D-slider-down (mono) capture remains an owner look-test: the slider position is physical.
+
 ## Still open (not closable here)
 
 - No Old-3DS hardware captures (texture residency, VBO retention, right-eye command-list replay, both
