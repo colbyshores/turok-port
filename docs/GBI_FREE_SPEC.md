@@ -3,7 +3,7 @@
 Status: complete. The interpreter (Fast3D `gfx_pc.cpp` + `gfx_cc.cpp`) is deleted;
 this document records what was built, not what is planned. The migration process
 docs (playbook, ledger, per-iteration reviews) were retired with it; per-decision
-rationale lives in `docs/gbi-free/findings/` (cited by code comments).
+rationale lives in the vault (`10-projects/turok/findings/`, index in `docs/gbi-free/FINDINGS_INDEX.md`; cited by code comments).
 
 Scope: Turok: Dinosaur Hunter, PC (OpenGL) + 3DS (Citro3D/PICA200).
 

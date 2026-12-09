@@ -256,7 +256,7 @@ and never a harness build.
   `20-runbooks/3ds-autonomous-hardware-profiling-loop.md`; read the
   vault's `30-architecture/patterns/` and `50-tooling/` before
   architecture/tooling answers.
-- In-repo findings: `docs/gbi-free/findings/` (per-iteration evidence,
+- In-repo findings: vault `10-projects/turok/findings/` (index: `docs/gbi-free/FINDINGS_INDEX.md`) (per-iteration evidence,
   esp. `phase5b-*` for the bake, `pd-revision-4-resource-ownership.md`
   for the ledger), `docs/3DS_PERFORMANCE.md`.
 - Sister projects with solved analogues: `/mnt/nas/Development/mdk-sdl`
