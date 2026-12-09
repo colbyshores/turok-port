@@ -466,6 +466,8 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
+/* texels == NULL means "name an existing hash only": a dedup hit returns (and takes a reference on) the
+ * live texture; a miss returns TGFX_NULL and creates nothing, on every backend. */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
 int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
