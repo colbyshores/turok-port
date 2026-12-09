@@ -3253,7 +3253,11 @@ static TGfxTex on16_tex_full(void *image, void *opacity, int w, int h, const int
 		if (t == TGFX_NULL)
 		{
 			if (slot < s_on16_ntex)
+			{
 				s_on16_hash[slot] = 0;	/* slot was emptied above */
+				if (s_on16_ntex == ONSCRN_NATIVE_TEXES)
+					s_on16_next--;	/* recycle path: retry this emptied slot, do not destroy another live texture */
+			}
 			return TGFX_NULL;
 		}
 		if (slot >= s_on16_ntex)

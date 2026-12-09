@@ -146,7 +146,15 @@ static void c3d_exp_drop(C3dMesh *m) {
         if (s_nretire == s_capretire) {
             int nc = s_capretire ? s_capretire * 2 : 256;
             C3dRetire *a = (C3dRetire *)realloc(s_retire, (size_t)nc * sizeof *a);
-            if (!a) { s_ret_fail++; goto done; }   /* leak the span rather than free it under the GPU */
+            if (!a) {
+                /* Leak the span rather than free it under the GPU. It will never reach the retire
+                 * list, so tgfx_c3d_exp_retire never subtracts it: do it here, or the 2 MB budget
+                 * shrinks permanently by every leaked span. The bytes stay leaked; only the live
+                 * accounting (budget gate) is corrected. */
+                s_ret_fail++;
+                s_ret_live_n--; s_ret_live_b -= (uint32_t)m->ni * 40 + 40;
+                goto done;
+            }
             s_retire = a; s_capretire = nc;
         }
         s_retire[s_nretire].p = m->exp_raw;
@@ -254,9 +262,9 @@ static int s_texidx_bad;
  * handle, hash, owner refs and perm_fail stay, `ok` drops to 0 so tgfx_tex_alive is false, and the
  * texture loader's next create re-uploads into the same slot (the hydrate branch of tgfx_tex_create).
  * Only C3D_TEXCLS_EVICTABLE textures are candidates.
- * Frame order: the game's build phase (texture loader: tgfx_tex_create / tgfx_tex_alive), then the
- * frame reset (after C3D_FrameBegin(SYNCDRAW) has drained the GPU), then the replay that stages and
- * queues the draws, executed in end_frame. Build-phase uses stamp C3D_TEXPOOL_NEXT, the replay they
+ * Frame order: the frame reset (after C3D_FrameBegin(SYNCDRAW) has drained the GPU), then the game's
+ * build phase (texture loader: tgfx_tex_create / tgfx_tex_alive), then the stage that replays and
+ * queues the draws, executed in end_frame (see os_shim.c, the present sequence). Build-phase uses stamp C3D_TEXPOOL_NEXT, the replay they
  * feed; staging stamps the current frame. An image unused for C3D_TEXPOOL_MIN_AGE frames has no draw
  * queued and none in flight.
  * (vault: turok/findings/texture-residency-lru-eviction) */
@@ -3582,8 +3590,10 @@ extern int turokGfxRenderFrame(void);
 /* Frame-scoped texture owner: staged draws adopt their textures under this token so a
  * texture named by a queued draw cannot be freed between staging and execution (the
  * owner flush runs at the end of native replay, before the queued cmds execute in
- * end_frame). Released here — after this frame's cmds have executed — so the pending
- * flush decrements the refs a frame later at the earliest. */
+ * end_frame). The token is released by this reset (it runs in
+ * end_frame, after this frame's cmds executed) and the release is only QUEUED; the refs drop at the
+ * next owner flush, the end of the following frame's replay, whose staged draws have re-adopted
+ * what they still use. */
 static const char s_frame_tex_owner_token;
 #define C3D_FRAME_TEX_OWNER ((const void *) &s_frame_tex_owner_token)
 
