@@ -5082,6 +5082,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	static CQuatern _ipPrevQG, _ipCurQG;      /* player m_qGround (ground-slope quat, fed into the view) */
 	static int _ipHave = 0, _ipActive = 0;
 	static CVector3 _ipLivePos; static CQuatern _ipLiveQG;   /* SIMGATE: the logic pos/ground the lerp replaced */
+	static CQuatern _sgViewAlign; static int _sgViewSaved = 0;   /* SIMGATE: the tick's m_qViewAlign */
 #endif
 #ifdef PLATFORM_PORT
 	/* PORT (M5 collision streaming): the N64 streams collision through a small cart cache, so the
@@ -5440,6 +5441,13 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 #endif
 
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the camera update derives m_qViewAlign from the view, which on a render-only frame is the
+	 * interpolated one. The player's aim reads it (CGameObjectInstance__GetAimRotation, called by the
+	 * auto-aim in CTMove__UpdateWeaponPosition) in the next tick's player update, before that tick's
+	 * camera update, so put the tick's value back after a render-only frame is drawn. */
+	if (!g_turok_logic_tick) { _sgViewAlign = pThis->m_qViewAlign; _sgViewSaved = 1; }
+#endif
 	/* 3DS harness: simC (camera: follow + collision update). */
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
 	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimCamAdd(unsigned long long);
@@ -5514,6 +5522,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
 	  if (_pl) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipCurRotY; _pl->m_qGround = _ipLiveQG; }
 	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0; }
+	if (_sgViewSaved) { pThis->m_qViewAlign = _sgViewAlign; _sgViewSaved = 0; }
 #endif
 
 	// Update Region Music
