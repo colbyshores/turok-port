@@ -3498,12 +3498,12 @@ CFrameData* CEngineApp__CreateGraphicsTask(CEngineApp *pThis)
 
 	pFData->m_DisplayListSize = (((DWORD)pThis->m_pDLP) - ((DWORD)pFData->m_pDisplayList));
 
-#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
-	{ extern void *fopen(const char*,const char*); extern int fprintf(void*,const char*,...); extern int fclose(void*); extern int getpid(void);
-	  static long _mx=-1;
+#ifdef PLATFORM_PORT
+	{ extern int fprintf(void*,const char*,...); extern void *stderr;
+	  static long _mx=0;
 	  long _n = pThis->m_pDLP - pFData->m_pDisplayList;
-	  if (_n > _mx) { void *_f = fopen("/tmp/q1_dlmax.log","a"); _mx = _n;
-	    if (_f) { fprintf(_f,"%d %ld\n",getpid(),_n); fclose(_f); } } }
+	  if (_n > _mx) { _mx = _n; if(_n>=GLIST_LEN) fprintf(stderr,"[dlcount] new max %ld / GLIST_LEN=%d  *** OVERFLOW — corrupting adjacent memory ***\n",
+	    _n, GLIST_LEN); } }
 #endif
 
 #ifndef MAKE_CART
