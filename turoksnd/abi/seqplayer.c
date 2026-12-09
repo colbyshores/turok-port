@@ -45,6 +45,7 @@
 
 
 static  ALMicroTime     __seqpVoiceHandler(void *node);
+static  ALMicroTime     __seqpNextEvent(ALSeqPlayer *seqp);
 static  void            __handleMIDIMsg(ALSeqPlayer *seqp, ALEvent *event);
 static  void            __handleMetaMsg(ALSeqPlayer *seqp, ALEvent *event);
 static	void		__handleNextSeqEvent(ALSeqPlayer *seqp);
@@ -59,6 +60,7 @@ void alSeqpNew(ALSeqPlayer *seqp, ALSeqpConfig *c)
     ALEventListItem     *items;
     ALVoiceState        *vs;
     ALVoiceState        *voices;
+    ALEvent             evt;
     ALHeap *hp = c->heap;    
     
     /*
@@ -112,6 +114,13 @@ void alSeqpNew(ALSeqPlayer *seqp, ALSeqpConfig *c)
     alEvtqNew(&seqp->evtq, items, c->maxEvents);
 
     /*
+     * the queue holds the API event from the start (see __seqpNextEvent);
+     * the handler's first call takes this one
+     */
+    evt.type = AL_SEQP_API_EVT;
+    alEvtqPostEvent(&seqp->evtq, &evt, seqp->frameTime);
+
+    /*
      * add ourselves to the driver
      */
     seqp->node.next       = NULL;
@@ -143,8 +152,7 @@ ALMicroTime __seqpVoiceHandler(void *node)
               break;
 
 	  case (AL_SEQP_API_EVT):
-              evt.type = AL_SEQP_API_EVT;
-              alEvtqPostEvent(&seqp->evtq, (ALEvent *)&evt, seqp->frameTime);
+              /* nothing to do: __seqpNextEvent put the next one on the queue */
               break;
 
 	  case (AL_NOTE_END_EVT):
@@ -316,7 +324,7 @@ ALMicroTime __seqpVoiceHandler(void *node)
               break;
         }
 
-	seqp->nextDelta = alEvtqNextEvent (&seqp->evtq, &seqp->nextEvent);
+	seqp->nextDelta = __seqpNextEvent(seqp);
 	
     } while (seqp->nextDelta == 0);
 
@@ -325,6 +333,27 @@ ALMicroTime __seqpVoiceHandler(void *node)
      */
     seqp->curTime += seqp->nextDelta;	/* Update the player's current time. */
     return seqp->nextDelta;
+}
+
+/*
+ * Take the next event off the queue. The API event is the one that brings the
+ * handler back every frameTime, and the handler loops until it reads an event
+ * with a delta, so the queue must always hold it: an empty queue reads as type
+ * -1, delta 0, for ever. It goes back on the queue here, into the item
+ * alEvtqNextEvent has just freed, so the post cannot fail when the application
+ * has filled every other item. Both calls run under the lock the caller holds.
+ */
+static ALMicroTime __seqpNextEvent(ALSeqPlayer *seqp)
+{
+    ALEvent         evt;
+    ALMicroTime     delta;
+
+    delta = alEvtqNextEvent(&seqp->evtq, &seqp->nextEvent);
+    if (seqp->nextEvent.type == AL_SEQP_API_EVT) {
+        evt.type = AL_SEQP_API_EVT;
+        alEvtqPostEvent(&seqp->evtq, &evt, seqp->frameTime);
+    }
+    return delta;
 }
 
 

@@ -64,7 +64,7 @@ void alSndpNew(ALSndPlayer *sndp, ALSndpConfig *c)
      */
     evt.type = AL_SNDP_API_EVT;
     alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, sndp->frameTime);
-    sndp->nextDelta = alEvtqNextEvent(&sndp->evtq, &sndp->nextEvent);
+    sndp->nextDelta = _sndpNextEvent(sndp);
 
 }
 
@@ -74,27 +74,46 @@ void alSndpNew(ALSndPlayer *sndp, ALSndpConfig *c)
 ALMicroTime _sndpVoiceHandler(void *node)
 {
     ALSndPlayer *sndp = (ALSndPlayer *) node;
-    ALSndpEvent evt;
 
     do {
         switch (sndp->nextEvent.type) {
             case (AL_SNDP_API_EVT):
-                evt.common.type = AL_SNDP_API_EVT;
-                evt.common.state = 0;   /* was uninitialized: stack residue equal to a sound's state made
-                                         * _removeEvents drop this self-perpetuating event, and the handler
-                                         * then spun forever on an empty queue */
-                alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, sndp->frameTime);
+                /* nothing to do: _sndpNextEvent put the next one on the queue */
                 break;
 
             default:
                 _handleEvent(sndp, (ALSndpEvent *)&sndp->nextEvent);
                 break;
         }
-        sndp->nextDelta = alEvtqNextEvent(&sndp->evtq, &sndp->nextEvent);
+        sndp->nextDelta = _sndpNextEvent(sndp);
         
     } while (sndp->nextDelta == 0);
     sndp->curTime += sndp->nextDelta;
     return sndp->nextDelta;
+}
+
+/*
+ * Take the next event off the queue. The API event is the one that brings the
+ * handler back every frameTime, and the handler loops until it reads an event
+ * with a delta, so the queue must always hold it: an empty queue reads as type
+ * -1, delta 0, for ever. It goes back on the queue here, into the item
+ * alEvtqNextEvent has just freed, so the post cannot fail when the application
+ * has filled every other item. Its state is 0 so that _removeEvents never takes
+ * it for a sound's event. Both calls run under the lock the caller holds.
+ */
+static
+ALMicroTime _sndpNextEvent(ALSndPlayer *sndp)
+{
+    ALSndpEvent evt;
+    ALMicroTime delta;
+
+    delta = alEvtqNextEvent(&sndp->evtq, &sndp->nextEvent);
+    if (sndp->nextEvent.type == AL_SNDP_API_EVT) {
+        evt.common.type = AL_SNDP_API_EVT;
+        evt.common.state = 0;
+        alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, sndp->frameTime);
+    }
+    return delta;
 }
 
 void _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event) 
