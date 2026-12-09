@@ -1675,6 +1675,16 @@ contents from `M_*` and item 38's range from `E_*`.
   before the appliance run. **Follow-up, separate commit:** simple instances (`CGameSimpleInstance__Draw`,
   16 % of `env` at 4008) with the same slot type.
 
+**Implemented (branch `perf/p2-a2-worldretain`), deviations from the brief.** The code is one block in `geometry.c`
+(it needs the file's statics, so no `tgfx_retain.c` and no tracker accessor pairs) plus three hooks in
+`CGameStaticInstance__Draw`. The slot stores mesh + material (not whole `TGfxNativeDraw`); replay calls the
+unchanged `tgfx_native_stage_state`. Handle identity is the content hash (`tgfx_mesh_hash`, `tgfx_tex_hash`), not a
+generation counter, and residency is `tgfx_tex_alive` (which on the 3DS already stamps last use). Geometry mode is
+restored as the six bits DrawSection writes, which the last section fully determines. Animated textures are volatile only
+when `nFrame < 0` (the animation clock); an instance with `m_nTexture >= 0` is static. Look-at sections and more than
+four sections are volatile. Check mode: `TUROK_RETAIN_CHECK=1` (host) runs the slow path after every replay and compares
+the STAGEHASH field hash and the trackers; `=2` prints counters only.
+
 ### 37. DIRECT-CMD — native draws bypass citro3d's per-draw state machine
 
 - **Why:** per native draw the apply calls `C3D_TexBind` / `C3D_TexSetWrap` / `C3D_TexSetFilter`,

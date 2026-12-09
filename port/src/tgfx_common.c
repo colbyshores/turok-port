@@ -1507,11 +1507,11 @@ static uint64_t sh_f(uint64_t h, float f)
     uint32_t u; memcpy(&u, &f, sizeof u);
     return sh_u(h, u, 4);
 }
-static uint64_t stagehash_frame(void)
+static uint64_t stagehash_range(uint32_t from)
 {
     uint64_t h = 14695981039346656037ull;
     uint32_t i; int j, k;
-    for (i = 0; i < s_native_count; i++) {
+    for (i = from; i < s_native_count; i++) {
         const TGfxNativeDraw *d = &s_native_draws[i];
         h = sh_u(h, d->mesh, 4);
         h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
@@ -1541,7 +1541,7 @@ static uint64_t stagehash_frame(void)
         for (j = 0; j < 2; j++)
             for (k = 0; k < 3; k++) h = sh_f(h, d->la_coeff[j][k]);
     }
-    for (j = 0; j < s_dynn; j++) {
+    for (j = (from ? s_dynn : 0); j < s_dynn; j++) {
         const TGfxVtxDyn *v = &s_dynpool[j];
         h = sh_f(h, v->x); h = sh_f(h, v->y); h = sh_f(h, v->z);
         h = sh_f(h, v->u); h = sh_f(h, v->v);
@@ -1549,7 +1549,24 @@ static uint64_t stagehash_frame(void)
     }
     return h;
 }
+static uint64_t stagehash_frame(void) { return stagehash_range(0); }
+/* WORLD-RETAIN check mode: hash of the records staged since `from`; rewind drops them again. */
+uint64_t tgfx_native_stagehash_since(uint32_t from) { return stagehash_range(from); }
+void tgfx_native_staged_rewind(uint32_t n) { if (n < s_native_count) s_native_count = n; }
 #endif
+
+/* WORLD-RETAIN: read back a staged mesh draw (its mesh and material are all a replay needs). */
+uint32_t tgfx_native_staged_count(void) { return s_native_count; }
+uint32_t tgfx_native_geom_mode(void) { return s_nat_geom_mode; }
+int tgfx_native_staged_get(uint32_t idx1, TGfxMesh *m, TGfxMaterial *mat)
+{
+    const TGfxNativeDraw *d;
+    if (idx1 == 0 || idx1 > s_native_count) return 0;
+    d = &s_native_draws[idx1 - 1];
+    if (d->mesh == TGFX_NULL || d->kind != TGFX_STAGE_DRAW) return 0;
+    *m = d->mesh; *mat = d->mat;
+    return 1;
+}
 
 void tgfx_native_end_frame(void)
 {

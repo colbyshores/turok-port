@@ -31,6 +31,7 @@ static const char *const s_names[TENV_COUNT] = {
     [TENV_DRAWSTATS]          = "TUROK_DRAWSTATS",
     [TENV_STAGEHASH]          = "TUROK_STAGEHASH",
     [TENV_CAPONCE_CHECK]      = "TUROK_CAPONCE_CHECK",
+    [TENV_RETAIN_CHECK]       = "TUROK_RETAIN_CHECK",
 };
 
 static const char *s_value[TENV_COUNT];

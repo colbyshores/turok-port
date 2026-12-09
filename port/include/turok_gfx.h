@@ -697,6 +697,14 @@ void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word);
 /* Explicit-state entry points: the record is filled from the caller's `st` and never reads
  * inherited state. */
 uint32_t tgfx_native_stage_state(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st);
+/* WORLD-RETAIN (geometry.c): read back a staged mesh draw; handle identity checks; check-mode helpers. */
+uint32_t tgfx_native_staged_count(void);
+int      tgfx_native_staged_get(uint32_t idx1, TGfxMesh *m, TGfxMaterial *mat);   /* 0: not a mesh draw */
+uint32_t tgfx_native_geom_mode(void);
+uint64_t tgfx_mesh_hash(TGfxMesh m);    /* content hash while the handle is live, else 0 */
+uint64_t tgfx_tex_hash(TGfxTex t);
+uint64_t tgfx_native_stagehash_since(uint32_t from);   /* host only */
+void     tgfx_native_staged_rewind(uint32_t n);        /* host only */
 uint32_t tgfx_native_stage_dyn_state(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                                      int prim, const TGfxDrawState *st);
 uint32_t tgfx_native_stage_tint_state(const uint8_t rgba[4], const TGfxDrawState *st);

@@ -1581,6 +1581,14 @@ int tgfx_tex_alive(TGfxTex h) {
     s_textures[i].last_use = C3D_TEXPOOL_NEXT;
     return 1;
 }
+uint64_t tgfx_tex_hash(TGfxTex t) {
+    int i = (int) t - 1;
+    return (i >= 0 && i < s_ntex && s_textures[i].used) ? s_textures[i].hash : 0;
+}
+uint64_t tgfx_mesh_hash(TGfxMesh m) {
+    int i = (int) m - 1;
+    return (i >= 0 && i < s_nmesh && s_meshes[i].used) ? s_meshes[i].hash : 0;
+}
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
     if (i < 0 || i >= s_ntex || !s_textures[i].used) return;

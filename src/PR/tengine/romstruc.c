@@ -2276,6 +2276,9 @@ void CGameStaticInstance__TakeFromROMEfficientStaticInstance(CGameStaticInstance
 		pThis->ih.m_pCurrentRegion	= &Regions[ORDERBYTES(pSource->m_nCurrentRegion)];
 
 	pThis->m_dwFlags = ORDERBYTES(pSource->m_wFlags);	/* PORT: big-endian WORD */
+#ifdef PLATFORM_PORT
+	pThis->m_tgfxRetain = 0;
+#endif
 }
 
 /*
@@ -2372,6 +2375,9 @@ void CGameStaticInstance__TakeFromROMStaticInstance(CGameStaticInstance *pThis, 
 		pThis->ih.m_pCurrentRegion	= &Regions[ORDERBYTES(pSource->m_nCurrentRegion)];
 
 	pThis->m_dwFlags = pSource->m_bFlags;
+#ifdef PLATFORM_PORT
+	pThis->m_tgfxRetain = 0;
+#endif
 }
 
 void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
@@ -2395,6 +2401,11 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 		  && (GetApp()->m_Camera.m_Mode == CAMERA_CINEMA_TUROK_PICKUP_KEY_MODE) )
 		return ;
 
+#ifdef PLATFORM_PORT
+	if (CGeometry__RetainReplay(pThis, ppDLP, pCache, pceTextureSetsIndex))
+		return ;
+	CGeometry__RetainBegin(pThis);
+#endif
 
 	// make sure object index is current
 	pThis->m_pceObjectIndex = NULL;
@@ -2568,6 +2579,9 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 		CIndexedSet__Destruct(&isObjectIndex);
 	}
+#ifdef PLATFORM_PORT
+	CGeometry__RetainEnd(pThis);
+#endif
 }
 
 #endif
