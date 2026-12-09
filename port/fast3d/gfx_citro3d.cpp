@@ -4124,6 +4124,30 @@ static u32 eyeListClose(void) {
     return start == sEyeList ? (u32)(end - start) : 0;   // a split inside the range moved the base
 }
 
+#ifdef TUROK_CMDDUMP
+// CMDLIST-GATE instrument (plan item 37 step 0). Build-define only (Makefile.3ds CMDDUMP=1): a normal
+// build contains none of this. When `gpuprobe 1` and `capture_frame N` are set in turok.cfg, the left-eye
+// list (the words between its two C3D_FrameSplit calls) of render frame N is written raw to
+// sdmc:/3ds/turok/cmdlist_<N>.log (.log: the appliance HTTP server refuses other extensions). Mono is
+// dumped too: the eye list is forced open for that one frame. tools/pica_cmd_diff.py reads the file.
+extern "C" int g_cfg_gpuprobe;
+extern "C" int g_cfg_capture_frame;
+extern "C" int turokGfxRenderFrame(void);
+extern "C" int g_turok_cmddump_live;   // port/src/tgfx_c3d.c reads it: 1 while the dump frame's left eye is replayed
+int g_turok_cmddump_live;
+static bool cmdDumpWanted(void) {
+    return g_cfg_gpuprobe && g_cfg_capture_frame >= 0 && turokGfxRenderFrame() == g_cfg_capture_frame;
+}
+static void cmdDumpWrite(const u32 *words, u32 n) {
+    char path[96];
+    snprintf(path, sizeof path, "sdmc:/3ds/turok/cmdlist_%d.log", g_cfg_capture_frame);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite(words, 4, n, f);
+    fclose(f);
+}
+#endif
+
 // §7.1 3b — render one eye WITH the framebuffer effect via a pure FORWARD chain of C3D_FrameDrawOn
 // switches (no FrameSplit, never returning to a prior target — the only reliable mid-frame pattern on C3D;
 // the old "snapshot then return to sGameFbRT" round-trip corrupted sGameFbTex → the static twitch, and even
@@ -4235,6 +4259,10 @@ static void gfx_citro3d_end_frame(void) {
     /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame,
      * stereo, the direct path, and no probe (a probe's draw carries its eye transform in its matrix). */
     bool eyeList = sInFrame && stereo && !useIndirect && !g_cfg_nativedrawprobe;
+#ifdef TUROK_CMDDUMP
+    const bool cmdDump = cmdDumpWanted() && sInFrame && !useIndirect && !g_cfg_nativedrawprobe;
+    if (cmdDump) eyeList = true;
+#endif
     u32 eyeWords = 0;
     if (sEyeDeltaSet) { tgfx_c3d_native_eye(0.f, 0.f); sEyeDeltaSet = false; }
     HWI_CNT(HWC_STEREO, stereo ? 1 : 0);   // INSTR
@@ -4245,8 +4273,17 @@ static void gfx_citro3d_end_frame(void) {
         C3D_RenderTargetClear(left, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
         C3D_FrameDrawOn(left);
         if (eyeList) eyeList = eyeListOpen();
+#ifdef TUROK_CMDDUMP
+        g_turok_cmddump_live = cmdDump;
+#endif
         replayRange(&tf, 0, sCmdCount);
+#ifdef TUROK_CMDDUMP
+        g_turok_cmddump_live = 0;
+#endif
         if (eyeList) eyeWords = eyeListClose();
+#ifdef TUROK_CMDDUMP
+        if (cmdDump && eyeWords) cmdDumpWrite(sEyeList, eyeWords);
+#endif
     }
     HWI_END(HWB_EYEL, _hw_eL); }
 
@@ -4267,7 +4304,7 @@ static void gfx_citro3d_end_frame(void) {
             } else {
                 C3D_RenderTargetClear(right, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
                 C3D_FrameDrawOn(right);
-                if (eyeWords) {
+                if (eyeWords && stereo) {
                     /* buildTransform's eyes differ only in row 1's z and w terms. */
                     tgfx_c3d_native_eye(tf.r[1].z - tfL.r[1].z, tf.r[1].w - tfL.r[1].w);
                     sEyeDeltaSet = true;

@@ -111,6 +111,17 @@ ifeq ($(TEXPOOL_STRESS),1)
 CBASE   += -DTUROK_TEXPOOL_STRESS
 endif
 
+# CMDDUMP=1: the CMDLIST-GATE instrument (gfx_citro3d.cpp cmdDump*, `gpuprobe` cfg key). CMDDUMP_PERTURB=n
+# additionally flips one TEV constant bit in the nth env write of the dump frame (gate self-test).
+# Neither ever ships: `release` refuses CMDDUMP.
+ifeq ($(CMDDUMP),1)
+CBASE   += -DTUROK_CMDDUMP
+CXXBASE += -DTUROK_CMDDUMP
+ifneq ($(CMDDUMP_PERTURB),)
+CBASE   += -DTUROK_CMDDUMP_PERTURB=$(CMDDUMP_PERTURB)
+endif
+endif
+
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
@@ -309,6 +320,9 @@ ifdef TUROK_AUTOQUIT
 endif
 ifneq ($(strip $(VERIFY_CFLAGS)),)
 	$(error VERIFY_CFLAGS must never ship: it is for tools/verify_identical.sh only)
+endif
+ifeq ($(CMDDUMP),1)
+	$(error CMDDUMP must never ship: it is the CMDLIST-GATE instrument)
 endif
 ifeq ($(TEXPOOL_STRESS),1)
 	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)
