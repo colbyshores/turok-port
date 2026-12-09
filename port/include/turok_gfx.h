@@ -325,11 +325,10 @@ void tgfx_clear_depth_apply(void);                            /* executor (repla
  * Fast3D owns the frame (a `TUROK_GBI_DL=1` build, i.e. the fill rects are still in the display list),
  * 1 when they are compiled out (`TUROK_GBI_DL=0`) and the native path MUST clear instead. Keeping the
  * two facts on one switch is deliberate — a build cannot compile the clear away and still believe
- * Fast3D performs it. `TUROK_NATIVE_FRAMEOWN` overrides for instrumentation only (with the rects still
- * emitted BOTH clears run, and the rects win, being later in the stream).
+ * Fast3D performs it.
  *
  * The band decomposition lives in ONE place (`tgfx_frame_clear_bands`, tgfx_common.c) and is
- * validated without a GPU by `TUROK_NATIVE_FRAMETEST=1`. Coordinates are the game's own
+ * validated without a GPU by `TUROK_SELFTEST=frame`. Coordinates are the game's own
  * 320x240 display space (SCREEN_WD/SCREEN_HT) because that is the space the fill rects use;
  * `tgfx_frame_clear_apply()` takes the real target size and scales, exactly like Fast3D's
  * RATIO_X/RATIO_Y conversion of those same rects. */
@@ -525,7 +524,7 @@ void tgfx_owner_end(void);
 void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
 int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
 int  tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle);  /* adopt under an explicit owner, restoring the current one */
-int  tgfx_owner_selftest(void);   /* TUROK_NATIVE_OWNERTEST=1: falsifiable ownership contract */
+int  tgfx_owner_selftest(void);   /* TUROK_SELFTEST=owner: falsifiable ownership contract */
 void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak probe) */
 
 /* ---------- Fast3D ⇄ native shared-GPU-state invalidation (PD-revision 1) ----------
@@ -587,41 +586,12 @@ int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a st
  * ERASE the sky/HUD/particles/map instead of migrating them. Each consumer asks about its OWN seam. */
 int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for THIS seam exists here */
 
-/* ★ GBI-free 3DS-3b — the 3DS native-draw QUEUE flag word (shared constant: the recorder lives in
+/* ★ GBI-free 3DS-3b/3c — the 3DS native-draw QUEUE flag word (shared constant: the recorder lives in
  * port/fast3d/gfx_citro3d.cpp and the backend half in port/src/tgfx_c3d.c).
- * bit0 = this queued draw is the 3DS-3 probe: flat-fill TEV (stage0 REPLACE(CONSTANT), stages 1..5
- * pass-through) + no depth/blend/alpha. Once 3DS-3c records the material's C3dMatPlan per cmd the flag
- * goes away — a real draw carries its material, not a probe tag. */
-#define TGFX3DS_NATF_PROBE_REPLACE 0x1u
-/* ★ GBI-free 3DS-4 — the same probe, TEXTURED: stage0 REPLACE(TEXTURE0) instead of REPLACE(CONSTANT),
- * so a rasterized sample of a known 8x8 quadrant image is what answers "did the decode + PICA tile
- * order + channel order land right". Only the GPU can answer that; the CPU-side round-trip self-test
- * (tgfx_c3d_tex_selftest) proves the permutation is a bijection but not that PICA agrees with it. */
-#define TGFX3DS_NATF_PROBE_TEXTURE 0x2u
-/* ★ GBI-free 3DS-3c — a REAL draw, not a probe: the cmd carries an index into the backend's per-frame
- * retained-material table (`tgfx_c3d_apply_native_draw`), so TEV/blend/depth/cull/alpha and the folded
- * PRIM/ENV constant come from the material's own plan. The probe flags above stay for the device
- * instruments that answer narrower questions; this one is the world path. */
+ * A real draw: the cmd carries an index into the backend's per-frame retained-material table
+ * (`tgfx_c3d_apply_native_draw`), so TEV/blend/depth/cull/alpha and the folded PRIM/ENV constant come
+ * from the material's own plan. Every queued native draw carries this flag. */
 #define TGFX3DS_NATF_WORLD 0x4u
-/* ★ GBI-free 3DS-6 probe mode 6 — a WORLD draw whose PLAN is applied in full but whose TEV chain is then
- * replaced by a flat REPLACE(CONSTANT) (see tgfx_c3d_flat_tev). Mode 5 proved the world's vertices /
- * transform / viewport / queue reach the rasterizer under a probe state that also disabled the plan's
- * depth/blend/alpha; mode 6 keeps the plan's state + uniforms and changes only the TEV chain, which is
- * the one split mode 5 could not make. Always OR-ed with TGFX3DS_NATF_WORLD. */
-#define TGFX3DS_NATF_PROBE_PLANFLAT 0x8u
-/* ★ GBI-free 3DS-6 probe mode 7 — mode 6 with ONE state variable changed: the plan's CULL FACE is
- * relaxed to GPU_CULL_NONE after the plan is applied (depth/blend/alpha stay the plan's own). The native
- * mesh keeps the game's own index winding and the PC/GL arm culls with it successfully, but PICA's
- * screen-space winding is not GL's (the port rotates the panel in the vertex transform and PICA's
- * framebuffer y runs the other way), so "cull this triangle set" is the one state the native arm has never
- * exercised on real silicon — the 3DS-6 TEMP (`cull = GPU_CULL_NONE`) masked it for every capture so far.
- * Mode 7 separates "cull removes the world" from "the plan's uniform path removes it" in one boot. */
-#define TGFX3DS_NATF_PROBE_NOCULL 0x10u
-/* ★ GBI-free 3DS-6 probe mode 8 — mode 7 plus the plan's DEPTH TEST relaxed. With the cull face already
- * eliminated by mode 7, this is the last fixed-function state that can reject a fragment a flat TEV would
- * paint: PICA's compare is GEQUAL here and the native vertex stage remaps clip z into PICA's [-w,0] range,
- * so a depth buffer cleared to FAR rejects every native fragment before the TEV runs. */
-#define TGFX3DS_NATF_PROBE_NODEPTH 0x20u
 /* ★ GBI-free 3DS-7c — a SCREEN-SPACE 2-D draw (S10 HUD/text/menus, S13 tint). The vertices are already
  * in clip/NDC space (the game's own `tgfx_hud_ndc`, or -1..1 for a tint), so the replay must NOT apply the
  * frame's EYE transform: a 2-D draw has no parallax, and shearing it for the second eye is exactly the
@@ -630,30 +600,6 @@ int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for TH
  * conventions — no half-texel centre bias (gfx_pc.cpp gfx_dp_texture_rectangle builds a rect's verts with
  * no `+0.5`; tgfx_gl.c:2785 zeroes its uvBias for the same reason). */
 #define TGFX3DS_NATF_2D 0x40u
-/* 3DS-6 mode 6's TEV-only override, called by the replay after the world plan has been applied. */
-void     tgfx_c3d_flat_tev(uint32_t abgr);
-/* 3DS-6 mode 7's single-variable override: drop the plan's cull face, keep everything else. */
-void     tgfx_c3d_relax_cull(void);
-/* 3DS-6 mode 8's: drop the plan's depth test, keep everything else. */
-void     tgfx_c3d_relax_depth(void);
-/* ★ 3DS-6 mode 11 — depth test ENABLED with compare ALWAYS: separates "the compare rejects" from
- * "enabling the test is itself the eraser". See the comment above the implementation. */
-void     tgfx_c3d_depth_always(void);
-/* ★ 3DS-6 mode 12 — the compare-fix counterfactual: shipped plan, write mask correct, compare back to
- * GEQUAL. Separates "the inverted compare was fatal too" from "the mask was the whole story". */
-void     tgfx_c3d_depth_gequal(void);
-/* ★ 3DS-6 mode 10 — the TEXEL-VISIBILITY split. Mode 9 (in stream order, real plan, flat red TEV,
- * cull+depth relaxed) painted the world's own silhouette, which says the plan's STATE and its UNIFORM
- * path are intact and leaves the plan's TEV arithmetic as the eraser — but "erased" and "painted a
- * colour the backdrop already holds" are still indistinguishable from the frame alone. This override
- * replaces the resolved chain with ONE term the eye can read: stage 0 = REPLACE(TEXTURE0), stages 1-5
- * pass-through. Everything the plan programmed stays (blend, depth, cull, the texture bind, the UV
- * uniforms), so the capture answers the next question directly: a textured world means the texel and
- * the texcoord path reach the fragment and the defect is in the combiner arithmetic above them; a FLAT
- * world means unit 0 / the UV path is the surface (unbound sampler, zero scale, one texel). The plan's
- * alpha TEST is dropped for the probe only: the question is whether the texel arrives, not whether the
- * plan's cutout would keep it. */
-void     tgfx_c3d_tex0_tev(void);
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */

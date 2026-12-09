@@ -5,6 +5,7 @@
 #if !defined(PLATFORM_3DS)
 
 #include <stdlib.h>
+#include <string.h>
 
 static const char *const s_names[TENV_COUNT] = {
     [TENV_TEX_CENSUS]           = "TUROK_TEX_CENSUS",
@@ -33,6 +34,8 @@ static const char *const s_names[TENV_COUNT] = {
     [TENV_CAPONCE_CHECK]      = "TUROK_CAPONCE_CHECK",
     [TENV_RETAIN_CHECK]       = "TUROK_RETAIN_CHECK",
     [TENV_SECT_CHECK]         = "TUROK_SECT_CHECK",
+    [TENV_NATIVE_RANGE]       = "TUROK_NATIVE_RANGE",
+    [TENV_SELFTEST]           = "TUROK_SELFTEST",
 };
 
 static const char *s_value[TENV_COUNT];
@@ -47,11 +50,30 @@ const char *turokEnv(TurokEnvId id)
     return ((unsigned) id < TENV_COUNT) ? s_value[id] : NULL;
 }
 
+int turokEnvHasWord(TurokEnvId id, const char *name)
+{
+    const char *p = turokEnv(id);
+    size_t n = strlen(name);
+    while (p && *p) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t) (e - p) : strlen(p);
+        if (len == n && strncmp(p, name, n) == 0) return 1;
+        p = e ? e + 1 : NULL;
+    }
+    return 0;
+}
+
 #else
 /* No environment on the 3DS: every switch reads as unset, with no libc getenv walk. */
 const char *turokEnv(TurokEnvId id)
 {
     (void) id;
     return (const char *) 0;
+}
+
+int turokEnvHasWord(TurokEnvId id, const char *name)
+{
+    (void) id; (void) name;
+    return 0;
 }
 #endif

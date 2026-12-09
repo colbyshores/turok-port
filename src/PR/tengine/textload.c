@@ -767,57 +767,6 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		currentTileFlagsV = TileFlagsV;
 
 #ifdef PLATFORM_PORT
-		/* ★ 3DS-6 (iter 171) — THE ENGINE-SIDE TEXTURE-CHANGE EVENT CENSUS, and it lives HERE
-		 * because this block is the one thing BOTH arms run. The two arm-specific censuses
-		 * (`[gbitx]` at the reference upload, `[nattx]` at the native create) count different
-		 * populations BY CONSTRUCTION — the reference uploads at DRAW time through its own
-		 * source-address cache, the native path creates at this event — so their counts cannot
-		 * be compared (findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md
-		 * §4 read a 36-vs-28 distinct-content gap off them). This line fires on the ENGINE's
-		 * decision (`loadBitmap || loadPalette`), which is arm-independent: if the two arms walk
-		 * the same sections in the same order, the token sequence and the running hash are
-		 * identical, and any divergence is located by its index. `tok` hashes the identity a
-		 * comparison needs — format, dims, bitmap/palette INDEX and the first 4 bytes of each
-		 * block (NOT the texture-set POINTER: cart addresses differ between arms) — and `h` is
-		 * the cumulative FNV so one mismatched token shifts every later line.
-		 * Volume is bounded (every event for i<64, then every 8th): boot.log is opened/closed
-		 * per line on the 3DS, so an unbounded per-event log would change the very timing the
-		 * capture depends on. TUROK_TRACE is a no-op off-3DS and gated on `debug 1` there.
-	 * Gated on nocensus==0 (exp/game-split): the attribution work is banked in the
-	 * vault; per-event snprintf+log has no place in a pace run.
-	 * ★ HARNESS-ONLY: this census writes a boot.log line (SD fflush) per texture switch;
-	 * measured on the appliance temple cinematic it cost ~500ms/frame of the ~1500ms
-	 * present (texd 500-770ms -> 10-13ms with it muted). A dev instrument has no place
-	 * in a release build's inner texture path, whatever the cfg says. */
-#ifdef TUROK_HW_HARNESS
-		{ extern int g_cfg_nocensus; if (!g_cfg_nocensus) {
-			static unsigned int	s_ev_n, s_ev_h = 2166136261u;
-			unsigned int		tok, w1 = 0;
-			int				i2;
-
-			tok = (unsigned int) pFormat->m_Format
-				^ ((unsigned int) pFormat->m_WidthShift << 8)
-				^ ((unsigned int) pFormat->m_HeightShift << 12)
-				^ ((unsigned int) nBitmap << 16)
-				^ ((unsigned int) nPalette << 20)
-				^ ((unsigned int) loadBitmap << 24)
-				^ ((unsigned int) loadPalette << 25);
-			for (i2 = 0; i2 < 4; i2++) w1 = (w1 << 8) | ((const unsigned char *) pBitmap)[i2];
-			tok = (tok * 16777619u) ^ w1;
-			if (nPalettes)
-				for (i2 = 0; i2 < 4; i2++) tok = (tok * 16777619u) ^ ((const unsigned char *) pPalette)[i2];
-			s_ev_h = (s_ev_h ^ tok) * 16777619u;
-			if (s_ev_n < 64 || (s_ev_n & 7u) == 0)
-			{
-				char line[112];
-				snprintf(line, sizeof line, "[gbitex] i=%u tok=%08x h=%08x bmp=%d pal=%d",
-						s_ev_n, tok, s_ev_h, nBitmap, nPalette);
-				TUROK_TRACE(line);
-			}
-			s_ev_n++;
-		} }
-#endif /* TUROK_HW_HARNESS */
-
 		/* GBI-free S2: the engine's own cache just decided the bitmap/palette changed —
 		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
 		 * PD-revision 4: the texture is owned by the texture-set cache entry, so it is

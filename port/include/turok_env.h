@@ -33,9 +33,14 @@ typedef enum TurokEnvId {
     TENV_CAPONCE_CHECK,         /* TUROK_CAPONCE_CHECK: self-check of the cached light publish and MP */
     TENV_RETAIN_CHECK,          /* TUROK_RETAIN_CHECK: 1 = WORLD-RETAIN replay-vs-slow-path check, 2 = counters (host) */
     TENV_SECT_CHECK,            /* TUROK_SECT_CHECK: 1 = SECTION-FAST replay-vs-slow-path check, 2 = counters (host) */
+    TENV_NATIVE_RANGE,          /* TUROK_NATIVE_RANGE: "a,b" replays only staged records [a,b) */
+    TENV_SELFTEST,              /* TUROK_SELFTEST: comma list of renderer self-tests to run: clip,frame,owner */
     TENV_COUNT
 } TurokEnvId;
 
 const char *turokEnv(TurokEnvId id);
+
+/* 1 when `name` is one of the comma-separated words of the variable's value, else 0. */
+int turokEnvHasWord(TurokEnvId id, const char *name);
 
 #endif

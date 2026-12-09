@@ -79,12 +79,8 @@ int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opco
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
 int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
 int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever `debug 1`); implies `debug 1` so the results reach boot.log. Dev key `selftest`. */
-int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
-                                         (bbox/owner/shade walks, binding census) while keeping the
-                                         lifecycle boot.log. The census already banked its findings;
-                                         this is the pace instrument for the soak (the census costs
-                                         ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
-                                         turok.cfg key: `nocensus 1`. */
+int   g_cfg_nocensus     = 0;        /* RETAINED NO-OP: the 3DS-6 census this muted is deleted. The variable and the `nocensus`
+                                         key stay because the hardware-harness overlay assigns the variable; nothing reads it. */
 #ifdef PLATFORM_3DS
 int   g_cfg_c3ddiet = 7;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
                                         (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (the default: same command words as stock,
@@ -98,14 +94,6 @@ int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does no
                                         GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
                                         Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
 #endif
-int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE known magenta triangle through the
-                                        native Citro3D program/BufInfo/AttrInfo path at the end of every frame;
-                                        2 = draw a full-screen TEXTURED quad instead (REPLACE(TEXTURE0) over an
-                                        8x8 quadrant image), which is the only observation that can confirm the
-                                        N64->PICA texture decode/tile/channel order on the GPU (3DS-4). This is
-                                        the only way to observe the native draw machinery on device before the
-                                        world path is wired into gfx_citro3d's command stream (3DS-3b). 0 = OFF
-                                        (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
 int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
 int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
 int   g_cfg_bake_swz      = 0;       /* Phase 5b (wiring step 3): 1 = consume the PRE-SWIZZLED texture bake (tools/bake_3ds.py --emit-swz) — a hit is C3D_TexInit(fmt) + memcpy instead of decode->tile. Default 0: the 39 MiB RGBA8 / 17 MiB 16-bit payloads are the same open flash-size decision as the linear bake. turok.cfg `bake_swz`; $TUROK_BAKE_SWZ overrides, $TUROK_BAKE_SWZPFX names the file prefix. */
@@ -617,7 +605,6 @@ static const CfgKey s_keys[] = {
     { "bake_mesh",         CK_BOOL, CC_DEV, 0, &g_cfg_bake_mesh },
     { "bake_swz",          CK_BOOL, CC_DEV, 0, &g_cfg_bake_swz },
     /* native renderer levers */
-    { "nativedrawprobe",   CK_INT,  CC_DEV, 0, &g_cfg_nativedrawprobe },
     { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
     { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
     { "nativefog",         CK_INT,  CC_DEV, 0, &g_cfg_nativefog },

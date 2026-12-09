@@ -53,28 +53,12 @@ extern "C" void plat3dsBootLog(const char *msg); // sys_3ds.c — boot/diagnosti
 extern "C" void plat3dsHeapProbe(const char *tag); // sys_3ds.c — main-heap + linear-heap probe
 extern "C" volatile const char *g_turok_phase;   // os_shim.c — freeze-watchdog phase breadcrumb
 extern "C" int g_cfg_renderstub;                  // config.c — turok.cfg `renderstub`; 1 = suppress ALL GPU
-extern "C" int g_cfg_nativedrawprobe;             // config.c — turok.cfg `nativedrawprobe`; 1 = draw the GBI-free
-                                                   // 3DS-3 native-draw probe triangle (see tgfx_c3d.c)
-extern "C" void tgfx_c3d_probe_queue(void);        // port/src/tgfx_c3d.c (PLATFORM_3DS) — 3DS-3b: RECORD the
-                                                   // probe as a native cmd (drawn by replayRange, in stream order)
 extern "C" int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm); // port/src/tgfx_c3d.c — apply a retained native MATERIAL; 0 = do not draw (e.g. required texture has no GPU image)
                                                    // constant), bind its texture, and upload the vertex uniforms for this cmd.
 extern "C" void tgfx_c3d_native_frame_reset(void);  // port/src/tgfx_c3d.c — drop the frame's retained native materials
-extern "C" void tgfx_c3d_relax_cull(void);          // port/src/tgfx_c3d.c — 3DS-6 mode 7: drop the plan's cull face only.
-extern "C" void tgfx_c3d_relax_depth(void);         // port/src/tgfx_c3d.c — 3DS-6 mode 8: drop the plan's depth test only.
 
 extern "C" void tgfx_c3d_native_draw_2d(int on);  // port/src/tgfx_c3d.c — 3DS-7c: mark the NEXT replayed draw as
                                                    // screen-space 2-D (no half-texel centre bias); the apply clears it.
-extern "C" void tgfx_c3d_flat_tev(uint32_t abgr);  // port/src/tgfx_c3d.c — 3DS-6 mode 6: replace ONLY the six TEV
-                                                   //   stages of the applied plan with a flat REPLACE(CONSTANT).
-extern "C" void tgfx_c3d_tex0_tev(void);            // port/src/tgfx_c3d.c — 3DS-6 mode 10: replace the chain with
-                                                   //   REPLACE(TEXTURE0) only (the texel-visibility split; plan
-                                                   //   state kept).
-extern "C" void tgfx_c3d_depth_always(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 11: depth test ON, compare
-                                                   //   ALWAYS (separates "the compare rejects" from "enabling
-                                                   //   the test is itself the eraser").
-extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3DS-6 mode 12: the GEQUAL counterfactual.
-                                                   // its blend/depth/cull/alpha-test and vertex uniforms intact.
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
 extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
 extern "C" void tgfx_mat_invalidate_alpha(void);    // ... alpha test only (depth-clear quad writes AlphaTest(false))
@@ -94,12 +78,6 @@ extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3
 // Fast3D arm had left in stage 0 (uniform (80,80,64), the world's last constant) instead of its own
 // prim(64,128,255). So: applyCmdState drops the native shadow (below), and the native apply path drops
 // this one (already, via cmdStateInvalidate() after every native cmd).
-extern "C" void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *tfm); // port/src/tgfx_c3d.c — bind the native program + its
-                                                   // vertex uniforms for the native cmd being replayed.
-                                                   // `tfm` = THIS pass's eye transform (the same matrix
-                                                   // uploaded to sUniTransform for 3D Fast3D draws), so a
-                                                   // native cmd and a Fast3D cmd in one eye cannot disagree
-                                                   // about rotation / stereo shear / warp zoom (3DS-5a).
 
 // ---------------------------------------------------------------------------
 // Tunables
@@ -274,54 +252,15 @@ typedef struct {
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
-// ★ 3DS-6 (iter 161) — THE REFERENCE'S OWN FOG-CHANNEL POPULATION, counted at RECORD time.
-//
-// The native planner picks the fog factor's channel with a rule of its own
-// (`c3d_plan_alpha_consumed` + `c3d_sel_rgb_uses_shade_alpha` + `c3d_sel_alpha_uses_shade`,
-// port/src/tgfx_c3d.c:1366-1380,1619-1622), and prints its result as `natfogc pervertex=/perdraw=`.
-// Nothing has ever printed what THIS arm decides for the same draws, so "the two gates agree" was an
-// assumption, not a measurement — and a gate that disagrees is a per-draw divergence whose signature is
-// exactly a flat fog factor where the reference interpolates a gradient (or the reverse: a shade alpha
-// overwritten by a fog factor on a translucent draw). The counters below are the arm's own decision,
-// incremented where `cmd->perDrawFog`/`perVertexFog` are set, so one boot reads both populations side
-// by side.
-static int sRefFogPd, sRefFogPv, sRefFogHw, sRefFogEn, sRefFogN;
-/* ★ 3DS-6 (iter 172) — WHICH draws, not just how many. The split printed by `natfogref` says the two arms'
- * gates disagree at `warp 2000` f=300 (reference: 12 per-vertex + 3 per-draw of 23 cmds; native: 32
- * per-vertex of 32 draws), and a COUNT cannot name which predicate differs. One capped line per fogged
- * draw carries the decision's own inputs — the reference's `alphaUsed` (useAlpha | texture_edge |
- * alpha_threshold) and `alphaUsesShade` — beside the combiner id, so the disagreement is located rather
- * than inferred. Reset with the population, so line `#k` always belongs to the frame the PPM captured. */
-static int sRefFogLog;
-static int sGbDrawLog;  // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
-extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n)
-{
-    if (pd) *pd = sRefFogPd; if (pv) *pv = sRefFogPv;
-    if (hw) *hw = sRefFogHw; if (en) *en = sRefFogEn; if (n) *n = sRefFogN;
-}
-/* Zeroed from the SAME place the native arm's own per-frame counters are zeroed
- * (`tgfx_c3d_native_frame_reset`, which reads both before clearing them), so the two populations in the
- * `natfogc`/`natfogref` pair always describe one frame. */
-extern "C" void gfx_citro3d_fog_population_reset(void)
-{
-    sRefFogPd = sRefFogPv = sRefFogHw = sRefFogEn = sRefFogN = 0;
-    sRefFogLog = 0;
-}
-
 // ---------------------------------------------------------------------------
 // ★ GBI-free 3DS-3b — the native draw QUEUE.
 // ---------------------------------------------------------------------------
 // One entry per queued native draw. `mp` is the interpreter's MP_matrix (column-major, the SAME matrix
 // tgfx_gl.c hands its GL program); the object->PICA-clip compose (panel rotation + depth remap) happens
 // at REPLAY time in tgfx_c3d.c c3d_native_mvp, so the transform contract has exactly one definition.
-// `flags` bit0 = the 3DS-3 probe (flat-fill TEV), `color` = its ABGR8 fill.
-enum { NATF_PROBE_REPLACE = 0x1,    // keep in sync with TGFX3DS_NATF_PROBE_REPLACE (port/include/turok_gfx.h)
-       NATF_PROBE_TEXTURE = 0x2,    // TGFX3DS_NATF_PROBE_TEXTURE: sample a texture instead of a fill (3DS-4)
-       NATF_WORLD         = 0x4,    // TGFX3DS_NATF_WORLD: a real draw — its material is `matIdx`, not a probe tag (3DS-3c)
-       NATF_PROBE_PLANFLAT = 0x8,   // TGFX3DS_NATF_PROBE_PLANFLAT: WORLD plan applied, then only its TEV chain replaced (3DS-6 mode 6)
-       NATF_PROBE_NOCULL   = 0x10,  // TGFX3DS_NATF_PROBE_NOCULL: …and the plan's cull face relaxed (3DS-6 mode 7)
-       NATF_PROBE_NODEPTH  = 0x20,  // TGFX3DS_NATF_PROBE_NODEPTH: …and the plan's depth test relaxed (3DS-6 mode 8)
-       NATF_2D             = 0x40 }; // TGFX3DS_NATF_2D: screen-space 2-D draw — replay under the MONO transform (3DS-7c)
+// `flags` = TGFX3DS_NATF_* (port/include/turok_gfx.h); `color` is unused by the world path.
+enum { NATF_WORLD         = 0x4,    // TGFX3DS_NATF_WORLD: a real draw — its material is `matIdx` (3DS-3c)
+       NATF_2D            = 0x40 }; // TGFX3DS_NATF_2D: screen-space 2-D draw — replay under the MONO transform (3DS-7c)
 // `tex` is the C3D_Tex behind the HAL handle (opaque here: only tgfx_c3d.c dereferences it), `us`/`vs`
 // are the padded-dimension uv scale the vertex stage applies. Non-textured cmds leave tex NULL.
 // ★ `matIdx` (3DS-3c) is opaque too: 1+index into tgfx_c3d.c's per-frame retained-material array, 0 = a
@@ -939,142 +878,6 @@ extern "C" int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, con
     return native_queue_impl(NULL, first, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
 }
 
-// ★ 3DS-6 probe mode 5 — re-submit the FIRST queued WORLD native draw with a flat REPLACE fill.
-// Why this probe exists: the census (docs/gbi-free/findings/3ds6-depth-remap-and-the-clip-census.md)
-// proved the world's own vertices are in-panel and in depth range after the remap fix, yet the arm still
-// emits no fragments. Two things remain: (a) the material PLAN (TEV/blend/alpha-test) resolving to
-// something that erases the fragment, and (b) everything else (vertex fetch, mp, viewport, queue order).
-// This probe reuses (b) EXACTLY as the world produced it — the same sVbo span, the same `mp`, the same
-// DrawCmd viewport — and changes only the material to a flat REPLACE(CONSTANT) with the depth test off
-// (nativeProbeState). So the split is observable in ONE capture: a visible flat silhouette means the
-// geometry/transform/queue reached the GPU and the PLAN is what erases the world; no silhouette means
-// the surface is the vertex stream / viewport / queue rather than the plan.
-//
-// It appends one DrawCmd per world draw, each COPY-POINTING at the world draw's vertex span (no vertex
-// data is duplicated or rewritten), so it cannot perturb the frame it measures beyond the fills. Requeuing
-// ALL of them — not just the first — is what makes the result decisive: the union of the world's silhouettes
-// is exactly the coverage the plan would have had, so "the panel stays backdrop" and "the panel fills"
-// cannot be confused with "section #1 happened to be off-screen". Returns the number requeued (0 when no
-// world draw was queued this frame, which is itself the answer to a different question).
-extern "C" int gfx_citro3d_native_requeue_world(uint32_t abgr) {    int n = 0;
-    for (int i = 0; i < sCmdCount && n < 64; i++) {
-        const DrawCmd *wc = &sCmds[i];
-        const NatDraw *wn;
-        NatDraw *nn;
-        DrawCmd *nc;
-        if (!wc->natIdx) continue;
-        wn = &sNatDraws[wc->natIdx - 1];
-        if (!(wn->flags & NATF_WORLD)) continue;
-        {   /* Copy the source fields BEFORE natdraw_reserve: reserve can realloc
-             * sNatDraws, retiring the wn pointer (the diagnostic clone then read a
-             * moved-from matrix/index). Reacquire by value, never by address. */
-            float wmp[16]; memcpy(wmp, wn->mp, sizeof wmp);
-            if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
-            nn = &sNatDraws[sNatDrawCount];
-            memcpy(nn->mp, wmp, sizeof(nn->mp));
-        }
-        nn->color = abgr;
-        nn->flags = NATF_PROBE_REPLACE;           // flat fill; nativeProbeState also disables depth/cull
-        nn->tex = NULL; nn->us = nn->vs = 1.0f; nn->matIdx = 0;
-        nc = &sCmds[sCmdCount++];
-        *nc = *wc;                                // same vboOffset/vertCount/viewport as the world draw
-        nc->natIdx = (uint16_t)(sNatDrawCount + 1);
-        sNatDrawCount++;
-        n++;
-    }
-    return n;
-}
-
-// ★ 3DS-6 probe mode 6 — the world's own draw AND the world's own plan state, flat TEV only.
-// Mode 5 (above) exonerated the vertices/transform/viewport/queue with a probe state that also turned
-// the plan's depth/blend/alpha OFF, so it could not separate the plan's STATE + UNIFORM path from its
-// TEV chain. This one copies the world's `mp`, vertex span, viewport AND `matIdx` — so replay applies
-// the real plan (`tgfx_c3d_apply_native_draw`: TEV, blend/depth/cull/alpha, the folded constant, the
-// texture bind and the vertex uniforms) — and then `tgfx_c3d_flat_tev` replaces ONLY the six TEV
-// stages with REPLACE(CONSTANT red)/pass-through. Same copy-pointing discipline as mode 5: nothing the
-// draw does not already do is changed, so the probe cannot perturb the frame it measures.
-extern "C" int gfx_citro3d_native_requeue_world_plan(uint32_t abgr, uint32_t extra) {
-    int n = 0;
-    for (int i = 0; i < sCmdCount && n < 64; i++) {
-        const DrawCmd *wc = &sCmds[i];
-        const NatDraw *wn;
-        NatDraw *nn;
-        DrawCmd *nc;
-        if (!wc->natIdx) continue;
-        wn = &sNatDraws[wc->natIdx - 1];
-        if (!(wn->flags & NATF_WORLD)) continue;
-        {   /* Copy by value BEFORE reserve, exactly as in mode 5 above: reserve can
-             * move sNatDraws and retire wn (matrix and material index included). */
-            float wmp[16]; int wmat;
-            memcpy(wmp, wn->mp, sizeof wmp); wmat = wn->matIdx;
-            if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) break;
-            nn = &sNatDraws[sNatDrawCount];
-            memcpy(nn->mp, wmp, sizeof(nn->mp));
-            nn->matIdx = wmat;
-        }
-        nn->color = abgr;
-        nn->flags = NATF_WORLD | NATF_PROBE_PLANFLAT | extra;
-        nn->tex = NULL; nn->us = nn->vs = 1.0f;   // the PLAN's own bind supplies the texture, if it wants one
-        nc = &sCmds[sCmdCount++];
-        *nc = *wc;                                // same vboOffset/vertCount/viewport as the world draw
-        nc->natIdx = (uint16_t)(sNatDrawCount + 1);
-        sNatDrawCount++;
-        n++;
-    }
-    return n;
-}
-
-// Flat-fill + no fixed-function state, for the 3DS-3 probe: stage 0 = REPLACE(CONSTANT), every later
-// stage PASS-THROUGH. ★ The pass-through stages are not optional: citro3d's default stage is
-// MODULATE(TEXTURE0, PREVIOUS) and on the TOP target unit 0 still holds scene content, so the tag colour
-// gets multiplied into the scenery and reads as "no probe" (measured, iter 114).
-// ★ An ARGB/ABGR colour mix-up here is a false negative waiting to happen: C3D_TexEnvColor takes ABGR8,
-// so 0xFFFF00FF is magenta and 0xFF00FFFF would be yellow.
-static void nativeProbeState(uint32_t abgr) {
-    C3D_TexEnv *env = C3D_GetTexEnv(0);
-    C3D_TexEnvInit(env);
-    C3D_TexEnvColor(env, abgr);
-    C3D_TexEnvSrc(env, C3D_Both, GPU_CONSTANT, GPU_CONSTANT, GPU_CONSTANT);
-    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    for (int i = 1; i < 6; i++) {
-        env = C3D_GetTexEnv(i);
-        C3D_TexEnvInit(env);
-        C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
-        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    }
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
-    C3D_CullFace(GPU_CULL_NONE);
-}
-
-// 3DS-4: the same probe state, but stage 0 REPLACEs from TEXTURE0 — the rasterized sample of a known
-// image is what answers whether the decode + PICA tile order + ABGR channel order landed right. Stages
-// 1..5 stay pass-through for the reason nativeProbeState gives (citro3d's default stage is
-// MODULATE(TEXTURE0, PREVIOUS) and unit 0 still holds scene content, so a stale stage multiplies the
-// probe away). ★ C3D_TexBind is called HERE, at REPLAY time, for the same ordering reason the draw is:
-// a bind issued at record time executes before the recorded stream replays and is undone by it.
-// The scissor is disabled explicitly: the probe covers the whole panel, and whatever scissor the last
-// replay pass left installed would clip it.
-static void nativeProbeTexState(const C3D_Tex *tex) {
-    C3D_TexEnv *env = C3D_GetTexEnv(0);
-    C3D_TexEnvInit(env);
-    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_TEXTURE0, GPU_TEXTURE0);
-    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    for (int i = 1; i < 6; i++) {
-        env = C3D_GetTexEnv(i);
-        C3D_TexEnvInit(env);
-        C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
-        C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    }
-    if (tex) C3D_TexBind(0, (C3D_Tex *) tex);
-    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_ALL);
-    C3D_CullFace(GPU_CULL_NONE);
-}
-
 /* Select compatibility and tell the native backend's program owner. Every
  * compatibility selection in this file goes through here so the owner's view
  * cannot drift from the actual last bind. */
@@ -1211,90 +1014,24 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * dirty — the next Fast3D fogged draw then re-arms it rather than assuming it is still on. */
             if (fogwas) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
             /* ★ 3DS-3c: a WORLD cmd carries its material (TEV stages, blend/depth/cull/alpha-test and
-             * the folded PRIM/ENV constant) instead of the probe's flat fill. Applying it HERE rather
-             * than at record time is forced by the backend being record/replay — and by the second eye,
-             * which replays the same cmd with its own transform. The probe tags stay for the device
-             * instruments that answer narrower questions (3DS-3/3DS-4). */
+             * the folded PRIM/ENV constant). Applying it HERE rather than at record time is forced by
+             * the backend being record/replay — and by the second eye, which replays the same cmd with
+             * its own transform. */
             bool nativeApplied = true;
-            if (nd->flags & NATF_WORLD) {
-                /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
-                 * transform, exactly like the Fast3D arm's `cmd->is2d` flattening two blocks below: a 2-D
-                 * draw has no parallax, so shearing it by the eye separation pulls HUD elements apart in
-                 * stereo (the same defect the Fast3D marker + sMonoTf fix was written for). The flag also
-                 * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
-                if (nd->flags & NATF_2D) {
-                    tgfx_c3d_native_draw_2d(1);
-                    HWF_BEGIN(_hw_a)
-                    nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf) != 0;
-                    HWF_END(HWB_APPLY, _hw_a);
-                } else {
-                    HWF_BEGIN(_hw_a)
-                    nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf) != 0;
-                    HWF_END(HWB_APPLY, _hw_a);
-                }
-                /* ★ 3DS-6 mode 6: the plan is applied; now replace only its TEV chain (see
-                 * tgfx_c3d_flat_tev). Blend/depth/cull/alpha-test stay the plan's own. */
-                if (nd->flags & NATF_PROBE_PLANFLAT) {
-                    tgfx_c3d_flat_tev(nd->color);
-                    /* ★ The probe is only meaningful if it actually replayed: account for it, once, so
-                     * "nothing painted" can be told apart from "nothing was drawn". */
-                    { static int s_pf_logged; if (s_pf_logged++ == 0)
-                        plat3dsBootLog("[c3d] planflat probe replayed (mode 6/7/8) \u2014 the world's own plan state applied"); }
-                }
-                /* ★ 3DS-6 mode 7/8: …and, for those probes only, drop the one state variable each isolates
-                 * (cull face / depth test; see turok_gfx.h). */
-                if (nd->flags & NATF_PROBE_NOCULL) tgfx_c3d_relax_cull();
-                if (nd->flags & NATF_PROBE_NODEPTH) tgfx_c3d_relax_depth();
-                /* ★ 3DS-6 mode 9 — the SAME plan, the SAME stream position, only the TEV chain replaced
-                 * (and cull/depth relaxed so the fragment cannot be rejected first). Modes 6-8 append their
-                 * probe at the end of the frame, where the target's depth has already been written; that is
-                 * why mode 7 (cull off, depth on) painted nothing and mode 8 (both off) painted the world's
-                 * 80.3 % silhouette. Here the question is asked where the world actually draws: if the frame
-                 * shows a red silhouette, the plan's state + uniform path is intact in stream order and the
-                 * TEV chain is what erases the world; if it stays backdrop, the uniform path is. */
-                if (g_cfg_nativedrawprobe == 12) {
-                    /* ★ 3DS-6 mode 12 — shipped plan + correct write mask + GEQUAL compare (the pre-fix
-                     * value). Flat backdrop ⇒ the inverted compare was a second, independent eraser. */
-                    tgfx_c3d_depth_gequal();
-                    { static int s_p12; if (s_p12++ == 0)
-                        plat3dsBootLog("[c3d] gequal counterfactual armed (mode 12) \u2014 shipped plan, mask ALL, compare GEQUAL"); }
-                } else if (g_cfg_nativedrawprobe == 11) {
-                    /* ★ 3DS-6 mode 11 — flat TEV + cull relaxed + depth test ENABLED with compare ALWAYS.
-                     * One variable against mode 9 (which also DISABLED the test): if this paints, the
-                     * COMPARE is what rejects the world; if it does not, enabling the test does something
-                     * other than reject and the depth MAP/BUFFER is the next instrument. */
-                    tgfx_c3d_flat_tev(0xFF0000FFu);   /* ABGR8 red */
-                    tgfx_c3d_relax_cull();
-                    tgfx_c3d_depth_always();
-                    { static int s_p11; if (s_p11++ == 0)
-                        plat3dsBootLog("[c3d] depth-always probe armed (mode 11) \u2014 flat red, cull off, depth test ON / compare ALWAYS"); }
-                } else if (g_cfg_nativedrawprobe == 10) {
-                    /* ★ 3DS-6 mode 10 — the TEXEL-VISIBILITY split (see tgfx_c3d_tex0_tev). Everything the
-                     * plan programmed stays EXCEPT the chain (and the alpha test, which the probe drops so a
-                     * cutout cannot hide the answer); depth and cull stay the SHIPPED ones, so this arm also
-                     * re-measures depth/cull in stream order — mode 9 had both relaxed. */
-                    tgfx_c3d_tex0_tev();
-                    { static int s_p10; if (s_p10++ == 0)
-                        plat3dsBootLog("[c3d] tex0 probe armed (mode 10) \u2014 world's own draws, shipped plan state, TEV = REPLACE(TEXTURE0)"); }
-                } else if (g_cfg_nativedrawprobe >= 9) {
-                    tgfx_c3d_flat_tev(0xFF0000FFu);   /* ABGR8 red */
-                    tgfx_c3d_relax_cull();
-                    tgfx_c3d_relax_depth();
-                    { static int s_p9; if (s_p9++ == 0)
-                        plat3dsBootLog("[c3d] planflat-in-stream probe armed (mode 9) \u2014 world's own draws, real plan, flat red TEV"); }
-                }
+            /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
+             * transform, exactly like the Fast3D arm's `cmd->is2d` flattening two blocks below: a 2-D
+             * draw has no parallax, so shearing it by the eye separation pulls HUD elements apart in
+             * stereo (the same defect the Fast3D marker + sMonoTf fix was written for). The flag also
+             * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
+            if (nd->flags & NATF_2D) {
+                tgfx_c3d_native_draw_2d(1);
+                HWF_BEGIN(_hw_a)
+                nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf) != 0;
+                HWF_END(HWB_APPLY, _hw_a);
             } else {
-                if (nd->flags & NATF_PROBE_TEXTURE) { nativeProbeTexState((const C3D_Tex *) nd->tex);
-                    /* Probes write TEV/blend/depth/cull/alpha directly, bypassing the native shadow;
-                     * drop it so the next native draw re-applies. (Fast3D shadow is dropped per cmd below.) */
-                    tgfx_mat_invalidate();
-                    /* The probe also binds its own texture directly on unit 0. Drop
-                     * the texture-bind dedup shadow too: without this, a following
-                     * world draw for the same texture/sampler could skip its bind
-                     * and silently sample the probe's texture instead. */
-                    tgfx_c3d_texbind_invalidate(); }
-                else if (nd->flags & NATF_PROBE_REPLACE) { nativeProbeState(nd->color); tgfx_mat_invalidate(); }
-                tgfx_c3d_apply_native_uv(nd->mp, nd->us, nd->vs, eyeTf);
+                HWF_BEGIN(_hw_a)
+                nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf) != 0;
+                HWF_END(HWB_APPLY, _hw_a);
             }
             if (!nativeApplied) {
                 /* Required texture has no GPU image (or the material is invalid):
@@ -1607,7 +1344,6 @@ static void gfx_citro3d_start_frame(void) {
     sVboIdx = 0;
     sCmdCount = 0;
     sNatDrawCount = 0;
-    sGbDrawLog = 0;   // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
     tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
     sVboOverflow = false;
     memset(sFbCopiedInStream, 0, sizeof(sFbCopiedInStream)); // cheap; unconditional so toggling effects OFF
@@ -1781,11 +1517,6 @@ static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copy
 
 static void gfx_citro3d_end_frame(void) {
     g_turok_phase = "gpu_replayL";                    /* watchdog: submitting the left/main eye's draws */
-    /* ★ GBI-free 3DS-3b: the native-draw probe is RECORDED here — sCmdCount is final and the replay has not
-     * started, so replayRange draws it in stream order like every other command. That in-stream execution is
-     * precisely the mechanism 3DS-3a could not test: it drew the probe DIRECTLY (after the top-screen pass,
-     * where it measurably landed on the BOTTOM screen). Armed only by `turok.cfg nativedrawprobe 1`. */
-    if (g_cfg_nativedrawprobe) tgfx_c3d_probe_queue();
     // Replay the recorded command list once per eye. Geometry uploaded once;
     // only the transform uniform changes between eyes → single-pass stereo.
     C3D_Mtx tf;
@@ -1829,9 +1560,9 @@ static void gfx_citro3d_end_frame(void) {
     sNativeFrameClearSet = false;
     /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame,
      * stereo, the direct path, and no probe (a probe's draw carries its eye transform in its matrix). */
-    bool eyeList = sInFrame && stereo && !useIndirect && !g_cfg_nativedrawprobe;
+    bool eyeList = sInFrame && stereo && !useIndirect;
 #ifdef TUROK_CMDDUMP
-    const bool cmdDump = cmdDumpWanted() && sInFrame && !useIndirect && !g_cfg_nativedrawprobe;
+    const bool cmdDump = cmdDumpWanted() && sInFrame && !useIndirect;
     if (cmdDump) eyeList = true;
 #endif
     u32 eyeWords = 0;
