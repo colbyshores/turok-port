@@ -1351,6 +1351,54 @@ it stops. Every appliance capture in this document was built against this instal
 
 The 3D-slider-down (mono) capture remains an owner look-test: the slider position is physical.
 
+## Realstep at the 3DS default pacing: regeneration and respawn (host, 34820b6)
+
+The 3DS default is `fps 30` / `tick 0` (logic every present, realstep on). To stress it with slow frames,
+the host ran with `TUROK_FPS=20 TUROK_TICK_FPS=0` (every present is 3 fields, so each logic step is 3
+fields with realstep on and the engine's fixed 2 with it off), `turok.cfg` `realstep 1` or `realstep 0`,
+`TUROK_FAKEINPUT=5` (forward + fire), `TUROK_REGENLOG=1 TUROK_REGENSTATE=1 TUROK_MODELOG=1`, `GFX=egl`
+headless, binary `/tmp/kilo/out_final/turok`. Frame numbers below are game frames (one per present here,
+20 per wall second).
+
+Enemy regeneration, warp 5000 (the scenario of the final-tip soak). Realstep on (6000 presents):
+
+```
+[REGEN] frame=530 type=1 regenLeft=0 pos=(-8374,6656,-3935) tf3=0x0 tf=0x6da0119 intAnim=0
+[REGENST] f=540 type=1 agit=0 hp=50 vis=1 gone=2097152 sf=0xc000140 sf2=0x10 appear=6.6 itimer=2.75 t1=0.00
+[REGENST] f=600 type=1 agit=299 hp=50 vis=1 gone=0 sf=0x8000140 sf2=0x12 appear=6.6 itimer=0.00 t1=1.25
+[REGENST] f=645 type=1 agit=299 hp=50 vis=1 gone=0 sf=0x8002240 sf2=0x10 appear=0.0 itimer=0.00 t1=0.00
+[REGENST] f=1050 type=1 agit=299 hp=0 vis=1 gone=0 sf=0x8000150 sf2=0x18 appear=0.0 itimer=0.00 t1=0.00
+```
+
+Realstep off (2400 presents):
+
+```
+[REGEN] frame=865 type=1 regenLeft=0 pos=(-8222,6656,-3869) tf3=0x0 tf=0x6da0119 intAnim=0
+[REGENST] f=870 type=1 agit=0 hp=50 vis=1 gone=2097152 sf=0xc000140 sf2=0x10 appear=6.6 itimer=3.78 t1=0.00
+[REGENST] f=960 type=1 agit=299 hp=50 vis=1 gone=0 sf=0x8000140 sf2=0x12 appear=6.6 itimer=0.00 t1=1.03
+[REGENST] f=1020 type=1 agit=299 hp=50 vis=1 gone=0 sf=0x8002240 sf2=0x10 appear=0.0 itimer=0.00 t1=0.00
+[REGENST] f=1335 type=1 agit=299 hp=10 vis=1 gone=0 sf=0x8000151 sf2=0x10 appear=0.0 itimer=0.00 t1=0.00
+```
+
+Both regenerate the same type-1 enemy once (`regenLeft=0`), and in both it re-engages (agitation 0 ->
+299), the fade-in completes (appear 6.6 -> 0.0) and it takes damage from the scripted fire (realstep on:
+killed again, hp 0 at frame 1050). With realstep on the regeneration happens at present 530 (26.5 s of
+wall time) instead of 865 (43 s): game time runs at wall speed instead of 2/3 of it, the intended
+deviation. Re-engagement takes 70 presents (3.5 s) on, 95 presents (4.75 s wall, 3.2 s of game time) off.
+In a shorter realstep-on run (2400 presents) the player was killed 1.5 s after the regeneration, so the
+level reset before the enemy re-engaged; that is the scripted input walking into fire, not a stall (the
+run continued through 3 resets).
+
+Death and respawn, warp 2252 (3600 presents, 3 minutes):
+
+| realstep | level resets (`m_Mode` 4 -> 7 -> 6 -> 4) | back in MODE_GAME after each | game over | end of run |
+|---|---|---|---|---|
+| on | 15 (plus the level entry) | 16 of 16 | 0 | `[turok] exited cleanly after 3600 frame(s)`, last `[MODELOG] m_Mode=4 (was 6) warpID=2252 gameOver=0` |
+| off | 11 (plus the level entry) | 12 of 12 | 0 | `[turok] exited cleanly after 3600 frame(s)`, last `[MODELOG] m_Mode=4 (was 6) warpID=2252 gameOver=0` |
+
+Every death returns to the game at the level's warp (2252); more deaths with realstep on because three
+minutes of wall time are three minutes of game time instead of two.
+
 ## Still open (not closable here)
 
 - No Old-3DS hardware captures (texture residency, VBO retention, right-eye command-list replay, both
