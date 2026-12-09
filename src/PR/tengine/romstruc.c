@@ -8940,6 +8940,10 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					/* draw at the interpolated world pos/yaw (prev->cur by alpha). The d2 guard rejects a warp/teleport or
 					 * a pre-first-snapshot/garbage/NaN delta -> snap to cur. Restored right after the matrix build. */
 					CVector3 _ipSP; float _ipSR; int _ipDP = 0;
+					/* SIMGATE: CalculateOrientationMatrix also rewrites m_BoundsRect, which the next logic
+					 * tick reads (the anim-rect visit test in CScene__DrawInstances, the collision list).
+					 * A render-only frame computes it at the interpolated position, so keep the tick's. */
+					CBoundsRect _ipSB = pThis->m_BoundsRect;
 					if (!isPlayer) { extern float turok_render_alpha(void); float _a = turok_render_alpha();
 					  float _dx = pThis->ah.ih.m_vPos.x - pThis->m_ipPrevPos.x, _dy = pThis->ah.ih.m_vPos.y - pThis->m_ipPrevPos.y,
 					        _dz = pThis->ah.ih.m_vPos.z - pThis->m_ipPrevPos.z;
@@ -8954,6 +8958,7 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vTCorners, mfOrient);
 #ifdef PLATFORM_PORT
 					if (_ipDP) { pThis->ah.ih.m_vPos = _ipSP; pThis->m_RotY = _ipSR; }
+					if (!g_turok_logic_tick) pThis->m_BoundsRect = _ipSB;
 #endif
 
 					if (sendEvents)
