@@ -111,7 +111,7 @@ deleted, or the native path loses its constants with the walker.
 - Adversarial review, when wanted: `litellm/deepseek-v4.1-flash` in an **advisory** role
   only — never drafter, never source of truth; flag → verify against KB/code first.
   Drafting model in the source session was `litellm/minimax-m3.1-flash-nvidia`.
-- Design rationale lives in `docs/gbi-free/findings/` (cited by code comments);
+- Design rationale lives in the vault (`10-projects/turok/findings/`; index in `docs/gbi-free/FINDINGS_INDEX.md`) (cited by code comments);
   the migration process docs (playbook, ledger, reviews) were retired with it.
 - Update this file in the same turn as any todo 8–12 state change.
 

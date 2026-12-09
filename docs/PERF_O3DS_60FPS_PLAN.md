@@ -716,7 +716,7 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
 
 ### 12. SEQ-PRELOAD — move music-sequence decompression off the region-crossing frame
 
-- **Why:** `docs/gbi-free/findings/combat-frame-protocol.md` Addendum 2 measured `simM` p95 = 111 ms
+- **Why:** vault note `10-projects/turok/findings/combat-frame-protocol.md` Addendum 2 measured `simM` p95 = 111 ms
   as the player crosses region boundaries: a one-time-per-tune decompress landing mid-gameplay. It
   already has a harness bucket (`plat3dsHwSimMusAdd`, `tengine.c:5419-5424`).
 - **Files:** the sequence load path reached from `UpdateSeq` (`src/PR/tengine/tengine.c:5424`) and
@@ -864,7 +864,7 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
 
 - **Why:** the 3DS arm drops a mesh wholly behind the eye in `tgfx_draw_mesh_mvp`
   (`tgfx_c3d.c:5087`), after the record was captured, lights published and the replay setters run.
-  `findings/pd-revision-3-native-near-clip.md` measured 35 of 126 draws fully behind at warp 6000
+  vault `10-projects/turok/findings/pd-revision-3-native-near-clip.md` measured 35 of 126 draws fully behind at warp 6000
   (0 at warp 2000).
 - **Files:** `port/src/tgfx_common.c` only (`turok_native_stage_impl` :1437–:1460).
 - **Change:** after `turok_native_mtx_get_mp`, call `tgfx_mesh_near_state(m, mp)`; on
