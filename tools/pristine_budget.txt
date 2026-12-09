@@ -2,7 +2,7 @@
 # file markers getenv keys gfxpc fileline   (a file with no row has a budget of 0)
 port/fast3d/gbi_ext.h 0 0 0 2 0
 port/fast3d/gfx_3ds.c 3 0 0 0 0
-port/fast3d/gfx_citro3d.cpp 158 0 0 37 4
+port/fast3d/gfx_citro3d.cpp 101 0 0 9 3
 port/fast3d/gfx_egl.cpp 0 2 0 0 0
 port/fast3d/gfx_opengl.cpp 0 1 0 0 0
 port/fast3d/gfx_osmesa.cpp 0 0 0 1 0
@@ -17,10 +17,9 @@ port/include/tgfx_texbake.h 4 0 0 0 0
 port/include/turok_gfx.h 42 0 0 17 23
 port/include/turok_port.h 2 0 0 5 0
 port/include/turok_statetrace.h 2 0 0 1 0
-port/include/turok_trace.h 0 0 0 1 0
 port/src/audio.c 1 6 0 0 0
 port/src/audio_3ds.c 2 1 0 0 0
-port/src/config.c 36 4 63 7 10
+port/src/config.c 27 4 6 7 9
 port/src/input.c 0 1 0 0 0
 port/src/input_3ds.c 1 0 0 0 0
 port/src/linheap_3ds.c 7 0 0 0 0
@@ -29,7 +28,7 @@ port/src/net3ds_log.h 2 0 0 0 0
 port/src/os_shim.c 0 5 0 0 4
 port/src/romdata.c 0 3 0 0 0
 port/src/sys_3ds.c 17 0 0 0 0
-port/src/tgfx_c3d.c 449 0 0 46 103
+port/src/tgfx_c3d.c 439 0 0 46 103
 port/src/tgfx_common.c 35 16 0 23 22
 port/src/tgfx_meshbake.c 1 3 0 0 0
 port/src/tgfx_texbake.c 0 4 0 0 0
@@ -40,7 +39,7 @@ port/src/turok_env.c 0 1 0 0 0
 port/src/turok_gfx.c 9 4 0 4 4
 port/src/turok_main.c 1 9 0 0 0
 port/src/turok_statetrace.c 1 2 0 0 0
-src/PR/tengine/ai.c 0 7 0 0 0
+src/PR/tengine/ai.c 0 2 0 0 0
 src/PR/tengine/audio.c 1 2 0 0 0
 src/PR/tengine/camera.c 6 3 0 3 0
 src/PR/tengine/cart.c 2 0 0 1 1
@@ -54,7 +53,7 @@ src/PR/tengine/introcam.c 0 2 0 0 0
 src/PR/tengine/loadsave.c 0 2 0 0 2
 src/PR/tengine/map.c 5 0 0 0 2
 src/PR/tengine/memory.c 1 0 0 0 0
-src/PR/tengine/onscrn.c 52 14 0 8 37
+src/PR/tengine/onscrn.c 52 12 0 8 37
 src/PR/tengine/options.c 3 0 0 0 2
 src/PR/tengine/options.h 1 0 0 0 0
 src/PR/tengine/particle.c 5 0 0 1 7

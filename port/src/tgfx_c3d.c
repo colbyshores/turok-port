@@ -110,6 +110,7 @@ typedef struct {
                                    * needs ~0.5 MB. Past the cap a mesh takes the streaming path. */
 #define C3D_RET_IDLE_AGE   120u   /* frames undrawn before a span yields to a refused mesh */
 extern int g_cfg_debug;
+extern int g_cfg_selftest;
 extern uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern uint32_t gfx_citro3d_lin_first(const void *p);
 typedef struct { void *p; uint32_t bytes; } C3dRetire;
@@ -608,20 +609,24 @@ void tgfx_init(void) {
      * measurable — a shader that failed to assemble, or a renamed uniform, shows up as a boot
      * line here instead of as a silently-unlit frame three phases later. */
     c3d_native_shader_init();
-    /* 3DS-2: measure the TEV budget for every combine the game can produce (no GPU touched). */
-    tgfx_c3d_mat_selftest();
-    /* 3DS-4: prove the CPU half of the texture upload (tile bijection, pad replicate, channel order)
-     * on the device at boot. The GPU half is the textured probe (`nativedrawprobe 2`) — see the note
-     * on tgfx_c3d_tex_selftest for why neither measurement alone is the whole answer. */
-    tgfx_c3d_tex_selftest();
-    /* 3DS-5(a): the per-eye transform arithmetic (mono == the Fast3D transform, the shear is exactly
-     * sz*c.z + sw*c.w, and the two eyes are exact mirrors of it). Pure CPU, so it runs in the emulator
-     * even though the emulator can never arm the right eye (slider reads 0 there). */
-    tgfx_c3d_stereo_selftest();
-    /* 3DS-5(c): the two decisions in this file that REAL SILICON makes differently from the emulator
-     * they are developed on — the zero-coverage discard and the write-frequency dedup. Both are
-     * properties of the plan/apply path, so both are assertions here rather than beliefs. */
-    tgfx_c3d_hw_selftest();
+    /* The self-tests are instruments: they run when `debug 1` or the dev key `selftest 1` is set, never on a
+     * player's console. */
+    if (g_cfg_debug || g_cfg_selftest) {
+        /* 3DS-2: measure the TEV budget for every combine the game can produce (no GPU touched). */
+        tgfx_c3d_mat_selftest();
+        /* 3DS-4: prove the CPU half of the texture upload (tile bijection, pad replicate, channel order)
+         * on the device at boot. The GPU half is the textured probe (`nativedrawprobe 2`) — see the note
+         * on tgfx_c3d_tex_selftest for why neither measurement alone is the whole answer. */
+        tgfx_c3d_tex_selftest();
+        /* 3DS-5(a): the per-eye transform arithmetic (mono == the Fast3D transform, the shear is exactly
+         * sz*c.z + sw*c.w, and the two eyes are exact mirrors of it). Pure CPU, so it runs in the emulator
+         * even though the emulator can never arm the right eye (slider reads 0 there). */
+        tgfx_c3d_stereo_selftest();
+        /* 3DS-5(c): the two decisions in this file that REAL SILICON makes differently from the emulator
+         * they are developed on — the zero-coverage discard and the write-frequency dedup. Both are
+         * properties of the plan/apply path, so both are assertions here rather than beliefs. */
+        tgfx_c3d_hw_selftest();
+    }
 }
 
 void tgfx_shutdown(void) {
