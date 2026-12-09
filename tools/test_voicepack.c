@@ -8,8 +8,11 @@
  * 2. Crafted malformed packs are rejected with the documented code: a part count that wraps the
  *    frame computation, zero data bytes, data past the end of the file (also through uint32 wrap),
  *    overlapping data, a truncated header or index or data, part counts that disagree with the loop.
+ *    A frame naming a predictor pair past coefs[] (index 8-15) is rejected.
  * 3. For every pack that opens, every part handed to a voice lies inside the file after the index, and
  *    holds enough frames for its count (what the decoders rely on).
+ * 4. turokVoiceDecode does not overflow with extreme int16 coefficients and history (UBSan traps signed
+ *    overflow), and on the real pack decodes every part exactly as the 32-bit formula does.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +25,7 @@ _Static_assert(sizeof(TurokVoiceSample) == TUROK_VOICEPACK_ENTRY, "index entry i
 static uint32_t s_buf[(TUROK_VOICEPACK_HEADER + MAXS * TUROK_VOICEPACK_ENTRY + 8192) / 4];
 static int s_fail;
 
-typedef struct { uint32_t count; TurokVoiceSample s[MAXS]; uint32_t hdr[6]; size_t size; } Pack;
+typedef struct { uint32_t count; TurokVoiceSample s[MAXS]; uint32_t hdr[6]; size_t size; size_t poke; uint8_t pokeVal; } Pack;
 
 /* A sample with the part counts its loop gives, and data bytes to match. */
 static TurokVoiceSample mk(uint32_t tbl, uint32_t n, uint32_t ls, uint32_t le, uint32_t lc)
@@ -62,10 +65,11 @@ static Pack base(void)
 static const uint8_t *build(const Pack *k)
 {
     uint8_t *b = (uint8_t *)s_buf;
-    memset(s_buf, 0xA5, sizeof s_buf);
+    memset(s_buf, 0x35, sizeof s_buf);            /* frames: predictor 3, scale 5 */
     memcpy(b, TUROK_VOICEPACK_MAGIC, 8);
     memcpy(b + 8, k->hdr, sizeof k->hdr);
     memcpy(b + TUROK_VOICEPACK_HEADER, k->s, (size_t)k->count * TUROK_VOICEPACK_ENTRY);
+    if (k->poke) b[k->poke] = k->pokeVal;
     return b;
 }
 
@@ -100,6 +104,49 @@ static void expect(const char *name, const Pack *k, int want)
     if (!ok) s_fail++;
 }
 
+/* The decoder's formula in 32 bits, as it was before the 64-bit sum: the reference for in-range packs. */
+static void decode_ref(const uint8_t *frames, uint32_t count, const int16_t coefs[16], int16_t *out, int16_t *h1, int16_t *h2)
+{
+    int a = *h1, b = *h2;
+    uint32_t done = 0, f, s;
+    for (f = 0; done < count; f++) {
+        const uint8_t *fr = frames + (size_t)f * TUROK_VOICE_FRAME_BYTES;
+        const int pred = fr[0] >> 4, shift = fr[0] & 0xF;
+        for (s = 0; s < TUROK_VOICE_FRAME_SAMPLES && done < count; s++) {
+            int nib = (s & 1) ? (fr[1 + s / 2] & 0xF) : (fr[1 + s / 2] >> 4), v;
+            if (nib >= 8) nib -= 16;
+            v = nib * (1 << shift) * 2048 + coefs[2 * pred] * a + coefs[2 * pred + 1] * b;
+            v = (v + 1024) >> 11;
+            v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+            b = a; a = v; out[done++] = (int16_t)v;
+        }
+    }
+    *h1 = (int16_t)a; *h2 = (int16_t)b;
+}
+
+/* Decode every part of an opened pack with the header's decoder and the 32-bit reference. */
+static long decode_all(const TurokVoicePack *pk, long *samples)
+{
+    uint32_t i, p;
+    long diff = 0;
+    for (i = 0; i < pk->count; i++) {
+        const TurokVoiceSample *s = &pk->index[i];
+        for (p = 0; p < s->nparts; p++) {
+            const TurokVoicePart part = turokVoicePackPart(pk, s, p);
+            int16_t *x = malloc(part.count * sizeof(int16_t)), *y = malloc(part.count * sizeof(int16_t));
+            int16_t a1 = part.hist1, a2 = part.hist2, b1 = part.hist1, b2 = part.hist2;
+            uint32_t k;
+            turokVoiceDecode(part.frames, part.count, s->coefs, x, &a1, &a2);
+            decode_ref(part.frames, part.count, s->coefs, y, &b1, &b2);
+            for (k = 0; k < part.count; k++) diff += x[k] != y[k];
+            diff += a1 != b1 || a2 != b2;
+            *samples += part.count;
+            free(x); free(y);
+        }
+    }
+    return diff;
+}
+
 static void real_pack(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -115,6 +162,11 @@ static void real_pack(const char *path)
     rc = turokVoicePackOpen(&pk, img, (size_t)n);
     if (rc == 0 && parts_inside(&pk)) printf("ok   real pack %s: %u samples, %ld bytes, rc=0\n", path, pk.count, n);
     else { printf("FAIL real pack %s: rc=%d\n", path, rc); s_fail++; }
+    if (rc == 0) {
+        long samples = 0, diff = decode_all(&pk, &samples);
+        printf("%-4s real pack decode: %ld samples, %ld differ from the 32-bit formula\n", diff ? "FAIL" : "ok", samples, diff);
+        if (diff) s_fail++;
+    }
     /* the same file cut short anywhere in its data must not open */
     if (rc == 0) {
         rc = turokVoicePackOpen(&pk, img, (size_t)n - 1);
@@ -182,6 +234,29 @@ int main(int argc, char **argv)
     /* a loop start near UINT32_MAX must not wrap the "loop longer than 16 samples" test */
     k = base(); k.s[0].loopStart = 0xFFFFFFF8u; k.s[0].loopEnd = 10; k.s[0].loopCount = 1;
     expect("loopStart + 16 wraps: still a whole sample", &k, 0);
+
+    k = base(); k.poke = k.s[1].dataOffset + 8; k.pokeVal = 0x83;   /* second frame of sample 1: predictor 8 */
+    expect("frame predictor 8 (past coefs[16])", &k, -4);
+    k = base(); k.poke = k.s[2].dataOffset + k.s[2].dataBytes - 8; k.pokeVal = 0xF0;
+    expect("last frame predictor 15", &k, -4);
+    k = base(); k.poke = k.s[0].dataOffset; k.pokeVal = 0x7C;      /* predictor 7: the last valid pair */
+    expect("frame predictor 7 (valid)", &k, 0);
+
+    /* extreme coefficients and history: the 32-bit sum would be ~2^31 + 2^30 (signed overflow) */
+    {
+        static const uint8_t fr[8] = { 0x0F, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77, 0x77 };   /* pred 0, scale 15, +7 */
+        int16_t coefs[16], out[14], h1 = 32767, h2 = 32767;
+        int j, ok = 1;
+        for (j = 0; j < 16; j++) coefs[j] = 32767;
+        turokVoiceDecode(fr, 14, coefs, out, &h1, &h2);
+        for (j = 0; j < 14; j++) ok &= out[j] == 32767;
+        for (j = 0; j < 16; j++) coefs[j] = -32768;
+        h1 = h2 = 32767;
+        turokVoiceDecode(fr, 14, coefs, out, &h1, &h2);
+        ok &= out[0] == -32768;
+        printf("%-4s decode with int16-extreme coefficients and history: no overflow, clamped\n", ok ? "ok" : "FAIL");
+        if (!ok) s_fail++;
+    }
 
     if (argc > 1) real_pack(argv[1]);
     else printf("(no real pack given: tools/test_voicepack.sh <voices.pak> also checks one)\n");
