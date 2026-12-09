@@ -180,6 +180,7 @@ void audioFlushReport(void)
     int k;
     for (k = 0; k < 3; k++)
         if (sRepReady[k]) { __sync_synchronize(); plat3dsLogv("%s", sRep[k]); sRepReady[k] = 0; }
+    turokVoiceReport();                         /* voice-pack misses the audio thread recorded */
 }
 
 void audioSynthLock(void)

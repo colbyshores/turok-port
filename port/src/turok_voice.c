@@ -33,7 +33,13 @@ extern int g_cfg_audio_voices;
 int g_turokVoiceActive = 0;
 
 static TurokVoicePack s_pack;
-static long           s_unresolved;     /* starts whose wave the pack lacks (played silent) */
+/* Starts whose wave the pack lacks (played silent). turokVoiceResolve runs where the synth runs (the
+ * audio thread on the 3DS, where SD I/O must never happen), so it only records the first few;
+ * turokVoiceReport() writes them from the main thread. One writer (the synth, under its lock), one reader. */
+#define VMISS_LOG 8
+static struct { int bank; unsigned tblOffset, nsamples; } s_miss[VMISS_LOG];
+static volatile long  s_missN;          /* misses so far; the first VMISS_LOG are in s_miss[] */
+static long           s_missReported;   /* main thread: entries of s_miss[] already written */
 
 #ifdef PLATFORM_3DS
 /* The pack ships in the RomFS; a dev .3dsx (no RomFS) reads it from the SD card. */
@@ -141,10 +147,28 @@ const TurokVoiceSample *turokVoiceResolve(const struct ALWaveTable_s *wave)
     memset(&w, 0, sizeof w);
     if (turokAudioWaveInfo(wave, &w))
         s = turokVoicePackFind(&s_pack, (uint32_t)w.bank, w.tblOffset, w.nsamples, w.loopStart, w.loopEnd, w.loopCount);
-    if (!s && s_unresolved++ < 8)
-        VLOG("[voice] wave not in the voice pack (bank %d offset 0x%x, %u samples): silent",
-             w.bank, w.tblOffset, w.nsamples);
+    if (!s) {
+        const long n = s_missN;
+        if (n < VMISS_LOG) {
+            s_miss[n].bank = w.bank; s_miss[n].tblOffset = w.tblOffset; s_miss[n].nsamples = w.nsamples;
+            __sync_synchronize();               /* the entry before the count that publishes it */
+        }
+        s_missN = n + 1;
+    }
     return s;
+}
+
+/* Main thread (once per present): write the misses the synth recorded since the last call. */
+void turokVoiceReport(void)
+{
+    const long n = s_missN;
+    __sync_synchronize();
+    while (s_missReported < n && s_missReported < VMISS_LOG) {
+        const long i = s_missReported++;
+        VLOG("[voice] wave not in the voice pack (bank %d offset 0x%x, %u samples): silent%s",
+             s_miss[i].bank, s_miss[i].tblOffset, s_miss[i].nsamples,
+             i == VMISS_LOG - 1 ? " (later misses are not logged)" : "");
+    }
 }
 
 #endif /* TUROK_VOICES */

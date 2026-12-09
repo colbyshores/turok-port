@@ -440,6 +440,8 @@ void osViSwapBuffer(void *frameBuf)
     g_turok_hb++;                /* heartbeat: the audio-thread watchdog reads this to detect a stall */
 #ifdef PLATFORM_3DS
     { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
+#else
+    { extern void turokVoiceReport(void); turokVoiceReport(); }   /* voice-pack misses the synth thread recorded */
 #endif
     HWI_MARK(frame, 0);
 #ifdef PLATFORM_3DS
