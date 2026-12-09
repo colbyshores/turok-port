@@ -1437,9 +1437,73 @@ unsigned tgfx_native_frame_no(void) { return s_idxlog_frame; }
 /* Residency class request for the next tgfx_tex_create (turok_gfx.h). */
 int g_tgfx_tex_evictable;
 
+#if !defined(PLATFORM_3DS)
+/* TUROK_STAGEHASH: 64-bit FNV-1a over everything the backends consume from the game for one frame.
+ * Fields are hashed one by one, never as struct bytes (producers leave padding and an unused tex1). */
+static uint64_t sh_u(uint64_t h, uint64_t v, int nbytes)
+{
+    while (nbytes-- > 0) { h ^= (uint8_t) v; h *= 1099511628211ull; v >>= 8; }
+    return h;
+}
+static uint64_t sh_f(uint64_t h, float f)
+{
+    uint32_t u; memcpy(&u, &f, sizeof u);
+    return sh_u(h, u, 4);
+}
+static uint64_t stagehash_frame(void)
+{
+    uint64_t h = 14695981039346656037ull;
+    uint32_t i; int j, k;
+    for (i = 0; i < s_native_count; i++) {
+        const TGfxNativeDraw *d = &s_native_draws[i];
+        h = sh_u(h, d->mesh, 4);
+        h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
+        h = sh_u(h, d->mat.key.flags, 4);
+        h = sh_u(h, d->mat.tex, 4);
+        if (d->mat.key.flags & TGFX_MF_TEX1) h = sh_u(h, d->mat.tex1, 4);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->mat.prim[j], 1);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->mat.env[j], 1);
+        h = sh_u(h, d->mat.prim_lod, 1);
+        h = sh_f(h, d->mat.tex_scale_s); h = sh_f(h, d->mat.tex_scale_t);
+        h = sh_f(h, d->mat.tex_q_s);     h = sh_f(h, d->mat.tex_q_t);
+        h = sh_u(h, (uint32_t) d->dyn_off, 4); h = sh_u(h, (uint32_t) d->ndyn, 4);
+        h = sh_u(h, (uint32_t) d->prim, 4);    h = sh_u(h, d->kind, 1);
+        for (j = 0; j < 16; j++) h = sh_f(h, d->mp[j]);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->st_fog[j], 1);
+        h = sh_u(h, (uint16_t) d->st_fmul, 2); h = sh_u(h, (uint16_t) d->st_foff, 2);
+        h = sh_u(h, d->st_gf, 1); h = sh_u(h, d->st_df, 1); h = sh_u(h, d->st_cy2, 1);
+        h = sh_u(h, d->st_dt, 1); h = sh_u(h, d->st_du, 1); h = sh_u(h, d->st_dc, 1);
+        h = sh_u(h, d->st_dsp, 1); h = sh_u(h, d->st_zm, 1);
+        h = sh_f(h, d->st_ao); h = sh_f(h, d->st_asc); h = sh_f(h, d->st_arat);
+        h = sh_u(h, (uint32_t) d->st_afb, 4);
+        h = sh_u(h, (uint32_t) d->lit_n, 4); h = sh_u(h, (uint32_t) d->la_en, 4);
+        for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
+            for (k = 0; k < 3; k++) h = sh_f(h, d->lit_coeff[j][k]);
+        for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
+            for (k = 0; k < 3; k++) h = sh_u(h, d->lit_col[j][k], 1);
+        for (j = 0; j < 2; j++)
+            for (k = 0; k < 3; k++) h = sh_f(h, d->la_coeff[j][k]);
+    }
+    for (j = 0; j < s_dynn; j++) {
+        const TGfxVtxDyn *v = &s_dynpool[j];
+        h = sh_f(h, v->x); h = sh_f(h, v->y); h = sh_f(h, v->z);
+        h = sh_f(h, v->u); h = sh_f(h, v->v);
+        for (k = 0; k < 4; k++) h = sh_u(h, v->rgba[k], 1);
+    }
+    return h;
+}
+#endif
+
 void tgfx_native_end_frame(void)
 {
 #if !defined(PLATFORM_3DS)
+    {   /* TUROK_STAGEHASH: one line per replayed frame (docs/PERF_O3DS_60FPS_PLAN.md item 36). */
+        static int s_sh = -1;
+        if (s_sh < 0) s_sh = turokEnv(TENV_STAGEHASH) ? 1 : 0;
+        if (s_sh)
+            fprintf(stderr, "[stagehash] f=%u n=%u h=%016llx\n", s_idxlog_frame, s_native_count,
+                    (unsigned long long) stagehash_frame());
+    }
     {   /* TUROK_DRAWSTATS: the load of the frame just replayed: staged draws, dynamic draws and their
          * vertices (the world meshes' own vertex counts are not tracked here). */
         static int s_ds = -1;
