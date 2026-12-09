@@ -519,7 +519,8 @@ void CScene__WarpPointsReceived(CScene *pThis, CCacheEntry **ppceTarget)
 			 * (the instance decode's ORDERBYTES on the CVector3 aggregate is a NO-OP, so it must be native
 			 * already) and m_nLevel (used directly to select the level). Leave m_nRegion & m_RotY big-endian
 			 * — the instance decode ORDERBYTES'es them, and cinecam ORDERBYTES'es m_nRegion. This is the
-			 * BinaryRange branch only; the Crash/Return/Cinema warps are native and untouched. */
+			 * BinaryRange branch only; the Return and Cinema warps are stored in this same layout by their
+			 * writers (CEngineApp__DoWarp, CCamera__FadeToCinema). */
 			pThis->m_WarpPoint.m_vPos.x = ORDERBYTES(pThis->m_WarpPoint.m_vPos.x);
 			pThis->m_WarpPoint.m_vPos.y = ORDERBYTES(pThis->m_WarpPoint.m_vPos.y);
 			pThis->m_WarpPoint.m_vPos.z = ORDERBYTES(pThis->m_WarpPoint.m_vPos.z);
