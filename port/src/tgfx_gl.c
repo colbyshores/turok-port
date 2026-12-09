@@ -14,6 +14,7 @@
 #include "turok_gfx.h"
 #include "turok_statetrace.h"
 #include "turok_env.h"
+#include "tgfx_resid.h"
 
 #include <stdint.h>
 #include <string.h>
