@@ -28,6 +28,7 @@ typedef enum TurokEnvId {
     TENV_VOICE_SOFT,            /* TUROK_VOICE_SOFT: test hook, "auxonly" or "drymute" (soft voice engine) */
     TENV_VOICEPACK,             /* TUROK_VOICEPACK: path of the voice pack (PC; 3DS uses romfs/sdmc) */
     TENV_WAVEDUMP,              /* TUROK_WAVEDUMP: directory to dump decoded voice waves into */
+    TENV_DRAWSTATS,             /* TUROK_DRAWSTATS: one [drawstats] line per replayed frame */
     TENV_COUNT
 } TurokEnvId;
 
