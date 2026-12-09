@@ -3256,6 +3256,7 @@ static TGfxTex on16_tex_full(void *image, void *opacity, int w, int h, const int
 					s_on16_fc[k].valid = 0;
 		}
 		tgfx_owner_begin(&s_on16_tex[slot]);
+		HWI_CNT(HWC_ON16MISS, 1);	/* INSTR: a HUD block texture create (the weapon-barrel churn) */
 		t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
 		tgfx_owner_end();
 		if (t == TGFX_NULL)

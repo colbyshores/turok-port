@@ -65,6 +65,7 @@ enum {                      /* per-frame counters */
     HWC_BEHIND,             /* s_near_skip at frame reset (meshes dropped wholly behind the eye)       */
     HWC_STEREO,             /* 1 if the end_frame replayed both eyes                                   */
     HWC_BLKN,               /* BlockReceived calls                                                     */
+    HWC_ON16MISS,           /* HUD 16-bit block texture creates (on16_tex_full registry misses)        */
     HWC_COUNT
 };
 
