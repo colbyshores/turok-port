@@ -43,9 +43,10 @@ static void turok_memcpy_unaligned_rt(void *dst, const void *src, unsigned long 
  * aligned; most call sites copy into a local. Not all do: scene.c (m_WarpPoint from the byte-parsed
  * warpPoints[]), geometry.c (two m_cMorph stores whose DESTINATION is the byte-parsed geometry-info block,
  * so the store itself may be misaligned) and wallcoll.c (m_vPt[] from caller pointers) copy to/from real
- * buffers. Those rely on GCC emitting single ldr/str (never ldm/stm/ldrd/strd/vldr/vstr) for a 4-byte
- * memcpy through void*; tools/check_unaligned_stores.sh lists the exact lines, objdumps them and fails
- * if that changes.
+ * buffers. Every call relies on GCC emitting single ldr/str (never ldm/ldrd/vldr/vldm/vld1) on the
+ * byte-parsed side of a constant-size memcpy through void*, and those three also on the store side;
+ * tools/check_unaligned_stores.sh lists every call site (by file and function), objdumps each one and
+ * fails if that changes.
  * Unoptimised builds fall back to the byte loop. */
 static __inline__ __attribute__((always_inline))
 void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
