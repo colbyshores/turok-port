@@ -4152,6 +4152,62 @@ static void cmdDumpWrite(const u32 *words, u32 n) {
     fwrite(words, 4, n, f);
     fclose(f);
 }
+// The list names its vertices and textures by address, so equal words do not prove equal draws. This walks
+// the dumped list and writes, per GPUREG_DRAWARRAYS, six words to sdmc:/3ds/turok/cmddata_<N>.log:
+// draw ordinal, first vertex, vertex count, and FNV-1a hashes of the vertex bytes and of the level-0 image
+// of each enabled texture unit (0 = unit off). Vertices are addressed as this backend lays them out: one
+// buffer at the linear heap base, 40 bytes each. tools/pica_cmd_diff.py `data` compares two such files.
+extern "C" u32 osConvertVirtToPhys(const void *vaddr);   // libctru
+static u32 cmdDumpHash(const u8 *p, u32 n) {
+    u32 h = 2166136261u;
+    while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+static u32 cmdDumpTexHash(u32 addr, u32 dim, u32 type) {
+    static const u8 bits[14] = { 32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8 };
+    static u32 sAddr[2], sDim[2], sType[2], sHash[2], sNext;
+    u32 w = dim >> 16, h = dim & 0xFFFF;
+    if (!addr || !w || !h || type > 13) return 0;
+    for (int i = 0; i < 2; i++)
+        if (sAddr[i] == addr && sDim[i] == dim && sType[i] == type) return sHash[i];
+    const u32 off = (addr << 3) - osConvertVirtToPhys((const void *)sLinBase);   // linear-heap images only
+    if (off >= 0x08000000u) return 0;
+    u32 hv = cmdDumpHash((const u8 *)(sLinBase + off), (w * h * bits[type]) >> 3);
+    sAddr[sNext] = addr; sDim[sNext] = dim; sType[sNext] = type; sHash[sNext] = hv;
+    sNext ^= 1;
+    return hv;
+}
+static void cmdDumpWriteData(const u32 *w, u32 n) {
+    char path[96];
+    snprintf(path, sizeof path, "sdmc:/3ds/turok/cmddata_%d.log", g_cfg_capture_frame);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    u32 reg[0x300];
+    memset(reg, 0, sizeof reg);
+    u32 draw = 0;
+    for (u32 i = 0; i + 1 < n; ) {
+        const u32 hdr = w[i + 1], id = hdr & 0x3FF, extra = (hdr >> 20) & 0xFF, inc = hdr >> 31;
+        for (u32 k = 0; k <= extra && i + 1 + k < n; k++) {
+            const u32 r = (inc ? id + k : id), v = (k == 0) ? w[i] : w[i + 1 + k];
+            if (r >= 0x300) continue;
+            reg[r] = v;
+            if (r == GPUREG_DRAWARRAYS && v) {
+                const u32 first = reg[GPUREG_VERTEX_OFFSET], cnt = reg[GPUREG_NUMVERTICES];
+                u32 rec[6] = { draw++, first, cnt, 0, 0, 0 };
+                rec[3] = cmdDumpHash((const u8 *)(sLinBase + (uintptr_t)first * VBO_FLOATS_PER_VTX * sizeof(float)),
+                                     cnt * VBO_FLOATS_PER_VTX * sizeof(float));
+                if (reg[GPUREG_TEXUNIT_CONFIG] & 1)
+                    rec[4] = cmdDumpTexHash(reg[GPUREG_TEXUNIT0_ADDR1], reg[GPUREG_TEXUNIT0_DIM], reg[GPUREG_TEXUNIT0_TYPE]);
+                if (reg[GPUREG_TEXUNIT_CONFIG] & 2)
+                    rec[5] = cmdDumpTexHash(reg[GPUREG_TEXUNIT1_ADDR], reg[GPUREG_TEXUNIT1_DIM], reg[GPUREG_TEXUNIT1_TYPE]);
+                fwrite(rec, 4, 6, f);
+            }
+        }
+        i += 2 + extra;
+        i += i & 1;
+    }
+    fclose(f);
+}
 #endif
 
 // §7.1 3b — render one eye WITH the framebuffer effect via a pure FORWARD chain of C3D_FrameDrawOn
@@ -4288,7 +4344,7 @@ static void gfx_citro3d_end_frame(void) {
 #endif
         if (eyeList) eyeWords = eyeListClose();
 #ifdef TUROK_CMDDUMP
-        if (cmdDump && eyeWords) cmdDumpWrite(sEyeList, eyeWords);
+        if (cmdDump && eyeWords) { cmdDumpWrite(sEyeList, eyeWords); cmdDumpWriteData(sEyeList, eyeWords); }
 #endif
     }
     HWI_END(HWB_EYEL, _hw_eL); }

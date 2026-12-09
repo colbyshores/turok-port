@@ -1798,6 +1798,94 @@ the STAGEHASH field hash and the trackers; `=2` prints counters only.
 - **Deps:** 37 merged; 36's `M_*` data. **Size:** fable. Not started before 37's step 3 has an appliance
   result.
 
+### 39 finalized — records without a registry, plans from a pool (branch `perf/p2-39-stagefuse`, 2026-12-09)
+
+Built from INSTR3 on the device (Old 3DS, stereo, eye replay on; warps 7999 / 2252 / 4008 at about 250 / 250 /
+140 draws). `mat` is 40–41 µs per draw: `m_plan` 12.3, `m_key` 15.1, `m_find` 5–6.6, `m_ins` 3.4–4.9, `m_adopt`
+3.9–4.2, `m_tail` 1.6, `m_foga` 1.3. The registry inserts 160–185 entries per frame (`n_ins`): it deduplicates
+almost nothing, and items 38 and 41 do not change that because their replays still end in
+`tgfx_native_stage_state`.
+
+**What changed from the outline.** The registry, the plan rebuild and the per-draw ledger call are gone. The
+two passes stay two loops: the outline's "emit at stage time" is not built, on the cost model's own terms.
+
+- **Why the passes are not fused.** Text sizes in the base ELF: the stage loop is `tgfx_native_replay` 1.8 KB +
+  setters 0.8 + `tgfx_mesh_near_state` 0.3 + the hot part of `tgfx_draw_mesh_mvp` (15.0 KB with its census
+  blocks) + `c3d_native_stage_mat` 4.2 + `c3d_plan_build` / `c3d_plan_stage` 3.8 + ledger 0.7 + queue 0.8; the
+  apply loop is `replayRange` 2.7 + `tgfx_c3d_apply_native_draw` 3.7 + `c3d_mat_apply` 1.4 +
+  `c3d_native_upload` 1.4 + `c3d_native_mvp` 0.3 + citro3d's context update, uniform update and draw 2.2 +
+  setters. Each loop alone is of the order of the 16 KB L1I; one fused loop is both, per draw, with L2 off.
+  That is the configuration ledger items 17 and 21 lost on. What fusing would save is the data that crosses
+  the passes, and that is removed directly instead: the per-draw record is 232 bytes, down from 808, and a draw
+  of an unlit material writes about 60 of them.
+- **Step 1, no registry** (`5e3bf34`). `c3d_native_stage_mat` writes the canonical material and the light set
+  straight into the draw's own record. No candidate, no hash, no table, no confirm. Exact because the apply
+  shadows GPU state by value (`c3d_mat_apply`, `c3d_native_upload`): equal records emit equal commands whether
+  or not they are one record. `c3d_ref_chain` runs only for the census line that prints it.
+- **Step 2, plan pool** (`73cb823`). A plan is a pure function of `C3dPlanKey` (28 bytes: material key, fog
+  mode, 2-cycle and depth state, and fog colour / slope / offset when fogged). Plans live in a pool that
+  persists across frames. No draw looks one up: `C3dMesh.pm` remembers the pool slot of the mesh's previous
+  draw, the dynamic transport remembers its own, and a draw whose key equals that slot's key uses it (one
+  28-byte compare). Only a draw whose key changed asks the pool (`c3d_plan_intern`, a 7-word hash and probe),
+  and only a new key builds. The per-draw fog factor of fog mode 2 moved from the plan to the record. The
+  light set is written only for lit or texgen materials, the only ones the apply reads it for (item 45's
+  effect). The pool is emptied at the frame boundary when it holds more than 256 plans or when a planner cfg
+  lever changed; the ceiling is 512 (297 KB), and a draw that needs slot 513 is rejected and counted, like the
+  registry's ceiling was.
+- **Step 3, hold once** (`488afbf`). A texture the frame owner already holds is stamped with the hold
+  generation; a second draw of it in the same frame skips `tgfx_owner_adopt_as`, which would have found the
+  ledger record and changed nothing.
+- **Step 4, census tallies** (`10075e8`). The per-draw tallies that only the census report reads run under
+  `debug 1` only.
+- **Not built, with reasons.** 20 DYN-DIRECT: `vbo` is ≤ 1 ms in total and the copy is a fraction of it. 25
+  FOGALPHA-LEAN: `m_foga` is 1.3 µs per draw averaged, 7 / 22 / 1.4 fog-mode-2 draws per frame. 26: the eight
+  setters stay; `tgfx_native_set_lights` could become lazy for unlit draws, but that holds a pointer into the
+  staged record past the call, and item 26 measured nothing. All three can be revisited from a FINE run on
+  this branch.
+
+**Proof.** CMDLIST-GATE gained a second file: `cmddata_<N>.log`, per draw the hashes of the vertex bytes and
+of each bound texture image (`be8e637`; `tools/pica_cmd_diff.py data`), because the list names both by address.
+All runs are Mandarine, base `be8e637` (= `perf/p2-41-sectionfast` + the instruments), timedemo settings
+(fps 0, tick 0, realstep 0), `debug 1`, `nocensus 1`.
+- Standing frame 120 (fakeinput 0) at warps 2000 / 7999 / 2252 / 4008 (40 / 175 / 55 / 281 draws), after every
+  step: `diff` IDENTICAL (byte-identical lists), `data` IDENTICAL, `frame_capture.ppm` byte-identical.
+- `FUSECHECK=1` proof build (in the tree up to `a43513c`, removed by the commit after it; every draw also
+  builds its plan the old way and compares 552 bytes; every skipped adopt is still made and must return 0):
+  fakeinput 7 × 1,700 presents at 2000 / 7999 / 2252 / 4008 / 6000 and
+  fakeinput 11 × 9,020 presents. Plans: 2.35 M draws, 0 mismatches; 3.6 % of draws asked the pool; 1,671
+  plans were built in all (31 / 53 / 71 / 1,227 / 51 / 238), 4008 being the one scene whose fog slope moves.
+  Holds: 1.93 M skipped adopts, 0 mismatches.
+- Pool limits forced (`FUSECHECK_POOL="512 16"`): the pool is emptied up to 186 times before frame 120 and the
+  four standing frames are still IDENTICAL in `diff`, `data` and pixels; the 4008 walk empties it 762 times
+  with 0 mismatches. `FUSECHECK_POOL="32 16"`: 60 draws rejected and counted at 2252, no fault.
+- Controls: the key without fog slope and offset gives 236,434 mismatches of 303,104 at 4008; the hold
+  generation never advanced gives 26,966 of 143,360 at 7999; `data` of frame 120 against frame 121 at 7999 is
+  DIFFERENT (1 of 175 draws).
+- Census on (`nocensus 0`) at 2000 and 4008: `diff`, `data` and pixels IDENTICAL as well. The census lines
+  themselves change: its "material" index is a draw ordinal now, so its ≤ 64 limits cover the first 64 draws.
+- Host: the only files touched are 3DS-only (`tgfx_c3d.c` is one `#if defined(PLATFORM_3DS)` block,
+  `gfx_citro3d.cpp`, `Makefile.3ds`); the loadable sections of the `GFX=egl` release binary are byte-identical
+  to base, STAGEHASH is IDENTICAL at the five warps × 1,700 frames, the 16 golden captures are byte-identical
+  between the two binaries, and the ubsan build runs 600 frames at 7999 with no report.
+- Size: `tgfx_c3d.c.o` `.text` 75,359 → 75,629 (base → tip); per step 73,743 / 75,291 / 75,455 / 75,629.
+  `turok.elf` `.text` 961,744 → 962,000. `c3d_native_stage_mat` 4,216 → 2,352 bytes, and `c3d_plan_build` +
+  `c3d_plan_stage` (3.8 KB) run only for a new key.
+
+**Expected on the appliance (model, from the INSTR3 split).** `mat` 40–41 → about 6–10 µs per draw: `m_plan` 12.3 → ≈ 2.5 (material copy, key build, one compare; 3.6 %
+of draws add a hash and probe), `m_key` 15.1 → ≈ 1–2 (the light set for lit draws only), `m_find` → 0,
+`m_ins` → ≈ 0.2, `m_adopt` ≈ 4 → ≈ 1.4 (the first draw of each texture still pays), `m_tail` → 0 with the
+census muted, `m_foga` unchanged. That is 30–35 µs per draw: **−7.5 to −9 ms at 7999 and 2252, −4 to −5 ms
+at 4008** in `stage`. `eyeL` should not rise: the apply reads a 232-byte record and a pooled plan where it
+read an 808-byte entry. The `mats` ring column now counts material records (one per queued draw); with the
+INSTR3 companion branch `n_ins` counts plans built, which is ≈ 0 in a steady view.
+
+**The standing capture is one frame loose.** `plat3dsCaptureTopFB` waits one VBlank and reads
+`gfxGetFramebuffer`, while citro3d swaps when the GPU queue finishes: the PPM holds frame N or frame N−1
+depending on how long the frame took. Seen at warp 4008, where the viewmodel animates: a faster build's
+`capture_frame 120` was byte-identical to the base build's `capture_frame 121`, with identical command lists
+and identical vertex and texture bytes for frame 120. Compare captures of builds of different speed at N and
+N+1, or trust CMDLIST-GATE's `diff` + `data`, which read the frame's own GPU input.
+
 ### 41, 43, 45, 42, 44 — short briefs
 
 - **41 SECTION-FAST** (`src/PR/tengine/geometry.c` `CGeometry__DrawSection`; `romstruc.h` `CGameSection`):
