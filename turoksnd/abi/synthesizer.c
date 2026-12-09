@@ -81,6 +81,13 @@ void alSynNew(ALSynth *drvr, ALSynConfig *c)
     ALParam     *params;
     ALParam     *paramPtr;
     
+#ifdef TUROK_VOICES
+    /* voice mode: physical voice i is voice-interface slot i (envmixer.vidx below), and the backends hold
+     * TUROK_VOICE_MAX of them (voice_soft.c, voice_3ds.c); the game asks for MAX_VOICES*2, which
+     * src/PR/tengine/audio.c asserts fits */
+    if (c->maxPVoices > TUROK_VOICE_MAX)
+        c->maxPVoices = TUROK_VOICE_MAX;
+#endif
     drvr->head            = NULL;
     drvr->numPVoices      = c->maxPVoices;
     drvr->curSamples      = 0;

@@ -11,6 +11,11 @@
 #include "audiocfx.h"
 #include "sfx.h"
 #include "scaling.h"
+#ifdef PLATFORM_PORT
+#include "turok_voice.h"
+/* voice mode: every physical voice (maxPVoices below) owns one slot of the voice backend */
+_Static_assert(MAX_VOICES*2 <= TUROK_VOICE_MAX, "the synth's physical voices fit the voice backend");
+#endif
 #include "snddefs.h"
 #include "tmove.h"
 #ifdef PLATFORM_PORT
