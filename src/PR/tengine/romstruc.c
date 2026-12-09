@@ -9095,6 +9095,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										fx_color[3] = pThis->m_ModeTime ;	// Set trans
 
 										// Only fade if not pausing
+#ifdef PLATFORM_PORT
+										if (g_turok_logic_tick)   /* SIMGATE: the fade (and SetGone below) steps per logic tick */
+#endif
 										if (!GetApp()->m_bPause)
 											pThis->m_ModeTime += pThis->m_ModeMisc1 ;	// Misc1 = fade speed
 
