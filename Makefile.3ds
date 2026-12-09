@@ -20,6 +20,8 @@ endif
 DEVKITARM ?= $(DEVKITPRO)/devkitARM
 PORTLIBS  := $(DEVKITPRO)/portlibs/3ds
 LIBCTRU   := $(DEVKITPRO)/libctru
+# citro3d is built from the vendored tree (lib/citro3d/PROVENANCE.md), not taken from devkitPro.
+C3D_DIR   := lib/citro3d
 TOOLS     := $(DEVKITPRO)/tools/bin
 
 PREFIX   := $(DEVKITARM)/bin/arm-none-eabi-
@@ -67,18 +69,18 @@ DEFINES      := $(PORT_DEFINES) $(GAME_DEFINES)
 
 # Game-tree includes (mirror GAME_I) + libctru/citro3d.
 GAME_INC := -Isrc/PR/tengine -Ilib/ultralib/include -Ilib/ultralib/include/PR -Iport/include \
-            -I$(LIBCTRU)/include -I$(PORTLIBS)/include
+            -I$(C3D_DIR)/include -I$(LIBCTRU)/include -I$(PORTLIBS)/include
 # Port-layer includes (mirror PORT_I) + fast3d (turok_gfx.c bridges to gfx_api.h / the backends).
 PORT_INC := -Ilib/ultralib/include -Ilib/ultralib/include/PRinternal -Iport/include \
             -Iport/fast3d -Iport/fast3d/shaders \
-            -I$(LIBCTRU)/include -I$(PORTLIBS)/include
+            -I$(C3D_DIR)/include -I$(LIBCTRU)/include -I$(PORTLIBS)/include
 GU_INC   := $(PORT_INC) -Ilib/ultralib/include/PR
 # libaudio (turoksnd/abi) includes (mirror TSND_I).
 TSND_INC := -Ituroksnd/abi -Ilib/ultralib/include/PR -Ilib/ultralib/include -Ituroksnd/abi/buildss \
-            -Iport/include -I$(LIBCTRU)/include
+            -Iport/include -I$(C3D_DIR)/include -I$(LIBCTRU)/include
 # Fast3D C++ includes (mirror F3D_I) — deliberately NOT -Isrc/PR/tengine.
 F3D_INC  := -Ilib/ultralib/include -Iport/fast3d -Iport/fast3d/shaders -Iport/include \
-            -I$(LIBCTRU)/include -I$(PORTLIBS)/include
+            -I$(C3D_DIR)/include -I$(C3D_DIR)/gdx -I$(LIBCTRU)/include -I$(PORTLIBS)/include
 
 OPT  := -O2 -ffunction-sections -fdata-sections -mword-relocations
 # devkitARM gcc 15 promotes legacy-C constructs to HARD ERRORS that plain -w doesn't suppress
@@ -111,6 +113,17 @@ ifeq ($(TEXPOOL_STRESS),1)
 CBASE   += -DTUROK_TEXPOOL_STRESS
 endif
 
+# CMDDUMP=1: the CMDLIST-GATE instrument (gfx_citro3d.cpp cmdDump*, `gpuprobe` cfg key). CMDDUMP_PERTURB=n
+# additionally flips one TEV constant bit in the nth env write of the dump frame (gate self-test).
+# Neither ever ships: `release` refuses CMDDUMP.
+ifeq ($(CMDDUMP),1)
+CBASE   += -DTUROK_CMDDUMP
+CXXBASE += -DTUROK_CMDDUMP
+ifneq ($(CMDDUMP_PERTURB),)
+CBASE   += -DTUROK_CMDDUMP_PERTURB=$(CMDDUMP_PERTURB)
+endif
+endif
+
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
@@ -132,7 +145,16 @@ LDFLAGS := $(ARCH) -specs=$(DEVKITARM)/arm-none-eabi/lib/3dsx.specs \
 # C3D_TexInit/C3D_TexInitMipmap/C3D_TexDelete — so the lock cannot be bypassed by a caller that
 # forgets it (vault: 3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one). The wrappers
 # live in port/src/linheap_3ds.c and are a pure pass-through when `turok.cfg linlock 0`.
-LIBS    := -L$(LIBCTRU)/lib -L$(PORTLIBS)/lib -lcitro3d -lctru -lz -lm
+# citro3d: the vendored 1.7.1 tree, compiled with the flags of devkitPro's prebuilt libcitro3d.a (its
+# DW_AT_producer) and linked in its place. It stays an archive so that members are pulled only when
+# referenced: base.c's weak light / procedural-texture / gas hooks then resolve as they do with the package.
+C3D_C      := $(sort $(wildcard $(C3D_DIR)/source/*.c)) $(sort $(wildcard $(C3D_DIR)/source/maths/*.c))
+C3D_O      := $(C3D_C:%=$(OBJDIR)/%.o)
+C3D_LIB    := $(BUILD)/libcitro3d.a
+C3D_CFLAGS := $(ARCH) -marm -mword-relocations -g -O2 -ffunction-sections -fdata-sections \
+              -fomit-frame-pointer -fno-math-errno -std=gnu17 -Wall -Wno-sizeof-array-div \
+              -DNDEBUG=1 -D__3DS__ -DCITRO3D_BUILD -I$(C3D_DIR)/include -I$(LIBCTRU)/include $(VERIFY_CFLAGS)
+LIBS    := -L$(LIBCTRU)/lib -L$(PORTLIBS)/lib $(C3D_LIB) -lctru -lz -lm
 
 # --- sources -----------------------------------------------------------------
 # Game engine (exclude coll.c — stale vs CCollisionInfo2, same as the PC build).
@@ -168,7 +190,7 @@ ALL_O := $(GAME_O) $(TSND_O) $(GU_O) $(PORT_O) $(PCXX_O)
 .PHONY: all objects clean cia
 .DEFAULT_GOAL := all
 all: $(OUTPUT).3dsx
-objects: $(ALL_O)
+objects: $(ALL_O) $(C3D_O)
 
 # Per-tree compile rules (object name = $(OBJDIR)/<path>.o so trees don't collide).
 $(OBJDIR)/turoksnd/abi/%.c.o: turoksnd/abi/%.c
@@ -193,6 +215,13 @@ $(OBJDIR)/port/src/%.c.o: port/src/%.c
 	@mkdir -p $(@D)
 	$(CC) $(PORT_CFLAGS) -c $< -o $@
 
+$(OBJDIR)/$(C3D_DIR)/%.c.o: $(C3D_DIR)/%.c
+	@mkdir -p $(@D)
+	$(CC) $(C3D_CFLAGS) -c $< -o $@
+$(C3D_LIB): $(C3D_O)
+	@rm -f $@
+	$(PREFIX)ar rcs $@ $(C3D_O)
+
 # tgfx_c3d.c #includes the GENERATED shader header, so in a parallel cold build it must not start
 # compiling before picasso+bin2s has written it (same latent ordering hazard the committed
 # gfx_citro3d_shbin.h masks for the Fast3D backend).
@@ -210,7 +239,7 @@ $(NATIVE_SHADER_O): port/fast3d/shaders/tgfx_native.v.pica
 	$(PICASSO) -o $(BUILD)/tgfx_native.shbin $<
 	$(BIN2S) -a 4 -H port/fast3d/shaders/tgfx_native_shbin.h $(BUILD)/tgfx_native.shbin | $(CC) $(ARCH) -x assembler -c - -o $@
 
-$(OUTPUT).elf: $(ALL_O) $(SHADER_O) $(NATIVE_SHADER_O)
+$(OUTPUT).elf: $(ALL_O) $(SHADER_O) $(NATIVE_SHADER_O) $(C3D_LIB)
 	$(LD) $(LDFLAGS) $(ALL_O) $(SHADER_O) $(NATIVE_SHADER_O) $(LIBS) -o $@
 $(OUTPUT).3dsx: $(OUTPUT).elf
 	$(TDSXTOOL) $< $@
@@ -254,7 +283,7 @@ $(OUTPUT).cia: $(OUTPUT).elf $(CIA_DIR)/icon.smdh $(CIA_DIR)/banner.bnr $(CIA_RO
 	@echo "[3ds] built $@"
 
 clean:
-	rm -rf $(OBJDIR) $(OUTPUT).elf $(OUTPUT).3dsx $(OUTPUT).cia $(CIA_DIR) $(OUTPUT).map $(BUILD)/gfx_citro3d.shbin $(BUILD)/tgfx_native.shbin
+	rm -rf $(OBJDIR) $(C3D_LIB) $(OUTPUT).elf $(OUTPUT).3dsx $(OUTPUT).cia $(CIA_DIR) $(OUTPUT).map $(BUILD)/gfx_citro3d.shbin $(BUILD)/tgfx_native.shbin
 
 # ─── archive.org release pipeline (mirrors ../forsaken Makefile.3ds `release`) ───────
 #
@@ -309,6 +338,9 @@ ifdef TUROK_AUTOQUIT
 endif
 ifneq ($(strip $(VERIFY_CFLAGS)),)
 	$(error VERIFY_CFLAGS must never ship: it is for tools/verify_identical.sh only)
+endif
+ifeq ($(CMDDUMP),1)
+	$(error CMDDUMP must never ship: it is the CMDLIST-GATE instrument)
 endif
 ifeq ($(TEXPOOL_STRESS),1)
 	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)
