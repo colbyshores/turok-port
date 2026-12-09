@@ -8818,6 +8818,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 	{
 		ASSERT(pThis != CEngineApp__GetPlayer(GetApp()));
 		prevFrameIncrement = frame_increment;
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: AI (timers, regeneration, RNG) runs on logic ticks only */
+#endif
 		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
 		HWI_END(HWB_AI, _hw_ai); }
@@ -8879,6 +8882,12 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 				{
 					sendEvents = TRUE;
 
+#ifdef PLATFORM_PORT
+					/* SIMGATE: AI runs on logic ticks only. With frame_increment 0 it still drew RNG and
+					 * moved AI state on render-only frames; the anim events below fire in the window
+					 * [m_cFrame, m_cFrame + frame_increment), which is empty on those frames. */
+					if (g_turok_logic_tick)
+#endif
 					{ HWI_BEGIN(_hw_ai)
 					CGameObjectInstance__DoAI(pThis);
 					HWI_END(HWB_AI, _hw_ai); }
