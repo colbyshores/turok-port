@@ -19,6 +19,10 @@ typedef enum TurokEnvId {
     TENV_NATIVE_ONLYMESH,       /* TUROK_NATIVE_ONLYMESH: draw only these mesh handles */
     TENV_NATIVE_DYNLOG,         /* TUROK_NATIVE_DYNLOG: log dynamic draws */
     TENV_NATIVE_DYNFRAME,       /* TUROK_NATIVE_DYNFRAME: "N" or "N-": frame gate of DYNLOG */
+    TENV_KILLALL,               /* TUROK_KILLALL: kill every active enemy from frame 100 */
+    TENV_REGENLOG,              /* TUROK_REGENLOG: log the TUROK_KILLALL kills */
+    TENV_REGENSTATE,            /* TUROK_REGENSTATE: trace a regenerated enemy's combat state */
+    TENV_FORCERUN,              /* TUROK_FORCERUN: force the run/walk overlay on */
     TENV_COUNT
 } TurokEnvId;
 

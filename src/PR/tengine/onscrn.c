@@ -11,6 +11,9 @@
 #include "sun.h"
 
 #include "gfx16bit.h"
+#ifdef PLATFORM_PORT
+#include "turok_env.h"   /* turokEnv() debug switches */
+#endif
 #include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
 
 /* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
@@ -1222,7 +1225,7 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 		//--------------------------------------------------------------------------------------
 		// Display run / walk icon
 #ifdef PLATFORM_PORT
-		{ extern char *getenv(const char*); if (getenv("TUROK_FORCERUN")) pThis->m_RunWalkOverlay.m_OnScreen = 1; }
+		if (turokEnv(TENV_FORCERUN)) pThis->m_RunWalkOverlay.m_OnScreen = 1;
 #endif
 		if (COverlay__OnScreen(&pThis->m_RunWalkOverlay))
 		{

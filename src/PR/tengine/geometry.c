@@ -1231,18 +1231,29 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			 * looked frozen/shimmering. Guard a 0 m_PlaybackSpeed (would divide by zero). */
 			extern int g_turok_tex_anim_frame;
 			int _ps = textureInfo.m_pFormat->m_PlaybackSpeed;
-			if (_ps < 1) _ps = 1;
-			nFrame = g_turok_tex_anim_frame / _ps;
+			if (_ps <= 1)	/* 0 is clamped to 1, and x/1 == x: skip the ARM11 software divide */
+				nFrame = g_turok_tex_anim_frame;
+			else
+				nFrame = g_turok_tex_anim_frame / _ps;
 		}
 #else
 			nFrame = game_frame_number/textureInfo.m_pFormat->m_PlaybackSpeed;
 #endif
 
+#ifdef PLATFORM_PORT
+		/* x % 1 == 0 for any x: skip the ARM11 software divide for single-bitmap/palette textures. */
+		nBitmap = (textureInfo.m_nBitmaps == 1) ? 0 : nFrame % textureInfo.m_nBitmaps;
+		if (textureInfo.m_nPalettes)
+			nPalette = (textureInfo.m_nPalettes == 1) ? 0 : nFrame % textureInfo.m_nPalettes;
+		else
+			nPalette = 0;
+#else
 		nBitmap = nFrame % textureInfo.m_nBitmaps;
 		if (textureInfo.m_nPalettes)
 			nPalette = nFrame % textureInfo.m_nPalettes;
 		else
 			nPalette = 0;
+#endif
 
 		if (pGameSect->m_dwMatFlags & MATERIAL_REFLECT_MAP)
 		{

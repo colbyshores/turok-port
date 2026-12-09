@@ -1,5 +1,5 @@
-/* turok_env.c -- the table of environment switches (see turok_env.h). Host only: the 3DS has no
- * environment, so the translation unit is empty there and nothing references turokEnv(). */
+/* turok_env.c -- the table of environment switches (see turok_env.h). The 3DS has no
+ * environment, so there turokEnv() is a stub that always returns NULL. */
 #include "turok_env.h"
 
 #if !defined(PLATFORM_3DS)
@@ -19,6 +19,10 @@ static const char *const s_names[TENV_COUNT] = {
     [TENV_NATIVE_ONLYMESH]      = "TUROK_NATIVE_ONLYMESH",
     [TENV_NATIVE_DYNLOG]        = "TUROK_NATIVE_DYNLOG",
     [TENV_NATIVE_DYNFRAME]      = "TUROK_NATIVE_DYNFRAME",
+    [TENV_KILLALL]              = "TUROK_KILLALL",
+    [TENV_REGENLOG]             = "TUROK_REGENLOG",
+    [TENV_REGENSTATE]           = "TUROK_REGENSTATE",
+    [TENV_FORCERUN]             = "TUROK_FORCERUN",
 };
 
 static const char *s_value[TENV_COUNT];
@@ -34,5 +38,10 @@ const char *turokEnv(TurokEnvId id)
 }
 
 #else
-typedef int turok_env_empty_unit;   /* ISO C forbids an empty translation unit */
+/* No environment on the 3DS: every switch reads as unset, with no libc getenv walk. */
+const char *turokEnv(TurokEnvId id)
+{
+    (void) id;
+    return (const char *) 0;
+}
 #endif
