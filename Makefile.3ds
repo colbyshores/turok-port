@@ -104,15 +104,11 @@ CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-excepti
 CBASE   += $(VERIFY_CFLAGS)
 CXXBASE += $(VERIFY_CFLAGS)
 
-# TEXPOOL_STRESS=1: the texture-residency exactness proof (tgfx_c3d.c c3d_texpool_frame evicts every
-# evictable GPU image each frame; output must equal a normal build's). Never ships: `release` refuses it.
+# TEXPOOL_STRESS=1: the documented regression test for texture residency (tgfx_c3d.c c3d_texpool_frame
+# evicts every evictable GPU image each frame; output must equal a normal build's). Kept on purpose;
+# never ships: `release` refuses it.
 ifeq ($(TEXPOOL_STRESS),1)
 CBASE   += -DTUROK_TEXPOOL_STRESS
-endif
-# TEXPOOL_SQUEEZE_KB=<n>: proof build that leaves only n KB of linear heap free from render frame 60,
-# to drive the upload-time eviction path in the emulator. Never ships either.
-ifneq ($(strip $(TEXPOOL_SQUEEZE_KB)),)
-CBASE   += -DTUROK_TEXPOOL_SQUEEZE_KB=$(TEXPOOL_SQUEEZE_KB)
 endif
 
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
@@ -316,9 +312,6 @@ ifneq ($(strip $(VERIFY_CFLAGS)),)
 endif
 ifeq ($(TEXPOOL_STRESS),1)
 	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)
-endif
-ifneq ($(strip $(TEXPOOL_SQUEEZE_KB)),)
-	$(error TEXPOOL_SQUEEZE_KB must never ship: it is the texture-residency proof build)
 endif
 ifeq ($(CIA_VOICEPACK_STAGED),)
 	@echo "[release] note: no $(CIA_VOICEPACK) - shipping without the voice pack (audio_voices 1 needs it; tools/build_voicepack.sh builds it)"

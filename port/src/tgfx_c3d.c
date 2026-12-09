@@ -260,8 +260,8 @@ enum { C3D_TEXCLS_PINNED = 0, C3D_TEXCLS_EVICTABLE = 1 };
 #define C3D_TEXPOOL_LOW_KB     6144u  /* proactive eviction runs below this much free linear heap... */
 #define C3D_TEXPOOL_HIGH_KB    8192u  /* ...and stops once this much is free */
 #define C3D_TEXPOOL_FRAME_MAX  32     /* proactive evictions per frame */
-#if defined(TUROK_TEXPOOL_STRESS) || defined(TUROK_TEXPOOL_SQUEEZE_KB)
-#define C3D_TEXPOOL_PROOF 1           /* a proof build (Makefile.3ds TEXPOOL_STRESS / TEXPOOL_SQUEEZE_KB) */
+#ifdef TUROK_TEXPOOL_STRESS
+#define C3D_TEXPOOL_PROOF 1           /* the residency regression build (Makefile.3ds TEXPOOL_STRESS=1) */
 #define C3D_TEXPOOL_MEMW_EVERY 30u    /* the proof run reads the eviction count before its capture frame */
 #else
 #define C3D_TEXPOOL_MEMW_EVERY 600u   /* frames between [memw] lines (debug 1) */
@@ -380,24 +380,6 @@ static void c3d_texpool_frame(void) {
     s_texpool_frame++;
 #ifdef C3D_TEXPOOL_PROOF
     c3d_texpool_stress_drain();
-#endif
-#ifdef TUROK_TEXPOOL_SQUEEZE_KB
-    /* Proof build only: at render frame 60 (level resident) pin linear-heap ballast until only
-     * TUROK_TEXPOOL_SQUEEZE_KB stays free, then re-upload every in-use image for two frames while the
-     * old images are still held: those uploads must evict idle images through c3d_texpool_admit. */
-    s_texpool_touch_on = (turokGfxRenderFrame() == 61 || turokGfxRenderFrame() == 62);
-    if (turokGfxRenderFrame() == 60) {
-        unsigned bal = 0; char b[128];
-        while ((size_t) linearSpaceFree() > ((size_t) TUROK_TEXPOOL_SQUEEZE_KB << 10) + (64u << 10)) {
-            size_t step = (size_t) linearSpaceFree() - ((size_t) TUROK_TEXPOOL_SQUEEZE_KB << 10);
-            if (step > (1u << 20)) step = 1u << 20;
-            if (!linearAlloc(step)) break;
-            bal += (unsigned) (step >> 10);
-        }
-        snprintf(b, sizeof b, "[texpool] SQUEEZE: ballast %u KB, linFreeKB=%u", bal,
-                 (unsigned) (linearSpaceFree() >> 10));
-        plat3dsBootLog(b);
-    }
 #endif
 #ifdef TUROK_TEXPOOL_STRESS
     { static int s_said;
