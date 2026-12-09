@@ -3525,19 +3525,14 @@ typedef struct {
 _Static_assert(sizeof(C3dPlanKey) == 28, "C3dPlanKey is compared and hashed as 7 words, no padding");
 typedef struct { C3dPlanKey key; C3dMatPlan plan; } C3dPlanSlot;
 #include "tgfx_matreg.h"
-#ifndef C3D_PLAN_MAX              /* (a FUSECHECK proof build may shrink both to exercise the limits) */
 #define C3D_PLAN_MAX  512         /* pool ceiling (power of two); a draw that needs slot 513 is rejected */
 #define C3D_PLAN_TRIM 256         /* a pool above this is emptied at the frame boundary */
-#endif
 static C3dPlanSlot *s_plans;
 static int          s_nplans, s_capplans;
 static uint16_t     s_plan_tab[C3D_PLAN_MAX * 2];   /* open addressing over s_plans: slot + 1, 0 = empty */
 static uint32_t     s_plan_gen = 1;      /* a memo of another generation is dead */
 static uint32_t     s_plan_cfg;          /* the planner's cfg levers the pooled plans were built under */
 static C3dPlanMemo  s_dyn_pm;            /* the dynamic transport's previous plan */
-#ifdef TUROK_FUSECHECK
-static unsigned     s_fc_intern, s_fc_build;   /* proof build: draws that asked the pool; plans built */
-#endif
 
 static void c3d_plan_pool_reset(void)
 {
@@ -3585,9 +3580,6 @@ static __attribute__((noinline)) int c3d_plan_intern(const C3dPlanKey *k, const 
     }
     s = &s_plans[s_nplans];
     memcpy(&s->key, k, sizeof *k);
-#ifdef TUROK_FUSECHECK
-    s_fc_build++;
-#endif
     c3d_plan_build_now(m, k->fogm, &s->plan);
     s_plan_tab[slot] = (uint16_t) (s_nplans + 1);
     return s_nplans++;
@@ -3614,33 +3606,9 @@ static int c3d_plan_get(C3dPlanMemo *pm, const TGfxMaterial *m)
         pi = pm->plan;
     } else {
         pi = c3d_plan_intern(&k, m);
-#ifdef TUROK_FUSECHECK
-        s_fc_intern++;
-#endif
         if (pi < 0) return -1;
         pm->gen = s_plan_gen; pm->plan = (uint16_t) pi;
     }
-#ifdef TUROK_FUSECHECK
-    {   /* Proof build (Makefile.3ds FUSECHECK=1): build the plan as every draw used to and require the
-         * pooled bytes to equal it. One counter line per 4096 draws; the first mismatches are named. */
-        static unsigned s_chk, s_bad;
-        C3dMatPlan ref;
-        c3d_plan_build_now(m, c3d_plan_fogm(m), &ref);
-        if (memcmp(&ref, &s_plans[pi].plan, sizeof ref) != 0 && s_bad++ < 8) {
-            char lb[160];
-            snprintf(lb, sizeof lb, "[fusecheck] PLAN MISMATCH cc=%u rm=%u flags=%08x fogm=%d slot=%d",
-                     (unsigned) m->key.combine, (unsigned) m->key.render, (unsigned) m->key.flags,
-                     k.fogm, pi);
-            plat3dsBootLog(lb);
-        }
-        if ((++s_chk & 4095u) == 0) {
-            char lb[160];
-            snprintf(lb, sizeof lb, "[fusecheck] plan checks=%u mismatches=%u asked=%u built=%u pool=%d gen=%u",
-                     s_chk, s_bad, s_fc_intern, s_fc_build, s_nplans, (unsigned) s_plan_gen);
-            plat3dsBootLog(lb);
-        }
-    }
-#endif
     return pi;
 }
 
@@ -3777,17 +3745,6 @@ static void c3d_tex_hold(TGfxTex h)
         t->held = s_tex_hold;
         if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) h)) t->refs++;
     }
-#ifdef TUROK_FUSECHECK
-    else {   /* proof build: the skipped adopt must find the record (return 0) */
-        static unsigned s_chk, s_bad;
-        if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) h)) { t->refs++; s_bad++; }
-        if ((++s_chk & 4095u) == 0) {
-            char lb[96];
-            snprintf(lb, sizeof lb, "[fusecheck] hold skips=%u mismatches=%u", s_chk, s_bad);
-            plat3dsBootLog(lb);
-        }
-    }
-#endif
 }
 
 void tgfx_c3d_native_frame_reset(void)

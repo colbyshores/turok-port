@@ -1849,9 +1849,10 @@ All runs are Mandarine, base `be8e637` (= `perf/p2-41-sectionfast` + the instrum
 (fps 0, tick 0, realstep 0), `debug 1`, `nocensus 1`.
 - Standing frame 120 (fakeinput 0) at warps 2000 / 7999 / 2252 / 4008 (40 / 175 / 55 / 281 draws), after every
   step: `diff` IDENTICAL (byte-identical lists), `data` IDENTICAL, `frame_capture.ppm` byte-identical.
-- `FUSECHECK=1` proof build (every draw also builds its plan the old way and compares 552 bytes; every skipped
-  adopt is still made and must return 0): fakeinput 7 × 1,700 presents at 2000 / 7999 / 2252 / 4008 / 6000 and
-  fakeinput 11 × 9,020 presents. Plans: 2.34 M draws, 0 mismatches; 3.6 % of draws asked the pool; 1,671
+- `FUSECHECK=1` proof build (in the tree up to `a43513c`, removed by the commit after it; every draw also
+  builds its plan the old way and compares 552 bytes; every skipped adopt is still made and must return 0):
+  fakeinput 7 × 1,700 presents at 2000 / 7999 / 2252 / 4008 / 6000 and
+  fakeinput 11 × 9,020 presents. Plans: 2.35 M draws, 0 mismatches; 3.6 % of draws asked the pool; 1,671
   plans were built in all (31 / 53 / 71 / 1,227 / 51 / 238), 4008 being the one scene whose fog slope moves.
   Holds: 1.93 M skipped adopts, 0 mismatches.
 - Pool limits forced (`FUSECHECK_POOL="512 16"`): the pool is emptied up to 186 times before frame 120 and the
