@@ -2672,7 +2672,52 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 
 		CScene__SetUpActiveFlags(pThis, &usInstances);
 		
+#ifdef PLATFORM_PORT
+		/* SIMGATE: the collision, active-anim and static-event lists built here are read by the next
+		 * logic tick (its player update and event broadcasts run before that tick's rebuild), so they
+		 * must be the ones the last tick built: built from the anim rect of that tick, and from the
+		 * instance bounds as they were before that tick's draws. A render-only frame still runs the
+		 * build, with the tick's anim rect, because it refreshes the cache age of the grid sections the
+		 * lists point into (a section idle for more than one frame can be discarded), and then puts the
+		 * tick's lists back. Before the first tick of a level (game_frame_number 0) there is no tick
+		 * rect yet and the lists stay as the level load reset them. */
+		{
+			static CBoundsRect	s_tickAnimRect;
+			static CInstanceHdr	*s_pInstances[COLLISION_MAX_INSTANCES];
+			static CGameStaticInstance *s_pStaticEvents[STATICEVENTS_MAX_INSTANCES];
+			static CGameObjectInstance *s_pActiveAnim[MAX_ACTIVE_ANIM_INSTANCES];
+			int					nInstances, nStaticEvents, nActiveAnim;
+			CBoundsRect			drawAnimRect = anim_bounds_rect;
+
+			if (g_turok_logic_tick)
+			{
+				s_tickAnimRect = anim_bounds_rect;
+				CScene__BuildInstanceCollisionList(pThis, &usInstances);
+			}
+			else if (game_frame_number)
+			{
+				nInstances = pThis->m_nInstances;
+				nStaticEvents = pThis->m_nStaticEventsInstances;
+				nActiveAnim = pThis->m_nActiveAnimInstances;
+				memcpy(s_pInstances, pThis->m_pInstances, nInstances * sizeof(s_pInstances[0]));
+				memcpy(s_pStaticEvents, pThis->m_pStaticEventsInstances, nStaticEvents * sizeof(s_pStaticEvents[0]));
+				memcpy(s_pActiveAnim, pThis->m_pActiveAnimInstances, nActiveAnim * sizeof(s_pActiveAnim[0]));
+
+				anim_bounds_rect = s_tickAnimRect;
+				CScene__BuildInstanceCollisionList(pThis, &usInstances);
+				anim_bounds_rect = drawAnimRect;
+
+				pThis->m_nInstances = nInstances;
+				pThis->m_nStaticEventsInstances = nStaticEvents;
+				pThis->m_nActiveAnimInstances = nActiveAnim;
+				memcpy(pThis->m_pInstances, s_pInstances, nInstances * sizeof(s_pInstances[0]));
+				memcpy(pThis->m_pStaticEventsInstances, s_pStaticEvents, nStaticEvents * sizeof(s_pStaticEvents[0]));
+				memcpy(pThis->m_pActiveAnimInstances, s_pActiveAnim, nActiveAnim * sizeof(s_pActiveAnim[0]));
+			}
+		}
+#else
 		CScene__BuildInstanceCollisionList(pThis, &usInstances);
+#endif
 
 		// dont spin pickups during pause
 		if (GetApp()->m_bPause == FALSE)
