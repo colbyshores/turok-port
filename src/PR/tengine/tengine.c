@@ -5444,6 +5444,10 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * catches a NULL/stale/wild pointer, never a wrong-but-valid one, so re-acquire the CORRECT region
 	 * (NearestRegion at the live position) for the whole cinematic + a window after it — the respawn lands as
 	 * the cinematic ends. Scoped to cinematics, so normal play keeps the game's own region tracking. */
+	/* SIMGATE: logic ticks only. On a render-only frame m_vPos holds the interpolated position here, so the
+	 * re-acquire would store a region the logic never stood in, and the _rw window counted presents.
+	 * (A bad region pointer is still caught every frame by the guard at the top of UpdateGAME.) */
+	if (g_turok_logic_tick)
 	{ static int _rw = 0; static CVector3 _rwLast = { 1e30f, 1e30f, 1e30f }; static void *_rwColl = 0;
 	  extern int CCamera__InCinemaMode(CCamera*);
 	  CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
