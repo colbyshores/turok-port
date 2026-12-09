@@ -60,15 +60,6 @@ ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 # Platform gates. PLATFORM_PORT guards the endian/null-tolerance work in src/PR/tengine;
 # PLATFORM_3DS is 3DS-only. (No -DSHIP_IT vs the PC build? The PC build sets it; keep parity.)
 PORT_DEFINES := -DPLATFORM_PORT=1 -DPLATFORM_3DS=1 -D__3DS__ -D_3DS -DPD_BAKE_THREAD=1
-# Stereo right eye (perf item 33, gfx_citro3d.cpp TUROK_EYEREPLAY): 1 = resubmit the left eye's GPU
-# command list; 0 = per-draw right eye; 2 = per-draw right eye with the resubmit's math (the capture
-# A/B exactness arm). CAPTURE_RIGHT=1 makes the capture_frame PPM read the right eye. Both are A/B
-# switches only: `release` refuses anything but the defaults.
-EYEREPLAY ?= 1
-PORT_DEFINES += -DTUROK_EYEREPLAY=$(EYEREPLAY)
-ifeq ($(CAPTURE_RIGHT),1)
-PORT_DEFINES += -DTUROK_CAPTURE_RIGHT=1
-endif
 
 # Mirror tools/build_port.sh GAME_D exactly (minus host-only bits).
 GAME_DEFINES := -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=0
@@ -322,12 +313,6 @@ ifdef TUROK_AUTOQUIT
 endif
 ifneq ($(strip $(VERIFY_CFLAGS)),)
 	$(error VERIFY_CFLAGS must never ship: it is for tools/verify_identical.sh only)
-endif
-ifneq ($(EYEREPLAY),1)
-	$(error EYEREPLAY=$(EYEREPLAY) is an A/B arm and must never ship)
-endif
-ifdef CAPTURE_RIGHT
-	$(error CAPTURE_RIGHT is an A/B switch and must never ship)
 endif
 ifeq ($(TEXPOOL_STRESS),1)
 	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)

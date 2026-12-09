@@ -4094,11 +4094,6 @@ static void gfx_citro3d_start_frame(void) {
 // boundary, and every other state the draws read is re-sent inside the list. The two eyes' transforms
 // differ only by a clip-y term the native shader adds (tgfx_c3d_native_eye), so the right eye binds its
 // target, sets that delta and submits the same list again instead of re-running the per-draw apply.
-// TUROK_EYEREPLAY: 0 = per-draw right eye with its own transform; 1 = resubmit the left list;
-// 2 = per-draw right eye with the resubmit's math (the exactness arm for a capture A/B against 1).
-#ifndef TUROK_EYEREPLAY
-#define TUROK_EYEREPLAY 1
-#endif
 static u32 *sEyeList;       // first word of the open left-eye list
 static bool sEyeDeltaSet;   // the eye uniform holds a non-zero delta
 
@@ -4236,7 +4231,7 @@ static void gfx_citro3d_end_frame(void) {
     sNativeFrameClearSet = false;
     /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame,
      * stereo, the direct path, and no probe (a probe's draw carries its eye transform in its matrix). */
-    bool eyeList = TUROK_EYEREPLAY && sInFrame && stereo && !useIndirect && !g_cfg_nativedrawprobe;
+    bool eyeList = sInFrame && stereo && !useIndirect && !g_cfg_nativedrawprobe;
     u32 eyeWords = 0;
     if (sEyeDeltaSet) { tgfx_c3d_native_eye(0.f, 0.f); sEyeDeltaSet = false; }
     HWI_CNT(HWC_STEREO, stereo ? 1 : 0);   // INSTR
@@ -4273,9 +4268,6 @@ static void gfx_citro3d_end_frame(void) {
                     /* buildTransform's eyes differ only in row 1's z and w terms. */
                     tgfx_c3d_native_eye(tf.r[1].z - tfL.r[1].z, tf.r[1].w - tfL.r[1].w);
                     sEyeDeltaSet = true;
-#if TUROK_EYEREPLAY == 2
-                    replayRange(&tfL, 0, sCmdCount);
-#else
                     C3Di_UpdateContext();   // right target and eye delta in front of the list
                     gpuWordsSampleSegment();
                     C3D_FrameSplit(0);
@@ -4283,7 +4275,6 @@ static void gfx_citro3d_end_frame(void) {
                     /* The GPU now holds the list's last viewport and scissor; queue a re-send so the
                      * next draw does not trust citro3d's record of them. */
                     C3D_SetViewport(0, 0, right->frameBuf.width, right->frameBuf.height);
-#endif
                 } else {
                     replayRange(&tf, 0, sCmdCount);
                 }

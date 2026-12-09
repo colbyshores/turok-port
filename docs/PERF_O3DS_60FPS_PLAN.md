@@ -1088,10 +1088,8 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
   register pattern the PICA opaque-alpha quirk is sensitive to (per-draw repeats are the known
   trigger; once per pass is what the replay already did for the compatibility shadows). Watch torch
   flames / billboards in the right eye.
-- **Switch (A/B only; `release` refuses non-defaults):** `make -f Makefile.3ds EYEREPLAY=0|1|2`.
-  0 = per-draw right eye with its own transform (the old right-eye math); 1 = resubmit (default);
-  2 = per-draw right eye with the resubmit's math (`replayRange(tfL)` + `eye`), the exactness arm.
-  `CAPTURE_RIGHT=1` makes the `capture_frame` PPM read the right eye.
+- **Switch:** none. The A/B arms (`EYEREPLAY=0|2`, `CAPTURE_RIGHT`) were removed after the exactness proof;
+  the resubmit path (former `EYEREPLAY=1`) is the only path.
 - **Proof** (slider up and recorded for every arm; standing camera, `fakeinput 0`, `capture_frame 600`;
   one `BUILD=` directory per arm):
   1. Mechanism: `EYEREPLAY=1 CAPTURE_RIGHT=1` vs `EYEREPLAY=2 CAPTURE_RIGHT=1` → AE 0. Same math,
