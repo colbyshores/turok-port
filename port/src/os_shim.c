@@ -133,9 +133,14 @@ static void port_sleep_ns(long ns) { if (ns > 0) { struct timespec d = {0, ns}; 
 static int   g_dettick_div   = -1;     /* -1 = env not read yet; 0 = off */
 static float g_dettick_alpha = 0.0f;
 static unsigned g_dettick_n  = 0;      /* presents seen in this mode */
+static float g_dettick_alpha0 = 0.0f;   /* TUROK_TICK_DIV=N,a: alpha offset of every frame (see below) */
 static int dettick_div(void)
 {
-    if (g_dettick_div < 0) { const char *e = getenv("TUROK_TICK_DIV"); g_dettick_div = (e && atoi(e) > 0) ? atoi(e) : 0; }
+    if (g_dettick_div < 0) {
+        const char *e = getenv("TUROK_TICK_DIV"), *c;
+        g_dettick_div = (e && atoi(e) > 0) ? atoi(e) : 0;
+        if (e && (c = strchr(e, ',')) != 0) g_dettick_alpha0 = (float)atof(c + 1);
+    }
     return g_dettick_div;
 }
 void turok_statehash_print(unsigned p, unsigned gf, unsigned rng, unsigned n, unsigned crc)
@@ -369,11 +374,10 @@ void osViSwapBuffer(void *frameBuf)
             if (g_turok_logic_tick && g_dettick_n) turok_statehash_emit(g_dettick_n);  /* state after the tick just run */
             k = (int)(g_dettick_n % (unsigned)div);
             g_turok_logic_tick_next = (k == 0);
-            /* TUROK_TICK_ALPHA0=a (default 0): every frame's alpha is offset by a, so logic ticks are drawn
-             * with alpha a, as under real pacing where the present lags the tick. */
-            { static float a0 = -1.0f; if (a0 < 0.0f) { const char *e = getenv("TUROK_TICK_ALPHA0"); a0 = e ? (float)atof(e) : 0.0f; }
-              g_dettick_alpha = a0 + (float)k / (float)div;
-              if (g_dettick_alpha > 1.0f) g_dettick_alpha = 1.0f; }
+            /* TUROK_TICK_DIV=N,a (a defaults to 0): every frame's alpha is offset by a, so logic ticks are
+             * drawn with alpha a, as under real pacing where the present lags the tick. */
+            g_dettick_alpha = g_dettick_alpha0 + (float)k / (float)div;
+            if (g_dettick_alpha > 1.0f) g_dettick_alpha = 1.0f;
             g_tick_interval_ns = 1;       /* nonzero: callers treat the tick gate as armed */
             g_dettick_n++;
         } else
