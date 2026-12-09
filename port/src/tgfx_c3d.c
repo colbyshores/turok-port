@@ -231,8 +231,14 @@ extern unsigned int plat3dsHeapLargestFree(void);
 /* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
  * (freed after the next C3D_FrameBegin, so nothing in flight is touched). Those meshes fall back to the
  * streaming path on their next draw; the texture retries a few frames later into the freed space. */
+extern int turokGfxRenderFrame(void);
 static void c3d_ret_shed(void) {
-    int i;
+    static int s_shed_rf = -1;
+    int i, rf = turokGfxRenderFrame();
+    if (rf >= 0) {                       /* at most one sweep per render frame: a repeat finds nothing left to drop */
+        if (rf == s_shed_rf) return;
+        s_shed_rf = rf;
+    }
     for (i = 0; i < s_nmesh; i++)
         if (s_meshes[i].used && s_meshes[i].exp_raw) c3d_exp_drop(&s_meshes[i]);
 }
@@ -1393,7 +1399,23 @@ static void c3d_bytes_sums(int w, int h, const void *texels, uint32_t *r, uint32
  * use this table - they tombstone their slot (perm_fail below). */
 static struct { uint64_t hash; int frame; } s_tex_retry[16];
 static unsigned s_tex_retry_i;
-extern int turokGfxRenderFrame(void);
+
+/* Nonzero while `hash` failed a transient upload within the last 60 render frames. */
+int tgfx_tex_retry_throttled(uint64_t hash) {
+    int rf = turokGfxRenderFrame(), ri;
+    if (rf < 0 || hash == 0) return 0;
+    for (ri = 0; ri < 16; ri++)
+        if (s_tex_retry[ri].hash == hash && rf - s_tex_retry[ri].frame < 60) return 1;
+    return 0;
+}
+static void c3d_tex_retry_note(uint64_t hash) {
+    int rf = turokGfxRenderFrame();
+    if (rf >= 0 && hash != 0) {
+        s_tex_retry[s_tex_retry_i % 16].hash = hash;
+        s_tex_retry[s_tex_retry_i % 16].frame = rf;
+        s_tex_retry_i++;
+    }
+}
 
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
     const int evictable = g_tgfx_tex_evictable;
@@ -1413,23 +1435,17 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             /* Hydrate a slot created while the consuming seam was unarmed (or
              * otherwise left GPU-less). Upload into the EXISTING slot: handles
              * already naming it stay valid, unlike a rollback/recreate cycle. */
-            int up = c3d_tex_upload(et, (const uint32_t *) texels);
+            int up;
+            if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* failed within the last 60 frames */
+            up = c3d_tex_upload(et, (const uint32_t *) texels);
             if (up < 0) { et->perm_fail = 1; return TGFX_NULL; }
-            if (up == 0) return TGFX_NULL;   /* transient: retry on a later create */
+            if (up == 0) { c3d_tex_retry_note(content_hash); return TGFX_NULL; }   /* transient: retried after the window */
         }
         if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
-    {
-        int rf = turokGfxRenderFrame();
-        if (rf >= 0 && content_hash != 0) {
-            int ri;
-            for (ri = 0; ri < 16; ri++)
-                if (s_tex_retry[ri].hash == content_hash && rf - s_tex_retry[ri].frame < 60)
-                    return TGFX_NULL;   /* transient failure inside the throttle window */
-        }
-    }
+    if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* transient failure inside the throttle window */
     /* 3DS-6 census (iter 170): per-channel byte sums of the DECODED RGBA32 the native arm uploads,
      * keyed by content hash, so the reference arm's [gbitx] line for the same texture can be diffed
      * offline. Gated on `debug 1` (the on-device instrument channel) and reached only for NEW
@@ -1494,13 +1510,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                      * render frames so a sustained-OOM window does not pay a TexInit
                      * attempt on every texture-change event. */
                     static int s_oomlog; static unsigned s_tex_oom;
-                    int rf = turokGfxRenderFrame();
                     s_tex_oom++;
-                    if (rf >= 0 && content_hash != 0) {
-                        s_tex_retry[s_tex_retry_i % 16].hash = content_hash;
-                        s_tex_retry[s_tex_retry_i % 16].frame = rf;
-                        s_tex_retry_i++;
-                    }
+                    c3d_tex_retry_note(content_hash);
                     if (s_oomlog++ < 4) {
                         char lb[128];
                         snprintf(lb, sizeof lb, "[tgfx3ds] tex create rolled back (no GPU image, oom #%u)", s_tex_oom);

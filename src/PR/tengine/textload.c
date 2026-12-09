@@ -490,6 +490,15 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	      }
 	  }
 	  s_txidc_miss++;
+#ifdef PLATFORM_3DS
+	  if (e && tgfx_tex_retry_throttled(e->hash))
+	  {
+	      g_turok_native_tex = TGFX_NULL;	/* the create would fail inside its throttle window: skip the decode */
+	      CIndexedSet__Destruct(&isPalettes);
+	      CIndexedSet__Destruct(&isBitmaps);
+	      return;
+	  }
+#endif
 	}
 	rgba = (BYTE*) malloc((size_t) n * 4);
 	if (!rgba)

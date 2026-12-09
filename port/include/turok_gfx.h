@@ -469,6 +469,9 @@ typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_T
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
 int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
+#ifdef PLATFORM_3DS
+int     tgfx_tex_retry_throttled(uint64_t content_hash);   /* a create of this content just failed transiently: skip the decode */
+#endif
 void    tgfx_tex_release(TGfxTex t);
 /* Residency class request for the next tgfx_tex_create (it reads and clears this). Set it to 1 only
  * when the caller passes the texels on EVERY use and re-creates whenever tgfx_tex_alive is false: the
