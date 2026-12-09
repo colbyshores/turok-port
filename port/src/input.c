@@ -33,6 +33,10 @@ int g_turok_walk_mode = 0;
 /* Per-frame HELD mouse-look deltas (radians), written by the SDL2 backend (PC) / hid (3DS), consumed +
  * zeroed by the tengine.c mouse-look hook. Held (no spring back to center), gated PLATFORM_PORT. */
 float g_look_yaw = 0.0f, g_look_pitch = 0.0f;
+/* Analog-stick look RATE (radians per logic step), set by the backend on every present (0 when centred) and
+ * applied once per logic tick by tengine.c, so a held stick turns at the same speed at any fps. The mouse
+ * deltas above are distances instead: they accumulate over the presents of a logic step. */
+float g_look_yaw_rate = 0.0f, g_look_pitch_rate = 0.0f;
 
 /* LOOK sensitivity multiplier (the options-menu "look sensitivity" slider = m_HAnalog/128; default 1.0).
  * Published each frame by tengine.c from m_Options so a backend can read it without the game struct. The PC

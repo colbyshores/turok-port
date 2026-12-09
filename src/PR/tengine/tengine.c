@@ -5321,19 +5321,19 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	{ extern float g_turok_look_sens; g_turok_look_sens = (float)pThis->m_Options.m_HAnalog / 128.0f;
 	  if (g_turok_look_sens < 20.0f/128.0f) g_turok_look_sens = 20.0f/128.0f; }
 
-	{ extern float g_look_yaw, g_look_pitch; static float held_pitch = 0.0f;
+	{ extern float g_look_yaw, g_look_pitch, g_look_yaw_rate, g_look_pitch_rate; static float held_pitch = 0.0f;
 	  CGameObjectInstance *_lp = CEngineApp__GetPlayer(pThis);
-	  if (_lp && pThis->m_bPause==FALSE && pThis->m_Warp==WARP_NOT_WARPING && pThis->m_Death==DEATH_NOT_DIEING) {
-	    /* SIMGATE: turn on logic ticks only; the yaw input gathered on render-only frames is kept (see below)
-	     * and applied with the next tick's. */
-	    if (g_look_yaw != 0.0f && g_turok_logic_tick) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + g_look_yaw);
-	    held_pitch += g_look_pitch;
+	  /* SIMGATE: look is applied on logic ticks only, the same way on both axes: the mouse deltas gathered
+	   * over the tick's presents (g_look_yaw/pitch, distances) plus the stick rate once (g_look_*_rate). */
+	  if (_lp && g_turok_logic_tick && pThis->m_bPause==FALSE && pThis->m_Warp==WARP_NOT_WARPING && pThis->m_Death==DEATH_NOT_DIEING) {
+	    float _yaw = g_look_yaw + g_look_yaw_rate;
+	    if (_yaw != 0.0f) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + _yaw);
+	    held_pitch += g_look_pitch + g_look_pitch_rate;
 	    if (held_pitch >  1.40f) held_pitch =  1.40f;   /* clamp ~ +/-80 deg */
 	    if (held_pitch < -1.40f) held_pitch = -1.40f;
 	    pThis->m_RotXOffset += held_pitch;
 	  }
-	  g_look_pitch = 0.0f;
-	  if (g_turok_logic_tick) g_look_yaw = 0.0f; }   /* SIMGATE: yaw input accumulates until the tick applies it */
+	  if (g_turok_logic_tick) g_look_yaw = g_look_pitch = 0.0f; }
 #endif
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
