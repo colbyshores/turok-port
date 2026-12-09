@@ -705,7 +705,23 @@ int tgfx_owner_selftest(void)
     OWN_CHECK(m1 == m0 && t1 == t0, "re-adopt: after release %d mesh / %d tex left (want 0/0)",
               m1 - m0, t1 - t0);
 
-    fprintf(stderr, "[ownertest] 5 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
+    /* (4) a span release (the level reset) takes every owner inside the span and no other */
+    {   static char kSpan[3];
+        tgfx_owner_begin(&kSpan[0]); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash); tgfx_owner_end();
+        tgfx_owner_begin(&kSpan[2]); tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash); tgfx_owner_end();
+        tgfx_owner_begin(&kOwnerB); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash ^ 1u); tgfx_owner_end();
+        tgfx_owner_release_span(&kSpan[0], &kSpan[3]);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(m1 == m0 && t1 - t0 == 1, "span: after the span release %d mesh / %d tex left (want 0/1)",
+                  m1 - m0, t1 - t0);
+        tgfx_owner_release(&kOwnerB);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(t1 == t0, "span: the owner outside the span left %d tex after its release", t1 - t0);
+    }
+
+    fprintf(stderr, "[ownertest] 7 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
     return own_fail;
 }
 
