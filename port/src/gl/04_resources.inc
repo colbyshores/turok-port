@@ -3,12 +3,25 @@
  * classifier.
  * Not a header; the include order in the host file is load-bearing. */
 /* ============================ textures ============================ */
+/* Bytes of a w x h RGBA8 (or R8) image with its full mip chain (glGenerateMipmap). */
+static uint32_t gl_tex_price(int w, int h, int bpp) {
+    uint32_t b = 0;
+    for (;;) {
+        b += (uint32_t) (w * h * bpp);
+        if (w <= 1 && h <= 1) return b;
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+    }
+}
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
-    g_tgfx_tex_evictable = 0;   /* this backend keeps every texture resident */
+    /* This backend keeps every texture resident; the class is still recorded, for the accounting. */
+    const int evictable = g_tgfx_tex_evictable;
+    g_tgfx_tex_evictable = 0;
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
         /* dedup hit: another owner of the same GPU object */
+        if (!evictable) tgfx_resid_set_class(TGFX_RK_TEX, (int) h2 - 1, TGFX_RC_PINNED);
         if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
             s_textures[(int)h2 - 1].refs++;
         return h2;
@@ -28,7 +41,9 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
         if (id < 0) {
             if (s_ntex == s_captex) {
                 int nc = s_captex ? s_captex * 2 : 128;
-                GlTex *nt = (GlTex *)realloc(s_textures, nc * sizeof(GlTex));
+                GlTex *nt;
+                if (!tgfx_resid_reserve(TGFX_RK_TEX, nc)) return TGFX_NULL;
+                nt = (GlTex *)realloc(s_textures, nc * sizeof(GlTex));
                 if (!nt) return TGFX_NULL;
                 s_textures = nt; s_captex = nc;
             }
@@ -71,6 +86,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                 } else { mn = mx = 255; }
                 s_textures[id].amin = mn; s_textures[id].amax = mx;
             }
+            tgfx_resid_track(TGFX_RK_TEX, id, evictable ? TGFX_RC_EVICTABLE : TGFX_RC_PINNED);
+            tgfx_resid_set_bytes(TGFX_RK_TEX, id, TGFX_HEAP_GPU, gl_tex_price(w, h, ifmt == GL_R8 ? 1 : 4));
         }
         tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
         return (TGfxTex)(id + 1);
@@ -101,6 +118,7 @@ void tgfx_tex_release(TGfxTex t) {
      * (content-hash dedup shares the GPU object). */
     if (--s_textures[i].refs > 0) return;
     glDeleteTextures(1, &s_textures[i].tex);
+    tgfx_resid_untrack(TGFX_RK_TEX, i);
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
@@ -122,7 +140,9 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
         if (id < 0) {
             if (s_nmesh == s_capmesh) {
                 int nc = s_capmesh ? s_capmesh * 2 : 256;
-                GlMesh *nm = (GlMesh *)realloc(s_meshes, nc * sizeof(GlMesh));
+                GlMesh *nm;
+                if (!tgfx_resid_reserve(TGFX_RK_MESH, nc)) return TGFX_NULL;
+                nm = (GlMesh *)realloc(s_meshes, nc * sizeof(GlMesh));
                 if (!nm) return TGFX_NULL;
                 s_meshes = nm; s_capmesh = nc;
             }
@@ -184,6 +204,12 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
               for (int k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
           }
           for (int k = 0; k < 3; k++) { s_meshes[id].mn[k] = mn[k]; s_meshes[id].mx[k] = mx[k]; } }
+        tgfx_resid_track(TGFX_RK_MESH, id, TGFX_RC_PINNED);
+        tgfx_resid_set_bytes(TGFX_RK_MESH, id, TGFX_HEAP_GPU,
+                             (uint32_t) ((size_t) nv * sizeof(TGfxVtxN64) + (size_t) ni * sizeof(uint16_t)));
+        tgfx_resid_set_bytes(TGFX_RK_MESH, id, TGFX_HEAP_MAIN,
+                             (uint32_t) ((size_t) s_meshes[id].nverts * sizeof(TGfxVtxN64)
+                                         + (size_t) s_meshes[id].nindices * sizeof(uint16_t)));
         tgfx_owner_adopt(TGFX_RES_MESH, (uint32_t)(id + 1));
         return (TGfxMesh)(id + 1);
     }
@@ -231,6 +257,7 @@ void tgfx_mesh_release(TGfxMesh m) {
                     i, (unsigned) s_meshes[i].vbo, j);
     glDeleteBuffers(1, &s_meshes[i].vbo);
     if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
+    tgfx_resid_untrack(TGFX_RK_MESH, i);
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
     s_meshes[i].vbo = s_meshes[i].ibo = 0; s_meshes[i].index_count = 0;
     free(s_meshes[i].verts);    s_meshes[i].verts = NULL;    s_meshes[i].nverts = 0;

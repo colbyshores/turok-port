@@ -524,6 +524,8 @@ void     tgfx_draw_mesh(TGfxMesh m);
 void tgfx_owner_begin(const void *owner);   /* tag subsequent create calls with `owner` */
 void tgfx_owner_end(void);
 void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
+void tgfx_owner_release_span(const void *lo, const void *hi);  /* every owner in [lo, hi): the level reset */
+void tgfx_owner_stats(int *live, int *cap);   /* ledger records in use / allocated */
 int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
 int  tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle);  /* adopt under an explicit owner, restoring the current one */
 int  tgfx_owner_selftest(void);   /* TUROK_SELFTEST=owner: falsifiable ownership contract */

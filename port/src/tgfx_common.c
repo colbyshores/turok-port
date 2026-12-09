@@ -24,6 +24,10 @@
 #include <string.h>
 #include "turok_hwinstr.h"
 #include "turok_env.h"
+#include "tgfx_resid.h"
+#if !defined(PLATFORM_3DS)
+#include <malloc.h>
+#endif
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
@@ -381,6 +385,7 @@ static TGfxOwnerRef *s_ownrefs;  static int s_nown, s_capown;
 static int s_ndead;               /* tombstoned ledger entries (owner == NULL) below s_nown */
 static TGfxOwnerRef *s_pending;  static int s_npending, s_cappending;
 static const void   *s_cur_owner;
+static int           s_level_pending;   /* a level reset's releases are queued: the boundary is the next flush */
 
 static int own_push(const void *owner, uint32_t handle, int kind)
 {
@@ -555,13 +560,39 @@ int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
  * used, and the set answers adopt() exactly as before. Tombstones are trimmed off the tail at once
  * and compacted away (one rebuild) only when they outnumber the live entries, so the rebuild cost
  * is amortised over at least as many releases as there are live entries. */
-void tgfx_owner_release(const void *owner)
+/* One line per level reset: the residency peaks of the level being left (debug 1 on the 3DS, TUROK_MEMW
+ * on the host). */
+static void resid_level_log(void)
+{
+    TGfxResStats rs;
+    char b[200];
+#if defined(PLATFORM_3DS)
+    extern void plat3dsBootLog(const char *);
+#else
+    if (!turokEnv(TENV_MEMW)) return;
+#endif
+    tgfx_resid_stats(&rs);
+    snprintf(b, sizeof b, "[memlvl] n=%u texPkKB=%u meshPkKB=%u spanPkKB=%u liveTex=%d liveMesh=%d ledger=%d",
+             rs.levels, (unsigned) (rs.peak[TGFX_RK_TEX][TGFX_HEAP_GPU] >> 10),
+             (unsigned) (rs.peak[TGFX_RK_MESH][TGFX_HEAP_GPU] >> 10),
+             (unsigned) (rs.peak[TGFX_RK_SPAN][TGFX_HEAP_GPU] >> 10),
+             rs.live[TGFX_RK_TEX], rs.live[TGFX_RK_MESH], s_nown - s_ndead);
+#if defined(PLATFORM_3DS)
+    plat3dsBootLog(b);
+#else
+    fprintf(stderr, "%s\n", b);
+#endif
+}
+
+/* Release every owner whose address lies in [lo, hi). */
+static void owner_release_span(uintptr_t lo, uintptr_t hi)
 {
     int i, kept, n = 0;
-    if (owner == NULL || s_nown == 0) return;
+    if (lo == 0 || s_nown == 0) return;
     for (i = 0; i < s_nown; i++) {
-        if (s_ownrefs[i].owner == owner) {
-            own_push(owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+        const uintptr_t o = (uintptr_t) s_ownrefs[i].owner;
+        if (o >= lo && o < hi) {
+            own_push(s_ownrefs[i].owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
             if (s_oidx_ok) oidx_del(i);
             s_ownrefs[i].owner = NULL;
             n++;
@@ -580,6 +611,27 @@ void tgfx_owner_release(const void *owner)
     }
     /* With the set abandoned (OIDX_MAX) adopt() scans the ledger, where a tombstone never matches. */
 }
+void tgfx_owner_release(const void *owner)
+{
+    owner_release_span((uintptr_t) owner, (uintptr_t) owner + 1u);
+}
+/* The level reset constructs a new cart cache over the old one's entry table without emptying it (the
+ * N64 re-initialises its pool), so the previous scene's entries never reach tgfx_owner_release. The cache
+ * releases its whole entry table here instead; without it every level visited stays resident for the
+ * session. The frees are deferred to the end of the frame like any other owner release.
+ * (vault: turok/findings/level-reset-orphans-cart-owned-resources) */
+void tgfx_owner_release_span(const void *lo, const void *hi)
+{
+    if (!s_level_pending) resid_level_log();   /* one line per boundary, however many resets it spans */
+    owner_release_span((uintptr_t) lo, (uintptr_t) hi);
+    s_level_pending = 1;
+}
+
+void tgfx_owner_stats(int *live, int *cap)
+{
+    if (live) *live = s_nown - s_ndead;
+    if (cap) *cap = s_capown;
+}
 
 /* Drain the queued releases. Runs at END of frame, after every stereo eye has replayed the
  * staged draws (PD: never free mid-frame, ../perfect_dark/port/fast3d/gfx_pc.cpp:8324). */
@@ -592,6 +644,7 @@ static void tgfx_owner_flush(void)
         else                                   tgfx_mesh_release((TGfxMesh) s_pending[i].handle);
     }
     s_npending = 0;
+    if (s_level_pending) { s_level_pending = 0; tgfx_resid_level(); }
 }
 
 /* ---- PD-revision 4 self-test (TUROK_SELFTEST=owner) ----
@@ -652,7 +705,23 @@ int tgfx_owner_selftest(void)
     OWN_CHECK(m1 == m0 && t1 == t0, "re-adopt: after release %d mesh / %d tex left (want 0/0)",
               m1 - m0, t1 - t0);
 
-    fprintf(stderr, "[ownertest] 5 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
+    /* (4) a span release (the level reset) takes every owner inside the span and no other */
+    {   static char kSpan[3];
+        tgfx_owner_begin(&kSpan[0]); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash); tgfx_owner_end();
+        tgfx_owner_begin(&kSpan[2]); tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash); tgfx_owner_end();
+        tgfx_owner_begin(&kOwnerB); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash ^ 1u); tgfx_owner_end();
+        tgfx_owner_release_span(&kSpan[0], &kSpan[3]);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(m1 == m0 && t1 - t0 == 1, "span: after the span release %d mesh / %d tex left (want 0/1)",
+                  m1 - m0, t1 - t0);
+        tgfx_owner_release(&kOwnerB);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(t1 == t0, "span: the owner outside the span left %d tex after its release", t1 - t0);
+    }
+
+    fprintf(stderr, "[ownertest] 7 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
     return own_fail;
 }
 
@@ -1466,6 +1535,24 @@ int tgfx_frameclear_selftest(void)
 
 
 static unsigned s_frame_no;
+#if !defined(PLATFORM_3DS)
+/* TUROK_MEMW=N: every N frames, the residency totals, the owner ledger and the malloc heap. */
+static void resid_memw_host(void)
+{
+    static int every = -1;
+    TGfxResStats rs;
+    if (every < 0) { const char *e = turokEnv(TENV_MEMW); every = e ? atoi(e) : 0; }
+    if (every <= 0 || (s_frame_no % (unsigned) every) != 0) return;
+    tgfx_resid_stats(&rs);
+    fprintf(stderr, "[memw] f=%u lvl=%u liveTex=%d texKB=%u texEvKB=%u liveMesh=%d meshKB=%u meshMainKB=%u "
+            "ledger=%d/%d residKB=%u mallocKB=%u\n",
+            s_frame_no, rs.levels, rs.live[TGFX_RK_TEX], (unsigned) (tgfx_resid_total(TGFX_RK_TEX, TGFX_HEAP_GPU) >> 10),
+            (unsigned) (rs.bytes[TGFX_RK_TEX][TGFX_RC_EVICTABLE][TGFX_HEAP_GPU] >> 10),
+            rs.live[TGFX_RK_MESH], (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_GPU) >> 10),
+            (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_MAIN) >> 10),
+            s_nown - s_ndead, s_capown, (unsigned) (rs.table_bytes >> 10), (unsigned) (mallinfo2().uordblks >> 10));
+}
+#endif
 
 /* ★ Frame ordinal for the PIXEL-WATCH probe (port/src/tgfx_gl.c pixwatch_draw). This is the
  * only place in the HAL that is guaranteed to run exactly once per replayed frame, so it is
@@ -1586,7 +1673,9 @@ void tgfx_native_end_frame(void)
     /* PD-revision 4: the staged draws are gone, so handles whose owning cart block was evicted
      * during this frame's build phase can now be destroyed for real. */
     tgfx_owner_flush();
-
+#if !defined(PLATFORM_3DS)
+    resid_memw_host();
+#endif
 }
 
 /* Per-draw parity isolation (TUROK_NATIVE_ONLYMESH="185,195"): stage native draws ONLY for the

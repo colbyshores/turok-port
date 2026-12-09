@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <math.h>
+#include <limits.h>
 #include <malloc.h>   /* mallinfo: the [memw] malloc-heap columns */
 
 #include <3ds.h>
@@ -59,6 +60,7 @@ extern void plat3dsBootLog(const char *msg);
  * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
 #include "tgfx_native_shbin.h"
 #include "turok_hwinstr.h"
+#include "tgfx_resid.h"
 
 /* The plan pool slot a draw source used last (see the plan pool): valid while `gen` is the pool's. */
 typedef struct { uint32_t gen; uint16_t plan; } C3dPlanMemo;
@@ -69,7 +71,6 @@ typedef struct {
     uint16_t  *idx;    int ni;
     TGfxVtxN64 *exp;      /* resident de-indexed expansion in the linear heap (VBO-RETAIN), or NULL */
     uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp) */
-    uint32_t   exp_use;   /* frame of the last draw from `exp` (the c3d_ret_reclaim age) */
     uint8_t    noretain;  /* morph destination: its expansion is rewritten, so it never lives in the linear heap */
     uint64_t   hash;   int used;
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
@@ -89,6 +90,7 @@ typedef struct {
     int        bi_ok;
     C3dPlanMemo pm;    /* the plan of this mesh's previous draw */
 } C3dMesh;
+static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
 
 /* ============================ VBO-RETAIN ============================
  * A static mesh's de-indexed expansion is allocated in the linear heap, flushed once, and drawn in place
@@ -115,20 +117,25 @@ _Static_assert(sizeof(TGfxVtxDyn) == 24 && offsetof(TGfxVtxDyn, u) == 12 && offs
                "TGFX3DS_VF_DYN layout");
 typedef struct { void *p; uint32_t bytes; } C3dRetire;
 static C3dRetire *s_retire; static int s_nretire, s_capretire;
-static uint32_t s_ret_live_n, s_ret_live_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
+/* Resident spans are TGFX_RK_SPAN residency records (slot = mesh slot, GPU heap, evictable); a dropped
+ * span keeps its linear bytes until the retire list frees it, so the budget counts both. */
+static uint32_t s_ret_retire_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
 static int s_ret_want;   /* a mesh was refused a span since the last frame boundary */
+static uint32_t c3d_ret_bytes(void) { return tgfx_resid_total(TGFX_RK_SPAN, TGFX_HEAP_GPU) + s_ret_retire_b; }
 
 static void c3d_ret_log(const char *why) {
     char b[200];
     snprintf(b, sizeof b, "[tgfx3ds] vboretain %s: live=%u meshes %uKB peak=%uKB refused=%u failed=%u linFreeKB=%u",
-             why, (unsigned)s_ret_live_n, (unsigned)(s_ret_live_b >> 10), (unsigned)(s_ret_peak_b >> 10),
+             why, (unsigned)s_nretire + (unsigned)tgfx_resid_live(TGFX_RK_SPAN), (unsigned)(c3d_ret_bytes() >> 10),
+             (unsigned)(s_ret_peak_b >> 10),
              (unsigned)s_ret_refused, (unsigned)s_ret_fail, (unsigned)(linearSpaceFree() >> 10));
     plat3dsBootLog(b);
 }
 static TGfxVtxN64 *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     size_t bytes = (size_t)ni * sizeof(TGfxVtxN64);
     uint32_t first; TGfxVtxN64 *p;
-    if (s_ret_live_b + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
+    const int slot = (int) (m - s_meshes);
+    if (c3d_ret_bytes() + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
         (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) {
         s_ret_refused++; s_ret_want = 1;
         return NULL;
@@ -138,30 +145,31 @@ static TGfxVtxN64 *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     first = gfx_citro3d_lin_first(p);
     if (first == 0xFFFFFFFFu) { linearFree(p); s_ret_fail++; return NULL; }
     m->exp_first = first;
-    s_ret_live_n++; s_ret_live_b += (uint32_t)bytes;
-    if (s_ret_live_b > s_ret_peak_b) s_ret_peak_b = s_ret_live_b;
+    tgfx_resid_track(TGFX_RK_SPAN, slot, TGFX_RC_EVICTABLE);
+    tgfx_resid_set_bytes(TGFX_RK_SPAN, slot, TGFX_HEAP_GPU, (uint32_t)bytes);
+    if (c3d_ret_bytes() > s_ret_peak_b) s_ret_peak_b = c3d_ret_bytes();
     if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; if (g_cfg_debug) c3d_ret_log("grow"); }
     return p;
 }
 /* Drop a mesh's resident expansion: the span waits on the retire list. */
 static void c3d_exp_drop(C3dMesh *m) {
     if (m->exp) {
+        tgfx_resid_untrack(TGFX_RK_SPAN, (int) (m - s_meshes));
         if (s_nretire == s_capretire) {
             int nc = s_capretire ? s_capretire * 2 : 256;
             C3dRetire *a = (C3dRetire *)realloc(s_retire, (size_t)nc * sizeof *a);
             if (!a) {
                 /* Leak the span rather than free it under the GPU. It will never reach the retire
-                 * list, so tgfx_c3d_exp_retire never subtracts it: do it here, or the 2 MB budget
-                 * shrinks permanently by every leaked span. The bytes stay leaked; only the live
-                 * accounting (budget gate) is corrected. */
+                 * list and is no longer a residency record, so the budget does not count it. The bytes
+                 * stay leaked; only the budget gate forgets them. */
                 s_ret_fail++;
-                s_ret_live_n--; s_ret_live_b -= (uint32_t)m->ni * sizeof(TGfxVtxN64);
                 goto done;
             }
             s_retire = a; s_capretire = nc;
         }
         s_retire[s_nretire].p = m->exp;
         s_retire[s_nretire].bytes = (uint32_t)m->ni * sizeof(TGfxVtxN64);
+        s_ret_retire_b += s_retire[s_nretire].bytes;
         s_nretire++;
     }
 done:
@@ -171,7 +179,7 @@ void tgfx_c3d_exp_retire(void) {
     int i;
     for (i = 0; i < s_nretire; i++) {
         linearFree(s_retire[i].p);
-        s_ret_live_n--; s_ret_live_b -= s_retire[i].bytes;
+        s_ret_retire_b -= s_retire[i].bytes;
     }
     s_nretire = 0;
 }
@@ -196,11 +204,8 @@ typedef struct {
     C3D_Tex tex;
     int     ok;
     int     perm_fail;   /* unsupported fmt/dimensions: never retry this content */
-    /* Residency (docs/RENDER_FEATURES_ROADMAP.md, texture residency architecture). */
-    uint8_t  cls;        /* C3D_TEXCLS_PINNED or C3D_TEXCLS_EVICTABLE (the GPU image may be dropped) */
-    uint32_t last_use;   /* frame of the last replay that drew it, or will draw it (C3D_TEXPOOL_NEXT) */
+    /* Class, last use and image bytes are the slot's TGFX_RK_TEX residency record (tgfx_resid.h). */
     uint32_t held;       /* == s_tex_hold while the frame owner already holds it (c3d_tex_hold) */
-    uint32_t bytes;      /* linear-heap bytes of the resident image at its uploaded format, chain included */
     int     pw, ph;
     float   us, vs;
     /* ★ 3DS-6 (iter 135) — THE MIP CHAIN, and the reason it is optional. `hasmips` is set only by the
@@ -215,7 +220,6 @@ typedef struct {
     int     maxlevel;
 } C3dTex;
 
-static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
 static unsigned s_reg_fail;   /* creates refused because the texture or mesh registry could not grow */
 extern unsigned int plat3dsHeapLargestFree(void);
 /* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
@@ -240,22 +244,26 @@ static TGfxHashIdx s_texidx;
 static int s_texidx_bad;
 
 /* ============================ texture residency ============================
- * LRU eviction of GPU images under linear-heap pressure. Eviction frees only the image: the slot,
- * handle, hash, owner refs and perm_fail stay, `ok` drops to 0 so tgfx_tex_alive is false, and the
- * texture loader's next create re-uploads into the same slot (the hydrate branch of tgfx_tex_create).
- * Only C3D_TEXCLS_EVICTABLE textures are candidates.
+ * LRU eviction of GPU images, by budget and under linear-heap pressure. Each slot's class (pinned or
+ * evictable), image bytes and last use are its TGFX_RK_TEX record in the residency owner (tgfx_resid.h).
+ * Eviction frees only the image: the slot, handle, hash, owner refs and perm_fail stay, `ok` drops to 0
+ * so tgfx_tex_alive is false, and the texture loader's next create re-uploads into the same slot (the
+ * hydrate branch of tgfx_tex_create). Only TGFX_RC_EVICTABLE textures are candidates.
  * Frame order: the frame reset (after C3D_FrameBegin(SYNCDRAW) has drained the GPU), then the game's
  * build phase (texture loader: tgfx_tex_create / tgfx_tex_alive), then the stage that replays and
- * queues the draws, executed in end_frame (see os_shim.c, the present sequence). Build-phase uses stamp C3D_TEXPOOL_NEXT, the replay they
- * feed; staging stamps the current frame. An image unused for C3D_TEXPOOL_MIN_AGE frames has no draw
- * queued and none in flight.
+ * queues the draws, executed in end_frame (see os_shim.c, the present sequence). Build-phase uses stamp
+ * C3D_TEXPOOL_NEXT, the replay they feed; staging stamps the current frame. An image unused for
+ * C3D_TEXPOOL_MIN_AGE frames has no draw queued and none in flight.
  * (vault: turok/findings/texture-residency-lru-eviction) */
-enum { C3D_TEXCLS_PINNED = 0, C3D_TEXCLS_EVICTABLE = 1 };
 #define C3D_TEXPOOL_MIN_AGE    2u     /* this frame and last frame are never evicted */
 #define C3D_TEXPOOL_IDLE_AGE   120u   /* proactive eviction takes only images unused this many frames */
 #define C3D_TEXPOOL_LOW_KB     6144u  /* proactive eviction runs below this much free linear heap... */
 #define C3D_TEXPOOL_HIGH_KB    8192u  /* ...and stops once this much is free */
 #define C3D_TEXPOOL_FRAME_MAX  32     /* proactive evictions per frame */
+/* The texture budget is what the linear heap holds at the first frame boundary, less the retained-span
+ * budget and this reserve (the pressure low-water mark plus mesh sources and staging). */
+#define C3D_TEXPOOL_RESERVE_KB 8192u
+#define C3D_TEXPOOL_MIN_BUDGET_KB 4096u
 #ifdef TUROK_TEXPOOL_STRESS
 #define C3D_TEXPOOL_PROOF 1           /* the residency regression build (Makefile.3ds TEXPOOL_STRESS=1) */
 #define C3D_TEXPOOL_MEMW_EVERY 30u    /* the proof run reads the eviction count before its capture frame */
@@ -264,12 +272,10 @@ enum { C3D_TEXCLS_PINNED = 0, C3D_TEXCLS_EVICTABLE = 1 };
 #endif
 static uint32_t s_texpool_frame = C3D_TEXPOOL_MIN_AGE;   /* the replaying frame; advanced at frame reset */
 #define C3D_TEXPOOL_NEXT (s_texpool_frame + 1u)          /* the replay a build-phase use feeds */
-static uint32_t s_texpool_bytes;      /* bytes of every resident texture image */
-static unsigned s_texpool_evicted;    /* all evictions */
+static uint32_t s_texpool_budget;     /* bytes; set at the first frame boundary */
 static unsigned s_texpool_ev_oom;     /* evictions made to admit an upload that did not fit */
 static unsigned s_texpool_oom;        /* uploads that failed after eviction ran out of candidates */
 static unsigned s_texpool_untex;      /* replayed draws skipped because their texture has no image */
-static int *s_texpool_cand; static int s_texpool_ncap;
 extern int turokGfxRenderFrame(void);
 
 static uint32_t c3d_texpool_price(int pw, int ph, int bpp, int maxlevel) {
@@ -277,17 +283,19 @@ static uint32_t c3d_texpool_price(int pw, int ph, int bpp, int maxlevel) {
     for (lv = 0; lv <= maxlevel; lv++) b += (uint32_t) ((pw >> lv) * (ph >> lv) * bpp);
     return b;
 }
+static int c3d_tex_slot(const C3dTex *t) { return (int) (t - s_textures); }
 /* Mark the slot image-less; the caller has freed or retired `t->tex`. */
 static void c3d_texpool_drop(C3dTex *t) {
     t->ok = 0; t->hasmips = 0; t->maxlevel = 0;
-    s_texpool_bytes -= t->bytes; t->bytes = 0;
-    s_texpool_evicted++;
+    tgfx_resid_set_bytes(TGFX_RK_TEX, c3d_tex_slot(t), TGFX_HEAP_GPU, 0);
+    tgfx_resid_note_evict(TGFX_RK_TEX);
     tgfx_c3d_texbind_invalidate();   /* the slot keeps its C3D_Tex address; drop the bind shadow */
 }
 static void c3d_texpool_evict_one(C3dTex *t) {
     C3D_TexDelete(&t->tex);
     c3d_texpool_drop(t);
 }
+static void c3d_texpool_evict_slot(int slot) { c3d_texpool_evict_one(&s_textures[slot]); }
 #ifdef C3D_TEXPOOL_PROOF
 /* Proof builds only: while s_texpool_touch_on, drop an evictable image at its first build-phase use of
  * the frame, so every use re-uploads through the hydrate branch. The previous replay may still be
@@ -295,8 +303,10 @@ static void c3d_texpool_evict_one(C3dTex *t) {
 static C3D_Tex *s_texpool_retired; static int s_texpool_nretired, s_texpool_capretired;
 static int s_texpool_touch_on;
 static void c3d_texpool_stress_touch(C3dTex *t) {
+    const int slot = c3d_tex_slot(t);
     if (!s_texpool_touch_on) return;
-    if (!t->ok || t->cls != C3D_TEXCLS_EVICTABLE || t->last_use == C3D_TEXPOOL_NEXT) return;
+    if (!t->ok || tgfx_resid_class(TGFX_RK_TEX, slot) != TGFX_RC_EVICTABLE
+        || tgfx_resid_last_use(TGFX_RK_TEX, slot) == C3D_TEXPOOL_NEXT) return;
     if (s_texpool_nretired == s_texpool_capretired) {
         int nc = s_texpool_capretired ? s_texpool_capretired * 2 : 256;
         C3D_Tex *r = (C3D_Tex *) realloc(s_texpool_retired, (size_t) nc * sizeof *r);
@@ -312,39 +322,14 @@ static void c3d_texpool_stress_drain(void) {
     s_texpool_nretired = 0;
 }
 #endif
-/* Frames since the last use; 0 for a texture stamped for the coming replay. */
-static uint32_t c3d_texpool_age(const C3dTex *t) {
-    int32_t a = (int32_t) (s_texpool_frame - t->last_use);
-    return a > 0 ? (uint32_t) a : 0u;
-}
-static int c3d_texpool_age_cmp(const void *a, const void *b) {
-    uint32_t ga = c3d_texpool_age(&s_textures[*(const int *) a]);
-    uint32_t gb = c3d_texpool_age(&s_textures[*(const int *) b]);
-    return (ga < gb) - (ga > gb);    /* oldest first */
-}
-/* Fill s_texpool_cand with evictable resident textures unused for >= min_age frames, oldest first. */
-static int c3d_texpool_collect(uint32_t min_age) {
-    int i, n = 0;
-    if (s_texpool_ncap < s_ntex) {
-        int *c = (int *) realloc(s_texpool_cand, (size_t) s_captex * sizeof *c);
-        if (!c) return 0;
-        s_texpool_cand = c; s_texpool_ncap = s_captex;
-    }
-    for (i = 0; i < s_ntex; i++) {
-        const C3dTex *t = &s_textures[i];
-        if (t->used && t->ok && t->cls == C3D_TEXCLS_EVICTABLE && c3d_texpool_age(t) >= min_age)
-            s_texpool_cand[n++] = i;
-    }
-    if (n > 1) qsort(s_texpool_cand, (size_t) n, sizeof *s_texpool_cand, c3d_texpool_age_cmp);
-    return n;
-}
 /* C3D_TexInit, evicting least-recently-used images until the allocation succeeds. */
 static int c3d_texpool_admit(C3D_Tex *tex, int pw, int ph, GPU_TEXCOLOR fmt, size_t need) {
+    const int *c;
     int n, k;
     if (C3D_TexInit(tex, (u16) pw, (u16) ph, fmt)) return 1;
-    n = c3d_texpool_collect(C3D_TEXPOOL_MIN_AGE);
+    n = tgfx_resid_lru(TGFX_RK_TEX, TGFX_HEAP_GPU, C3D_TEXPOOL_MIN_AGE, &c);
     for (k = 0; k < n; k++) {
-        c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+        c3d_texpool_evict_slot(c[k]);
         s_texpool_ev_oom++;
         if ((size_t) linearSpaceFree() >= need && C3D_TexInit(tex, (u16) pw, (u16) ph, fmt)) return 1;
     }
@@ -352,28 +337,49 @@ static int c3d_texpool_admit(C3D_Tex *tex, int pw, int ph, GPU_TEXCOLOR fmt, siz
 }
 /* The line also watches the malloc heap: its largest free block is what a registry growth or a decode
  * buffer needs, and free bytes alone do not show a heap split into small holes. regFail counts texture
- * and mesh creates refused because their registry could not grow. */
+ * and mesh creates refused because their registry could not grow. The residency columns: texBudKB is the
+ * texture budget, meshKB the linear bytes of mesh sources, lvl the level boundaries seen, ledger the live
+ * owner records, texPkKB / meshPkKB the highest texture / mesh-source bytes since the last level boundary. */
 static void c3d_texpool_memw(void) {
-    int i, live = 0, gpu = 0, meshes = 0;
-    char b[288];
+    int i, live = 0, gpu = 0, own_live = 0, own_cap = 0;
+    TGfxResStats rs;
+    char b[400];
     for (i = 0; i < s_ntex; i++) if (s_textures[i].used) { live++; if (s_textures[i].ok) gpu++; }
-    for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) meshes++;
+    tgfx_resid_stats(&rs);
+    tgfx_owner_stats(&own_live, &own_cap);
     snprintf(b, sizeof b, "[memw] f=%d linFreeKB=%u liveTex=%d gpuTex=%d texKB=%u retKB=%u texOOM=%u "
-             "evicted=%u evOOM=%u untex=%u liveMesh=%d regFail=%u mainUsedKB=%u mainBigKB=%u",
+             "evicted=%u evOOM=%u untex=%u liveMesh=%d regFail=%u mainUsedKB=%u mainBigKB=%u "
+             "texBudKB=%u meshKB=%u lvl=%u ledger=%d texPkKB=%u meshPkKB=%u",
              turokGfxRenderFrame(), (unsigned) (linearSpaceFree() >> 10),
-             live, gpu, (unsigned) (s_texpool_bytes >> 10), (unsigned) (s_ret_live_b >> 10),
-             s_texpool_oom, s_texpool_evicted, s_texpool_ev_oom, s_texpool_untex, meshes, s_reg_fail,
-             (unsigned) mallinfo().uordblks >> 10, plat3dsHeapLargestFree() >> 10);
+             live, gpu, (unsigned) (tgfx_resid_total(TGFX_RK_TEX, TGFX_HEAP_GPU) >> 10),
+             (unsigned) (c3d_ret_bytes() >> 10),
+             s_texpool_oom, rs.evicted[TGFX_RK_TEX], s_texpool_ev_oom, s_texpool_untex,
+             rs.live[TGFX_RK_MESH], s_reg_fail,
+             (unsigned) mallinfo().uordblks >> 10, plat3dsHeapLargestFree() >> 10,
+             (unsigned) (s_texpool_budget >> 10),
+             (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_GPU) >> 10),
+             rs.levels, own_live,
+             (unsigned) (rs.peak[TGFX_RK_TEX][TGFX_HEAP_GPU] >> 10),
+             (unsigned) (rs.peak[TGFX_RK_MESH][TGFX_HEAP_GPU] >> 10));
     plat3dsBootLog(b);
 }
-/* Frame boundary (after C3D_FrameBegin(SYNCDRAW): the GPU is idle). Proactive eviction keeps headroom
- * so uploads rarely have to evict mid-frame. TUROK_TEXPOOL_STRESS instead evicts every evictable image
- * not used this frame and re-uploads every used one on its first use: its output must equal a normal
- * build's, which proves rehydration exact. */
+/* Frame boundary (after C3D_FrameBegin(SYNCDRAW): the GPU is idle). Images past the texture budget and,
+ * under linear pressure, images idle for C3D_TEXPOOL_IDLE_AGE frames are evicted oldest first, so uploads
+ * rarely have to evict mid-frame. TUROK_TEXPOOL_STRESS instead evicts every evictable image not used this
+ * frame and re-uploads every used one on its first use: its output must equal a normal build's, which
+ * proves rehydration exact. */
 static void c3d_texpool_frame(void) {
     extern int g_cfg_debug;
+    const int *c;
     int n, k;
     s_texpool_frame++;
+    tgfx_resid_set_now(s_texpool_frame);
+    if (!s_texpool_budget) {
+        const uint64_t room = (uint64_t) linearSpaceFree() + tgfx_resid_total(TGFX_RK_TEX, TGFX_HEAP_GPU);
+        const uint64_t keep = ((uint64_t) C3D_RET_BUDGET_KB + C3D_TEXPOOL_RESERVE_KB) << 10;
+        const uint64_t floor = (uint64_t) C3D_TEXPOOL_MIN_BUDGET_KB << 10;
+        s_texpool_budget = (uint32_t) (room > keep + floor ? room - keep : floor);
+    }
 #ifdef C3D_TEXPOOL_PROOF
     c3d_texpool_stress_drain();
 #endif
@@ -381,14 +387,16 @@ static void c3d_texpool_frame(void) {
     { static int s_said;
       if (!s_said++) plat3dsBootLog("[texpool] STRESS build: every evictable image evicted each frame"); }
     s_texpool_touch_on = 1;
-    n = c3d_texpool_collect(1u);
-    for (k = 0; k < n; k++) c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+    n = tgfx_resid_lru(TGFX_RK_TEX, TGFX_HEAP_GPU, 1u, &c);
+    for (k = 0; k < n; k++) c3d_texpool_evict_slot(c[k]);
 #else
+    tgfx_resid_trim(TGFX_RK_TEX, TGFX_HEAP_GPU, s_texpool_budget, C3D_TEXPOOL_IDLE_AGE,
+                    C3D_TEXPOOL_FRAME_MAX, c3d_texpool_evict_slot);
     if ((size_t) linearSpaceFree() < ((size_t) C3D_TEXPOOL_LOW_KB << 10)) {
-        n = c3d_texpool_collect(C3D_TEXPOOL_IDLE_AGE);
+        n = tgfx_resid_lru(TGFX_RK_TEX, TGFX_HEAP_GPU, C3D_TEXPOOL_IDLE_AGE, &c);
         for (k = 0; k < n && k < C3D_TEXPOOL_FRAME_MAX
                     && (size_t) linearSpaceFree() < ((size_t) C3D_TEXPOOL_HIGH_KB << 10); k++)
-            c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+            c3d_texpool_evict_slot(c[k]);
     }
 #endif
     if (g_cfg_debug && (s_texpool_frame % C3D_TEXPOOL_MEMW_EVERY) == 0) c3d_texpool_memw();
@@ -396,18 +404,14 @@ static void c3d_texpool_frame(void) {
 /* Frame boundary, after c3d_texpool_frame has advanced the frame. When a mesh was refused a span, release
  * the spans no draw has used for C3D_RET_IDLE_AGE frames, so the budget holds the meshes being drawn and
  * not the ones a previous scene left resident. The spans go through the retire list; the refused mesh
- * takes its span on a later draw, once they are freed. One pass over the mesh table, only after a refusal
- * and at most every C3D_RET_RECLAIM_EVERY frames (a full budget refuses on every frame). */
+ * takes its span on a later draw, once they are freed. One pass, only after a refusal and at most every
+ * C3D_RET_RECLAIM_EVERY frames (a full budget refuses on every frame). */
 #define C3D_RET_RECLAIM_EVERY 32u   /* power of two */
+static void c3d_span_evict(int slot) { c3d_exp_drop(&s_meshes[slot]); }
 static void c3d_ret_reclaim(void) {
-    int i;
     if (!s_ret_want || (s_texpool_frame & (C3D_RET_RECLAIM_EVERY - 1u))) return;
     s_ret_want = 0;
-    for (i = 0; i < s_nmesh; i++) {
-        C3dMesh *m = &s_meshes[i];
-        if (m->used && m->exp && (uint32_t) (s_texpool_frame - m->exp_use) >= C3D_RET_IDLE_AGE)
-            c3d_exp_drop(m);
-    }
+    tgfx_resid_trim(TGFX_RK_SPAN, TGFX_HEAP_GPU, 0u, C3D_RET_IDLE_AGE, INT_MAX, c3d_span_evict);
 }
 
 /* CPU-side transform state (unused until the native C3D draw lands; kept so the HAL
@@ -621,7 +625,7 @@ void tgfx_shutdown(void) {
         if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
         s_textures[i].used = 0;
     }
-    s_texpool_bytes = 0;
+    tgfx_resid_reset();
     tgfx_hidx_reset(&s_texidx);   /* TEXLOOKUP-O1: every slot is gone */
     if (s_nat_dvlb) {
         if (s_nat_ready) shaderProgramFree(&s_nat_prog);
@@ -1101,9 +1105,8 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
     t->us = (float) t->w / (float) pw;
     t->vs = (float) t->h / (float) ph;
     t->ok = 1;
-    t->bytes = c3d_texpool_price(pw, ph, 4,
-                                 t->hasmips ? t->maxlevel : 0);
-    s_texpool_bytes += t->bytes;
+    tgfx_resid_set_bytes(TGFX_RK_TEX, c3d_tex_slot(t), TGFX_HEAP_GPU,
+                         c3d_texpool_price(pw, ph, 4, t->hasmips ? t->maxlevel : 0));
     /* FCRAM census: the LINEAR heap is where every one of these lives, and the whole reason the
      * upload is gated on a consuming seam is that a level decodes hundreds of them. One line every
      * 128 uploads is enough to answer "what does arming a native texture seam cost" without
@@ -1232,11 +1235,12 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
         C3dTex *et = &s_textures[(int) h2 - 1];
-        if (!evictable) et->cls = C3D_TEXCLS_PINNED;   /* a caller that keeps the handle pins the image */
+        if (!evictable)   /* a caller that keeps the handle pins the image */
+            tgfx_resid_set_class(TGFX_RK_TEX, (int) h2 - 1, TGFX_RC_PINNED);
 #ifdef C3D_TEXPOOL_PROOF
         c3d_texpool_stress_touch(et);
 #endif
-        et->last_use = C3D_TEXPOOL_NEXT;
+        tgfx_resid_use(TGFX_RK_TEX, (int) h2 - 1, C3D_TEXPOOL_NEXT);
         if (et->perm_fail) return TGFX_NULL;   /* permanent rejection: never re-attempt */
         if (!et->ok && texels && w > 0 && h > 0
             && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
@@ -1260,7 +1264,9 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
         if (id < 0) {
             if (s_ntex == s_captex) {
                 int nc = s_captex ? s_captex * 2 : 128;
-                C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
+                C3dTex *nt;
+                if (!tgfx_resid_reserve(TGFX_RK_TEX, nc)) { s_reg_fail++; return TGFX_NULL; }
+                nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
                 if (!nt) { s_reg_fail++; return TGFX_NULL; }
                 s_textures = nt; s_captex = nc;
             }
@@ -1271,8 +1277,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             memset(t, 0, sizeof *t);
             t->w = w; t->h = h; t->fmt = (int)fmt;
             t->hash = content_hash; t->used = 1; t->refs = 1;
-            t->cls = evictable ? C3D_TEXCLS_EVICTABLE : C3D_TEXCLS_PINNED;
-            t->last_use = C3D_TEXPOOL_NEXT;
+            tgfx_resid_track(TGFX_RK_TEX, id, evictable ? TGFX_RC_EVICTABLE : TGFX_RC_PINNED);
+            tgfx_resid_use(TGFX_RK_TEX, id, C3D_TEXPOOL_NEXT);
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
             if (texels && w > 0 && h > 0
                 && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
@@ -1296,6 +1302,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                         snprintf(lb, sizeof lb, "[tgfx3ds] tex create rolled back (no GPU image, oom #%u)", s_tex_oom);
                         plat3dsBootLog(lb);
                     }
+                    tgfx_resid_untrack(TGFX_RK_TEX, id);
                     memset(t, 0, sizeof *t);
                     return TGFX_NULL;
                 }
@@ -1349,7 +1356,7 @@ int tgfx_tex_alive(TGfxTex h) {
     c3d_texpool_stress_touch(&s_textures[i]);
 #endif
     if (!s_textures[i].ok) return 0;
-    s_textures[i].last_use = C3D_TEXPOOL_NEXT;
+    tgfx_resid_use(TGFX_RK_TEX, i, C3D_TEXPOOL_NEXT);
     return 1;
 }
 uint64_t tgfx_tex_hash(TGfxTex t) {
@@ -1366,10 +1373,8 @@ void tgfx_tex_release(TGfxTex t) {
     /* PD-revision 4: refcounted (content-hash dedup shares one object between blocks). */
     if (--s_textures[i].refs > 0) return;
     /* 3DS-4: citro3d owns the tiled allocation — C3D_TexDelete is the ONLY release path. */
-    if (s_textures[i].ok) {
-        C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0;
-        s_texpool_bytes -= s_textures[i].bytes; s_textures[i].bytes = 0;
-    }
+    if (s_textures[i].ok) { C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0; }
+    tgfx_resid_untrack(TGFX_RK_TEX, i);
     tgfx_hidx_remove(&s_texidx, i);   /* TEXLOOKUP-O1: unlink before the slot stops being used */
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
@@ -1391,7 +1396,11 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
         if (id < 0) {
             if (s_nmesh == s_capmesh) {
                 int nc = s_capmesh ? s_capmesh * 2 : 256;
-                C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
+                C3dMesh *nm;
+                if (!tgfx_resid_reserve(TGFX_RK_MESH, nc) || !tgfx_resid_reserve(TGFX_RK_SPAN, nc)) {
+                    s_reg_fail++; return TGFX_NULL;
+                }
+                nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
                 if (!nm) { s_reg_fail++; return TGFX_NULL; }
                 s_meshes = nm; s_capmesh = nc;
             }
@@ -1447,6 +1456,9 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             m->hash = content_hash;
             m->used = 1;
             m->refs = 1;
+            tgfx_resid_track(TGFX_RK_MESH, id, TGFX_RC_PINNED);   /* the only copy: lives with its owners */
+            tgfx_resid_set_bytes(TGFX_RK_MESH, id, TGFX_HEAP_GPU,
+                                 (uint32_t) ((size_t) m->nv * sizeof(TGfxVtxN64) + (size_t) m->ni * sizeof(uint16_t)));
             /* PD-revision 3: object-space AABB (bounds the whole vertex array; see tgfx_gl.c). */
             { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
               for (int i = 0; i < m->nv; i++) {
@@ -1511,6 +1523,7 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
     c3d_exp_drop(&s_meshes[i]);
+    tgfx_resid_untrack(TGFX_RK_MESH, i);
     s_meshes[i].verts = NULL; s_meshes[i].idx = NULL; s_meshes[i].exp = NULL;
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
 }
@@ -3255,7 +3268,7 @@ static void c3d_tex_hold(TGfxTex h)
     C3dTex *t;
     if (ti < 0 || ti >= s_ntex || !s_textures[ti].used) return;
     t = &s_textures[ti];
-    t->last_use = s_texpool_frame;      /* a texture a queued draw names is never evicted */
+    tgfx_resid_use(TGFX_RK_TEX, ti, s_texpool_frame);   /* a texture a queued draw names is never evicted */
     if (t->held != s_tex_hold) {
         t->held = s_tex_hold;
         if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) h)) t->refs++;
@@ -3725,7 +3738,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
             mw->exp = ne; exp = ne;
         }
     }
-    if (exp) ((C3dMesh *) me)->exp_use = s_texpool_frame;
+    if (exp) tgfx_resid_use(TGFX_RK_SPAN, (int) (me - s_meshes), s_texpool_frame);
     if (!exp) {
         if (ni > s_exp_cap) {
             TGfxVtxN64 *ne = (TGfxVtxN64 *) realloc(s_exp, (size_t) ni * sizeof *ne);
