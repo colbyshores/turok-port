@@ -215,6 +215,7 @@ typedef struct {
     /* Residency (docs/RENDER_FEATURES_ROADMAP.md, texture residency architecture). */
     uint8_t  cls;        /* C3D_TEXCLS_PINNED or C3D_TEXCLS_EVICTABLE (the GPU image may be dropped) */
     uint32_t last_use;   /* frame of the last replay that drew it, or will draw it (C3D_TEXPOOL_NEXT) */
+    uint32_t held;       /* == s_tex_hold while the frame owner already holds it (c3d_tex_hold) */
     uint32_t bytes;      /* linear-heap bytes of the resident image at its uploaded format, chain included */
     int     pw, ph;
     float   us, vs;
@@ -3757,12 +3758,44 @@ extern int turokGfxRenderFrame(void);
  * what they still use. */
 static const char s_frame_tex_owner_token;
 #define C3D_FRAME_TEX_OWNER ((const void *) &s_frame_tex_owner_token)
+/* Advanced each time the frame owner is released. The ledger keeps one record per (owner, handle), so
+ * once the frame owner holds a texture every further adopt until that release finds the record and
+ * changes nothing: a texture stamped with the current value needs no ledger call. A texture slot is
+ * zeroed when it is created, and 0 is never the current value. */
+static uint32_t s_tex_hold = 1;
+
+/* A queued draw names texture `h`: keep it resident and alive until the frame's cmds have executed.
+ * Only a handle naming a live backend slot is held. */
+static void c3d_tex_hold(TGfxTex h)
+{
+    int ti = (int) h - 1;
+    C3dTex *t;
+    if (ti < 0 || ti >= s_ntex || !s_textures[ti].used) return;
+    t = &s_textures[ti];
+    t->last_use = s_texpool_frame;      /* a texture a queued draw names is never evicted */
+    if (t->held != s_tex_hold) {
+        t->held = s_tex_hold;
+        if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) h)) t->refs++;
+    }
+#ifdef TUROK_FUSECHECK
+    else {   /* proof build: the skipped adopt must find the record (return 0) */
+        static unsigned s_chk, s_bad;
+        if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) h)) { t->refs++; s_bad++; }
+        if ((++s_chk & 4095u) == 0) {
+            char lb[96];
+            snprintf(lb, sizeof lb, "[fusecheck] hold skips=%u mismatches=%u", s_chk, s_bad);
+            plat3dsBootLog(lb);
+        }
+    }
+#endif
+}
 
 void tgfx_c3d_native_frame_reset(void)
 {
     HWI_CNT(HWC_MATS, s_nat_mat_count);     /* INSTR: distinct materials this frame, read before the clear below */
     HWI_CNT(HWC_BEHIND, s_near_skip);       /* INSTR: meshes dropped wholly behind the eye */
     tgfx_owner_release(C3D_FRAME_TEX_OWNER);
+    s_tex_hold++;
     c3d_texpool_frame();
     c3d_ret_reclaim();
     /* ★ 3DS-6 (iter 150) — THE CENSUS IS NOW A FRAME CENSUS, AND IT DESCRIBES THE CAPTURED FRAME.
@@ -3945,24 +3978,9 @@ static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const fl
     if (p->fog == 2) s_nfog_pd++; else if (p->fog == 1) s_nfog_pv++; else s_nfog_off++;
     /* Hold this draw's textures until the queued cmds have executed (see C3D_FRAME_TEX_OWNER): a
      * texture whose creating owner is evicted between staging and execution would otherwise be freed
-     * and the draw would sample nothing. Only a handle naming a live backend slot is adopted. The same
-     * test stamps the texture's last use: a texture a queued draw names is never evicted. */
-    if (m->tex > TGFX_NULL) {
-        int ti = (int) m->tex - 1;
-        if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
-            s_textures[ti].last_use = s_texpool_frame;
-            if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex))
-                s_textures[ti].refs++;
-        }
-    }
-    if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) {
-        int ti = (int) m->tex1 - 1;
-        if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
-            s_textures[ti].last_use = s_texpool_frame;
-            if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1))
-                s_textures[ti].refs++;
-        }
-    }
+     * and the draw would sample nothing. */
+    if (m->tex > TGFX_NULL) c3d_tex_hold(m->tex);
+    if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) c3d_tex_hold(m->tex1);
     /* Frame census tallies: the alpha-cutoff class, the fog stage position, cull, mip and wrap requests.
      * Each names its first few draws once under `debug 1`. */
     if (!p->at_en)                 s_nat_atoff++;
