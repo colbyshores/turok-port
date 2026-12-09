@@ -1043,6 +1043,74 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
   **Size:** steps 1–2 sonnet; steps 3–4 sonnet with coordinator review; it is a design-heavy item.
   **Wave:** parallel track.
 
+### 33. EYE-REPLAY — the right eye resubmits the left eye's GPU command list
+
+- **Why:** with the slider up, the right eye re-runs the whole per-draw replay (material apply,
+  texture bind, uniform upload, `C3D_DrawArrays`) for the identical draw list. Measured on the
+  appliance (stereo on, timedemo, 39.4 draws): eyeL 2.70 ms, eyeR 2.59 ms; apply 2.68 and dcall
+  1.91 are both-eye figures. That is ~66 µs per draw per eye, ~7 ms per frame at 110–120 draws.
+  Items 10 and 26 tried to make the second apply cheaper and bought nothing; this item deletes it.
+- **What made the eyes' commands differ:** only the clip transform. `buildTransform` gives the two
+  eyes the same rows 0, 2 and 3; row 1 differs in its z and w terms (the shear). Rows 2 and 3 are
+  pass-through, so for every vertex `y_R = y_L + dz·z + dw·w`, with `z`, `w` the clip values the
+  left-eye mvp already produces (`dz`, `dw` = the difference of the two eyes' row-1 z and w).
+  Everything else a draw sends (material, TEV, textures, viewport, uniforms) is eye-independent.
+- **Change** (`tgfx_native.v.pica`, `tgfx_c3d.c`, `gfx_citro3d.cpp` end_frame):
+  1. The native shader gets `eye` (c20, set once per eye pass) and a per-draw bool `eye3d` (false for
+     2-D draws, which have no parallax): `ifu eye3d: r0.y += dp4(eye, r0)`. With `eye = 0` the add
+     is exact, so mono and the left eye are bit-identical to before.
+  2. The left eye's draws become a command list of their own, bounded by `C3D_FrameSplit`, that
+     reads no GPU state written before it. In front of the boundary: the render target and `eye`
+     (`C3Di_UpdateContext`, citro3d's own state flush, so nothing per-eye is inside the list). At the
+     list start: every native shadow is dropped (material + TEV, uniform blocks, texture bind) and a
+     program switch is left pending, so the first draws re-send what they read. At the end: the
+     range's trailing program/transform state is flushed inside the list.
+  3. The right eye clears its target, binds it, sets `eye = (0, 0, dz, dw)`, flushes, splits and
+     queues the same list again (`GX_ProcessCommandList`). No per-draw CPU work.
+  4. Fallback to the per-draw right eye: mono, the indirect (lens/blur) path, a `nativedrawprobe`
+     build, no open citro3d frame, or a split inside the left range (the list base moved).
+- **Exactness argument.** Each list run starts from "target + `eye`" and writes every other
+  register it reads before reading it; citro3d's dirty flags are respected, not bypassed, so after
+  the second run citro3d's record equals the GPU except viewport/scissor, which are re-flagged. The
+  GPU reads the same vertex and texture memory twice: the queue runs only at `C3D_FrameEnd`, after
+  every CPU write of the frame. The depth-clear quad (compatibility program, ±1.5 clip, constant far
+  depth) keeps the left shear in the right eye; the shear moves it by row 1's w term (≤ 0.024 NDC at
+  default tuning and 4× warp zoom, against a 0.5 margin), so coverage and the written depth are
+  unchanged. The right eye's `y` is now `f24(y_L) + f24(dz·z + dw·w)` rather than
+  `f24` of a premultiplied row: equal in real arithmetic, not in rounding. The right eye can differ
+  from the old build by sub-pixel edge flips; the left eye and mono cannot.
+- **Gain (est.):** eyeR 2.59 → ~0.1 ms at 39 draws (clear, target bind, one flush, two splits, one
+  queue entry); ~7 ms at 110–120 draws. Added cost: one full state re-send per frame at the left
+  list start (6 TEV stages, effect block, all native uniform blocks), the `ifu` + 2 instructions per
+  3-D vertex on the GPU in both eyes, and 3 more GX queue entries per stereo frame (limit 32; ~11 used).
+- **Parity risk:** low for the left eye and mono (exact); low-medium for the right eye (rounding).
+  Hardware-only risk: the once-per-frame identical TEV/effect re-send at the list start is the
+  register pattern the PICA opaque-alpha quirk is sensitive to (per-draw repeats are the known
+  trigger; once per pass is what the replay already did for the compatibility shadows). Watch torch
+  flames / billboards in the right eye.
+- **Switch (A/B only; `release` refuses non-defaults):** `make -f Makefile.3ds EYEREPLAY=0|1|2`.
+  0 = per-draw right eye with its own transform (the old right-eye math); 1 = resubmit (default);
+  2 = per-draw right eye with the resubmit's math (`replayRange(tfL)` + `eye`), the exactness arm.
+  `CAPTURE_RIGHT=1` makes the `capture_frame` PPM read the right eye.
+- **Proof** (slider up and recorded for every arm; standing camera, `fakeinput 0`, `capture_frame 600`;
+  one `BUILD=` directory per arm):
+  1. Mechanism: `EYEREPLAY=1 CAPTURE_RIGHT=1` vs `EYEREPLAY=2 CAPTURE_RIGHT=1` → AE 0. Same math,
+     list resubmitted vs drawn per draw.
+  2. Left eye untouched: base vs `EYEREPLAY=1` (left capture) → AE 0, slider up. Mono: base vs
+     `EYEREPLAY=1`, slider down → AE 0.
+  3. Right-eye rounding: `EYEREPLAY=0 CAPTURE_RIGHT=1` vs `EYEREPLAY=1 CAPTURE_RIGHT=1` → report mae /
+     bad_pct / max_delta; expect small, edge-only.
+  4. Look at the right eye on the console in a torch/billboard scene (quirk watch).
+- **Emulator pre-check (not proof; Mandarine, emurun config `factor_3d=50` so stereo is live, warp
+  2000, `capture_frame 120`):** right eye 1 vs 2 identical; 1 vs 1 rerun identical; base vs 0
+  identical; base vs 1 mae 0.0016, diff 0.30 %, bad 0.002 %, max 16. Left eye: base, 0 and 1 all
+  identical. Right differs from left (mae 3.0), so the right capture is the right eye.
+- **Host check:** 3DS-GATE. PC objects are unaffected (`tgfx_c3d.c`, `sys_3ds.c` are empty TUs on
+  the host; `gfx_citro3d.cpp` and the shader are not built there).
+- **Appliance:** `eyeR` falls to ~0.1 ms; `n_apply`, `a_*` and `dcall` halve; `eyeL` rises slightly
+  (the list-start re-send); `gpu` unchanged or slightly up. Run slider up and slider down.
+- **Deps:** none. **Size:** sonnet with coordinator review (hardware-only risks).
+
 ## 2. Waves
 
 Within a wave no two items edit the same lines; where two items share a file the regions are

@@ -264,6 +264,8 @@ typedef struct {
     int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
     int fogwinv;                                  /* 3DS-6 (iter 165) lever: the reference's behind-camera
                                                      reciprocal rule in the fog factor (default false) */
+    int eye;                                      /* right-eye replay clip-y delta, else zero */
+    int eye3d;                                    /* bool: the draw takes the eye delta (false for 2-D) */
 } C3dNativeUniforms;
 
 static DVLB_s           *s_nat_dvlb;
@@ -314,22 +316,28 @@ static void c3d_native_shader_init(void) {
     s_nat_u.fog_en    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fog_en");
     s_nat_u.shade_white = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "shade_white");
     s_nat_u.fogwinv   = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fogwinv");
+    s_nat_u.eye       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye");
+    s_nat_u.eye3d     = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye3d");
     {
-        char line[192];
+        char line[224];
         snprintf(line, sizeof line,
-                 "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d "
-                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x",
+                 "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d eye=%d "
+                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x "
+                 "eye3d=0x%02x",
                  (unsigned) tgfx_native_shbin_size,
-                 s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv,
+                 s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv, s_nat_u.eye,
                  (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
                  (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff),
-                 (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff));
+                 (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff),
+                 (unsigned) (s_nat_u.eye3d & 0xff));
         plat3dsBootLog(line);
     }
     if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
+        || s_nat_u.eye < 0
         || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
         || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)
-        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)) {
+        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)
+        || !C3D_BOOL_LOC_OK(s_nat_u.eye3d)) {
         /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
          * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
          * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
@@ -361,6 +369,8 @@ static void c3d_native_shader_init(void) {
         return;
     }
     s_nat_ready = 1;
+    /* No constant upload ever writes the eye register, so it starts from a defined zero. */
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye, 0.0f, 0.0f, 0.0f, 0.0f);
     plat3dsBootLog("[tgfx3ds] native vshader ready (3DS-1); attr layout s16x3/s16x2/u8x4 accepted (3DS-3)");
 }
 
@@ -2940,7 +2950,7 @@ static int   s_upl_bools = -1, s_upl_valid = 0;
 
 static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
-                              int uv_quant, int texgen_en, int light_en, int fog_en)
+                              int uv_quant, int texgen_en, int light_en, int fog_en, int eye3d)
 {
     C3D_FVec a[9];
     int i;
@@ -2975,7 +2985,7 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
       float f0 = g_cfg_nativefogwinv ? fs * fog_mul : 2.0f * fs * fog_mul;
       float f1 = g_cfg_nativefogwinv ? fs * fog_off : fs * (fog_mul + fog_off);
       int bools = (uv_quant ? 1 : 0) | (texgen_en ? 2 : 0) | (light_en ? 4 : 0)
-                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0);
+                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0);
       if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
           C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, f0, f1, 0.0f, 0.0f);
           s_upl_fogv[0] = f0; s_upl_fogv[1] = f1;
@@ -2988,6 +2998,8 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
       }
       if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16))
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false);
+      if (!s_upl_valid || (bools & 32) != (s_upl_bools & 32))
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye3d, eye3d ? true : false);
       s_upl_bools = bools; }
     /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
      * function is the ONLY place the native program's uniforms are written: the probe path and the world
@@ -2999,6 +3011,13 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
           s_shade = g_cfg_nativeshade ? 1 : 0;
       } }
     s_upl_valid = 1;
+}
+
+/* Set the per-eye clip-y delta the shader adds to 3-D draws: y += dz * z + dw * w. Zero for the left
+ * eye and for mono; the right eye's replay of the left eye's command list sets it once. */
+void tgfx_c3d_native_eye(float dz, float dw)
+{
+    if (s_nat_ready) C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye, 0.0f, 0.0f, dz, dw);
 }
 
 /* ★ 3DS-3c REMOVED the direct-draw entry that used to live here (`c3d_native_draw_mesh`, which swapped
@@ -3776,6 +3795,21 @@ void tgfx_c3d_program_bind_native(void)
 void tgfx_c3d_program_note_compat(void) { s_prog_native = 0; }
 int tgfx_c3d_program_is_native(void) { return s_prog_native; }
 
+/* Make the next native draws re-send everything they read: material state, every uniform block and
+ * the program. The stereo replay records the left eye's command list once and submits it again for
+ * the right eye, so that list must not depend on GPU state written before it. The caller selects the
+ * compatibility program next, which leaves a program switch pending whichever program draws first.
+ * Returns 0 when the native program is not ready. */
+int tgfx_c3d_native_list_begin(void)
+{
+    if (!s_nat_ready) return 0;
+    tgfx_mat_invalidate();
+    s_upl_valid = 0;
+    C3D_BindProgram(&s_nat_prog);
+    s_prog_native = 1;
+    return 1;
+}
+
 int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
@@ -4098,7 +4132,7 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, nm->plan.fog_mul, nm->plan.fog_off,
-                      uv_quant, texgen_en, light_en, fog_en);
+                      uv_quant, texgen_en, light_en, fog_en, !s_nd2d);
     s_nd2d = 0;   /* 3DS-7c: the flag is per DRAW — never let the next replayed draw inherit it */
     return 1;
 }
@@ -5637,7 +5671,7 @@ void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *t
     c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
     tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
-                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);
+                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0, 1);
 }
 
 /* ==================== 3DS-5(a): STEREO / REPLAY SELFTEST ====================
