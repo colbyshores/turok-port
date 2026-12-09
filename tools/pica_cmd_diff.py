@@ -12,6 +12,7 @@ With the consecutive bit the k-th parameter goes to reg+k, otherwise every param
 
   pica_cmd_diff.py show  A.log [--draws N]       per-draw table
   pica_cmd_diff.py diff  A.log B.log [--ignore-addr] [--ignore-reg 0x200,...]
+  pica_cmd_diff.py data  A.log B.log             compare two cmddata_<N>.log files (see below)
   pica_cmd_diff.py selftest
 
 diff exit codes: 0 IDENTICAL (byte-identical words) or EQUIVALENT (see below), 1 DIFFERENT, 2 usage/parse.
@@ -22,6 +23,11 @@ diff exit codes: 0 IDENTICAL (byte-identical words) or EQUIVALENT (see below), 1
   DIFFERENT   first differing draw + register is printed (state value, or written-set member).
 Redundant writes matter: the PICA alpha quirk is provoked by them, so the written-set is compared, not
 just the final state.
+
+The list names vertices and textures by address, so the same build also writes cmddata_<N>.log: six u32
+per draw (ordinal, first vertex, vertex count, hash of the vertex bytes, hash of each enabled texture
+unit's level-0 image). `data` exits 0 (IDENTICAL) when every record is equal, 1 with the first differing
+draw otherwise. A pass needs both `diff` and `data`.
 """
 import struct
 import sys
@@ -188,6 +194,34 @@ def cmd_diff(a, b, ignore):
     return 0
 
 
+def cmd_data(a, b):
+    def load(path):
+        raw = open(path, "rb").read()
+        if len(raw) % 24:
+            raise ValueError("%s: not a cmddata file (size %d is not a multiple of 24)" % (path, len(raw)))
+        return [struct.unpack_from("<6I", raw, o) for o in range(0, len(raw), 24)]
+    ra, rb = load(a), load(b)
+    names = ("ordinal", "first vertex", "vertex count", "vertex bytes", "texture 0", "texture 1")
+    nbad = 0
+    first = None
+    for x, y in zip(ra, rb):
+        if x != y:
+            nbad += 1
+            if first is None:
+                first = (x, y)
+    if len(ra) != len(rb) or nbad:
+        if first:
+            x, y = first
+            k = next(i for i in range(6) if x[i] != y[i])
+            print("DIFFERENT: %d of %d draws differ; first is draw %d (first %d verts %d): %s A=0x%08X B=0x%08X"
+                  % (nbad, min(len(ra), len(rb)), x[0], x[1], x[2], names[k], x[k], y[k]))
+        if len(ra) != len(rb):
+            print("DIFFERENT: draw count %d vs %d" % (len(ra), len(rb)))
+        return 1
+    print("IDENTICAL: %d draws, equal vertex bytes and texture images" % len(ra))
+    return 0
+
+
 def selftest():
     import os
     import tempfile
@@ -213,6 +247,21 @@ def selftest():
     ok = cmd_diff(pa, pa, set()) == 0 and cmd_diff(pa, pb, set()) == 1 and cmd_diff(pa, pc, set()) == 1
     for p in (pa, pb, pc):
         os.unlink(p)
+
+    def data(recs):
+        fd, p = tempfile.mkstemp(suffix=".log")
+        with os.fdopen(fd, "wb") as f:
+            for r in recs:
+                f.write(struct.pack("<6I", *r))
+        return p
+
+    good = [(0, 100, 6, 0xAAAA0001, 0xBBBB0001, 0), (1, 106, 12, 0xAAAA0002, 0xBBBB0001, 0)]
+    vtx = [good[0], (1, 106, 12, 0xAAAA0003, 0xBBBB0001, 0)]      # one draw's vertex bytes changed
+    tex = [(0, 100, 6, 0xAAAA0001, 0xBBBB0002, 0), good[1]]        # one draw's texture image changed
+    da, dv, dt, ds = data(good), data(vtx), data(tex), data(good[:1])
+    ok = ok and cmd_data(da, da) == 0 and cmd_data(da, dv) == 1 and cmd_data(da, dt) == 1 and cmd_data(da, ds) == 1
+    for p in (da, dv, dt, ds):
+        os.unlink(p)
     print("selftest:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -230,6 +279,8 @@ def main(argv):
         if "--ignore-reg" in argv:
             ign |= {int(x, 0) for x in argv[argv.index("--ignore-reg") + 1].split(",")}
         return cmd_diff(argv[2], argv[3], ign)
+    if len(argv) >= 4 and argv[1] == "data":
+        return cmd_data(argv[2], argv[3])
     print(__doc__)
     return 2
 
