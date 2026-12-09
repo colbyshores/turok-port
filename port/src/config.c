@@ -105,7 +105,6 @@ int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE 
                                         the only way to observe the native draw machinery on device before the
                                         world path is wired into gfx_citro3d's command stream (3DS-3b). 0 = OFF
                                         (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
-int   g_cfg_bake         = 0;        /* 3DS facade texture baking: 0 = OFF (default — Turok's organic art rarely needs the PICA tiled-UV bake, cf. sm64-port; no worker, no hitch), 1 = on (async worker) */
 int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
 int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
 int   g_cfg_bake_swz      = 0;       /* Phase 5b (wiring step 3): 1 = consume the PRE-SWIZZLED texture bake (tools/bake_3ds.py --emit-swz) — a hit is C3D_TexInit(fmt) + memcpy instead of decode->tile. Default 0: the 39 MiB RGBA8 / 17 MiB 16-bit payloads are the same open flash-size decision as the linear bake. turok.cfg `bake_swz`; $TUROK_BAKE_SWZ overrides, $TUROK_BAKE_SWZPFX names the file prefix. */
@@ -165,7 +164,6 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
  * 3DS HW via turok.cfg `nearclip`: lower (2) if a wall still clips, higher (8) if distant z-fighting appears. */
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
-int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
 int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
@@ -613,7 +611,6 @@ static const CfgKey s_keys[] = {
     { "stereo_z",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_z },
     { "stereo_w",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_w },
     /* offline bake */
-    { "bake",              CK_BOOL, CC_DEV, 0, &g_cfg_bake },
     { "bake_textures",     CK_BOOL, CC_DEV, 0, &g_cfg_bake_textures },
     { "bake_mesh",         CK_BOOL, CC_DEV, 0, &g_cfg_bake_mesh },
     { "bake_swz",          CK_BOOL, CC_DEV, 0, &g_cfg_bake_swz },
@@ -631,13 +628,12 @@ static const CfgKey s_keys[] = {
     { "nativeshadeprev",   CK_BOOL, CC_DEV, 0, &g_cfg_nativeshadeprev },
     { "nativeaprimshade",  CK_BOOL, CC_DEV, 0, &g_cfg_nativeaprimshade },
     { "nativefogref",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogref },
-    { "fogclamp",          CK_CLAMP, CC_DEV, 0, &g_cfg_fogclamp, 0, 6 },
     { "natfog",            CK_CLAMP, CC_DEV, 0, &g_cfg_natfog, 0, 2 },
 };
 #define N_KEYS ((int)(sizeof s_keys / sizeof s_keys[0]))
 
 /* Keys whose levers are gone. An old card that still carries one is ignored, with one log line per key. */
-static const char *const s_retired[] = { "mpflip", "nativepoint" };
+static const char *const s_retired[] = { "mpflip", "nativepoint", "bake", "fogclamp" };
 #define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
 
 #ifdef PLATFORM_3DS

@@ -19,7 +19,7 @@ port/
 
 | Category | Rule | Examples |
 |---|---|---|
-| **`turok_` prefix** | engine/boot **glue rewritten for Turok** (the analog of banjo's `bk_` / PD's `pd*`) | `turok_main.c`, `turok_gfx.c`, `turok_runtime.c`, `turok_adpcm.c`, `turok_port.h`, `turok_trace.h` |
+| **`turok_` prefix** | engine/boot **glue rewritten for Turok** (the analog of banjo's `bk_` / PD's `pd*`) | `turok_main.c`, `turok_gfx.c`, `turok_runtime.c`, `turok_adpcm.c`, `turok_port.h` |
 | **plain names** | the **portable / shared platform layer** kept under the same name as banjo/PD so the framework stays diffable (and a reusable library can lift it verbatim) | `os_shim.c`, `romdata.c`, `audio.c`/`audio.h`, `input.c`/`input.h`, `system.c`/`system.h`, `audio_lib_stub.c`, `platform.h`, and all `fast3d/gfx_*` files |
 | **`_3ds` suffix** | **3DS-only** implementation of a shared role (compiled only when `PLATFORM_3DS`) | `gfx_3ds.c`, `gfx_citro3d.cpp` (more arrive at M3 — see roadmap) |
 
@@ -53,7 +53,6 @@ port/
 | `system.h` | `sys*` API declarations | `system.h` / `system.h` |
 | `audio.h` | the **audio backend contract** — `audioInit`/`audioSetNextBuffer`/`audioEndFrame`/`audioGetBytesBuffered` (sink) + `audioThreadStart`/`Stop`/`SynthLock`/`Unlock` (the dedicated thread) — same 5-function sink contract as PD/banjo | `audio.h` / `audio.h` |
 | `input.h` | the **input backend contract** — `inputInit`/`inputReadController`/`inputSetState`, with the N64 pad passed as an **opaque `void*`** so the header is libultra-free and the C++ Fast3D layer includes it cleanly (turok subset of PD's full input.h) | `input.h` (subset) |
-| `turok_trace.h` | gated categorized pipeline trace (inert without `-DBK_TRACE`, which turok never sets); renamed from `bk_trace.h` | `bk_trace.h` |
 
 ### `port/fast3d/`  — copied from banjo, adapted; **already matches the sibling naming exactly**
 `gfx_pc.cpp` (the F3DEX-1.x/NoN interpreter — **fix decode bugs here, once**), `gfx_cc.*` (combiner→TEV),
