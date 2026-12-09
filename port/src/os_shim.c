@@ -476,8 +476,15 @@ s32 osContInit(OSMesgQueue *mq, u8 *bitpattern, OSContStatus *st)
 { (void)mq; if (bitpattern) *bitpattern = 1; if (st) memset(st, 0, sizeof(*st)); return 0; }
 s32  osContStartReadData(OSMesgQueue *mq)
 {
-    /* PORT: post the registered SI-event message so the loop reads the controller this frame. */
-    if (g_si_msg) osSendMesg(g_si_mq ? g_si_mq : mq, g_si_msg, OS_MESG_NOBLOCK);
+    /* PORT: post the registered SI-event message so the loop reads the controller this frame.
+     * SIMGATE: jam it to the FRONT of the queue. On the N64 the SI read completes within the frame, so
+     * the CONTROLLER_MSG arrives before the next frame's update and the pad is read every frame. Here the
+     * frame queue already holds the next RETRACE+DONE when UpdateGAME requests the read, so an appended
+     * message landed after the next update, which then saw cntrlReadInProg still set and skipped its
+     * request: at fps == tick the pad was read every OTHER logic step, while at fps > tick the render-only
+     * frame let it catch up and it was read every step. Jamming restores one read per logic step at any
+     * fps/tick ratio. */
+    if (g_si_msg) osJamMesg(g_si_mq ? g_si_mq : mq, g_si_msg, OS_MESG_NOBLOCK);
     return 0;
 }
 extern s32 inputReadController(s32 idx, void *npad); /* input.c: fill controller 0's pad (PD/banjo contract) */
