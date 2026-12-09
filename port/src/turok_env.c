@@ -28,6 +28,7 @@ static const char *const s_names[TENV_COUNT] = {
     [TENV_VOICE_SOFT]         = "TUROK_VOICE_SOFT",
     [TENV_VOICEPACK]          = "TUROK_VOICEPACK",
     [TENV_WAVEDUMP]           = "TUROK_WAVEDUMP",
+    [TENV_DRAWSTATS]          = "TUROK_DRAWSTATS",
 };
 
 static const char *s_value[TENV_COUNT];

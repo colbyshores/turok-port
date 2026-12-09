@@ -179,6 +179,96 @@ replace a cheap copy (item 18). Prefer deleting work to adding indirection.
 16.7 ms audio frame with underruns, on the base build too. The cause is libaudio splitting voices
 at every parameter update. Item 32 (hardware voices) is required before 60 fps becomes the default.
 
+## 0.6 Real-play benchmark set
+
+The scripted warp-2000 walk (40–70 draws) hid what real play shows (120–370 draws per frame, and a heap
+shredded by a level change after idling in the attract demo). This section is the replacement set.
+
+### fakeinput 11 — front-end, attract demo, new game, patrol
+
+One deterministic script for the path a player takes. Every phase advances on the controller-poll count
+(one per game frame) and on engine state (`turok_qa_main_mode`, `tengine.c`), never on wall-clock time:
+
+1. Boot with no input through legal, intros and the title (MODE_TITLE).
+2. Idle in the title until the attract demo has started and ended (the demo is a MODE_GAME level with
+   the attract flag set; the engine then returns through legal and intros to the title again). Falls
+   back to pressing START after 12,000 polls if no demo ever starts.
+3. Pulse START (3 polls down, 37 up) until the title is left; the engine loads the intro level (warp
+   32100, the jungle start) through MODE_RESETLEVEL, which is the level change the heap bug needed.
+4. Stand still 240 polls once MODE_GAME is reached, then run the mode-7 patrol (forward plus a
+   ±40 sweep turn, 240-poll period).
+
+Measured on host (fps 0, tick 0): title at poll 522, attract demo polls 928–1418, START at poll 2101,
+MODE_GAME at poll 2180, patrol from poll 2420. With `TUROK_TICK_DIV=3` a poll is one logic tick, so
+presents are about 3 per poll; with `TICK_DIV` unset about 2.3. Pick the capture or run length in
+presents accordingly.
+
+Invocations:
+
+```sh
+# host (headless EGL build), deterministic timedemo
+TUROK_FAKEINPUT=11 TUROK_FPS=0 TUROK_TICK_FPS=0 TUROK_MAX_FRAMES=9020 $TUROK_OUT/turok
+# 3DS / Mandarine: turok.cfg (harness builds bake TUROK_HW_FAKEINPUT)
+fakeinput 11
+```
+
+Do not set `warp`: a warp skips the front-end, which is the point. The same script must not be run with
+`forcemap`. Proof on host (`TUROK_TICK_DIV=3 TUROK_STATEHASH=1`, `TUROK_PAK` a fresh file, 9,020
+presents): two runs give 2,997 `[statehash]` lines, byte-identical, and a byte-identical capture at
+present 9000 (level 1, `gf=407`).
+
+### Heavy warps (host draw census)
+
+`TUROK_DRAWSTATS=1` prints `[drawstats] f= draws= dyn= dynverts=` for every replayed frame (host only;
+`draws` is the staged draw count including HUD, `dyn` the dynamic draws, `dynverts` their vertices; the
+static meshes' own vertex counts are not tracked on the host). `tools/drawstats_sweep.sh` summarizes a
+warp list. Measured with the GFX=egl build, fakeinput 7, fps 0, tick 0, 1,200 presents, first 100
+dropped. Every run is deterministic: two runs give identical per-frame lines. The warp table has 203
+distinct ids (levels 0–49); a 500-frame sweep of all of them put the heaviest in-level ids at 200–235
+mean draws. The 1000-step entry points are light (0: 34, 1000: 76, 2000: 40, 3000: 88, 4000: 56,
+5000: 53, 6000: 113, 7000: 62, 8000: 32; 9000 is the same scene as 6000), which is why the warp-2000
+benchmark never reached real-play load.
+
+| Warp | Level | draws mean | p50 | p95 | max | dyn draws mean | dyn verts mean / max | Role |
+|---|---|---|---|---|---|---|---|---|
+| 2000 | 1 | 36 | 30 | 77 | 89 | 9 | 48 / 158 | old baseline, continuity only |
+| 6000 | 4 | 108 | 103 | 116 | 185 | 16 | 63 / 264 | moderate |
+| **7999** | 5 | 196 | 144 | 367 | 491 | 46 | 281 / 780 | spiky: crosses from light to 490 draws |
+| **2252** | 9 | 205 | 210 | 239 | 334 | 78 | 404 / 786 | sustained 200+, dynamic-heavy |
+| **4008** | 13 | 149 | 145 | 273 | 403 | 6 | 24 / 42 | static-heavy, almost no dynamic draws |
+| 3903 | 11 | 184 | 100 | 363 | 459 | 37 | 218 / 768 | alternate to 7999 |
+
+The benchmark set is **7999, 2252 and 4008**: together they cover the spiky, the sustained dynamic-heavy
+and the static-heavy cases, with p95 of 239–367 draws (the owner's 120–370 range). Warp 3903 is the
+alternate if 7999 fails to load on a build. Other ids above 200 mean draws in the sweep: 8492, 7463,
+7466, 5505, 751. The levels are indices into the cart's level table, not the in-game level numbers.
+Ids 32003/32004/32400 (intro, legal, credits) and 10000 (training) also draw a lot but are not play.
+
+Coordinator invocations (timedemo, one scenario per run, harness build):
+
+```sh
+# hw_measure-style environment
+WARP=7999 FAKE=7 FPS=0 TICK=0 TUROK_HW_REALSTEP=0   # likewise WARP=2252 and WARP=4008
+# equivalent turok.cfg keys
+warp 7999
+fakeinput 7
+fps 0
+tick 0
+realstep 0
+# entry-path scenario: no warp
+FAKE=11 FPS=0 TICK=0 TUROK_HW_REALSTEP=0            # cfg: fakeinput 11, warp -1
+```
+
+Compare arms on paired presents with identical draw and vertex counts (section 0.5). A frame budget claim
+needs all three warps plus the fakeinput-11 run; the first three are poll-for-poll repeatable, the
+fakeinput-11 run is repeatable from the title on.
+
+Host command to reproduce the table:
+
+```sh
+TUROK_BIN=$TUROK_OUT/turok FRAMES=1200 tools/drawstats_sweep.sh 2000 6000 7999 2252 4008 3903
+```
+
 ## 1. The 30 items, ranked
 
 Order = expected Old-3DS CPU ms removed from the frames that miss (heavy views and spikes) plus

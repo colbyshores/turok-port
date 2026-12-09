@@ -241,6 +241,75 @@ Rules:
 8. **PC mirrors the model** with BC7/KTX2: the same entry fields, a VRAM budget instead of the linear pool,
    and the Original/1K/2K/4K option implemented as a mip-skip at upload.
 
+**Texture census (host, 2026-12-08).** Distinct world textures per cart level, for the HD-tier budget.
+`tools/tex_census.py` runs the host binary once per warp (fakeinput 7, fps 0, tick 0, 600 presents) with
+the `TUROK_BAKE_DUMP` instrument (`textload.c`), counts distinct `turokNativeTexKey` inputs, and unions the
+warps of each level (`tools/tex_census_warps.txt` maps warp id to cart level index; warps with several
+random destinations are skipped). Reproduce: `tools/tex_census.py --bin $TUROK_OUT/turok --frames 600`.
+
+How to read it:
+- A texture counts when the scripted patrol from some warp of the level draws it. It is a **lower bound** of
+  the level's full set; the main levels (4 to 12) have 5 to 17 warps each, the bonus and boss levels one.
+- Only textures created by the texture loader are counted. HUD, font, shadow and render-target textures
+  (`onscrn.c`, `geometry.c`, `tgfx_common.c`) are extra and small.
+- N64 source KB is bitmap plus palette bytes as stored in the cart; RGBA8 KB is what the host and the 3DS
+  upload today, before POT padding. "Mixed" prices a texture with any alpha below 255 as ETC1A4 and the rest
+  as ETC1; "all" prices every texture one way. Per-texture sizes include the mip chain (256 px ETC1 43 KB,
+  ETC1A4 85 KB; 512 px ETC1 171 KB, ETC1A4 341 KB).
+- The projection assumes every source texture becomes one 256 px or 512 px HD image. Source textures are
+  mostly 64x64 and 32x32 (list below the table); a 4x upscale of those is 256 px and 128 px, so the 256 px
+  columns are the realistic 4x case and the 512 px columns are an upper bound for 8x.
+
+| level | warps | distinct textures | with alpha | N64 source KB | RGBA8 KB | 256 ETC1 (all) MB | 256 mixed MB | 256 A4 (all) MB | 512 ETC1 (all) MB | 512 mixed MB | 512 A4 (all) MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 | 103 | 14 | 140 | 858 | 4.3 | 4.9 | 8.5 | 17.2 | 19.5 | 34.3 |
+| 3 | 1 | 81 | 23 | 105 | 720 | 3.4 | 4.3 | 6.7 | 13.5 | 17.3 | 27.0 |
+| 4 | 12 | 344 | 140 | 584 | 3645 | 14.4 | 20.2 | 28.6 | 57.4 | 80.7 | 114.6 |
+| 5 | 17 | 330 | 154 | 550 | 3534 | 13.9 | 20.2 | 27.4 | 55.1 | 80.7 | 109.9 |
+| 6 | 11 | 428 | 198 | 723 | 4759 | 18.0 | 26.1 | 35.5 | 71.5 | 104.3 | 142.5 |
+| 7 | 5 | 398 | 214 | 680 | 4527 | 16.7 | 25.5 | 33.0 | 66.5 | 102.0 | 132.5 |
+| 8 | 9 | 376 | 180 | 646 | 4295 | 15.8 | 23.2 | 31.2 | 62.8 | 92.7 | 125.2 |
+| 9 | 8 | 363 | 158 | 613 | 4082 | 15.2 | 21.7 | 30.1 | 60.6 | 86.8 | 120.9 |
+| 10 | 13 | 430 | 152 | 709 | 4324 | 18.1 | 24.3 | 35.7 | 71.8 | 97.0 | 143.2 |
+| 11 | 10 | 440 | 225 | 744 | 4847 | 18.5 | 27.7 | 36.5 | 73.5 | 110.8 | 146.5 |
+| 12 | 9 | 402 | 181 | 618 | 4399 | 16.9 | 24.3 | 33.4 | 67.1 | 97.2 | 133.9 |
+| 13 | 6 | 279 | 61 | 432 | 2752 | 11.7 | 14.2 | 23.2 | 46.6 | 56.7 | 92.9 |
+| 14 | 3 | 227 | 63 | 356 | 2027 | 9.5 | 12.1 | 18.8 | 37.9 | 48.4 | 75.6 |
+| 15 | 8 | 390 | 215 | 566 | 3652 | 16.4 | 25.2 | 32.4 | 65.1 | 100.8 | 129.9 |
+| 16 | 6 | 410 | 189 | 733 | 4532 | 17.2 | 25.0 | 34.0 | 68.5 | 99.8 | 136.5 |
+| 17 | 7 | 271 | 111 | 412 | 2684 | 11.4 | 15.9 | 22.5 | 45.3 | 63.7 | 90.2 |
+| 18 | 5 | 262 | 102 | 404 | 2550 | 11.0 | 15.2 | 21.7 | 43.8 | 60.7 | 87.2 |
+| 19 | 2 | 152 | 68 | 240 | 1571 | 6.4 | 9.2 | 12.6 | 25.4 | 36.7 | 50.6 |
+| 20 | 7 | 369 | 184 | 528 | 3643 | 15.5 | 23.0 | 30.6 | 61.6 | 92.2 | 122.9 |
+| 21 | 4 | 290 | 88 | 372 | 2291 | 12.2 | 15.8 | 24.1 | 48.4 | 63.0 | 96.6 |
+| 22 | 5 | 409 | 150 | 585 | 3438 | 17.2 | 23.3 | 34.0 | 68.3 | 93.2 | 136.2 |
+| 23 | 3 | 273 | 67 | 391 | 2259 | 11.5 | 14.2 | 22.7 | 45.6 | 56.7 | 90.9 |
+| 24 | 5 | 388 | 109 | 540 | 3304 | 16.3 | 20.8 | 32.2 | 64.8 | 82.9 | 129.2 |
+| 25 | 2 | 44 | 2 | 54 | 343 | 1.8 | 1.9 | 3.7 | 7.3 | 7.7 | 14.7 |
+| 26 | 1 | 149 | 24 | 181 | 1050 | 6.3 | 7.2 | 12.4 | 24.9 | 28.9 | 49.6 |
+| 27 | 1 | 150 | 23 | 185 | 1165 | 6.3 | 7.2 | 12.5 | 25.0 | 28.9 | 50.0 |
+| 28 | 1 | 79 | 12 | 88 | 569 | 3.3 | 3.8 | 6.6 | 13.2 | 15.2 | 26.3 |
+| 30 | 1 | 164 | 73 | 209 | 1358 | 6.9 | 9.9 | 13.6 | 27.4 | 39.5 | 54.6 |
+| 31 | 1 | 79 | 12 | 81 | 533 | 3.3 | 3.8 | 6.6 | 13.2 | 15.2 | 26.3 |
+| 32 | 1 | 170 | 24 | 182 | 1131 | 7.1 | 8.1 | 14.1 | 28.4 | 32.4 | 56.6 |
+| 33 | 1 | 152 | 24 | 184 | 1147 | 6.4 | 7.4 | 12.6 | 25.4 | 29.4 | 50.6 |
+| 34 | 1 | 85 | 27 | 107 | 750 | 3.6 | 4.7 | 7.1 | 14.2 | 18.7 | 28.3 |
+| 37 | 1 | 121 | 13 | 147 | 702 | 5.1 | 5.6 | 10.0 | 20.2 | 22.4 | 40.3 |
+| 39 | 1 | 78 | 15 | 86 | 490 | 3.3 | 3.9 | 6.5 | 13.0 | 15.5 | 26.0 |
+| 40 | 1 | 152 | 24 | 172 | 1072 | 6.4 | 7.4 | 12.6 | 25.4 | 29.4 | 50.6 |
+| 41 | 1 | 75 | 13 | 73 | 478 | 3.1 | 3.7 | 6.2 | 12.5 | 14.7 | 25.0 |
+| 48 | 2 | 122 | 31 | 179 | 1219 | 5.1 | 6.4 | 10.1 | 20.4 | 25.5 | 40.6 |
+| 49 | 1 | 58 | 1 | 93 | 588 | 2.4 | 2.5 | 4.8 | 9.7 | 9.9 | 19.3 |
+
+Texture sizes (distinct textures, summed over levels): 64x64 3480, 32x32 2639, 32x64 1952, 64x32 540, 16x16 133, 16x32 114, 16x4 113, 64x16 75, 16x64 24, 16x256 20, 32x16 2, 128x16 1
+
+What it says for T4 (HD pack): a main level holds 270 to 440 distinct textures, 15 to 18 MB at 256 px ETC1
+(20 to 28 MB mixed). At 512 px a main level is 55 to 74 MB ETC1 (80 to 111 MB mixed), which cannot be resident
+whole in an 80 MB app region, so the per-mip residency in rules 3 and 4 is not optional for 512 px, while a
+256 px tier fits a level whole beside the original-format fallback only if the originals shrink (R1) or are
+freed on replace (rule 5). The benchmark warps (PERF plan section 0.6) are in levels 5 (7999), 9 (2252) and
+13 (4008): 330, 363 and 279 distinct textures.
+
 **Proof and gates.**
 - Stress mode: evict every evictable texture not used in the current frame, every frame. Output must be
   identical to normal (rehydration is exact).
