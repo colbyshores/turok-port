@@ -5082,6 +5082,12 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Request latest controller information
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the controller is polled, processed and played back on logic ticks only. A render-only
+	 * frame must not consume a demo frame or a button edge (BSingle/BUp, the double-tap timers), so
+	 * input reaches the game once per logic step, as on the N64. */
+	if (g_turok_logic_tick)
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
@@ -5089,6 +5095,9 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 
 	// Read controller
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadPlayerController() ;
@@ -5137,7 +5146,13 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 
 	// Attract code may modify controller values/nNextFields
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	CAttractDemo__Update() ;
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	CAttractDemo__CheckForUpdatingGameVars() ;
 
 	// Demo's were recorded at 60 frames per sec!!
@@ -5156,9 +5171,15 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Process player controller values
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	ProcessPlayerController() ;
 
 	// Start pressed? - if so signal it to camera
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if ((CTControl__IsStart(pCTControl)) && (pThis->m_FadeStatus == FADE_NULL))
 		pThis->m_Camera.m_StartPressed = TRUE ;
 
