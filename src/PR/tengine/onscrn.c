@@ -231,8 +231,9 @@ static int			s_on16_tex_point = 1;
  * pulsing `192+mod` grey (:1503/:1512), the fonts set the text colour and Opacity (:2997/:3022).
  * Latching only ENV.a (the old `s_on16_opacity`) meant the `sun` scene's flare chain — 7 tinted
  * ghosts at ENV.a=24 staged against a latched 255 — came out ~10x too opaque AND untinted, while
- * the fonts ignored their colour entirely. Latched here, baked into the precombine texel (RGB
- * included), and the whole ENV goes into the cache key. */
+ * the fonts ignored their colour entirely. Latched here. The 16-bit blocks carry it as the quad's
+ * vertex colour (on16_stage_block, BURST-FIX); the single-texture font precombine still bakes it into
+ * the texel and keys its cache on it. */
 static int			s_on16_env[4] = { 255, 255, 255, 255 };
 
 static void on16_env(int r, int g, int b, int a)
@@ -340,6 +341,13 @@ static int on16_stage_texrect(Gfx **ppDLP, TGfxTex tex, float x, float y, float 
  * consumes + clears it, so the pending tile1 can never leak onto a later 2-D quad. */
 static TGfxTex s_on16_tex1 = TGFX_NULL;
 static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1);
+/* ★ BURST-FIX (16-bit blocks tinted at DRAW time): `on16_stage_block` sets this vertex colour
+ * immediately before on16_stage and clears it right after; on16_stage_uv puts it on the quad's four
+ * verts (white otherwise). See on16_stage_block. */
+static int s_on16_shade_on = 0;
+static uint8_t s_on16_shade[4];
+static int on16_stage_block(Gfx **ppDLP, void *image, void *opacity, int w, int h,
+							float x, float y, float sw, float sh);
 #endif
 
 static void *pNumbers[10]=
@@ -3579,7 +3587,15 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 	v[2].x = x1; v[2].y = y0; v[2].z = -1.0f; v[2].u = u1; v[2].v = 0.0f;
 	v[3].x = x1; v[3].y = y1; v[3].z = -1.0f; v[3].u = u1; v[3].v = 1.0f;
 	for (i = 0; i < 4; i++)
-		v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
+	{
+		if (s_on16_shade_on)
+		{
+			v[i].rgba[0] = s_on16_shade[0]; v[i].rgba[1] = s_on16_shade[1];
+			v[i].rgba[2] = s_on16_shade[2]; v[i].rgba[3] = s_on16_shade[3];
+		}
+		else
+			v[i].rgba[0] = v[i].rgba[1] = v[i].rgba[2] = v[i].rgba[3] = 255;
+	}
 
 	/* ★ A = TEXEL0.a * SHADE.a, NOT MODULATERGB. The precombine folded the block's 4bpp I opacity
 	 * into the RGBA32 texel alpha, so the combiner's alpha row is the ONLY thing that can deliver
@@ -3714,6 +3730,37 @@ static int on16_stage_uv(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, fl
 static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float h)
 {
 	return on16_stage_uv(ppDLP, tex, x, y, w, h, 1.0f);
+}
+
+/* ★ BURST-FIX — a 16-bit HUD block, TINTED AT DRAW TIME. The reference combiner is
+ * G_CC_16RGBA_4A: RGB = TEXEL0*ENV, A = TEXEL1(I4 opacity)*ENV.a (geometry.h:97-99). The block used
+ * to be precombined WITH the latched ENV (`on16_tex(..., s_on16_env)`), so every distinct tint was a
+ * distinct texture. The weapon-select barrel re-tints every icon every frame (the selected icon's
+ * `192+64*cos(frame_number/2)` pulse, the others' spin/fade alpha), so each block of each icon missed
+ * the cache on every present: ~15 texture creates + registry recycles per frame for as long as the
+ * barrel is up, 40-90 ms per present on the Old 3DS. The lens flares (7 tints x Opacity) and the sun
+ * flare (Opacity) churned the same way.
+ * Now the texture is precombined with WHITE (the block's own RGB, A = I4*17: one texture per block,
+ * shared by every tint) and ENV rides the quad's vertex colour, which TGFX_CC_MODULATERGBA (TEXEL0 *
+ * SHADE on both rows) multiplies in - the same transport tgfx_2d_quad already uses for its tinted
+ * textured quads, on GL and on the citro3d TEV (texture x primary colour). This is also the
+ * reference's order of operations (filter the texel, THEN multiply by ENV); only the rounding of the
+ * product moves (CPU floor of r*e/255 vs the GPU's multiply). */
+static int on16_stage_block(Gfx **ppDLP, void *image, void *opacity, int w, int h,
+							float x, float y, float sw, float sh)
+{
+	static const int white[4] = { 255, 255, 255, 255 };
+	TGfxTex	t = on16_tex(image, opacity, w, h, white);
+	int		r;
+
+	s_on16_shade[0] = (uint8_t) s_on16_env[0];
+	s_on16_shade[1] = (uint8_t) s_on16_env[1];
+	s_on16_shade[2] = (uint8_t) s_on16_env[2];
+	s_on16_shade[3] = (uint8_t) s_on16_env[3];
+	s_on16_shade_on = 1;
+	r = on16_stage(ppDLP, t, x, y, sw, sh);
+	s_on16_shade_on = 0;
+	return r;
 }
 
 /* The staged twin of a texrect whose destination the GBI path builds from `(int)(pos * 4)` —
@@ -3970,7 +4017,7 @@ void COnScreen__Draw16BitGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, INT16 X, I
 				 * and lands at ndc 2.6e7 instead of -0.1 (observed: one capture, x=4294967296).
 				 * The GBI arm passes the same accumulator as an `int`, so cast back through
 				 * INT32 to reproduce it. */
-				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_env),
+				on16_stage_block(ppDLP, image, opacity, (int) width, (int) height,
 							(float) (INT32) curx, (float) Y, (float) width, (float) height);
 			}
 			else
@@ -4015,7 +4062,7 @@ void COnScreen__Draw16BitScaledGraphic(Gfx **ppDLP, C16BitGraphic *Graphic, floa
 				/* Same staged quad, scaled: the reference varies only the texrect's step
 				 * (COnScreen__Draw16BitScaledTexture), so the rect is (w,h)*scale at the same
 				 * origin while the texture still spans 0..1. */
-				on16_stage(ppDLP, on16_tex(image, opacity, (int) width, (int) height, s_on16_env),
+				on16_stage_block(ppDLP, image, opacity, (int) width, (int) height,
 						curx, Y, (float) width * XScale, (float) height * YScale);
 			}
 			else
