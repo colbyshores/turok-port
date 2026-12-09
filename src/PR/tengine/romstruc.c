@@ -4891,6 +4891,12 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 	{
 		CCacheEntry__ResetAge(pThis->m_asCurrent.m_pceAnim);
 
+#ifdef PLATFORM_PORT
+		/* SIMGATE: the player's AI (weapons, RNG) and its animation/movement advance on logic ticks
+		 * only. On render-only frames m_vPos holds the interpolated position here, so an Advance would
+		 * also re-derive region/ground state from a position the logic never had. */
+		if (g_turok_logic_tick)
+#endif
 		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
 		HWI_END(HWB_AI, _hw_ai); }
@@ -4901,6 +4907,9 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 
 			// This function in "cinecam.cpp"
 			frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
+#ifdef PLATFORM_PORT
+			if (g_turok_logic_tick)   /* SIMGATE: see above */
+#endif
 			{ HWI_BEGIN(_hw_adv)
 			CGameObjectInstance__Advance(pThis);
 			HWI_END(HWB_ADV, _hw_adv); }
