@@ -236,8 +236,30 @@ host, devkitARM GCC 15.2.0. Literal stdout unless marked as trimmed.
 The realstep change 0a466a2 postdates the v4 appliance soak (which ran on dba4306); the coordinator will
 attach a new Old-3DS appliance soak of the final tip here.
 
-> PLACEHOLDER (coordinator): appliance soak of the final tip -- build sha, harness overlay, warps /
-> fakeinput / duration, SOAK verdicts, stall / WATCHDOG count, `[memw]` lines (texOOM, regFail), resets.
+**Old 3DS appliance soak of the final tip (2026-12-09).**
+
+**Setup:**
+- Build: `486c6fe` (code identical to `2be6562`) with `harness_overlay_v4.diff`.
+- Settings: fps 60 / tick 30, realstep on (3DS default), stereo on.
+- Run: intro→attract (warp -1, fakeinput 0) for 900 s.
+
+**Result:** `VERDICT: SOAK_OK`.
+- The done marker was written at the deadline, so the run completed the full 900 s.
+- The frame ring reached present 20820, p50 33.7 ms per present.
+- Resets: 24.
+- WATCHDOG stalls: 1. It is the known 4.3 s teleporter level reload (`RESETLEVEL Construct` precedes it), not a hang.
+- natmat rejects: 0.
+
+`[memw]` (first and last lines in the RAM log; the v4 harness logs every 7th present, so the 768 KB log filled at about frame 10k and dropped 2399 later lines):
+```
+[memw] f=598 linFreeKB=20668 liveTex=161 gpuTex=161 texKB=1090 retKB=458 texOOM=0 evicted=0 evOOM=0 untex=0 liveMesh=178 regFail=0 mainUsedKB=2317 mainBigKB=5835
+[memw] f=9598 linFreeKB=11524 liveTex=926 gpuTex=926 texKB=7892 retKB=1801 texOOM=0 evicted=0 evOOM=0 untex=0 liveMesh=1624 regFail=0 mainUsedKB=3298 mainBigKB=4315
+```
+
+`frame_increment` on sampled presents: `finc=50` (one 30 Hz step) 972, `75` 293, `100` 47, other 5, `0` 88 (render-only).
+
+**Related perf/phase2 soaks the same day** (they carry the round-1 gate fixes but not `0a466a2`): `a9b3921` (v5 harness) and `9f38ca4`/`f160170` (v6 harness) each passed 15-min intro→attract soaks (70 and 61 resets, texOOM 0, regFail 0). Each also passed a 300 s warp 2000 forward+fire run.
+- The perf/phase2 runs still show main-heap creep over long sessions: mainBigKB 5.7 → 2.1 MB over 15 min. That is tracked as T1 residency work, not as a regression of this branch.
 
 ### Fixes in this round (one commit each)
 
