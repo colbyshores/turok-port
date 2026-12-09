@@ -4477,6 +4477,52 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 #endif
 }
 
+#ifdef PLATFORM_PORT
+/* SEQ-PRELOAD (perf item 12): request every music tune this level can play (distinct m_MusicID of the
+ * level's region sets, plus MUSIC_UNDERWATER) through the normal cart-cache path so its DMA + RNC unpack
+ * happens now (level start) rather than on the region-crossing frame. pfnStore(pNotifyPtr = tune id,
+ * &pce) copies the decompressed bytes into a private per-tune slot (audio.c), because the cart cache is
+ * LRU and streaming evicts old entries long before the first crossing. Only WHEN the decompress happens
+ * moves, never which data plays or when. Skipped when the pool is tight so level data is never evicted. */
+#define SEQPRELOAD_MIN_FREE		(128*1024)
+void CScene__PreloadMusic(CScene *pThis, pfnCACHENOTIFY pfnStore)
+{
+	CIndexedSet		isCollision;
+	CUnindexedSet	usAttr;
+	CROMRegionSet	*rs;
+	CCacheEntry		*pceWarm = NULL;
+	unsigned char	seen[256];
+	int				i, n, total, largest;
+
+	if (!cache_is_valid || !pThis->m_pceCollision)
+		return;
+
+	CIndexedSet__ConstructFromRawData(&isCollision, CCacheEntry__GetData(pThis->m_pceCollision), FALSE);
+	CUnindexedSet__ConstructFromRawData(&usAttr,
+		CIndexedSet__GetBlock(&isCollision, CART_COLLISION_usRegionAttributes), FALSE);
+	n  = CUnindexedSet__GetBlockCount(&usAttr);
+	rs = (CROMRegionSet*) CUnindexedSet__GetBasePtr(&usAttr);
+
+	memset(seen, 0, sizeof(seen));
+	seen[MUSIC_UNDERWATER] = 1;
+	for (i = 0; i < n; i++)
+		seen[rs[i].m_MusicID] = 1;
+
+	CIndexedSet__Destruct(&isCollision);
+	CUnindexedSet__Destruct(&usAttr);
+
+	for (i = 0; i < 256; i++)
+	{
+		if (!seen[i])
+			continue;
+		FreeMem(&total, &largest);
+		if (largest < SEQPRELOAD_MIN_FREE)
+			break;
+		CScene__RequestBinaryBlock(pThis, i, &pceWarm, (void*)(size_t) i, pfnStore);
+	}
+}
+#endif
+
 CROMRegionSet* CScene__GetRegionAttributes(CScene *pThis, CGameRegion *pRegion)
 {
 	CIndexedSet				isCollision;
