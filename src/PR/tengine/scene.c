@@ -2990,6 +2990,12 @@ void CScene__DrawInstances(CScene *pThis, Gfx **ppDLP, CUnindexedSet *pusInstanc
 				}
 				else
 				{
+#ifdef PLATFORM_PORT
+					/* SIMGATE: leaving the anim rect drops the animation and can kill the instance
+					 * (AI_KILLOUTSIDEOFVIEW). Decide it on logic ticks only: on render-only frames the
+					 * anim rect follows the interpolated eye. */
+					if (g_turok_logic_tick)
+#endif
 					CGameObjectInstance__WentOutOfAnimBounds(pInst);
 				}
 			}
