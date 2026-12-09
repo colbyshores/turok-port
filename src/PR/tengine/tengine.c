@@ -5090,6 +5090,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	static CQuatern _ipPrevQG, _ipCurQG;      /* player m_qGround (ground-slope quat, fed into the view) */
 	static int _ipHave = 0, _ipActive = 0;
 	static CVector3 _ipLivePos; static CQuatern _ipLiveQG;   /* SIMGATE: the logic pos/ground the lerp replaced */
+	static float _ipLiveRotY;                                /* SIMGATE: and the logic yaw */
 	static CQuatern _sgViewAlign; static int _sgViewSaved = 0;   /* SIMGATE: the tick's m_qViewAlign */
 #endif
 #ifdef PLATFORM_PORT
@@ -5308,7 +5309,9 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	{ extern float g_look_yaw, g_look_pitch; static float held_pitch = 0.0f;
 	  CGameObjectInstance *_lp = CEngineApp__GetPlayer(pThis);
 	  if (_lp && pThis->m_bPause==FALSE && pThis->m_Warp==WARP_NOT_WARPING && pThis->m_Death==DEATH_NOT_DIEING) {
-	    if (g_look_yaw != 0.0f) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + g_look_yaw);
+	    /* SIMGATE: turn on logic ticks only. A render-only frame's yaw was always discarded by the restore
+	     * after the render (it lands before the lerp); now that the restore keeps the live yaw, drop it here. */
+	    if (g_look_yaw != 0.0f && g_turok_logic_tick) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + g_look_yaw);
 	    held_pitch += g_look_pitch;
 	    if (held_pitch >  1.40f) held_pitch =  1.40f;   /* clamp ~ +/-80 deg */
 	    if (held_pitch < -1.40f) held_pitch = -1.40f;
@@ -5410,7 +5413,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 				float a = turok_render_alpha();
 				if (a > 0.0f)
 				{
-					_ipLivePos = _pl->ah.ih.m_vPos; _ipLiveQG = _pl->m_qGround;
+					_ipLivePos = _pl->ah.ih.m_vPos; _ipLiveQG = _pl->m_qGround; _ipLiveRotY = _pl->m_RotY;
 					_pl->ah.ih.m_vPos.x = _ipPrevPos.x + (_ipCurPos.x - _ipPrevPos.x)*a;
 					_pl->ah.ih.m_vPos.y = _ipPrevPos.y + (_ipCurPos.y - _ipPrevPos.y)*a;
 					_pl->ah.ih.m_vPos.z = _ipPrevPos.z + (_ipCurPos.z - _ipPrevPos.z)*a;
@@ -5528,7 +5531,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * height, slope). Restoring the snapshot on a render-only frame undid that and the next tick started from a
 	 * position a tick-only run never had. On a tick frame the two are equal. */
 	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
-	  if (_pl) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipCurRotY; _pl->m_qGround = _ipLiveQG; }
+	  if (_pl) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipLiveRotY; _pl->m_qGround = _ipLiveQG; }
 	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0; }
 	if (_sgViewSaved) { pThis->m_qViewAlign = _sgViewAlign; _sgViewSaved = 0; }
 #endif
