@@ -1926,3 +1926,110 @@ N+1, or trust CMDLIST-GATE's `diff` + `data`, which read the frame's own GPU inp
   :3590–:3650): compose a HUD graphic's blocks into one texture at first use and stage one quad. Under
   bilinear filtering the block seams change (each block clamps at its own edges today), so it needs the
   owner's look and a new golden. Until then HUD quads get items 37 and 39 like every other draw.
+
+### 47. VTX-LEAN — native vertices in their source types, a shorter vertex program (branch `perf/p2-47-vtxlean`, 2026-12-09)
+
+**Why.** Item 42's split on the Old 3DS (stereo, warp 7999, ~215 draws): gpu 14.3 ms per frame, 9.3 ms
+with fill removed (1×1 scissor), 8.2 ms with the right eye skipped. The frame is bound by per-vertex and
+per-command work, paid once per eye. Two inputs to that work were avoidable: every native vertex was
+fetched as ten floats (40 bytes), and the vertex program executed 47 instructions for a world-section
+vertex and 67 for a lit one, a third of them bookkeeping. Everything below is exact: the shader receives
+and produces the same floats.
+
+**Step 1, vertex formats** (`port/fast3d/gfx_citro3d.cpp`, `port/src/tgfx_c3d.c`).
+
+| Format | Bytes | Attributes (v0, v1, v2) | Used by |
+|---|---|---|---|
+| `TGFX3DS_VF_MESH` = `TGfxVtxN64` | 16 | `GPU_SHORT`×4 (x, y, z, `flag` = 1 as w), `GPU_SHORT`×2, `GPU_UNSIGNED_BYTE`×4 | retained spans; the de-index scratch of morph and refused meshes |
+| `TGFX3DS_VF_DYN` = `TGfxVtxDyn` | 24 | `GPU_FLOAT`×3 (w defaults to 1), `GPU_FLOAT`×2, `GPU_UNSIGNED_BYTE`×4 | dynamic draws, queued straight from the caller |
+| compatibility | 40 | `GPU_FLOAT`×4, ×2, ×4 | the depth-clear quad and the framebuffer blit |
+
+- The stride is not one constant, and that is deliberate: a dynamic vertex is a true float (clip-space
+  HUD quads, world-space particles) that s16 cannot carry. One buffer record still serves every draw
+  (base = linear heap base, `first = offset / stride`, never a private per-mesh record). The formats
+  differ in two registers, `GPUREG_ATTRIBBUFFERS_FORMAT_LOW` (0x201) and `GPUREG_ATTRIBBUFFER0_CONFIG2`
+  (0x205); `vtxFormat` writes both when the next draw's format differs: 3 to 5 times per frame at the
+  gate scenes, 4 command words each. citro3d's own attribute and buffer records are edited in place
+  with the writes, so its re-sends (program switch, frame start, APT restore) carry the current format.
+- The eye list re-sends both registers at its first draw, so the right eye's resubmission does not depend
+  on the format the left eye ended in. The CMDLIST dump decodes vertices from the list's own writes of
+  0x201 / 0x205, which is the proof that every draw's format is set inside the list.
+- The streaming buffer is byte-addressed, starts on a multiple of 240 from the heap base (so each stride
+  indexes it exactly) and is sized for 64K vertices of the widest native format: 2,560 KB → 1,536 KB of
+  linear heap, with at least the vertex capacity it had. Emulator, `[memw]` linFreeKB at frame 598,
+  base → tip: warp 2252 46,642 → 48,469; 7999 49,371 → 50,730; 4008 48,941 → 50,300.
+- CPU: `c3d_expand` is a 16-byte copy per vertex (17 instructions, no VFP) instead of ten int→float
+  conversions; `c3d_dyn_submit` has no expansion; the queue copies 16 or 24 bytes per vertex, not 40.
+- Memory: a retained mesh costs 16 bytes per vertex instead of 40 (plus 40 per mesh before), so the
+  2,048 KB VBO-RETAIN budget holds 2.5 times the vertices. Emulator, `[memw]` retKB at frame 598:
+  warp 2252 1,313 → 518; 7999 548 → 217; 4008 546 → 216.
+
+**Step 2, vertex program** (`port/fast3d/shaders/tgfx_native.v.pica`; `c3d_native_upload`).
+
+| Instructions executed per vertex | before | after |
+|---|---|---|
+| unlit, quantised uv, fog, 3-D (a world section) | 47 | 35 |
+| lit by one light, quantised uv, fog, 3-D | 67 | 46 |
+| lit by one light, reflect map, fog, 3-D | 66 | 52 |
+| 2-D, plain uv, no fog (HUD) | 28 | 21 |
+
+- Two-component texcoord operations instead of one per component; no zero-fill of the texcoord
+  register (the outputs map only u and v).
+- Each bool tested once per path (the shade block runs before the texcoord block instead of being split
+  around it), and no padding `nop`s: picasso pads a block that ends where its enclosing block ends, and
+  three such `nop`s ran per vertex.
+- The fog block's behind-the-eye substitution is a compare and a conditional move instead of five
+  arithmetic instructions. Identical for every finite ratio; where the arithmetic form met inf × 0 the
+  PICA yields 0, hence −1 as well.
+- Bool `light_more`: lights 1..3 run only when a second directional light is present. The game sets one
+  light plus ambient everywhere (`gSPSetLights1`), and an absent light adds exactly +0.
+- Left in: the dev levers `shade_white` (`nativeshade`) and `fogwinv` (`nativefogwinv`) cost one `ifu`
+  each on every vertex. Retiring the two keys would take the world-section path to 33.
+
+**Gates.**
+- `tools/pica_cmd_diff.py`: the `data` file hashes the ten floats per vertex the shader receives, decoded
+  from the buffer by the dumped registers; `data --ignore-first` and
+  `diff --ignore-addr --ignore-reg 0x201,0x22A` compare two builds with different vertex formats.
+  Positive control: on the float format the decoded hash equals the old raw-byte hash (473 draws).
+  Negative control: one flipped texcoord bit per 48-vertex mesh is reported (13 of 175 draws) while the
+  capture stays identical.
+- `tools/pica_vsh_equiv.py OLD.shbin NEW.shbin`: interprets both programs on the same random vertices,
+  matrices, light sets and every combination of the shared bools; every mapped output component must be
+  bit-identical. `count` prints the table above. Controls: `selftest`; a clamp in place of the fog select
+  is reported.
+- Emulator (Mandarine, CMDDUMP=1, fps 0 tick 0 realstep 0), 14 scenes: warps 2000 / 7999 / 2252 / 4008 at
+  `capture_frame` 120 and 600 standing, 6000 f600, 7999 / 2252 / 4008 under fakeinput 7, 7999 / 2252 with
+  `nocensus 1`. Captures byte-identical to base 14/14, lists EQUIVALENT and data IDENTICAL 14/14, at every
+  step. The item was built on `cc9acfc` and rebased onto `24a047c`: every step was proven on the first,
+  and step 0, step 1 and the tip again on the second.
+- Those scenes draw retained meshes, up to 130 dynamic draws (6000) and the compatibility quad, but no
+  streamed mesh. The streamed mesh path (morph destinations, meshes refused a span) is proven by test
+  builds of base, step 1 and the tip with `C3D_RET_BUDGET_KB 0`, which stream every mesh (292 draws /
+  26,763 vertices / 419 KB at 2252): captures byte-identical (and identical to the retained captures),
+  lists EQUIVALENT, data IDENTICAL at 2000 / 7999 / 2252 / 4008.
+- Stereo (Mandarine side-by-side, slider up, ordinary builds, so the right eye is the resubmitted list):
+  the frame-locked left-eye capture and a frame-locked right-eye capture (a test build that reads
+  `GFX_RIGHT`) are byte-identical to base at 4008 / 7999 / 2252; left and right differ from each other.
+- Host: `tools/verify_identical.sh` IDENTICAL (no host file changes code).
+
+**Expected, not measured.** Per eye the vertex and command share is about 4.6 ms for ~22k vertices and
+~215 draws. If all of it were shader steps, the instruction counts above (−26 % unlit, −31 % lit, 41 % of
+the draws lit at 7999) would remove about 2.6 ms of the 9.3; the command stream (≈ 112 words per draw) and
+the vertex fetch share that time in unknown proportion, so the estimate is 1 to 2.5 ms of gpu per stereo
+frame from step 2 and 0 to 0.5 ms from step 1 (60 % fewer bytes fetched per mesh vertex). CPU: `stage`
+falls by the expansion work of streamed meshes and dynamic draws; `apply` is unchanged.
+
+**Appliance A/B** (coordinator): three builds from the same day, base, the step 1 commit and the tip.
+Paired timedemo at 7999 / 2252 / 4008 (fakeinput 7, ≥ 1,020 frames), compare `gpu` and cpu
+(`stage`, `vbo`, `apply`, `end`) on presents with identical `ndraws` / `nverts`; repeat the `gpu` read
+under `gpuprobe 1` (item 42's 1×1 scissor arm), which isolates the vertex and command share from fill.
+Standing captures (fakeinput 0, `capture_frame 600`) at 7999, 2252, 4008, 2000 and 6000, slider up and
+down: AE 0. One device CMDLIST dump per warp against the emulator's. `[memw]` linear free rises by about
+1 MB plus the retained saving.
+
+**Follow-up worth an item.** The de-indexed meshes carry each vertex 2.2 times (ni / nv over the first
+draws of the three warps). With `flag` = 1 written at create, a mesh's retained `verts` are already
+`TGFX3DS_VF_MESH`, so `GPUREG_DRAWELEMENTS` over the mesh's own index list would need no expansion at all
+(16 bytes per vertex plus 2 per index) and, if the PICA's post-vertex cache serves repeated indices, would
+run the program on under half the vertices. Hardware-only question; the `data` gate would decode through
+the index list.
