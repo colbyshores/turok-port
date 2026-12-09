@@ -8,7 +8,7 @@
 ;   the right eye's parallax    eye[1] + bool eye3d
 ;   uv scale / bias / quantize  uvx[0], uvx[1] + bool uv_quant
 ;   G_TEXTURE_GEN reflect map   tgv[2], uvx[2] + bool texgen_en
-;   per-vertex lighting         lights[9] + bool light_en
+;   per-vertex lighting         lights[9] + bools light_en, light_more
 ;   the fog factor              fogv[1] + bool fog_en, ridden out on the shade alpha
 ;
 ; One program with uniform-conditional branches, like the single GL program of the PC arm. `ifu` tests
@@ -58,6 +58,8 @@
                     ; produced; set once per eye pass, never per draw, so one recorded command list
                     ; serves both eyes. All zero except while the right eye replays the left eye's list.
 .bool eye3d         ; true for a 3-D draw; false for a screen-space 2-D draw, which has no parallax
+.bool light_more    ; true => lights 1..3 are present. An absent light adds exactly 0 to the shade
+                    ; (max(n.0, 0) * 0 on a non-negative sum), so its four instructions are skipped.
 
 ; ---------------- constants ----------------
 .constf inv255(0.003921569, 0.003921569, 0.003921569, 0.003921569) ; 1/255: u8 attr -> 0..1
@@ -112,18 +114,20 @@
 		max r5.x, zerovec.x, r5.x        ; if (n.l > 0)
 		mul r6, lights[5], r5.xxxx
 		add r4, r4, r6
-		dp3 r5.x, lights[2], r3
-		max r5.x, zerovec.x, r5.x
-		mul r6, lights[6], r5.xxxx
-		add r4, r4, r6
-		dp3 r5.x, lights[3], r3
-		max r5.x, zerovec.x, r5.x
-		mul r6, lights[7], r5.xxxx
-		add r4, r4, r6
-		dp3 r5.x, lights[4], r3
-		max r5.x, zerovec.x, r5.x
-		mul r6, lights[8], r5.xxxx
-		add r4, r4, r6
+		ifu light_more
+			dp3 r5.x, lights[2], r3
+			max r5.x, zerovec.x, r5.x
+			mul r6, lights[6], r5.xxxx
+			add r4, r4, r6
+			dp3 r5.x, lights[3], r3
+			max r5.x, zerovec.x, r5.x
+			mul r6, lights[7], r5.xxxx
+			add r4, r4, r6
+			dp3 r5.x, lights[4], r3
+			max r5.x, zerovec.x, r5.x
+			mul r6, lights[8], r5.xxxx
+			add r4, r4, r6
+		.end
 		min r4, c255, r4                 ; r > 255 ? 255 : r   (nothing can go below 0)
 		mul r4.xyz, inv255, r4
 	.else

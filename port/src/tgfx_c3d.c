@@ -462,6 +462,7 @@ typedef struct {
                                                      reciprocal rule in the fog factor (default false) */
     int eye;                                      /* right-eye replay clip-y delta, else zero */
     int eye3d;                                    /* bool: the draw takes the eye delta (false for 2-D) */
+    int light_more;                               /* bool: lights 1..3 are present, so the program runs them */
 } C3dNativeUniforms;
 
 static DVLB_s           *s_nat_dvlb;
@@ -514,18 +515,19 @@ static void c3d_native_shader_init(void) {
     s_nat_u.fogwinv   = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fogwinv");
     s_nat_u.eye       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye");
     s_nat_u.eye3d     = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye3d");
+    s_nat_u.light_more = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "light_more");
     {
         char line[224];
         snprintf(line, sizeof line,
                  "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d eye=%d "
                  "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x "
-                 "eye3d=0x%02x",
+                 "eye3d=0x%02x more=0x%02x",
                  (unsigned) tgfx_native_shbin_size,
                  s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv, s_nat_u.eye,
                  (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
                  (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff),
                  (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff),
-                 (unsigned) (s_nat_u.eye3d & 0xff));
+                 (unsigned) (s_nat_u.eye3d & 0xff), (unsigned) (s_nat_u.light_more & 0xff));
         plat3dsBootLog(line);
     }
     if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
@@ -533,7 +535,7 @@ static void c3d_native_shader_init(void) {
         || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
         || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)
         || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)
-        || !C3D_BOOL_LOC_OK(s_nat_u.eye3d)) {
+        || !C3D_BOOL_LOC_OK(s_nat_u.eye3d) || !C3D_BOOL_LOC_OK(s_nat_u.light_more)) {
         /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
          * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
          * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
@@ -2923,16 +2925,18 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
       float f0 = g_cfg_nativefogwinv ? fs * fog_mul : 2.0f * fs * fog_mul;
       float f1 = g_cfg_nativefogwinv ? fs * fog_off : fs * (fog_mul + fog_off);
       int bools = (uv_quant ? 1 : 0) | (texgen_en ? 2 : 0) | (light_en ? 4 : 0)
-                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0);
+                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0)
+                | (light_en > 1 ? 64 : 0);   /* light_en: 1 = one directional light, 2 = more */
       if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
           C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, f0, f1, 0.0f, 0.0f);
           s_upl_fogv[0] = f0; s_upl_fogv[1] = f1;
       }
-      if (!s_upl_valid || (bools & 15) != (s_upl_bools & 15)) {
+      if (!s_upl_valid || (bools & 79) != (s_upl_bools & 79)) {
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_more, light_en > 1 ? true : false);
       }
       if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16))
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false);
@@ -3682,7 +3686,9 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     if ((nm->mat.key.flags & TGFX_MF_LIGHTING) && nm->lit.n > 1) {
         int i, ndir = nm->lit.n - 1;
         if (ndir > 4) ndir = 4;              /* the program has registers for 4 lights */
-        light_en = 1;
+        /* 2 = lights 1..3 are present and the program runs them; absent ones stay zero below and
+         * would add exactly 0, so with one light the program skips them. */
+        light_en = (ndir > 1) ? 2 : 1;
         lights[0][0] = nm->lit.amb[0]; lights[0][1] = nm->lit.amb[1]; lights[0][2] = nm->lit.amb[2];
         for (i = 0; i < ndir; i++) {
             lights[1 + i][0] = nm->lit.dir[i][0];
