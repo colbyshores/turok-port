@@ -66,9 +66,10 @@ extern void plat3dsBootLog(const char *msg);
 typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
-    float     *exp;    /* cached de-indexed float expansion (frame-independent); NULL until first draw */
-    void      *exp_raw;   /* non-NULL: `exp` lives in the linear heap (VBO-RETAIN) and this is the linearFree pointer */
+    float     *exp;    /* resident de-indexed float expansion in the linear heap (VBO-RETAIN), or NULL */
+    void      *exp_raw;   /* the linearFree pointer of `exp`; non-NULL exactly when `exp` is */
     uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp_raw) */
+    uint32_t   exp_use;   /* frame of the last draw from `exp` (the c3d_ret_reclaim age) */
     uint8_t    noretain;  /* morph destination: its expansion is rewritten, so it never lives in the linear heap */
     uint64_t   hash;   int used;
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
@@ -92,17 +93,24 @@ typedef struct {
  * A static mesh's de-indexed expansion is allocated in the linear heap, flushed once, and drawn in place
  * (gfx_citro3d_native_queue_retained) instead of being copied into the streaming VBO each frame.
  * Never written after the flush; freed only through the retire list, drained once C3D_FrameBegin(SYNCDRAW)
- * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight. */
+ * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight.
+ * The linear heap is the only home of an expansion: a mesh without a resident span (morph destination,
+ * budget full, heap reserve reached) is expanded per draw into the shared scratch. No expansion lives in
+ * the malloc heap, which on the Old 3DS is 10 MB shared with the audio banks and every registry.
+ * The budget follows the drawn set: when a mesh is refused, spans that have gone undrawn for
+ * C3D_RET_IDLE_AGE frames are released at the frame boundary (c3d_ret_reclaim). */
 #define C3D_RET_RESERVE_KB 4096   /* keep at least this much linear heap free for textures */
 #define C3D_RET_BUDGET_KB  2048   /* hard cap on retained expansions: a long session crossing levels retained
                                    * ~6.7 MB and starved texture uploads (objects vanished); the timedemo win
                                    * needs ~0.5 MB. Past the cap a mesh takes the streaming path. */
+#define C3D_RET_IDLE_AGE   120u   /* frames undrawn before a span yields to a refused mesh */
 extern int g_cfg_debug;
 extern uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern uint32_t gfx_citro3d_lin_first(const void *p);
 typedef struct { void *p; uint32_t bytes; } C3dRetire;
 static C3dRetire *s_retire; static int s_nretire, s_capretire;
 static uint32_t s_ret_live_n, s_ret_live_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
+static int s_ret_want;   /* a mesh was refused a span since the last frame boundary */
 
 static void c3d_ret_log(const char *why) {
     char b[200];
@@ -115,7 +123,10 @@ static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     size_t bytes = (size_t)ni * 40 + 40;
     uint32_t pad, first; void *raw; float *p;
     if (s_ret_live_b + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
-        (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) { s_ret_refused++; return NULL; }
+        (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) {
+        s_ret_refused++; s_ret_want = 1;
+        return NULL;
+    }
     raw = linearAlloc(bytes);
     if (!raw) { s_ret_fail++; return NULL; }
     pad = gfx_citro3d_lin_pad(raw);
@@ -128,7 +139,7 @@ static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
     if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; if (g_cfg_debug) c3d_ret_log("grow"); }
     return p;
 }
-/* Drop a mesh's expansion. Linear spans wait on the retire list; malloc'd ones were copied, free now. */
+/* Drop a mesh's resident expansion: the span waits on the retire list. */
 static void c3d_exp_drop(C3dMesh *m) {
     if (m->exp_raw) {
         if (s_nretire == s_capretire) {
@@ -140,7 +151,7 @@ static void c3d_exp_drop(C3dMesh *m) {
         s_retire[s_nretire].p = m->exp_raw;
         s_retire[s_nretire].bytes = (uint32_t)m->ni * 40 + 40;
         s_nretire++;
-    } else if (m->exp) free(m->exp);
+    }
 done:
     m->exp = NULL; m->exp_raw = NULL; m->exp_first = 0;
 }
@@ -394,6 +405,22 @@ static void c3d_texpool_frame(void) {
     }
 #endif
     if (g_cfg_debug && (s_texpool_frame % C3D_TEXPOOL_MEMW_EVERY) == 0) c3d_texpool_memw();
+}
+/* Frame boundary, after c3d_texpool_frame has advanced the frame. When a mesh was refused a span, release
+ * the spans no draw has used for C3D_RET_IDLE_AGE frames, so the budget holds the meshes being drawn and
+ * not the ones a previous scene left resident. The spans go through the retire list; the refused mesh
+ * takes its span on a later draw, once they are freed. One pass over the mesh table, only after a refusal
+ * and at most every C3D_RET_RECLAIM_EVERY frames (a full budget refuses on every frame). */
+#define C3D_RET_RECLAIM_EVERY 32u   /* power of two */
+static void c3d_ret_reclaim(void) {
+    int i;
+    if (!s_ret_want || (s_texpool_frame & (C3D_RET_RECLAIM_EVERY - 1u))) return;
+    s_ret_want = 0;
+    for (i = 0; i < s_nmesh; i++) {
+        C3dMesh *m = &s_meshes[i];
+        if (m->used && m->exp_raw && (uint32_t) (s_texpool_frame - m->exp_use) >= C3D_RET_IDLE_AGE)
+            c3d_exp_drop(m);
+    }
 }
 
 /* CPU-side transform state (unused until the native C3D draw lands; kept so the HAL
@@ -3564,6 +3591,7 @@ void tgfx_c3d_native_frame_reset(void)
     HWI_CNT(HWC_BEHIND, s_near_skip);       /* INSTR: meshes dropped wholly behind the eye */
     tgfx_owner_release(C3D_FRAME_TEX_OWNER);
     c3d_texpool_frame();
+    c3d_ret_reclaim();
     /* ★ 3DS-6 (iter 150) — THE CENSUS IS NOW A FRAME CENSUS, AND IT DESCRIBES THE CAPTURED FRAME.
      *
      * Two defects, both measured on the shipped instrument rather than guessed:
@@ -5520,30 +5548,23 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
         case TGFX_NEAR_STRADDLE: s_near_strad++; break;
         default: break;
     }
-    /* The expansion is a pure function of the mesh (object-space raw values; the
-     * vertex shader does transform/lighting/fog per draw), so it is built ONCE per
-     * mesh and cached. Correctness rests on invalidation at the only points the
-     * source can change: tgfx_mesh_update_verts (morph destinations rewrite the
-     * retained verts through that API, and it frees this cache), tgfx_mesh_release
-     * (frees it with the mesh), and slot reuse (create memsets the record). The
-     * retained verts copy is backend-private, so no other writer exists. If the
-     * allocation fails, the old shared-scratch expansion below produces the same
-     * bytes for this draw - the cache is an optimisation, never a correctness
-     * dependency. Measured: staging 258 -> 234 ms (temple frame #94 A/B). */
+    /* The expansion is a pure function of the mesh (object-space raw values; the vertex shader does
+     * transform/lighting/fog per draw), so a static mesh keeps it resident in the linear heap and is
+     * drawn from there. Invalidation happens at the only points the source can change:
+     * tgfx_mesh_update_verts (morph destinations rewrite the retained verts through that API),
+     * tgfx_mesh_release, and slot reuse (create memsets the record). A mesh without a resident span
+     * is expanded into the shared scratch below, which produces the same bytes for this draw. */
     const float *exp = me->exp;
-    if (!exp) {
+    if (!exp && !me->noretain) {
         C3dMesh *mw = (C3dMesh *) me;
-        float *ne = NULL;
-        if (!me->noretain) {
-            ne = c3d_exp_alloc_lin(mw, ni);
-            if (ne) { c3d_expand(ne, me, ni); GSPGPU_FlushDataCache(ne, (size_t) ni * 40); }
+        float *ne = c3d_exp_alloc_lin(mw, ni);
+        if (ne) {
+            c3d_expand(ne, me, ni);
+            GSPGPU_FlushDataCache(ne, (size_t) ni * 40);
+            mw->exp = ne; exp = ne;
         }
-        if (!ne) {
-            ne = (float *) malloc((size_t) ni * 10 * sizeof(float));
-            if (ne) c3d_expand(ne, me, ni);
-        }
-        if (ne) { mw->exp = ne; exp = ne; }
     }
+    if (exp) ((C3dMesh *) me)->exp_use = s_texpool_frame;
     if (!exp) {
         if (ni > s_exp_cap) {
             float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
