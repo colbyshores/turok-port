@@ -600,7 +600,14 @@ void CEngineApp__Construct(CEngineApp *pThis)
 
 	pTest = testarea;
 	pSig = signature;
+#ifdef PLATFORM_PORT
+	/* PORT: "TurokRBC" fills signature[8] exactly, so the array has no NUL and `while (*pSig)` ran on
+	 * into the stack, copying bytes past testarea[8] over whatever static follows it in .bss. Copy
+	 * the 8 signature bytes only. */
+	while (pSig < signature + SIGNATURE_LENGTH)
+#else
 	while (*pSig)
+#endif
 	{
 		if (*pTest != *pSig)
 			pThis->m_FirstRun = TRUE;
