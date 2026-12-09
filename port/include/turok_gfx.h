@@ -470,6 +470,12 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
 int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
 void    tgfx_tex_release(TGfxTex t);
+/* Residency class request for the next tgfx_tex_create (it reads and clears this). Set it to 1 only
+ * when the caller passes the texels on EVERY use and re-creates whenever tgfx_tex_alive is false: the
+ * texture is then `evictable` — the backend may drop its GPU image under memory pressure and the next
+ * create re-uploads it into the same handle. Any create without it (a caller that keeps the handle)
+ * makes the texture `pinned` for the rest of its life. */
+extern int g_tgfx_tex_evictable;
 
 /* ---------- static meshes ---------- */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash);

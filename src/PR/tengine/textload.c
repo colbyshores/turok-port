@@ -482,6 +482,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 #endif
 	  if (e && e->nbytes == (unsigned)(n * 4)) {
 	      s_txidc_hit++;
+	      g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
 	      g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, e->rgba, e->hash);
 	      CIndexedSet__Destruct(&isPalettes);
 	      CIndexedSet__Destruct(&isBitmaps);
@@ -666,6 +667,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
 	 * and it is cleared here too so a later create can never inherit a stale key). */
 	g_tgfx_pending_bake_key = s_swzwant ? (unsigned long long) bakeKey : 0ULL;
+	g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
 	g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, rgba, hash);
 	g_tgfx_pending_bake_key = 0;
 

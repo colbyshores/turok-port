@@ -113,6 +113,17 @@ CXXBASE := $(ARCH) $(OPT) $(WARN) $(DEFINES) -std=gnu++20 -fno-rtti -fno-excepti
 CBASE   += $(VERIFY_CFLAGS)
 CXXBASE += $(VERIFY_CFLAGS)
 
+# TEXPOOL_STRESS=1: the texture-residency exactness proof (tgfx_c3d.c c3d_texpool_frame evicts every
+# evictable GPU image each frame; output must equal a normal build's). Never ships: `release` refuses it.
+ifeq ($(TEXPOOL_STRESS),1)
+CBASE   += -DTUROK_TEXPOOL_STRESS
+endif
+# TEXPOOL_SQUEEZE_KB=<n>: proof build that leaves only n KB of linear heap free from render frame 60,
+# to drive the upload-time eviction path in the emulator. Never ships either.
+ifneq ($(strip $(TEXPOOL_SQUEEZE_KB)),)
+CBASE   += -DTUROK_TEXPOOL_SQUEEZE_KB=$(TEXPOOL_SQUEEZE_KB)
+endif
+
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
@@ -309,6 +320,12 @@ ifneq ($(EYEREPLAY),1)
 endif
 ifdef CAPTURE_RIGHT
 	$(error CAPTURE_RIGHT is an A/B switch and must never ship)
+endif
+ifeq ($(TEXPOOL_STRESS),1)
+	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)
+endif
+ifneq ($(strip $(TEXPOOL_SQUEEZE_KB)),)
+	$(error TEXPOOL_SQUEEZE_KB must never ship: it is the texture-residency proof build)
 endif
 	@echo "[release] clean build for a fresh, diagnostic-free tree..."
 	@$(MAKE) -f Makefile.3ds clean

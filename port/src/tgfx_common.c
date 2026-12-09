@@ -1433,6 +1433,9 @@ static unsigned s_idxlog_frame;
  * able to name the frame; without it every readback in the run would have to be logged. */
 unsigned tgfx_native_frame_no(void) { return s_idxlog_frame; }
 
+/* Residency class request for the next tgfx_tex_create (turok_gfx.h). */
+int g_tgfx_tex_evictable;
+
 void tgfx_native_end_frame(void)
 {
     if (s_nearlog > 0 && s_nearcount.total) {
