@@ -2753,6 +2753,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 
 		CScene__DrawTransparentInstances(pThis, ppDLP);
 
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: pickups/debris advance, expire and draw RNG on logic ticks only */
+#endif
 		CSimplePool__Advance(&pThis->m_SimplePool);
 		CSimplePool__Draw(&pThis->m_SimplePool, ppDLP, pThis->m_pceTextureSetsIndex);
 
