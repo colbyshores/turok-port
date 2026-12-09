@@ -8712,6 +8712,13 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										 CCacheEntry *pceTextureSetsIndex)
 {
 	TUROK_STATEHASH_INST(pThis);
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the view-volume test below sets/clears ANIM_INSTANCE_VISIBLE, and the next logic tick
+	 * reads it (whether the instance runs AI, whether it goes to the transparent list and so the AI
+	 * order). On a render-only frame the test runs against the interpolated view, so the tick's value
+	 * is put back after the draw. */
+	DWORD _sgVisible = pThis->m_dwFlags & ANIM_INSTANCE_VISIBLE;
+#endif
 	CIndexedSet				isObjectIndex,
 								isGeometry,
 								isCurrentAnim,
@@ -8835,6 +8842,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 		HWI_END(HWB_AI, _hw_ai); }
 		frame_increment = prevFrameIncrement;
 
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: visibility changes on logic ticks only (see _sgVisible) */
+#endif
 		CGameObjectInstance__SetNotVisible(pThis);
 
 		// make sure old animation doesn't get used
@@ -9159,6 +9169,10 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 				}
 			}
 
+#ifdef PLATFORM_PORT
+			if (!g_turok_logic_tick)
+				pThis->m_dwFlags = (pThis->m_dwFlags & ~ANIM_INSTANCE_VISIBLE) | _sgVisible;
+#endif
 			CGameObjectInstance__PostDraw(pThis, ppDLP);
 			frame_increment = prevFrameIncrement;
 
