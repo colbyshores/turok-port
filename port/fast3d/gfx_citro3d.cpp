@@ -95,10 +95,6 @@ extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3
 #define MAX_DRAW_CMDS      16384
 #define TEX_POOL_SIZE      4096
 
-// Texture slots from TEX_POOL_USABLE up are the bake-reserved range: applyCmdState applies sBakeLodBias there.
-#define BAKE_RESERVE    512
-#define TEX_POOL_USABLE (TEX_POOL_SIZE - BAKE_RESERVE)
-
 // Stereo shear (per-eye, scaled by the 3D slider). The per-eye horizontal disparity is
 // SHEAR_Z*(z/w) + SHEAR_W. SHEAR_Z is the depth-proportional term; SHEAR_W is the CONSTANT
 // convergence term that survives the perspective divide and moves the zero-disparity (screen)
@@ -223,7 +219,7 @@ typedef struct {
     // LAST set_sampler_parameters left it, NOT this draw's wrap. Two draws sharing a texid with
     // different wraps (e.g. a CLAMP draw after a MIRROR lens-flare glare on the same texture) would make
     // the glare replay CLAMPED → its [-w,+w] mirror collapses to 4 un-mirrored corner pieces. Recording
-    // the wrap per-cmd and re-asserting it at replay fixes this. 0xFF = leave as-is (fbBind / bake).
+    // the wrap per-cmd and re-asserting it at replay fixes this. 0xFF = leave as-is (fbBind).
     uint8_t  wrapS0, wrapT0, wrapS1, wrapT1;
     // SAME §7.1.3 class for the min/mag FILTER + mip filter: set_sampler_parameters mutates the shared
     // sTexPool[id] filter, and C3D_TexBind reloads it — so without this snapshot a later same-texid draw's
@@ -350,7 +346,6 @@ static bool              sFbSampleThisFrame = false;      // per-frame: a draw s
 
 static int       sBottomRecording = 0;      // 1 while recording the bottom-screen rebind buttons (gfx_citro3d_set_bottom_recording);
                                             // reset every start_frame
-static float     sBakeLodBias = -1.0f;      // LOD bias for textures in the bake-reserved slot range
 static bool      sMemLog = false;           // `memlog`: per-second MEM heartbeat in boot.log
 static uint32_t  sMemFreeMinKB = 0xFFFFFFFFu;  // sticky min free linear heap (KB)
 static uint32_t  sVramFreeMinKB = 0xFFFFFFFFu; // sticky min free VRAM (KB): render targets and framebuffer-effect textures
@@ -680,12 +675,10 @@ static void applyCmdState(const DrawCmd *cmd) {
         for (int i = 0; i < effStages; i++) sTevConst[i] = cmd->stageConst[i];
     }
 
-    // textures. Baked slots (in the reserved range) get a LOD bias so the PICA picks a
-    // finer mip → sharper at distance (counters the isotropic-mip over-blur; no aniso here).
+    // textures.
     if (cmd->fbBind) {
         C3D_TexBind(0, cmd->fbBind);           // §7.1 3b: select_texture_fb → sample the snapshot tex
     } else if (cmd->tex0 > 0 && sTexValid[cmd->tex0]) {
-        if (cmd->tex0 >= TEX_POOL_USABLE) C3D_TexSetLodBias(&sTexPool[cmd->tex0], sBakeLodBias);
         // Re-assert THIS draw's recorded wrap before binding — the shared sTexPool[id].param may hold a
         // later same-texid draw's wrap (the glare-flare CLAMP-collapse bug). 0xFF = leave as-is.
         if (cmd->wrapS0 != 0xFF) C3D_TexSetWrap(&sTexPool[cmd->tex0], (GPU_TEXTURE_WRAP_PARAM)cmd->wrapS0, (GPU_TEXTURE_WRAP_PARAM)cmd->wrapT0);
@@ -698,7 +691,6 @@ static void applyCmdState(const DrawCmd *cmd) {
         C3D_TexBind(0, &sTexPool[cmd->tex0]);
     }
     if (cmd->tex1 > 0 && sTexValid[cmd->tex1]) {
-        if (cmd->tex1 >= TEX_POOL_USABLE) C3D_TexSetLodBias(&sTexPool[cmd->tex1], sBakeLodBias);
         if (cmd->wrapS1 != 0xFF) C3D_TexSetWrap(&sTexPool[cmd->tex1], (GPU_TEXTURE_WRAP_PARAM)cmd->wrapS1, (GPU_TEXTURE_WRAP_PARAM)cmd->wrapT1);
         if (cmd->filt1 != 0xFF) {
             GPU_TEXTURE_FILTER_PARAM ff = cmd->filt1 ? GPU_LINEAR : GPU_NEAREST;
@@ -1322,10 +1314,8 @@ static void gfx_citro3d_start_frame(void) {
              * when exhausted. If vramFreeKB declines toward 0 over the session, that's the freeze. */
             uint32_t vramFreeKB = (uint32_t)(vramSpaceFree() >> 10);
             if (vramFreeKB < sVramFreeMinKB) sVramFreeMinKB = vramFreeKB;
-            // The bake fields are kept at 0 so the harness parsers keep working.
-            snprintf(mb, sizeof(mb), "MEM frame=%d mips=%d linFreeKB=%u linMinKB=%u vramFreeKB=%u vramMinKB=%u appFreeKB=%u appUsedKB=%u sysFreeKB=%u texOOM=%u bake=%d/%d bakeKB=%u/%u bakeSkip=%d",
-                     sFrameCounter, 1, fkb, sMemFreeMinKB, vramFreeKB, sVramFreeMinKB, appFreeKB, appUsedKB, sysFreeKB, 0u,
-                     0, 0, 0u, 0u, 0);
+            snprintf(mb, sizeof(mb), "MEM frame=%d mips=%d linFreeKB=%u linMinKB=%u vramFreeKB=%u vramMinKB=%u appFreeKB=%u appUsedKB=%u sysFreeKB=%u texOOM=%u",
+                     sFrameCounter, 1, fkb, sMemFreeMinKB, vramFreeKB, sVramFreeMinKB, appFreeKB, appUsedKB, sysFreeKB, 0u);
             plat3dsBootLog(mb);
         }
     }

@@ -30,10 +30,6 @@
 #include "turok_gfx.h"
 #include "tgfx_hashidx.h"   /* TEXLOOKUP-O1: O(1) content-hash -> slot for tgfx_tex_lookup */
 #include "turok_statetrace.h"
-/* Phase 5b wiring step 3: the pre-swizzled texture bake's reader + the pending input-identity key
- * (see the header's note — the bake is keyed by the cart bytes, `tgfx_tex_create` is handed the
- * post-decode content hash, so the decode site hands the key over here). */
-#include "tgfx_texbake.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -216,13 +212,6 @@ typedef struct {
      * 3DS linear heap is the budget this port has already run out of once (CLAUDE.md`s texture-OOM). */
     int     hasmips;
     int     maxlevel;
-    /* ★ Phase 5b wiring step 3/4 — the PRE-SWIZZLED bake's payload format (a TGFX_SWZ_* id), or 0
-     * for "this object came from the decode->tile path and `tex.data` is PICA-tiled ABGR8". It is
-     * stored because the 3DS-6 texel probe (`c3d_texel_word`) must decode the layout that is
-     * actually resident: a probe that assumes 32-bit words over a 16-bit payload would report a
-     * confident wrong colour, which is the "an instrument that answers a different question"
-     * failure that counter family exists to avoid. */
-    int     swzfmt;
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
@@ -289,7 +278,7 @@ static uint32_t c3d_texpool_price(int pw, int ph, int bpp, int maxlevel) {
 }
 /* Mark the slot image-less; the caller has freed or retired `t->tex`. */
 static void c3d_texpool_drop(C3dTex *t) {
-    t->ok = 0; t->swzfmt = 0; t->hasmips = 0; t->maxlevel = 0;
+    t->ok = 0; t->hasmips = 0; t->maxlevel = 0;
     s_texpool_bytes -= t->bytes; t->bytes = 0;
     s_texpool_evicted++;
     tgfx_c3d_texbind_invalidate();   /* the slot keeps its C3D_Tex address; drop the bind shadow */
@@ -917,12 +906,8 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
  *    by a uv scale (us/vs), never by resampling the image. Same `nextPOT` policy the Fast3D route
  *    applies before its own C3D_TexInit (port/fast3d/gfx_citro3d.cpp:964 + :1330).
  */
-/* ★ The tile layout itself lives in `port/include/tgfx_pica_tile.h`, not here, because the
- * pre-swizzled bake ships a payload whose tile order is this one and the Python that writes it
- * must be checked against the SHIPPED C rather than against a copy: `c3d_next_pot`,
- * `c3d_tile_order`, `c3d_rgba_to_abgr`, `c3d_tile_rgba8`, `c3d_untile_rgba8` (and, for the
- * 16-bit tier, `c3d_pack16`/`c3d_tile16`) are all defined there. `tools/bake_tile_gate.sh`
- * compiles that header and compares it to the tool, texel for texel (wiring step 5). */
+/* The tile layout itself lives in `port/include/tgfx_pica_tile.h` (plain C99, no platform dependency):
+ * `c3d_next_pot`, `c3d_tile_order`, `c3d_rgba_to_abgr`, `c3d_tile_rgba8`, `c3d_untile_rgba8`. */
 #include "tgfx_pica_tile.h"
 
 /* ★ 3DS-6 (iter 135) — THE MIP CHAIN (`nativemip 1` only; default off = the shipped single-level upload).
@@ -1045,56 +1030,8 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
         }
         return -1;
     }
-    t->hasmips = 0; t->maxlevel = 0; t->swzfmt = 0;
-    /* ★ Phase 5b wiring step 3 — THE PRE-SWIZZLED FAST PATH. `tools/bake_3ds.py --emit-swz` ships the
-     * payload already in the exact byte layout `C3D_TexInit` allocates (8x8 Morton blocks, ABGR /
-     * 16-bit texels, POT-padded), so a hit here is `C3D_TexInit(fmt)` + one `memcpy` instead of the
-     * decode-site RGBA8 -> tile pass — and on the 16-bit tier it also skips the RGBA8->RGB565/RGBA4
-     * repack. The row carries `pw ph fmt len`, which is why the metadata is asked for FIRST: the
-     * reader's capacity contract is an exact byte equality (bytes vs count is the defect that made
-     * the mesh bake fall back silently once), so the consumer must allocate for the row's own three
-     * values rather than guess a tier and tear the allocation down again.
-     * ☒ NOT the mip path: a baked payload is level 0 only, so `nativemip 1`'s chain is deliberately
-     * skipped on a hit and the texture keeps a single level (a chain would have to be rebuilt from
-     * the linear image, which is what the bake exists to avoid). */
+    t->hasmips = 0; t->maxlevel = 0;
     {
-        unsigned long long bkey = g_tgfx_pending_bake_key;
-        g_tgfx_pending_bake_key = 0;
-        if (bkey) {
-            int bpw, bph, bfmt, blen;
-            if (tgfx_bake_textures_swz_info(bkey, &bpw, &bph, &bfmt, &blen) &&
-                bpw > 0 && bph > 0 && blen > 0 && bpw <= 1024 && bph <= 1024) {
-                GPU_TEXCOLOR gf = (bfmt == TGFX_SWZ_RGBA8)  ? GPU_RGBA8
-                                : (bfmt == TGFX_SWZ_RGB565) ? GPU_RGB565
-                                                            : GPU_RGBA4;
-                if (C3D_TexInit(&t->tex, (u16) bpw, (u16) bph, gf)) {
-                    if (tgfx_bake_textures_read_swz(bkey, t->tex.data, blen, 0, 0, 0) == blen) {
-                        static int s_swz_logged;
-                        t->pw = bpw; t->ph = bph; t->swzfmt = bfmt;
-                        if (s_swz_logged++ < 3) {
-                            char line[144];
-                            snprintf(line, sizeof line,
-                                     "[tgfx3ds] texbake: %dx%d swz hit fmt=%d (%d B) - memcpy, no tile",
-                                     t->w, t->h, bfmt, blen);
-                            plat3dsBootLog(line);
-                        }
-                    } else {
-                        /* The row was announced but its bytes could not be read: drop the
-                         * allocation and fall through to the decode->tile path, which is always
-                         * correct. Counted, because a silent fallback is how a dead bake hid here
-                         * before. */
-                        static int s_swzr_logged;
-                        C3D_TexDelete(&t->tex);
-                        if (s_swzr_logged++ == 0)
-                            plat3dsBootLog("[tgfx3ds] texbake: swz row unreadable - fell back to tile");
-                    }
-                }
-            }
-        }
-    }
-    if (t->swzfmt) {
-        pw = t->pw; ph = t->ph;
-    } else {
         extern int g_cfg_nativemip;
         int built = 0;
         if (g_cfg_nativemip) {
@@ -1161,7 +1098,7 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
     t->us = (float) t->w / (float) pw;
     t->vs = (float) t->h / (float) ph;
     t->ok = 1;
-    t->bytes = c3d_texpool_price(pw, ph, (t->swzfmt && t->swzfmt != TGFX_SWZ_RGBA8) ? 2 : 4,
+    t->bytes = c3d_texpool_price(pw, ph, 4,
                                  t->hasmips ? t->maxlevel : 0);
     s_texpool_bytes += t->bytes;
     /* FCRAM census: the LINEAR heap is where every one of these lives, and the whole reason the

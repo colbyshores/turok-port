@@ -15,7 +15,6 @@
 
 #ifdef PLATFORM_PORT
 #include "turok_gfx.h"      /* GBI-free HAL (S1: native section meshes) */
-#include "tgfx_meshbake.h"  /* Phase 5b: the offline section-mesh bake lookup (no-op when inactive) */
 #include "turok_env.h"      /* turokEnv() debug switches */
 extern void *malloc(size_t);
 extern void *calloc(size_t, size_t);
@@ -2680,95 +2679,75 @@ static int turokNativeMultiPartLog(void)
 }
 
 static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newVertices, int nVertices,
-							 uint16_t *prebuiltIdx, int prebuiltNI, uint64_t bakeKey, uint64_t hashSalt)
+							 uint64_t hashSalt)
 {
 	int			slot[VERTEX_CACHE_SIZE];
 	int			nVertexLoads, cVertexLoad, cVertex, cFacet, i, k;
 	uint16_t	*idx;
 	TGfxMesh	mesh;
 	uint64_t	hash;
-	BOOL		bBuilt;
 
 	if (nVertices <= 0 || nFacets <= 0)
 		return TGFX_NULL;
 
-	/* Phase 5b: on a bake hit the index list is already built (and re-validated by the caller),
-	 * so the slot-map walk below is skipped. The CONTENT hash is still computed over the final
-	 * vertices + indices, so the re-decompress dedup keeps working identically on both paths. */
-	bBuilt = FALSE;
-	if (prebuiltIdx && prebuiltNI == nFacets * 3)
-	{
-		idx = prebuiltIdx;
-		k = prebuiltNI;
-	}
+	if (nVertices <= VERTEX_CACHE_SIZE)
+		nVertexLoads = 1;
 	else
 	{
-		if (nVertices <= VERTEX_CACHE_SIZE)
-			nVertexLoads = 1;
-		else
-		{
-			nVertexLoads = 1 + ((nVertices - VERTEX_CACHE_SIZE) / (VERTEX_CACHE_SIZE/2));
-			if ((nVertices - VERTEX_CACHE_SIZE) % (VERTEX_CACHE_SIZE/2))
-				nVertexLoads++;
-		}
-
-		idx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
-		if (!idx)
-			return TGFX_NULL;
-		bBuilt = TRUE;
-
-		for (i = 0; i < VERTEX_CACHE_SIZE; i++)
-			slot[i] = -1;
-
-		cVertex = 0;
-		cFacet = 0;
-		k = 0;
-		for (cVertexLoad = 0; cVertexLoad < nVertexLoads && cFacet < nFacets; cVertexLoad++)
-		{
-			int	count, base, v0;
-
-			if (cVertexLoad == 0)
-			{
-				count = (nVertices < VERTEX_CACHE_SIZE) ? nVertices : VERTEX_CACHE_SIZE;
-				base = 0;
-				v0 = 0;
-			}
-			else
-			{
-				int rem = nVertices - cVertex;
-				count = (rem < (VERTEX_CACHE_SIZE/2)) ? rem : (VERTEX_CACHE_SIZE/2);
-				base = cVertex;
-				v0 = (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2);
-			}
-			for (i = 0; i < count; i++)
-				slot[v0 + i] = base + i;
-			cVertex += count;
-
-			while (cFacet < nFacets)
-			{
-				WORD	poly = facets[cFacet++];
-				int		a = slot[POLYSTREAM_GETVA(poly)];
-				int		b = slot[POLYSTREAM_GETVB(poly)];
-				int		c = slot[POLYSTREAM_GETVC(poly)];
-
-				if (a >= 0 && b >= 0 && c >= 0 &&
-				    a < nVertices && b < nVertices && c < nVertices)
-				{
-					idx[k++] = (uint16_t) a;
-					idx[k++] = (uint16_t) b;
-					idx[k++] = (uint16_t) c;
-				}
-				if (POLYSTREAM_ISLASTINRUN(poly))
-					break;
-			}
-		}
+		nVertexLoads = 1 + ((nVertices - VERTEX_CACHE_SIZE) / (VERTEX_CACHE_SIZE/2));
+		if ((nVertices - VERTEX_CACHE_SIZE) % (VERTEX_CACHE_SIZE/2))
+			nVertexLoads++;
 	}
 
-	/* Equality instrument: the FINAL (post-light-bake) vertex array + the index list, which is
-	 * exactly the bake payload layout. The checker masks cn[0..2] because the PRELIT light bake
-	 * overwrote them (the bake is deliberately unlit). */
-	if (bakeKey)
-		tgfx_bake_meshes_dump(bakeKey, newVertices, nVertices, idx, k);
+	idx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
+	if (!idx)
+		return TGFX_NULL;
+
+	for (i = 0; i < VERTEX_CACHE_SIZE; i++)
+		slot[i] = -1;
+
+	cVertex = 0;
+	cFacet = 0;
+	k = 0;
+	for (cVertexLoad = 0; cVertexLoad < nVertexLoads && cFacet < nFacets; cVertexLoad++)
+	{
+		int	count, base, v0;
+
+		if (cVertexLoad == 0)
+		{
+			count = (nVertices < VERTEX_CACHE_SIZE) ? nVertices : VERTEX_CACHE_SIZE;
+			base = 0;
+			v0 = 0;
+		}
+		else
+		{
+			int rem = nVertices - cVertex;
+			count = (rem < (VERTEX_CACHE_SIZE/2)) ? rem : (VERTEX_CACHE_SIZE/2);
+			base = cVertex;
+			v0 = (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2);
+		}
+		for (i = 0; i < count; i++)
+			slot[v0 + i] = base + i;
+		cVertex += count;
+
+		while (cFacet < nFacets)
+		{
+			WORD	poly = facets[cFacet++];
+			int		a = slot[POLYSTREAM_GETVA(poly)];
+			int		b = slot[POLYSTREAM_GETVB(poly)];
+			int		c = slot[POLYSTREAM_GETVC(poly)];
+
+			if (a >= 0 && b >= 0 && c >= 0 &&
+			    a < nVertices && b < nVertices && c < nVertices)
+			{
+				idx[k++] = (uint16_t) a;
+				idx[k++] = (uint16_t) b;
+				idx[k++] = (uint16_t) c;
+			}
+			if (POLYSTREAM_ISLASTINRUN(poly))
+				break;
+		}
+	}
 
 	hash = turokNativeHash(newVertices, (size_t) nVertices * sizeof(Vtx),
 	                       idx, (size_t) k * sizeof(uint16_t));
@@ -2777,8 +2756,7 @@ static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newV
 	if (hashSalt) { hash ^= hashSalt; if (!hash) hash = 1; }
 	mesh = tgfx_mesh_create((const TGfxVtxN64*) newVertices, nVertices, idx, k, hash);
 
-	if (bBuilt)
-		free(idx);
+	free(idx);
 	return mesh;
 }
 
@@ -2835,9 +2813,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 	Vtx				*vertices, *newVertices, *pVert, *boundsVertices;
 	BYTE				*inBytes, *pOutPlace;
 #ifdef PLATFORM_PORT
-	uint16_t			*pbBakeIdx;		/* Phase 5b: baked index list for this section (NULL = build it) */
-	uint64_t			nBakeKey;		/* its input-identity key (0 = no dump instrument) */
-	int					nBakeNI;
 #endif
 	int				cBlock, cSize;
 	BOOL				boundsCheck;
@@ -3229,59 +3204,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 					*pVertexCount = (DWORD) newVertices;
 
 					// deinterleave and copy outside of CUnindexedSet
-#ifdef PLATFORM_PORT
-					/* Phase 5b mesh bake: try the offline payload BEFORE the transpose. A hit copies the
-					 * already-transposed, already-swapped, UNLIT vertex array into `newVertices` and the
-					 * index list into pbBakeIdx, skipping the byte-plane transpose + 6*n swaps below and
-					 * the slot-map build inside turokNativeBuildSectionMesh. The load-time light bake
-					 * still runs, so per-instance version rotation / level light / purdycolors are
-					 * unaffected (findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md).
-					 * The key covers the RAW cart vertex block + the (already ORDERBYTES'd) facet words
-					 * — the only two inputs both sides hold before the decode. A key match whose shape
-					 * disagrees (nv or 3*nFacets) is refused, never rendered: the bake must never change
-					 * how many triangles a section has. */
-					pbBakeIdx = NULL;
-					nBakeNI = 0;
-					nBakeKey = 0;
-					{
-						static int s_bakeWanted = -1;
-
-						if (g_turok_native & TGFX_SEAM_S1)
-						{
-							if (s_bakeWanted < 0)
-							{
-								const char *env = getenv("TUROK_BAKE_MESH");
-								extern int g_cfg_bake_mesh;
-								int want = env ? (env[0] != '0') : (g_cfg_bake_mesh != 0);
-
-								if (want) tgfx_bake_meshes_open(NULL);
-								s_bakeWanted = tgfx_bake_meshes_active() ? 1 : 0;
-								if (s_bakeWanted) fprintf(stderr, "[meshbake] mesh bake lookup ON\n");
-							}
-							nBakeKey = tgfx_bake_meshes_key(nVertices, nFacets, vertices, facets);
-							if (s_bakeWanted)
-							{
-								int nvBaked = 0;
-
-								pbBakeIdx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
-								if (pbBakeIdx &&
-								    tgfx_bake_meshes_read(nBakeKey, newVertices, nVertices*sizeof(Vtx),
-								                          pbBakeIdx, nFacets*3*(int)sizeof(uint16_t),
-								                          &nvBaked, &nBakeNI) &&
-								    nvBaked == nVertices && nBakeNI == nFacets*3)
-									;	/* hit: verts + indices are in place */
-								else
-								{
-									if (pbBakeIdx) free(pbBakeIdx);
-									pbBakeIdx = NULL;
-									nBakeNI = 0;
-								}
-							}
-						}
-					}
-					if (!pbBakeIdx)
-#endif
-					{
 					pOutPlace = (BYTE*) newVertices;
 					inBytes = (BYTE*) vertices;
 					for (cBlock=0; cBlock<nVertices; cBlock++)
@@ -3292,13 +3214,10 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 							pOutPlace++;
 						}
 					}
-					}
 #ifdef PLATFORM_PORT
 					/* PORT: the de-interleave is a pure byte-plane transpose (no byte swap). Each Vtx's
 					 * six 16-bit fields (ob[0..2] pos, flag, tc[0..1]) are big-endian — swap them. The
-					 * cn[4]/n[3]/a fields are single BYTEs (shared union tail) and stay raw.
-					 * A bake hit already carries host-order s16 fields, so it skips this too. */
-					if (!pbBakeIdx)
+					 * cn[4]/n[3]/a fields are single BYTEs (shared union tail) and stay raw. */
 					for (cBlock=0; cBlock<nVertices; cBlock++)
 					{
 						Vtx *vt = &newVertices[cBlock];
@@ -3412,7 +3331,7 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						tgfx_owner_begin(*ppceTarget);
 						pbNewGameSection->m_tgfxMesh =
 							(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices,
-							                                     pbBakeIdx, nBakeNI, nBakeKey, hashSalt);
+							                                     hashSalt);
 						tgfx_owner_end();
 						if (nParts >= 3 && turokNativeMultiPartLog()) {
 							static int s_bld;
@@ -3423,7 +3342,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						}
 					}
 				}
-				if (pbBakeIdx) { free(pbBakeIdx); pbBakeIdx = NULL; }
 #endif
 
 

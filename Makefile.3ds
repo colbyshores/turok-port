@@ -139,8 +139,8 @@ LDFLAGS := $(ARCH) -specs=$(DEVKITARM)/arm-none-eabi/lib/3dsx.specs \
            -Wl,--gc-sections -Wl,-Map,$(OUTPUT).map \
            -Wl,--wrap=linearAlloc,--wrap=linearMemAlign,--wrap=linearFree
 # ★ GBI-free 3DS-5b — THE LINEAR-HEAP LOCK, TAKEN BY THE ALLOCATOR NOT BY ITS CALLERS.
-# libctru's linear (GPU/FCRAM) heap takes no lock, and this port allocates on three threads (main +
-# the facade-bake worker in gfx_citro3d.cpp + the audio ring at init/close). `--wrap` redirects the
+# libctru's linear (GPU/FCRAM) heap takes no lock, and this port allocates on more than one thread (main +
+# the audio ring at init/close). `--wrap` redirects the
 # REFERENCES from every input object — including libcitro3d.a's internal allocations inside
 # C3D_TexInit/C3D_TexInitMipmap/C3D_TexDelete — so the lock cannot be bypassed by a caller that
 # forgets it (vault: 3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one). The wrappers

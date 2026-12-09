@@ -94,9 +94,6 @@ int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does no
                                         GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
                                         Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
 #endif
-int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
-int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
-int   g_cfg_bake_swz      = 0;       /* Phase 5b (wiring step 3): 1 = consume the PRE-SWIZZLED texture bake (tools/bake_3ds.py --emit-swz) — a hit is C3D_TexInit(fmt) + memcpy instead of decode->tile. Default 0: the 39 MiB RGBA8 / 17 MiB 16-bit payloads are the same open flash-size decision as the linear bake. turok.cfg `bake_swz`; $TUROK_BAKE_SWZ overrides, $TUROK_BAKE_SWZPFX names the file prefix. */
 int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the link-time linearAlloc/linearMemAlign/
                                         linearFree wrappers take the ONE heap lock (port/src/linheap_3ds.c). 0 = the control
                                         arm for the linstress A/B: wrappers present, lock skipped (PD's PD_GPUHEAP_WRAP=0).
@@ -600,10 +597,6 @@ static const CfgKey s_keys[] = {
     /* stereo tuning terms (the menu exposes stereo_strength only) */
     { "stereo_z",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_z },
     { "stereo_w",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_w },
-    /* offline bake */
-    { "bake_textures",     CK_BOOL, CC_DEV, 0, &g_cfg_bake_textures },
-    { "bake_mesh",         CK_BOOL, CC_DEV, 0, &g_cfg_bake_mesh },
-    { "bake_swz",          CK_BOOL, CC_DEV, 0, &g_cfg_bake_swz },
     /* native renderer levers */
     { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
     { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
@@ -622,7 +615,7 @@ static const CfgKey s_keys[] = {
 #define N_KEYS ((int)(sizeof s_keys / sizeof s_keys[0]))
 
 /* Keys whose levers are gone. An old card that still carries one is ignored, with one log line per key. */
-static const char *const s_retired[] = { "mpflip", "nativepoint", "bake", "fogclamp" };
+static const char *const s_retired[] = { "mpflip", "nativepoint", "bake", "fogclamp", "bake_textures", "bake_mesh", "bake_swz" };
 #define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
 
 #ifdef PLATFORM_3DS

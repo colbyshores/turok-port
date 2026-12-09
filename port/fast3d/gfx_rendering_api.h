@@ -58,7 +58,7 @@ struct GfxRenderingAPI {
 	int (*get_max_anisotropy_level)(void);
 	// Optional (NULL on backends that don't need it; gfx_pc NULL-checks). Called when
 	// gfx_pc wipes its whole texture cache — lets a backend drop per-texture side data
-	// (the 3DS pre-tile bake) that gfx_pc orphans without a delete_texture call.
+	// that gfx_pc orphans without a delete_texture call.
 	void (*invalidate_texture_cache)(void);
 	// FOG (3DS/Citro3D, CLAUDE.md §3.3/§20.12). Optional — NULL on backends that render fog
 	// in their fragment shader from the buf_vbo fog floats (the GL backend). The 3DS has no

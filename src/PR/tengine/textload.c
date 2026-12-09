@@ -11,7 +11,6 @@
 #include "debug.h"
 #include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
 
-#include "tgfx_texbake.h"    /* Phase 5b: the decoded-texture bake lookup (no-op when inactive) */
 
 // global variables
 ROMAddress	*rp_current_textureset = NULL;
@@ -208,14 +207,13 @@ static uint16_t turokSwap16(uint16_t v) { return (uint16_t)((v << 8) | (v >> 8))
 static BYTE     turokScale5to8(int v)   { return (BYTE)((v * 255) / 31); }
 
 /* ----------------------------------------------------------------------------------------
- * Phase 5b bake-equality instrument (see
- * docs/gbi-free/findings/phase5b-the-texture-bake-ships-keyed-on-raw-inputs-34mb.md).
+ * Texture identity instrument (the HD-pack manifest key, docs/RENDER_FEATURES_ROADMAP.md §2/§4.1;
+ * the retired Phase 5b offline bake used the same key).
  *
- * TUROK_BAKE_DUMP=<dir> writes the decoded RGBA8 of every texture this run decodes, named by
- * the SAME input-identity FNV the offline bake uses (tools/bake_3ds.py:texture_key — FNV-1a 64
+ * TUROK_TEXDUMP=<dir> writes the decoded RGBA8 of every texture this run decodes, named by
+ * the input-identity FNV (turokNativeTexKey — FNV-1a 64
  * over the 6-byte format word, then the exact raw bitmap bytes the decoder reads, then the
- * palette block). That makes "the bake matches the runtime byte for byte" a file compare
- * instead of an argument. Inert unless the variable is set.
+ * palette block). tools/tex_census.py consumes the dump. Inert unless the variable is set.
  * -------------------------------------------------------------------------------------- */
 /* The engine headers `#define abs(n)` collide with <stdio.h>, so the port idiom (see fx.c:991)
  * is explicit externs rather than an include. */
@@ -241,8 +239,7 @@ static unsigned long long turokFnv1a64(unsigned long long h, const void *pv, int
 }
 
 /* Bytes of bitmap data the decoder reads for `n` texels of `nFormat`, mirroring
- * tools/bake_3ds.py:bitmap_nbytes — the runtime bake key and the offline key must hash the
- * SAME slice. Identical to n/2, n, 2n, 4n for every n >= 2 (the four formats in this cart are
+ * the slice the key hashes. Identical to n/2, n, 2n, 4n for every n >= 2 (the four formats in this cart are
  * all power-of-two sized); the ceil form only differs for a 1-texel CI4 texture, where the C
  * decoder's own n/2 read would be zero bytes. */
 static int turokNativeBitmapBytes(int nFormat, int n)
@@ -257,8 +254,7 @@ static int turokNativeBitmapBytes(int nFormat, int n)
 	}
 }
 
-/* The bake key prefix: format word + bitmap/palette indices, packed exactly as
- * tools/bake_3ds.py:texture_key's `struct.pack(">BBBBBB", ...)`. */
+/* The key prefix: format word + bitmap/palette indices (6 bytes). */
 static void turokNativeTexKeyPrefix(int nFormat, int nWidthShift, int nHeightShift,
                                     int nBitmapIndex, int nPaletteIndex, unsigned char key[6])
 {
@@ -271,9 +267,8 @@ static void turokNativeTexKeyPrefix(int nFormat, int nWidthShift, int nHeightShi
 }
 
 /* Input identity: FNV-1a 64 over the prefix then the exact raw bytes the decoder reads. NOT
- * the runtime content hash (that is over the DECODED bytes, i.e. after the work the bake
- * skips). The same key names the dump instrument below and the offline bake, so a hit is a
- * file compare (tools/bake_check.py). */
+ * the runtime content hash (that is over the DECODED bytes, i.e. after the decode).
+ * The same key names the dump instrument below and HD-pack entries. */
 static unsigned long long turokNativeTexKey(int nFormat, int nWidthShift, int nHeightShift,
                                             int nBitmapIndex, int nPaletteIndex,
                                             const BYTE *pBitmap, int nBitmapBytes,
@@ -290,7 +285,7 @@ static unsigned long long turokNativeTexKey(int nFormat, int nWidthShift, int nH
 	return h;
 }
 
-static void turokNativeBakeDump(const char *pDir,
+static void turokNativeTexDump(const char *pDir,
                                 unsigned long long h,
                                 int nFormat, int nWidthShift, int nHeightShift,
                                 int nBitmapIndex, int nPaletteIndex,
@@ -320,9 +315,9 @@ static void turokNativeBakeDump(const char *pDir,
 	fwrite(pRgba, 1, (size_t) nRgbaBytes, fp);
 	fclose(fp);
 
-	/* TUROK_BAKE_DUMP_RAW: also write the exact raw inputs the key covers, so a bake miss can
+	/* TUROK_TEXDUMP_RAW: also write the exact raw inputs the key covers, so a texture can
 	 * be located in the cartridge by byte search (which root/block it came from). */
-	if (getenv("TUROK_BAKE_DUMP_RAW"))
+	if (getenv("TUROK_TEXDUMP_RAW"))
 	{
 		char rpath[512];
 
@@ -339,7 +334,7 @@ static void turokNativeBakeDump(const char *pDir,
 	}
 
 	sDumped++;
-	fprintf(stderr, "[bakedump] %d key=0x%016llx fmt=%d %dx%d bmp=%d/%dB pal=%d/%dB nb=%d np=%d\n",
+	fprintf(stderr, "[texdump] %d key=0x%016llx fmt=%d %dx%d bmp=%d/%dB pal=%d/%dB nb=%d np=%d\n",
 	        sDumped, h, nFormat, 1 << nWidthShift, 1 << nHeightShift,
 	        nBitmapIndex, nBitmapBytes, nPaletteIndex, nPaletteBytes,
 	        nNumBitmaps, nNumPalettes);
@@ -422,8 +417,6 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	DWORD					nPaletteBytes = 0;
 	BYTE					*rgba;
 	int					nPalettes, w, h, n, i, nBitmapBytes;
-	static int			s_swzwant = -1;	/* Phase 5b: the pre-swizzled bake's own one-shot probe */
-	unsigned long long	bakeKey;
 	uint64_t				hash;
 	BOOL					known = FALSE;	/* the identity cache already maps this texture to its hash */
 
@@ -511,64 +504,8 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		rgba[i] = 0;
 
 	nBitmapBytes = 0;
-	bakeKey = 0;
 
-	/* Phase 5b: a baked payload IS the byte sequence the switch below produces — the equality
-	 * gate (tools/bake_check.py) compared this function's own dump against the bake on 292 of
-	 * the 295 textures a five-level run decodes, 0 mismatches, all four formats. So a hit skips
-	 * the palette resolve + the whole per-texel decode (+ the 3DS 16-bit repack / Morton swizzle,
-	 * which happens inside tgfx_tex_create). A MISS — the three stale-block decodes whose inputs
-	 * are not in the cart, or no bake installed — falls through to the C decode.
-	 * ★ The key is hashed INSIDE the enabled branch only: it walks the raw bitmap bytes, so
-	 * computing it unconditionally would add a per-decode hash to the DEFAULT path (and this
-	 * decode runs ~200 times per rendered frame — see the finding). */
 	{
-		static int s_wanted = -1;
-		int        nBaked = 0;
-
-		if (s_wanted < 0)
-		{
-			/* env wins over turok.cfg (the port's env-over-config idiom). */
-			const char *env  = getenv("TUROK_BAKE_TEXTURES");
-			extern int  g_cfg_bake_textures;
-			int        want = env ? (env[0] != '0') : (g_cfg_bake_textures != 0);
-
-			if (want)
-				tgfx_bake_textures_open(NULL);
-			s_wanted = tgfx_bake_textures_active() ? 1 : 0;
-			if (s_wanted)
-				fprintf(stderr, "[texbake] texture bake lookup ON\n");
-		}
-		/* Phase 5b (wiring step 3): the PRE-SWIZZLED bake is a SEPARATE table holding the same
-		 * image in PICA's own layout (a hit is C3D_TexInit(fmt) + memcpy inside the 3DS upload,
-		 * instead of the upload's decode->tile pass). It needs the SAME input-identity key, so it
-		 * is opened and hashed here — the only site that has the raw cart bytes — and the key is
-		 * handed to the backend through `g_tgfx_pending_bake_key` (see tgfx_texbake.h: the two
-		 * hashes in play are not derivable from each other). */
-		if (s_swzwant < 0)
-		{
-			const char *env  = getenv("TUROK_BAKE_SWZ");
-			extern int  g_cfg_bake_swz;
-			int        want = env ? (env[0] != '0') : (g_cfg_bake_swz != 0);
-
-			if (want)
-				tgfx_bake_textures_open_swz(NULL);
-			s_swzwant = tgfx_bake_textures_swz_active() ? 1 : 0;
-			if (s_swzwant)
-				fprintf(stderr, "[texbake] pre-swizzled lookup ON\n");
-		}
-		if (s_wanted || s_swzwant)
-		{
-			nBitmapBytes = turokNativeBitmapBytes(pFormat->m_Format, n);
-			bakeKey = turokNativeTexKey(pFormat->m_Format, pFormat->m_WidthShift,
-			                            pFormat->m_HeightShift, nBitmap, nPalette,
-			                            pBitmap, nBitmapBytes,
-			                            (const BYTE*) pPalette, nPaletteBytes);
-			if (s_wanted)
-				nBaked = (tgfx_bake_textures_read(bakeKey, rgba, n * 4) == n * 4);
-		}
-
-		if (!nBaked)
 		switch (pFormat->m_Format)
 	{
 		case TEXTURE_FORMAT_CI8_RGBA:
@@ -634,22 +571,24 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	}
 
 	{
-		static const char *sBakeDumpDir = NULL;
-		static int sBakeDumpInit = 0;
+		static const char *sTexDumpDir = NULL;
+		static int sTexDumpInit = 0;
 
-		if (!sBakeDumpInit)
+		if (!sTexDumpInit)
 		{
-			sBakeDumpDir = getenv("TUROK_BAKE_DUMP");
-			sBakeDumpInit = 1;
+			sTexDumpDir = getenv("TUROK_TEXDUMP");
+			sTexDumpInit = 1;
 		}
-		if (sBakeDumpDir)
+		if (sTexDumpDir)
 		{
+			unsigned long long texKey;
+
 			nBitmapBytes = turokNativeBitmapBytes(pFormat->m_Format, n);
-			bakeKey = turokNativeTexKey(pFormat->m_Format, pFormat->m_WidthShift,
+			texKey = turokNativeTexKey(pFormat->m_Format, pFormat->m_WidthShift,
 			                            pFormat->m_HeightShift, nBitmap, nPalette,
 			                            pBitmap, nBitmapBytes,
 			                            (const BYTE*) pPalette, nPaletteBytes);
-			turokNativeBakeDump(sBakeDumpDir, bakeKey,
+			turokNativeTexDump(sTexDumpDir, texKey,
 			                    pFormat->m_Format, pFormat->m_WidthShift, pFormat->m_HeightShift,
 			                    nBitmap, nPalette,
 			                    pBitmap, nBitmapBytes,
@@ -671,16 +610,12 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		for (i = 0; i < n * 4; i++) { hash ^= rgba[i]; hash *= 1099511628211ULL; }
 	}
 
-	/* Record the identity's hash for later hits (bake or C path: same bytes, same hash). */
+	/* Record the identity's hash for later hits. */
 	if (!known)
 		turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, hash);
 
-	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
-	 * and it is cleared here too so a later create can never inherit a stale key). */
-	g_tgfx_pending_bake_key = s_swzwant ? (unsigned long long) bakeKey : 0ULL;
 	g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
 	g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, rgba, hash);
-	g_tgfx_pending_bake_key = 0;
 
 	free(rgba);
 	CIndexedSet__Destruct(&isPalettes);

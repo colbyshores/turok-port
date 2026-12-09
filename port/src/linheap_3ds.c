@@ -11,16 +11,13 @@
  * infinite walk = a hang with no crash dump. Vault pattern:
  *   30-architecture/patterns/3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one.md
  *
- * This port has three threads that reach the heap, not one:
+ * This port has two threads that reach the heap, not one (a third, the facade-bake worker vendored from
+ * Perfect Dark's backend, has since been deleted; its inherited race was PD's §44.88 crash — `dfsr=5
+ * far=0x4`, PC in `rbtree_rotate <- rbtree_remove <- linearFree`):
  *   1. the MAIN thread — every mesh build/free in `port/src/tgfx_c3d.c`, every native texture decode
  *      (`c3d_tex_upload` -> `C3D_TexInit`), plus the Fast3D arm's own texture uploads in
  *      `port/fast3d/gfx_citro3d.cpp` (`C3D_TexInit`/`C3D_TexInitMipmap`/`C3D_TexDelete`);
- *   2. the FACADE-BAKE WORKER thread (`gfx_citro3d.cpp` `bakeWorkerMain`, armed by `turok.cfg bake 1`)
- *      — it calls `C3D_TexDelete` + `C3D_TexInit(Mipmap)` + `linearFree(job.src)` while the main
- *      thread is doing the same thing for a different slot. That is Perfect Dark's §44.88 crash
- *      (`dfsr=5 far=0x4`, PC in `rbtree_rotate <- rbtree_remove <- linearFree`) reproduced by
- *      construction — Turok inherited the worker when it vendored that backend;
- *   3. the AUDIO thread's init/teardown path (`port/src/audio_3ds.c` `linearAlloc` of the ndsp wave
+ *   2. the AUDIO thread's init/teardown path (`port/src/audio_3ds.c` `linearAlloc` of the ndsp wave
  *      ring at `audioInit`, `linearFree` at `audioClose`). Both currently run on the main thread, which
  *      is why the race has not been observed there yet, but it is the same allocator.
  *
