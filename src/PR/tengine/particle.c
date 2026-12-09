@@ -2620,15 +2620,13 @@ void CParticle__CalculateOrientationMatrix(CParticle *pThis,
 }
 
 #ifdef PLATFORM_PORT
-/* SIMGATE: a particle drawn with a random bitmap draws from the game RNG. On a render-only frame use a
- * per-particle, per-frame hash instead, so the stream the logic draws from is the same at any fps/tick
- * ratio and each particle still picks its own bitmap. */
+/* SIMGATE: a particle drawn with a random bitmap used to draw from the game RNG, so the logic's random
+ * stream depended on which particles the view drew (and on render-only frames, on the fps). Use a
+ * per-particle, per-frame hash instead: drawing no longer touches the game RNG, and each particle still
+ * picks its own bitmap. */
 static int CParticle__DrawRandom(CParticle *pThis, int range)
 {
 	DWORD	h;
-
-	if (g_turok_logic_tick)
-		return RANDOM(range);
 
 	h = ((DWORD) pThis >> 4) ^ (frame_number * 2654435761u);
 	h ^= h >> 15;
@@ -2754,18 +2752,12 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 				break;
 
 			case PARTICLE_PLAYBACK_RANDOMANDHOLD:
-#ifdef PLATFORM_PORT
-				/* SIMGATE: the held frame is chosen (from the RNG) on a logic tick; until then a render-only
-				 * frame shows one without holding it. */
-				if ((pThis->m_nRandomFrame == -1) && !g_turok_logic_tick)
-				{
-					*pUseFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
-					crossfade = FALSE;
-					break;
-				}
-#endif
 				if (pThis->m_nRandomFrame == -1)
+#ifdef PLATFORM_PORT
+					pThis->m_nRandomFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
+#else
 					pThis->m_nRandomFrame = RANDOM(textureInfo.m_nBitmaps);
+#endif
 				*pUseFrame = pThis->m_nRandomFrame;
 				crossfade = FALSE;
 				break;
