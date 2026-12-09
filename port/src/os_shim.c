@@ -83,6 +83,9 @@ static short g_retrace_msg = OS_SC_RETRACE_MSG;
  * CEngineApp__UpdateGAME (tengine.c) to force frame_increment=0 when 0, decoupling the logic tick
  * rate from the render/present rate. See the TUROK_TICK_FPS block in osViSwapBuffer below. */
 int g_turok_logic_tick = 1;
+/* SIMGATE: make the current frame a logic frame (tengine.c: a reset presents nothing, so it would
+ * otherwise keep the flag of the last present). The next present decides the frame after as usual. */
+void turok_force_logic_tick(void) { g_turok_logic_tick = 1; }
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
 

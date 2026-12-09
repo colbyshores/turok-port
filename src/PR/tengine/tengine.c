@@ -4046,12 +4046,18 @@ void CEngineApp__Main(CEngineApp *pThis)
 #endif
 
 #ifdef PLATFORM_PORT
-				/* SIMGATE: the mode machine's resets (game reset, level load, the wait for free display
-				 * lists that precedes them) happen on logic ticks only, so a level starts on the same
-				 * logic step at any fps. Otherwise a reset landing on a render-only present gave the new
-				 * level one more logic step relative to game_frame_number than at fps == tick. */
-				if (g_turok_logic_tick || ((pThis->m_Mode != MODE_RESETGAME) && (pThis->m_Mode != MODE_RESETLEVEL)
-												  && (pThis->m_Mode != MODE_WAITFORDISPLAY)))
+				/* SIMGATE: a reset (game reset, level load, and the wait for free display lists that precedes
+				 * them) presents nothing, so the frame pump can never advance the tick flag while it runs. Treat
+				 * it as a logic frame, and the first frame of the new mode with it: a level then starts on a logic
+				 * step at any fps, as at fps == tick. Skipping the reset on a render-only frame instead left a
+				 * reset entered from a draw (CEngineApp__DrawWarp, warp portals) waiting forever. */
+				if (		(pThis->m_Mode == MODE_RESETGAME)
+						||	(pThis->m_Mode == MODE_RESETLEVEL)
+						||	(pThis->m_Mode == MODE_WAITFORDISPLAY) )
+				{
+					extern void turok_force_logic_tick(void);
+					turok_force_logic_tick();
+				}
 #endif
 				switch (pThis->m_Mode)
 				{
