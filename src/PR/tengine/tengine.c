@@ -5199,6 +5199,11 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 		pThis->m_Camera.m_StartPressed = TRUE ;
 
 	// Update turok
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the player moves, collides, fires and draws RNG on logic ticks only; the render
+	 * interpolation below carries the view between ticks. */
+	if (g_turok_logic_tick)
+#endif
 	if ((pThis->m_bPause==FALSE) && (pThis->m_Warp == WARP_NOT_WARPING) && (pThis->m_Death == DEATH_NOT_DIEING) &&(pThis->m_bTraining ==FALSE))
 	#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
 	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimTurokAdd(unsigned long long);
