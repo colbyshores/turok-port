@@ -1,4 +1,4 @@
-/* tgfx_matreg.h - item 3 (MATREG-LOOKUP): the hash used to prefilter the native material registry.
+/* tgfx_matreg.h - the word hash behind the native plan pool's key lookup (tgfx_c3d.c c3d_plan_intern).
  *
  * ARM11 (AGENTS.md section 9c): R1/R11 - one 32-bit multiply per 32-bit word, no 64-bit multiply, no byte
  * loop, no divide. The hash is only a PREFILTER: callers must still memcmp-confirm, so a collision costs a

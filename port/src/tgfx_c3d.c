@@ -3748,7 +3748,7 @@ static int  s_shdin_log;
  * PC `TUROK_CAPTURE_FRAME` are both keyed to, so a per-frame instrument can name the captured frame. */
 extern int turokGfxRenderFrame(void);
 
-/* Called by gfx_citro3d.cpp end_frame beside `sNatDrawCount = 0`: the retained plans are per FRAME. */
+/* Called by gfx_citro3d.cpp beside `sNatDrawCount = 0`: the material records are per frame. */
 /* Frame-scoped texture owner: staged draws adopt their textures under this token so a
  * texture named by a queued draw cannot be freed between staging and execution (the
  * owner flush runs at the end of native replay, before the queued cmds execute in
@@ -3827,8 +3827,8 @@ void tgfx_c3d_native_frame_reset(void)
       /* iter 211: same cadence for the shade-input lines — one captured frame's worth. */
       s_shdin_log = 0;
     }
-    /* Registry ceiling/OOM rejections were a counter with no reader: a draw at
-     * the 4097th distinct state vanished with only a debug-capped NO PLAN line.
+    /* A draw refused by the record table or the plan pool (ceiling or heap) is
+     * counted in s_nat_mat_rejects and otherwise leaves only a capped NO PLAN line.
      * Report every change in the rejection total at the frame boundary (the
      * boot log itself is debug-gated, so play builds stay silent). */
     { static unsigned s_rej_reported;
