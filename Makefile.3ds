@@ -80,7 +80,7 @@ TSND_INC := -Ituroksnd/abi -Ilib/ultralib/include/PR -Ilib/ultralib/include -Itu
             -Iport/include -I$(C3D_DIR)/include -I$(LIBCTRU)/include
 # Fast3D C++ includes (mirror F3D_I) — deliberately NOT -Isrc/PR/tengine.
 F3D_INC  := -Ilib/ultralib/include -Iport/fast3d -Iport/fast3d/shaders -Iport/include \
-            -I$(C3D_DIR)/include -I$(LIBCTRU)/include -I$(PORTLIBS)/include
+            -I$(C3D_DIR)/include -I$(C3D_DIR)/gdx -I$(LIBCTRU)/include -I$(PORTLIBS)/include
 
 OPT  := -O2 -ffunction-sections -fdata-sections -mword-relocations
 # devkitARM gcc 15 promotes legacy-C constructs to HARD ERRORS that plain -w doesn't suppress

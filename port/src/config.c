@@ -83,6 +83,14 @@ int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-
                                          this is the pace instrument for the soak (the census costs
                                          ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
                                          turok.cfg key: `nocensus 1`. */
+#ifdef PLATFORM_3DS
+int   g_cfg_c3ddiet = 0;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
+                                        (lib/citro3d/gdx/c3d_gdx.h). 0 = the stock citro3d draw path; 7 = the diet (same command
+                                        words, less CPU per draw); +256 runs stock and diet for every draw and compares words
+                                        and state (263), +2048 adds the comparer's self-test (2311); 512 = per-section profile
+                                        of the stock path; 1024 = whole-call profile of stock, 1031 of the diet.
+                                        turok.cfg `c3ddiet`. */
+#endif
 #ifdef TUROK_CMDDUMP
 int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does not write it). CMDLIST-GATE: 1 = write the left-eye
                                         GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
@@ -655,6 +663,9 @@ void turokConfigLoad(void)
         else if (!strcmp(key, "audio_core1_pct"))  g_cfg_audio_core1_pct = (int)val;
         else if (!strcmp(key, "amix_selftest"))    g_cfg_amix_selftest = (int)val ? 1 : 0;
         else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
+#ifdef PLATFORM_3DS
+        else if (!strcmp(key, "c3ddiet"))           g_cfg_c3ddiet      = (int)val;   /* parse only: never written back */
+#endif
 #ifdef TUROK_CMDDUMP
         else if (!strcmp(key, "gpuprobe"))         g_cfg_gpuprobe     = (int)val ? 1 : 0;   /* parse only: never written back */
 #endif

@@ -1,6 +1,7 @@
 #include "internal.h"
+#include "gdx_submit.h" // GDX (c5submit)
 
-void C3D_DrawElements(GPU_Primitive_t primitive, int count, int type, const void* indices)
+void C3Di_DrawElementsStock(GPU_Primitive_t primitive, int count, int type, const void* indices)
 {
 	C3D_Context* ctx = C3Di_GetContext();
 	u32 pa = osConvertVirtToPhys(indices);
@@ -43,4 +44,18 @@ void C3D_DrawElements(GPU_Primitive_t primitive, int count, int type, const void
 	GPUCMD_AddMaskedWrite(GPUREG_PRIMITIVE_CONFIG, 0x8, 0);
 
 	C3Di_GetContext()->flags |= C3DiF_DrawUsed;
+}
+
+// GDX (c5submit): the stock body above is unchanged (renamed); C3Dgdx_mode != 0 routes the draw
+// through the submission diet / verify / profile in gdx_submit.c.
+void C3D_DrawElements(GPU_Primitive_t primitive, int count, int type, const void* indices)
+{
+	if (C3Dgdx_mode)
+	{
+		C3Dgdx_DrawElements(primitive, count, type, indices);
+	}
+	else
+	{
+		C3Di_DrawElementsStock(primitive, count, type, indices);
+	}
 }

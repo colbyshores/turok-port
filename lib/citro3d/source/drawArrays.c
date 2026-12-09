@@ -1,6 +1,7 @@
 #include "internal.h"
+#include "gdx_submit.h" // GDX (c5submit)
 
-void C3D_DrawArrays(GPU_Primitive_t primitive, int first, int size)
+void C3Di_DrawArraysStock(GPU_Primitive_t primitive, int first, int size)
 {
 	C3Di_UpdateContext();
 
@@ -28,4 +29,18 @@ void C3D_DrawArrays(GPU_Primitive_t primitive, int first, int size)
 	GPUCMD_AddWrite(GPUREG_VTX_FUNC, 1);
 
 	C3Di_GetContext()->flags |= C3DiF_DrawUsed;
+}
+
+// GDX (c5submit): the stock body above is unchanged (renamed); C3Dgdx_mode != 0 routes the draw
+// through the submission diet / verify / profile in gdx_submit.c.
+void C3D_DrawArrays(GPU_Primitive_t primitive, int first, int size)
+{
+	if (C3Dgdx_mode)
+	{
+		C3Dgdx_DrawArrays(primitive, first, size);
+	}
+	else
+	{
+		C3Di_DrawArraysStock(primitive, first, size);
+	}
 }
