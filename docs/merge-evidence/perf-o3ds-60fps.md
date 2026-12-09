@@ -1399,6 +1399,55 @@ Death and respawn, warp 2252 (3600 presents, 3 minutes):
 Every death returns to the game at the level's warp (2252); more deaths with realstep on because three
 minutes of wall time are three minutes of game time instead of two.
 
+## Default audio A/B and libaudio heap headroom (34820b6)
+
+Default audio (`audio_voices 0`), d22efb3 vs the final code: d22efb3 has no lockstep capture mode, so a
+scratch worktree of d22efb3 (`/tmp/kilo/wt_d22_lockstep`) got the lockstep commit cd17e4f cherry-picked
+(`port/src/audio.c` `audioLockstepFrame`, `port/src/turok_main.c` hook, `tools/audio_ab.*`; no other
+change) and was built with `GFX=egl tools/build_port.sh`. Both binaries captured the ten `tools/audio_ab.sh`
+scenes (warps 0/2000/4000/6000/8000 x fakeinput 7 patrol and 5 forward + fire, 900 frames, `TUROK_FPS=0
+TUROK_TICK_FPS=0 TUROK_AUDIO_LOCKSTEP=1`, `TUROK_AUDIO_WAV`, `turok.cfg` `audio_voices 0`), using the
+capture command of `tools/audio_ab.sh`. Scene, sha1 (first 12) and size of each WAV:
+
+```
+0:7      base 7db9203ea436   2649644  tip 7db9203ea436   2649644  IDENTICAL
+2000:7   base b41452137c17   2649644  tip b41452137c17   2649644  IDENTICAL
+4000:7   base 4236f1adff25   2649644  tip 4236f1adff25   2649644  IDENTICAL
+6000:7   base b797028d72cc   2649644  tip b797028d72cc   2649644  IDENTICAL
+8000:7   base 338d343ba29e   2649644  tip 338d343ba29e   2649644  IDENTICAL
+0:5      base a74feb48731f   2649644  tip a74feb48731f   2649644  IDENTICAL
+2000:5   base 7f6295d502ef   2649644  tip 7f6295d502ef   2649644  IDENTICAL
+4000:5   base 5d97080a376f   2649644  tip 5d97080a376f   2649644  IDENTICAL
+6000:5   base 1e1c74417994   2649644  tip 1e1c74417994   2649644  IDENTICAL
+8000:5   base f57fce67125f   2649644  tip f57fce67125f   2649644  IDENTICAL
+```
+
+10/10 byte-identical (22050 Hz stereo, 662400 sample frames each; not silent: e.g. warp 0 fakeinput 5 RMS
+2993, 1311995 non-zero samples). The default audio path is unchanged by the range.
+
+libaudio heap headroom (`AUDIO_HEAP_SIZE` 299008):
+- Host, measured: a temporary `fprintf` in `alHeapDBAlloc` (scratch copy `/tmp/kilo/heapmeas`, not
+  committed) traced all 218 allocations of `initAudio` with their return addresses (resolved with
+  `addr2line`): used 282928, headroom 16080 bytes (as in the earlier measurement, with `audio_voices` 0
+  and 1).
+- 3DS, computed statically, not measured on a device: the allocation sequence is the same code on both
+  targets (no `PLATFORM_3DS` branch allocates from the libaudio heap; `osAiSetFrequency` returns the
+  requested rate on both, so the frame sizes match; the voice backend allocates nothing from it), and
+  every size argument is either a constant or a `sizeof`. The `sizeof` of every allocated type was taken
+  from objects compiled with the exact host and Makefile.3ds flags (a probe TU per flag set; AudioInfo
+  through `#include "audiomgr.c"`):
+
+| type | host -m32 | 3DS ARM | heap bytes (rounded to 16) |
+|---|---|---|---|
+| ALChanState, ALVoiceState, ALEventListItem | 20, 56, 28 | 20, 56, 28 | same |
+| ALDelay, s16, ALLowPass, POLEF_STATE | 40, 2, 44, 8 | 40, 2, **48**, 8 | ALLowPass: 48 on both after rounding |
+| ENVMIX_STATE, ADPCM_STATE, RESAMPLE_STATE | 80, 32, 32 | 80, 32, 32 | same |
+| ALSoundState, ALSave, ALAuxBus, ALFilter *, ALMainBus | 48, 28, 72, 4, 32 | 48, 28, 72, 4, 32 | same |
+| PVoice, ALParam, ALCSPlayer, ALCSeq, Acmd, AudioInfo | 256, 28, 124, 248, 8, 128 | 256, 28, 124, 248, 8, 128 | same |
+
+  The only layout difference (ALLowPass, one allocation) rounds to the same 48 heap bytes, so the 3DS
+  heap use is the host's: 282928 of 299008, headroom 16080 bytes.
+
 ## Still open (not closable here)
 
 - No Old-3DS hardware captures (texture residency, VBO retention, right-eye command-list replay, both
