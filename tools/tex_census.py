@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """tex_census.py -- distinct textures per level, for HD-tier memory math.
 
-Runs the host binary once per warp with the texture-dump instrument (TUROK_BAKE_DUMP +
-TUROK_BAKE_DUMP_RAW, textload.c) under a scripted input, folds each dump into (key, format, w, h,
+Runs the host binary once per warp with the texture-dump instrument (TUROK_TEXDUMP +
+TUROK_TEXDUMP_RAW, textload.c) under a scripted input, folds each dump into (key, format, w, h,
 N64 source bytes, has-alpha), then unions the warps of each level (tools/tex_census_warps.txt maps a
 warp id to its cart level index). A texture is counted when the scripted run draws it, so a level's
 row is a lower bound on the level's full set; more warps per level cover more of it.
@@ -30,7 +30,7 @@ def run_warp(binary, warp, frames, fake, work):
                TUROK_WIN_W="640", TUROK_WIN_H="480", TUROK_FPS="0", TUROK_TICK_FPS="0",
                TUROK_PAK=os.path.join(work, "p%d.pak" % warp), TUROK_WARP=str(warp),
                TUROK_FAKEINPUT=str(fake), TUROK_MAX_FRAMES=str(frames),
-               TUROK_BAKE_DUMP=d, TUROK_BAKE_DUMP_RAW="1")
+               TUROK_TEXDUMP=d, TUROK_TEXDUMP_RAW="1")
     try:
         subprocess.run([binary], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
     except subprocess.TimeoutExpired:

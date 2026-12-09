@@ -138,6 +138,6 @@ deleted, or the native path loses its constants with the walker.
    post-deletion on PC (15 scenes in envelope) + Mandarine + `check_no_fast3d`.
 
 Open, human-in-loop: O3DS device run + PROF (the perf payoff measurement), then
-spending the freed CPU on model/texture budgets (item 5) and the Phase 5b bake
-flash-size decision.
+spending the freed CPU on model/texture budgets (item 5) and (decided: retired) the Phase 5b bake
+flash-size question.
 

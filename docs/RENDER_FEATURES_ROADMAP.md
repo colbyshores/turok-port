@@ -53,10 +53,10 @@ effect before it merges.
 | Area | State | Evidence |
 |---|---|---|
 | Texture decode | Every cart format is expanded to RGBA8 on the ARM11: CI8/CI4 with RGBA16 palettes, CI4 with IA16 palettes, 32-bit RGBA, MM16RGBA | `src/PR/tengine/textload.c:386` (`turokNativeDecodeTexture`), cases at `:525-575`; 5-bit expansion `turokScale5to8` = `v*255/31` at `:207` |
-| GPU format | Always `GPU_RGBA8`. RGB565/RGBA4 only via the SD pre-swizzled bake. There is no L8/LA4/LA8/RGBA5551/ETC1 path anywhere | `port/src/tgfx_c3d.c:820-976` (upload), `:862-896` (bake), `:932-941` (RGBA8) |
+| GPU format | Always `GPU_RGBA8`. RGB565/RGBA4 only via the (retired) SD pre-swizzled bake. There is no L8/LA4/LA8/RGBA5551/ETC1 path anywhere | `port/src/tgfx_c3d.c` (`c3d_tex_upload`) |
 | Tiling | 8×8 Morton tiling, ABGR byte order, POT padding with edge replicate, max 1024 | `port/include/tgfx_pica_tile.h`, `tgfx_c3d.c:594-620`, `:837-849` |
 | Mips | `nativemip` (default 0): RGBA8 box-filtered chain, capped at 256² | `tgfx_c3d.c:746`, `:768-803`, `:900-930` |
-| Bake key | `turokNativeTexKey`: FNV-1a 64 over (format, shifts, bitmap, palette) plus raw bytes. This is an input identity; packs must key on it, never on a ROM pointer | `textload.c:261-290` |
+| Texture key | `turokNativeTexKey`: FNV-1a 64 over (format, shifts, bitmap, palette) plus raw bytes. This is an input identity; packs must key on it, never on a ROM pointer | `textload.c:261-290` |
 | Lighting | Per vertex only (`lights[9]`); no PICA fragment lighting; `tgfx_set_lights` is a no-op, the real entry point is `tgfx_native_set_lights` | `port/fast3d/shaders/tgfx_native.v.pica:64-66,192-207`; `tgfx_c3d.c:479,5905-5931` |
 | Level light | One ambient and one directional light per level, read at load from `m_LevelInfo` | `scene.c:1220-1238`, `romstruc.h:1078-1081` |
 | Sun | `CSun` is a 2D sprite plus lens flare with a hard-coded direction, unrelated to the level light; only drawn in `REGFLAG_SUN` regions | `sun.c:82-97`, `onscrn.c:1346,1405`, `tengine.c:1072` |
@@ -87,7 +87,7 @@ Work items:
    (`TUROK_TEXSTATS`, or extend the `[texcensus]` line). Decide from data, not from the table above.
 2. **Swizzle.** Add 16-bit and 8-bit tilers next to `c3d_tile_rgba8`, with the same Morton order
    and the PICA byte order (RGBA5551 is little-endian u16 `RRRRRGGGGGBBBBBA`). Extend
-   `tools/bake_tile_gate.sh` so the C and Python tilers stay identical.
+   a host-side tile test against `port/include/tgfx_pica_tile.h` (the old `tools/bake_tile_gate.sh` was retired with the bake).
 3. **Combiner check.** LA formats sample as (L,L,L,A). Confirm every combiner plan that reads
    `TEXTURE0` alpha or colour sees the same values as with RGBA8. Gate: goldens at mae ≈ 0.
 4. **Mips:** a mip chain per format (the box filter works per channel).
@@ -187,8 +187,8 @@ on PC.
   second pack. A residency budget (bytes priced at the uploaded format) drives the asset worker.
 
 - **Build step:** `tools/` produces both platform packs plus a shared manifest (key, dims, format,
-  offset, length) from the PNG master. The Phase-5b bake (`tgfx_texbake`) is the file-format
-  precedent.
+  offset, length) from the PNG master. The retired Phase-5b bake (`tgfx_texbake`, in git history) is the
+  file-format precedent.
 - **Ordering:** this lands with texture-series M3 (the lookup seam) and M4 (512×512 dims), after R0.
 
 ### 4.2 Texture residency architecture (3DS; decided 2026-12-08)
@@ -243,7 +243,7 @@ Rules:
 
 **Texture census (host, 2026-12-08).** Distinct world textures per cart level, for the HD-tier budget.
 `tools/tex_census.py` runs the host binary once per warp (fakeinput 7, fps 0, tick 0, 600 presents) with
-the `TUROK_BAKE_DUMP` instrument (`textload.c`), counts distinct `turokNativeTexKey` inputs, and unions the
+the `TUROK_TEXDUMP` instrument (`textload.c`), counts distinct `turokNativeTexKey` inputs, and unions the
 warps of each level (`tools/tex_census_warps.txt` maps warp id to cart level index; warps with several
 random destinations are skipped). Reproduce: `tools/tex_census.py --bin $TUROK_OUT/turok --frames 600`.
 
