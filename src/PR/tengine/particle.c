@@ -2620,16 +2620,21 @@ void CParticle__CalculateOrientationMatrix(CParticle *pThis,
 }
 
 #ifdef PLATFORM_PORT
-/* SIMGATE: a particle drawn with a random bitmap draws from the game RNG. On a render-only frame read it
- * without advancing it, so the stream the logic draws from is the same at any fps/tick ratio. */
-static int CParticle__DrawRandom(int range)
+/* SIMGATE: a particle drawn with a random bitmap draws from the game RNG. On a render-only frame use a
+ * per-particle, per-frame hash instead, so the stream the logic draws from is the same at any fps/tick
+ * ratio and each particle still picks its own bitmap. */
+static int CParticle__DrawRandom(CParticle *pThis, int range)
 {
-	DWORD	seed = random_value;
-	int	r = RANDOM(range);
+	DWORD	h;
 
-	if (!g_turok_logic_tick)
-		random_value = seed;
-	return r;
+	if (g_turok_logic_tick)
+		return RANDOM(range);
+
+	h = ((DWORD) pThis >> 4) ^ (frame_number * 2654435761u);
+	h ^= h >> 15;
+	h *= 2246822519u;
+	h ^= h >> 13;
+	return (int) (h % (DWORD) range);
 }
 #endif
 
@@ -2741,7 +2746,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 
 			case PARTICLE_PLAYBACK_RANDOM:
 #ifdef PLATFORM_PORT
-				*pUseFrame = CParticle__DrawRandom(textureInfo.m_nBitmaps);
+				*pUseFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
 #else
 				*pUseFrame = RANDOM(textureInfo.m_nBitmaps);
 #endif
@@ -2754,7 +2759,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 				 * frame shows one without holding it. */
 				if ((pThis->m_nRandomFrame == -1) && !g_turok_logic_tick)
 				{
-					*pUseFrame = CParticle__DrawRandom(textureInfo.m_nBitmaps);
+					*pUseFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
 					crossfade = FALSE;
 					break;
 				}
