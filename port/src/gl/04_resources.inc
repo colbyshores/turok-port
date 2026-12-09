@@ -4,6 +4,7 @@
  * Not a header; the include order in the host file is load-bearing. */
 /* ============================ textures ============================ */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
+    g_tgfx_tex_evictable = 0;   /* this backend keeps every texture resident */
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
