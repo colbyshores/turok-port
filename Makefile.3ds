@@ -122,6 +122,17 @@ CBASE   += -DTUROK_CMDDUMP_PERTURB=$(CMDDUMP_PERTURB)
 endif
 endif
 
+# FUSECHECK=1: the item 39 proof build. Every native draw also builds its plan the way a draw without the
+# plan pool does and compares the pooled bytes (tgfx_c3d.c c3d_plan_get, `[fusecheck]` lines in boot.log).
+# Never ships: `release` refuses FUSECHECK.
+ifeq ($(FUSECHECK),1)
+CBASE   += -DTUROK_FUSECHECK
+ifneq ($(FUSECHECK_POOL),)
+# FUSECHECK_POOL="max trim": shrink the plan pool so its reset and its ceiling are reached in a short run.
+CBASE   += -DC3D_PLAN_MAX=$(word 1,$(FUSECHECK_POOL)) -DC3D_PLAN_TRIM=$(word 2,$(FUSECHECK_POOL))
+endif
+endif
+
 # Force-include the port compat shim into every game TU (mirrors build_port.sh FI): the qsort rename,
 # the float fmodf prototype, and the turok_wrap_pi inline the game references. PLATFORM_PORT-gated, portable.
 GAME_CFLAGS := $(CBASE) -include port/include/turok_port.h $(GAME_INC)
@@ -323,6 +334,9 @@ ifneq ($(strip $(VERIFY_CFLAGS)),)
 endif
 ifeq ($(CMDDUMP),1)
 	$(error CMDDUMP must never ship: it is the CMDLIST-GATE instrument)
+endif
+ifeq ($(FUSECHECK),1)
+	$(error FUSECHECK must never ship: it is the item 39 proof build)
 endif
 ifeq ($(TEXPOOL_STRESS),1)
 	$(error TEXPOOL_STRESS must never ship: it is the texture-residency proof build)
