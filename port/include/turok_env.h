@@ -29,6 +29,8 @@ typedef enum TurokEnvId {
     TENV_VOICEPACK,             /* TUROK_VOICEPACK: path of the voice pack (PC; 3DS uses romfs/sdmc) */
     TENV_WAVEDUMP,              /* TUROK_WAVEDUMP: directory to dump decoded voice waves into */
     TENV_DRAWSTATS,             /* TUROK_DRAWSTATS: one [drawstats] line per replayed frame */
+    TENV_STAGEHASH,             /* TUROK_STAGEHASH: one [stagehash] line per replayed frame (host) */
+    TENV_CAPONCE_CHECK,         /* TUROK_CAPONCE_CHECK: self-check of the cached light publish and MP */
     TENV_COUNT
 } TurokEnvId;
 
