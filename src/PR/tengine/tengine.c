@@ -5473,14 +5473,18 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 			g_turok_player_disp_on = 1;
 			g_turok_player_disp_pos = _pl->ah.ih.m_vPos; g_turok_player_disp_roty = _pl->m_RotY; g_turok_player_disp_qg = _pl->m_qGround;
 			/* The camera scripts set Turok's position absolutely (CCamera__SetTurokPosition, the stage holds), so a
-			 * changed component is taken as written. The only relative write is the fall-death spin
-			 * (m_RotY += ...), so a changed yaw is carried onto the logic yaw. */
+			 * changed component is taken as written. Yaw too (the resurrect setup sets the warp point's facing),
+			 * except in the fall-death cinematic, whose spin (m_RotY += ...) is the one relative write: there a
+			 * changed yaw is carried onto the logic yaw. */
 #define SG_TAKE(live, disp, cur)	(((cur) == (disp)) ? (live) : (cur))
 #define SG_CARRY(live, disp, cur)	(((cur) == (disp)) ? (live) : ((live) == (disp)) ? (cur) : (live) + ((cur) - (disp)))
 			_pl->ah.ih.m_vPos.x = SG_TAKE(_ipLivePos.x, _ipDispPos.x, _pl->ah.ih.m_vPos.x);
 			_pl->ah.ih.m_vPos.y = SG_TAKE(_ipLivePos.y, _ipDispPos.y, _pl->ah.ih.m_vPos.y);
 			_pl->ah.ih.m_vPos.z = SG_TAKE(_ipLivePos.z, _ipDispPos.z, _pl->ah.ih.m_vPos.z);
-			_pl->m_RotY = SG_CARRY(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
+			if (pThis->m_Camera.m_Mode == CAMERA_CINEMA_TUROK_FALL_DEATH_MODE)
+				_pl->m_RotY = SG_CARRY(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
+			else
+				_pl->m_RotY = SG_TAKE(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
 #undef SG_CARRY
 #undef SG_TAKE
 			if (!memcmp(&_pl->m_qGround, &_ipDispQG, sizeof _ipDispQG))
