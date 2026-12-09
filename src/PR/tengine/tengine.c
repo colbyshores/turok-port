@@ -4771,11 +4771,17 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 	s32		ret ;
 
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -4789,6 +4795,10 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 	// 60 fps
 	CEngineApp__PrepareFrame(pThis, 1);
 
+#ifdef PLATFORM_PORT
+	if (!g_turok_logic_tick)
+		return ;
+#endif
 	ret = CGamePak__Update(&pThis->m_GamePak);
 	if (ret != -1)
 	{
@@ -4812,11 +4822,17 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 void CEngineApp__UpdateLEGALSCREEN(CEngineApp *pThis)
 {
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -4886,6 +4902,13 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 	// 60 fps
 	CEngineApp__PrepareFrame(pThis, 1) ;
 	CEngineApp__UpdateCameraAttributes(pThis);
+
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the title menu, its input and the idle timer that starts the attract demo run on
+	 * logic ticks only; a render-only frame just re-presents the title. */
+	if (!g_turok_logic_tick)
+		return ;
+#endif
 
 	// Setup sync var
 	Sync = (pThis->m_FadeStatus == FADE_NULL) && ((frame_number % 3) == 0) && (even_odd == 0) ;
@@ -5492,12 +5515,18 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 void CEngineApp__UpdateCREDITS(CEngineApp *pThis)
 {
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
 
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -5508,6 +5537,10 @@ void CEngineApp__UpdateCREDITS(CEngineApp *pThis)
 
 	CEngineApp__UpdateCameraAttributes(pThis);
 	CEngineApp__PrepareFrame(pThis, 4);				// 15 fps
+#ifdef PLATFORM_PORT
+	if (!g_turok_logic_tick)
+		return ;
+#endif
 	CCredits__Update();
 
 	if	(pThis->m_bPause)
@@ -5534,6 +5567,12 @@ void CEngineApp__PrepareFrame(CEngineApp *pThis, int nMinimumFields)
 
 //	frame_increment = nNextFields/(float) FRAME_RATE;
 	frame_increment = REFRESHES_TO_FRAME_INC(nNextFields, refresh_rate);
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the front-end modes (legal screen, game pak, title, credits) step their timers on
+	 * logic ticks only, as UpdateGAME does; a render-only frame just re-presents. */
+	if (!g_turok_logic_tick)
+		frame_increment = 0.0;
+#endif
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;
 
