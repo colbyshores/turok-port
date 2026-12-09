@@ -546,7 +546,7 @@ void tgfx_owner_release(const void *owner)
         }
     }
     s_nown = kept;
-    oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
+    if (n) oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
     if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
     if (s_reslog > 0)
         fprintf(stderr, "[reslog] release #%d owner %p dropped: %d native resource(s) -> pending %d (ledger %d)\n",
