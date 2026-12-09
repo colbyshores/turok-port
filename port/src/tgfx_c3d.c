@@ -40,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <malloc.h>   /* mallinfo: the [memw] malloc-heap columns */
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -225,6 +226,8 @@ typedef struct {
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
+static unsigned s_reg_fail;   /* creates refused because the texture or mesh registry could not grow */
+extern unsigned int plat3dsHeapLargestFree(void);
 /* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
  * (freed after the next C3D_FrameBegin, so nothing in flight is touched). Those meshes fall back to the
  * streaming path on their next draw; the texture retries a few frames later into the freed space. */
@@ -351,14 +354,20 @@ static int c3d_texpool_admit(C3D_Tex *tex, int pw, int ph, GPU_TEXCOLOR fmt, siz
     }
     return 0;
 }
+/* The line also watches the malloc heap: its largest free block is what a registry growth or a decode
+ * buffer needs, and free bytes alone do not show a heap split into small holes. regFail counts texture
+ * and mesh creates refused because their registry could not grow. */
 static void c3d_texpool_memw(void) {
-    int i, live = 0, gpu = 0;
-    char b[200];
+    int i, live = 0, gpu = 0, meshes = 0;
+    char b[288];
     for (i = 0; i < s_ntex; i++) if (s_textures[i].used) { live++; if (s_textures[i].ok) gpu++; }
+    for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) meshes++;
     snprintf(b, sizeof b, "[memw] f=%d linFreeKB=%u liveTex=%d gpuTex=%d texKB=%u retKB=%u texOOM=%u "
-             "evicted=%u evOOM=%u untex=%u", turokGfxRenderFrame(), (unsigned) (linearSpaceFree() >> 10),
+             "evicted=%u evOOM=%u untex=%u liveMesh=%d regFail=%u mainUsedKB=%u mainBigKB=%u",
+             turokGfxRenderFrame(), (unsigned) (linearSpaceFree() >> 10),
              live, gpu, (unsigned) (s_texpool_bytes >> 10), (unsigned) (s_ret_live_b >> 10),
-             s_texpool_oom, s_texpool_evicted, s_texpool_ev_oom, s_texpool_untex);
+             s_texpool_oom, s_texpool_evicted, s_texpool_ev_oom, s_texpool_untex, meshes, s_reg_fail,
+             (unsigned) mallinfo().uordblks >> 10, plat3dsHeapLargestFree() >> 10);
     plat3dsBootLog(b);
 }
 /* Frame boundary (after C3D_FrameBegin(SYNCDRAW): the GPU is idle). Proactive eviction keeps headroom
@@ -1467,7 +1476,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             if (s_ntex == s_captex) {
                 int nc = s_captex ? s_captex * 2 : 128;
                 C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
-                if (!nt) return TGFX_NULL;
+                if (!nt) { s_reg_fail++; return TGFX_NULL; }
                 s_textures = nt; s_captex = nc;
             }
             id = s_ntex++;
@@ -1603,7 +1612,7 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             if (s_nmesh == s_capmesh) {
                 int nc = s_capmesh ? s_capmesh * 2 : 256;
                 C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
-                if (!nm) return TGFX_NULL;
+                if (!nm) { s_reg_fail++; return TGFX_NULL; }
                 s_meshes = nm; s_capmesh = nc;
             }
             id = s_nmesh++;
