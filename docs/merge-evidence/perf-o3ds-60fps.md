@@ -725,6 +725,327 @@ w8000.png      8716f863e295 8716f863e295 IDENTICAL
 16/16 IDENTICAL
 ```
 
+## All 21 turok_memcpy_unaligned sites, disassembled
+
+Toolchain (the one every 3DS object and appliance build in this document used):
+
+```
+$ arm-none-eabi-gcc --version | head -1; arm-none-eabi-objdump --version | head -1
+arm-none-eabi-gcc (devkitARM) 15.2.0
+GNU objdump (GNU Binutils) 2.45.1
+```
+
+Each translation unit was rebuilt with the exact Makefile.3ds command plus `-g` (taken from
+`make -f Makefile.3ds -n`, as `tools/check_unaligned_stores.sh` does), from a fresh `make -f Makefile.3ds
+BUILD=/tmp/kilo/b3ds_final all` of 50d56d0, and disassembled with `arm-none-eabi-objdump -d -l --inlines`.
+The command for map.c (the others differ only in the file name):
+
+```
+arm-none-eabi-gcc -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -O2 -ffunction-sections -fdata-sections -mword-relocations -w -Wno-implicit-int -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-builtin-declaration-mismatch -Wno-return-mismatch -Wno-declaration-missing-parameter-type -DPLATFORM_PORT=1 -DPLATFORM_3DS=1 -D__3DS__ -D_3DS -DPD_BAKE_THREAD=1 -D_LANGUAGE_C=1 -D_MIPS_SZLONG=32 -DF3DEX_GBI -DN_MICRO -D_FINALROM -DNDEBUG -DSHIP_IT -DTUROK_GBI_DL=0 -std=gnu11 -fcommon -fno-strict-aliasing -fwrapv -fno-short-enums -fno-math-errno -include port/include/turok_port.h -Isrc/PR/tengine -Ilib/ultralib/include -Ilib/ultralib/include/PR -Iport/include -I/opt/devkitpro/libctru/include -I/opt/devkitpro/portlibs/3ds/include -c src/PR/tengine/map.c -g -o map.o
+```
+
+Summary, per site: the instructions that touch the byte-parsed side and their base register, and the
+other side of the copy.
+
+| site (function) | byte-parsed side | other side |
+|---|---|---|
+| geometry.c:2837 (CGeometry__MorphInc) | store into the geometry-info block: `str r2, [r3, #4]` (r3 = pInfo) | value in s0, `vmov r2, s0` |
+| geometry.c:2909 (CGeometry__Morph) | store: `str r2, [r3, #4]` (r3 = pInfo, reloaded from `[sp, #12]`) | value in s16 |
+| map.c:133, :134, :135 (DoRevealMap) | 3 x `ldr rN, [r2, #0/4/8]` per corner (r2 = `pRegion->m_pCorners[k]`, `ldr r2, [r3, #4/8/12]`) | `stmia ip!` into the stack locals `_c0`-`_c2` (ip = `add ip, sp, #12`) |
+| map.c:708 (DoDrawMap) | 4 x `ldr rN, [fp, #0..12]` (fp = `&pBlock->m_BoundsRect`: `add lr, r5, #8`; `mov fp, lr`, r5 = pBlock from `[sp, #84]`) | `stmia ip!` (ip = r5 = `add fp, sp, #368`; `mov r5, fp`) |
+| map.c:730 (DoDrawMap) | 3 x `ldr rN, [r2, #0/4/8]` (r2 = corner pointer, `ldr r2, [ip, #4]!`) | `stmia r3!` (r3 = `add r3, sp, #108`); the following `vldr` read `[sp, #108]`, `[sp, #116]` |
+| map.c:805, :806 (DoDrawMap) | 3 x `ldr` from r2 (`ldr r2, [fp, #-12]`) and 3 x `ldr` from lr (`ldr lr, [r3, #4]`) | `stmia ip!` (sp+108), `stmia r3!` (sp+120) |
+| romstruc.c:663, :664, :665 (CGameRegion__GetGroundNormal) | 3 x `ldr` per corner pointer | `stmia` into sp+52, sp+64 (r6), sp+76 (r7 = r4 = `add r4, sp, #76`) |
+| romstruc.c:749 (CGameRegion__GetGroundHeight) | 3 x `ldr` from the corner pointer | `stmia r3!` (sp+20) |
+| romstruc.c:894 (CGameRegion__GetGroundIntersection) | 3 x `ldrne` from r2 (`ldrne r2, [r4, #4]`, r4 = pThis) | `stmiane r3!` (sp+32) |
+| romstruc.c:3212 (CGameObjectInstance__CalculateOrientationMatrix) | 6 x `ldr` from pBounds (lr = r0 = pBounds) | 2 x `stmia ip!` (sp+80) |
+| scene.c:516 (CScene__WarpPointsReceived) | 5 x `ldr` from `warpPoints[choice]` (r2 = r9 + 20*choice + 8) | 5 x `str` into `pThis->m_WarpPoint` (r3 = pThis + 0x17400) |
+| unicol.c:720 (CCollide__IntersectCylinder) | 3 x `ldr` from pvCenter (r1, the argument; r4 = r1) | `stmia lr!` (sp+52) |
+| wallcoll.c:30 (CLine__Construct) | loads merged into line 26: `ldr lr, [r1]`, `ldr ip, [r1, #4]`, `ldr r3, [r1, #8]` (pvPt1) | 3 x `str` into `pThis->m_vPt[0]` (r0) |
+| wallcoll.c:31 (CLine__Construct) | 3 x `ldr` from pvPt2 (r2, the argument) | 3 x `str` into `pThis->m_vPt[1]` (r0) |
+| wradcol.c:77, :78 (CWallRadiusCollision2__Recurse) | 3 x `ldr` from `p_wc->pvCornerA` (ip) and `->pvCornerB` (lr) | `stmia r3!` (sp+40, then sp+52) |
+
+Every access to a byte-parsed address is a single `ldr`/`str` (`ldrne`/`stmiane` are the conditional
+forms); every `stmia` writes a stack local through an sp-derived register; no site has
+`ldm`/`ldrd`/`strd`/`vldr`/`vstr`/`vldm`/`vstm`/`vld1`/`vst1` on a byte-parsed base. The full-body triage
+above covers the rest of each function.
+
+ARM11 alignment configuration. On ARMv6 the control register (CP15 c1) decides how these behave: with
+U=1 (ARMv6 unaligned support) a single `ldr`/`ldrh`/`str`/`strh` to any address works, while
+`ldm`/`stm`/`ldrd`/`strd`/`vldr`/`vstr` still fault unless word-aligned; with A=1 every misaligned access
+faults; with U=0 and A=0 (legacy) a misaligned word `ldr` returns a rotated word and `ldm` ignores the low
+address bits. I could not retrieve a primary source for the 3DS kernel's runtime value from here (the ARM
+DDI 0360F register page is script-only, 3dbrew returned 403; Luma3DS `arm11/source/start.s` writes
+0x54078 as the pre-kernel "reset default", which has U=0 and A=0, so the kernel's own setting is what
+matters). U=1, A=0 at runtime is established empirically by the existing hardware runs:
+- the same misaligned corner reads abort on hardware as `vldr`/`ldm`/`ldrd` (394bc87: the teleporter
+  fade-to-white hang, hardware only, fixed by routing those reads through `turok_rd_f32` /
+  `turok_memcpy_unaligned`), which rules out U=0/A=0 (legacy `ldm` would not fault);
+- after the fix the same addresses are read with single `ldr` on every appliance run (hours of soaks,
+  warps, the 2252 combat run with 21 resets), with no abort, which rules out A=1, and with correct
+  collision, which rules out U=0 (a rotated word would corrupt the corner floats).
+
+Raw excerpts (address, instruction; then, for each base register, the nearest preceding write in
+address order within the function, which is informative rather than a full data-flow proof):
+
+#### geometry.c:2837  (CGeometry__MorphInc)  `turok_memcpy_unaligned(&pInfo->m_cMorph, &_cMorph, sizeof _cMorph);`
+```
+    80:  vmov     r2, s0
+    88:  str      r2, [r3, #4]
+```
+base register r3: set at 58: mov r3, r0
+
+#### geometry.c:2909  (CGeometry__Morph)  `turok_memcpy_unaligned(&pInfo->m_cMorph, &Frame, sizeof Frame);`
+```
+   16c:  vmov     r2, s16
+   170:  vmov.f32 s17, s16
+   174:  str      r2, [r3, #4]
+```
+base register r3: set at 138: ldr r3, [sp, #12]
+
+#### map.c:133  (DoRevealMap)  `turok_memcpy_unaligned(&_c0, &pRegion->m_pCorners[0]->m_vCorner, sizeof _c0);`
+```
+    b8:  ldr      r2, [r3, #4]
+    bc:  add      ip, sp, #12
+    c0:  ldr      r0, [r2]
+    c4:  ldr      r1, [r2, #4]
+    c8:  ldr      r2, [r2, #8]
+    d0:  stmia    ip!, {r0, r1, r2}
+```
+base register ip: set at bc: add ip, sp, #12
+base register r2: set at b8: ldr r2, [r3, #4]
+base register r3: set at 1c: subs r3, r0, #0
+
+#### map.c:134  (DoRevealMap)  `turok_memcpy_unaligned(&_c1, &pRegion->m_pCorners[1]->m_vCorner, sizeof _c1);`
+```
+    d4:  ldr      r2, [r3, #8]
+    dc:  ldr      r0, [r2]
+    e0:  ldr      r1, [r2, #4]
+    e4:  ldr      r2, [r2, #8]
+    ec:  stmia    ip!, {r0, r1, r2}
+```
+base register ip: set at bc: add ip, sp, #12
+base register r2: set at d4: ldr r2, [r3, #8]
+base register r3: set at 1c: subs r3, r0, #0
+
+#### map.c:135  (DoRevealMap)  `turok_memcpy_unaligned(&_c2, &pRegion->m_pCorners[2]->m_vCorner, sizeof _c2);`
+```
+    f0:  ldr      r2, [r3, #12]
+    f4:  ldr      r0, [r2]
+    f8:  ldr      r1, [r2, #4]
+    fc:  ldr      r2, [r2, #8]
+   100:  stmia    ip!, {r0, r1, r2}
+```
+base register ip: set at bc: add ip, sp, #12
+base register r2: set at f0: ldr r2, [r3, #12]
+base register r3: set at 1c: subs r3, r0, #0
+
+#### map.c:708  (DoDrawMap.part.0.isra.0)  `turok_memcpy_unaligned(&_blockBounds, &pBlock->m_BoundsRect, sizeof _blockBounds);`
+```
+   2fc:  mov      ip, r5
+   300:  ldr      r0, [fp]
+   304:  ldr      r1, [fp, #4]
+   308:  ldr      r2, [fp, #8]
+   30c:  ldr      r3, [fp, #12]
+   310:  stmia    ip!, {r0, r1, r2, r3}
+```
+base register fp: set at 2e0: mov fp, lr
+base register ip: set at 2fc: mov ip, r5
+
+#### map.c:730  (DoDrawMap.part.0.isra.0)  `turok_memcpy_unaligned(&_alignedCorner, pvCorner, sizeof _alignedCorner);`
+```
+   a98:  ldr      r2, [ip, #4]!
+   a9c:  add      r3, sp, #108
+   aa0:  ldr      r0, [r2]
+   aa4:  ldr      r1, [r2, #4]
+   aa8:  ldr      r2, [r2, #8]
+   aac:  stmia    r3!, {r0, r1, r2}
+   ab0:  vldr     s14, [sp, #108]
+   abc:  vldr     s15, [sp, #116]
+```
+base register ip: set at a94: mov ip, r9
+base register r2: set at a98: ldr r2, [ip, #4]!
+base register r3: set at a9c: add r3, sp, #108
+
+#### map.c:805  (DoDrawMap.part.0.isra.0)  `turok_memcpy_unaligned(&_alignedCorner, pvCorner, sizeof _alignedCorner);`
+```
+   c0c:  ldr      r2, [fp, #-12]
+   c14:  ldr      r0, [r2]
+   c18:  ldr      r1, [r2, #4]
+   c1c:  ldr      r2, [r2, #8]
+   c20:  add      ip, sp, #108
+   c24:  stmia    ip!, {r0, r1, r2}
+   c3c:  vldr     s4, [sp, #108]
+   c58:  vldr     s6, [sp, #112]
+   c5c:  vldr     s5, [sp, #116]
+```
+base register fp: set at be8: ldr fp, [sp, #24]
+base register ip: set at c20: add ip, sp, #108
+base register r2: set at c0c: ldr r2, [fp, #-12]
+
+#### map.c:806  (DoDrawMap.part.0.isra.0)  `turok_memcpy_unaligned(&_alignedCorner2, pvCorner2, sizeof _alignedCorner2);`
+```
+   c2c:  add      r3, sp, #120
+   c30:  ldr      r0, [lr]
+   c34:  ldr      r1, [lr, #4]
+   c38:  ldr      r2, [lr, #8]
+   c40:  stmia    r3!, {r0, r1, r2}
+```
+base register lr: set at c28: ldr lr, [r3, #4]
+base register r3: set at c2c: add r3, sp, #120
+
+#### romstruc.c:663  (CGameRegion__GetGroundNormal)  `turok_memcpy_unaligned(&_c0, &pThis->m_pCorners[0]->m_vCorner, sizeof _c0);`
+```
+    f8:  ldr      r0, [r2]
+    fc:  ldr      r1, [r2, #4]
+   100:  ldr      r2, [r2, #8]
+   104:  str      r3, [sp, #4]
+   108:  add      r3, sp, #52
+   10c:  stmia    r3!, {r0, r1, r2}
+```
+base register r2: set at 7c: ldr r2, [pc, #240]
+base register r3: set at 108: add r3, sp, #52
+
+#### romstruc.c:664  (CGameRegion__GetGroundNormal)  `turok_memcpy_unaligned(&_c1, &pThis->m_pCorners[1]->m_vCorner, sizeof _c1);`
+```
+   110:  ldr      r0, [ip]
+   114:  ldr      r1, [ip, #4]
+   118:  ldr      r2, [ip, #8]
+   11c:  add      r6, sp, #64
+   120:  stmia    r6!, {r0, r1, r2}
+```
+base register ip: set at 98: ldr ip, [r3, #8]
+base register r6: set at 11c: add r6, sp, #64
+
+#### romstruc.c:665  (CGameRegion__GetGroundNormal)  `turok_memcpy_unaligned(&_c2, &pThis->m_pCorners[2]->m_vCorner, sizeof _c2);`
+```
+    f0:  add      r4, sp, #76
+    f4:  mov      r7, r4
+   124:  ldr      r0, [lr]
+   128:  ldr      r1, [lr, #4]
+   12c:  ldr      r2, [lr, #8]
+   130:  stmia    r7!, {r0, r1, r2}
+```
+base register lr: set at c4: ldr lr, [r3, #12]
+base register r7: set at f4: mov r7, r4
+
+#### romstruc.c:749  (CGameRegion__GetGroundHeight)  `turok_memcpy_unaligned(&vPoint, &pThis->m_pCorners[0]->m_vCorner, sizeof vPoint);`
+```
+   100:  ldr      r0, [r3]
+   104:  ldr      r1, [r3, #4]
+   108:  ldr      r2, [r3, #8]
+   10c:  add      r3, sp, #20
+   110:  stmia    r3!, {r0, r1, r2}
+```
+base register r3: set at e0: ldr r3, [r3, #4]
+
+#### romstruc.c:894  (CGameRegion__GetGroundIntersection)  `turok_memcpy_unaligned(&vCorner, &pThis->m_pCorners[0]->m_vCorner, sizeof vCorner);`
+```
+    6c:  ldrne    r2, [r4, #4]
+    70:  addne    r3, sp, #32
+    74:  ldrne    r0, [r2]
+    78:  ldrne    r1, [r2, #4]
+    7c:  ldrne    r2, [r2, #8]
+    84:  stmiane  r3!, {r0, r1, r2}
+```
+base register r2: set at 6c: ldrne r2, [r4, #4]
+base register r3: set at 70: addne r3, sp, #32
+base register r4: set at 14: mov r4, r0
+
+#### romstruc.c:3212  (CGameObjectInstance__CalculateOrientationMatrix)  `CROMBounds _bnd; turok_memcpy_unaligned(&_bnd, pBounds, sizeof _bnd);`
+```
+    cc:  ldr      r0, [r0]
+    d0:  ldr      r1, [lr, #4]
+    d4:  ldr      r2, [lr, #8]
+    d8:  ldr      r3, [lr, #12]
+    dc:  add      ip, sp, #80
+    e0:  stmia    ip!, {r0, r1, r2, r3}
+    e4:  ldr      r0, [lr, #16]
+    e8:  ldr      r1, [lr, #20]
+    f0:  stmia    ip!, {r0, r1}
+```
+base register ip: set at dc: add ip, sp, #80
+base register lr: set at c4: mov lr, r0
+base register r0: set at bc: add r0, sp, #12
+
+#### scene.c:516  (CScene__WarpPointsReceived)  `turok_memcpy_unaligned(&pThis->m_WarpPoint, &warpPoints[choice], sizeof(pThis->m_WarpPoint));`
+```
+   188:  add      r3, lr, lr, lsl #2
+   18c:  lsl      r3, r3, #2
+   190:  add      r3, r3, #8
+   194:  add      r2, r9, r3
+   198:  ldr      r1, [r9, r3]
+   19c:  ldr      ip, [r2, #8]
+   1a0:  ldr      lr, [r2, #4]
+   1a4:  ldr      r0, [r2, #12]
+   1a8:  add      r3, r5, #95232
+   1ac:  str      r1, [r3, #760]
+   1b0:  str      lr, [r3, #764]
+   1b4:  str      ip, [r3, #768]
+   1b8:  str      r0, [r3, #772]
+   1bc:  ldr      r1, [r2, #16]
+   1c0:  str      r1, [r3, #776]
+```
+base register r2: set at 194: add r2, r9, r3
+base register r3: set at 1a8: add r3, r5, #95232
+base register r9: set at 140: ldr r9, [sp, #68]
+
+#### unicol.c:720  (CCollide__IntersectCylinder)  `turok_memcpy_unaligned(&_vc, pvCenter, sizeof _vc);`
+```
+    14:  ldr      r0, [r1]
+    1c:  ldr      r1, [r1, #4]
+    20:  ldr      r2, [r4, #8]
+    24:  add      lr, sp, #52
+    28:  stmia    lr!, {r0, r1, r2}
+    30:  vldr     s10, [sp, #52]
+    38:  vldr     s8, [sp, #60]
+```
+base register lr: set at 24: add lr, sp, #52
+base register r1: function argument (not written before)
+base register r4: set at 4: mov r4, r1
+
+#### wallcoll.c:30  (CLine__Construct)  `turok_memcpy_unaligned(&pThis->m_vPt[0], pvPt1, sizeof pThis->m_vPt[0]) ;`
+```
+    40:  str      lr, [r0]
+    44:  str      ip, [r0, #4]
+    48:  str      r3, [r0, #8]
+```
+base register r0: function argument (not written before)
+
+#### wallcoll.c:31  (CLine__Construct)  `turok_memcpy_unaligned(&pThis->m_vPt[1], pvPt2, sizeof pThis->m_vPt[1]) ;`
+```
+    4c:  ldr      ip, [r2]
+    50:  ldr      r1, [r2, #4]
+    54:  ldr      r3, [r2, #8]
+    78:  str      ip, [r0, #12]
+    7c:  str      r1, [r0, #16]
+    80:  str      r3, [r0, #20]
+```
+base register r0: function argument (not written before)
+base register r2: function argument (not written before)
+
+#### wradcol.c:77  (CWallRadiusCollision2__Recurse)  `turok_memcpy_unaligned(&_vca, p_wc->pvCornerA, sizeof _vca);`
+```
+    f4:  add      r3, sp, #40
+    fc:  ldr      r0, [ip]
+   100:  ldr      r1, [ip, #4]
+   104:  ldr      r2, [ip, #8]
+   10c:  stmia    r3!, {r0, r1, r2}
+```
+base register ip: set at e4: ldr ip, [r7, #-12]
+base register r3: set at f4: add r3, sp, #40
+
+#### wradcol.c:78  (CWallRadiusCollision2__Recurse)  `turok_memcpy_unaligned(&_vcb, p_wc->pvCornerB, sizeof _vcb);`
+```
+   120:  ldr      r0, [lr]
+   124:  ldr      r1, [lr, #4]
+   128:  ldr      r2, [lr, #8]
+   12c:  stmia    r3!, {r0, r1, r2}
+```
+base register lr: set at f0: ldr lr, [r2, #4]
+base register r3: set at f4: add r3, sp, #40
+
+
 ## citro3d version pin for the right-eye command-list replay
 
 `eyeListOpen` / `eyeListClose` (port/fast3d/gfx_citro3d.cpp) call citro3d's internal `C3Di_UpdateContext`
