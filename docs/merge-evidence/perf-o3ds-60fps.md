@@ -154,3 +154,13 @@ runtime effect is none.
   romstruc.c; the header) on this branch and carry them only on `hw-soak` (rebased onto master), which
   shrinks the engine-source diff and keeps `hw-soak` deletable in one step, at the cost of a larger
   `hw-soak` patch to maintain. Object-identity (verify_identical) should be rerun after either.
+
+## Old 3DS hardware evidence (appliance, stereo on, harness builds; 2026-12-08/09)
+
+- **Texture residency under stress** (`TEXPOOL_STRESS=1`: every evictable texture not used this frame is evicted every frame), perf/o3ds-60fps 9e7d840, standing camera, capture frame 600:
+  - warp 2000: capture IDENTICAL to the normal build; `[memw] evicted=30581 untex=0 texOOM=0 regFail=0`.
+  - warp 4008: capture IDENTICAL to the normal build; `[memw] evicted=23897 untex=0 texOOM=0 regFail=0`.
+- **Right-eye command-list replay (item 33)**, standing captures (pre-cleanup build with the A/B arms, 2026-12-08): left eye base vs replay IDENTICAL; right eye replay vs per-draw path with the same math IDENTICAL; right eye old path vs replay mae 0.012, 0.004 % of pixels over threshold, max delta 16 (rounding).
+- **15-min intro→attract soak** on 82cfbdd (audio_voices 1): every `[memw]` line texOOM=0, untex=0, regFail=0, mainBigKB ≥ 4255; paired timedemo vs a91f5fc: cpu +0.12 ms, standing capture IDENTICAL.
+- **Shader binary**: `picasso tgfx_native.v.pica` + `bin2s -H` reproduces the committed `tgfx_native_shbin.h`; the Makefile assembles the shipped shader from the `.pica` source on every build.
+- **Not covered**: mono (3D slider down) captures — slider position is physical; owed to the owner's look-test.
