@@ -94,14 +94,6 @@ int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does no
                                         GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
                                         Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
 #endif
-int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE known magenta triangle through the
-                                        native Citro3D program/BufInfo/AttrInfo path at the end of every frame;
-                                        2 = draw a full-screen TEXTURED quad instead (REPLACE(TEXTURE0) over an
-                                        8x8 quadrant image), which is the only observation that can confirm the
-                                        N64->PICA texture decode/tile/channel order on the GPU (3DS-4). This is
-                                        the only way to observe the native draw machinery on device before the
-                                        world path is wired into gfx_citro3d's command stream (3DS-3b). 0 = OFF
-                                        (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
 int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
 int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
 int   g_cfg_bake_swz      = 0;       /* Phase 5b (wiring step 3): 1 = consume the PRE-SWIZZLED texture bake (tools/bake_3ds.py --emit-swz) — a hit is C3D_TexInit(fmt) + memcpy instead of decode->tile. Default 0: the 39 MiB RGBA8 / 17 MiB 16-bit payloads are the same open flash-size decision as the linear bake. turok.cfg `bake_swz`; $TUROK_BAKE_SWZ overrides, $TUROK_BAKE_SWZPFX names the file prefix. */
@@ -613,7 +605,6 @@ static const CfgKey s_keys[] = {
     { "bake_mesh",         CK_BOOL, CC_DEV, 0, &g_cfg_bake_mesh },
     { "bake_swz",          CK_BOOL, CC_DEV, 0, &g_cfg_bake_swz },
     /* native renderer levers */
-    { "nativedrawprobe",   CK_INT,  CC_DEV, 0, &g_cfg_nativedrawprobe },
     { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
     { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
     { "nativefog",         CK_INT,  CC_DEV, 0, &g_cfg_nativefog },
