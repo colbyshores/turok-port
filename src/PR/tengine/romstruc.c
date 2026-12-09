@@ -8898,6 +8898,11 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					// This function in "cinecam.cpp"
 					frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
 
+#ifdef PLATFORM_PORT
+					/* SIMGATE: animation, movement and collision advance on logic ticks only; the draw
+					 * below interpolates the pose and position between ticks. */
+					if (g_turok_logic_tick)
+#endif
 					if (pThis->m_asCurrent.m_pceAnim)
 					{ HWI_BEGIN(_hw_adv)
 						CGameObjectInstance__Advance(pThis);
