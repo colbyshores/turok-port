@@ -3,9 +3,10 @@
  *
  * Pipeline summary:
  *   - tgfx_c3d.c (the native renderer's 3DS HAL) queues each draw here (gfx_citro3d_native_queue*): the
- *     vertices go into a fixed 10-float layout (pos4, uv2, rgba4) in a linearAlloc streaming VBO and a
- *     DrawCmd records the vbo range, viewport and the retained native material. Nothing is drawn while
- *     the frame is recorded.
+ *     vertices go into a linearAlloc streaming buffer in the draw's own format (VF_MESH or VF_DYN; a
+ *     static mesh's span is resident in the linear heap instead) and a DrawCmd records the vertex range,
+ *     its format, the viewport and the retained native material. Nothing is drawn while the frame is
+ *     recorded.
  *   - At end_frame the recorded command list is replayed once per eye, changing only the vertex-shader
  *     `transform` uniform (panel rotation * depth remap * per-eye stereo shear). The right eye resubmits
  *     the left eye's GPU command list.
@@ -83,14 +84,28 @@ extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3
 // Tunables
 // ---------------------------------------------------------------------------
 
-#define VBO_FLOATS_PER_VTX 10        // pos4 + uv2 + rgba4
-#define VBO_MAX_VERTS      (64 * 1024)   // ~2.8 MB. Measured peak is ~6K verts/frame (busy combat),
-                                         // so 64K is a ~10x overflow margin while freeing ~8 MB of the
-                                         // linear heap vs the old 256K — that wasted 8 MB was the
-                                         // building-interior OOM ("scratch ram"): bakes pushed free heap
-                                         // to ~1.7 MB and the next texture upload failed → dropped geometry.
-                                         // Watch vpeak=N/65536 in the heartbeat; raise only if it nears cap.
-#define VBO_BYTES          (VBO_MAX_VERTS * VBO_FLOATS_PER_VTX * sizeof(float))
+#define VBO_FLOATS_PER_VTX 10        // compatibility format: pos4 + uv2 + rgba4 floats
+
+// Vertex formats. Every draw reads three attributes (v0 position, v1 texcoord, v2 colour) from one
+// buffer registered at the linear heap base, so a vertex at pointer p is index (p - base) / stride in
+// its format. The formats differ in two registers only: the attribute types and buffer 0's stride.
+//   VF_COMPAT  10 floats, 40 bytes: the compatibility program's clip-space vertices.
+//   VF_MESH    TGfxVtxN64, 16 bytes: s16 x,y,z,1  s16 s,t  u8 cn[4]     (TGFX3DS_VF_MESH)
+//   VF_DYN     TGfxVtxDyn, 24 bytes: float x,y,z  float u,v  u8 rgba[4] (TGFX3DS_VF_DYN)
+// The native program receives the same float values from MESH and DYN as it would from floats: the
+// PICA converts s16 and u8 components exactly and fills a missing w with 1.
+enum { VF_COMPAT = 0, VF_MESH = 1, VF_DYN = 2, VF_COUNT = 3, VF_NONE = 0xFF };   // keep in sync with turok_gfx.h
+#define VF_STRIDE_COMPAT   (VBO_FLOATS_PER_VTX * sizeof(float))
+#define VF_STRIDE_MESH     16u
+#define VF_STRIDE_DYN      24u
+#define VF_STRIDE_LCM      240u          // the streaming buffer starts on a multiple of every stride
+
+// The streaming buffer holds a frame's dynamic draws and the meshes without a resident span (morph
+// destinations, meshes refused a span); static meshes are drawn in place. It is sized in vertices of
+// the widest native format, so it holds at least VBO_MAX_VERTS native vertices of any mix: 1,536 KB
+// of linear heap. A full buffer rejects the draw (sVboOverflow), so the margin is deliberate.
+#define VBO_MAX_VERTS      (64 * 1024)
+#define VBO_BYTES          (VBO_MAX_VERTS * VF_STRIDE_DYN)
 
 #define MAX_DRAW_CMDS      16384
 #define TEX_POOL_SIZE      4096
@@ -189,7 +204,7 @@ struct ShaderProgram {
 // ---------------------------------------------------------------------------
 
 typedef struct {
-    uint32_t vboOffset;        // first vertex in the streaming VBO
+    uint32_t vboOffset;        // first vertex, as an index in the format `vf` from the linear heap base
     uint32_t vertCount;        // 3 * num_tris
     struct ShaderProgram *prg;
     uint32_t stageConst[6];    // per-STAGE TEV constants (ABGR8), composed per draw
@@ -238,6 +253,7 @@ typedef struct {
     bool     bottom;           // ★ 3DS: this draw is BOTTOM-screen content (the gamepad-rebind touch buttons),
                                // bracketed by the game's G_NOOP 0xB077 marker. Routed to sBottom in end_frame
                                // (replayBottom) and SKIPPED on every top-screen pass so it never shows up top.
+    uint8_t  vf;               // VF_*: the vertex format of the span (0 = VF_COMPAT, what a memset leaves)
     uint16_t natIdx;           // ★ GBI-free 3DS-3b: 0 = an ordinary Fast3D clip-space draw; else 1+sNatDraws[] —
                                // a NATIVE (object-space attributes, own program) draw. Recorded during the record
                                // phase and executed by replayRange IN STREAM ORDER (that ordering is the whole
@@ -286,16 +302,46 @@ static int natdraw_reserve(int need) {
     return 1;
 }
 
-static float *sVbo = NULL;     // linearAlloc streaming VBO (40-byte-aligned relative to the linear heap base)
+static float *sVbo = NULL;     // linearAlloc streaming buffer; starts VF_STRIDE_LCM-aligned from the linear heap base
 static void  *sVboRaw = NULL;  // pointer to hand back to linearFree
-static uint32_t sVboFirst = 0; // sVbo as a vertex index from the linear heap base (set once at init)
+static uint32_t sVboFirst = 0; // sVbo as a VF_COMPAT vertex index from the linear heap base (set once at init)
+static uint32_t sVboFirstMesh = 0, sVboFirstDyn = 0;   // the same position as a VF_MESH / VF_DYN index
 extern "C" u32 __ctru_linear_heap;
 extern "C" void tgfx_c3d_exp_retire(void);
-extern "C" uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern "C" uint32_t gfx_citro3d_lin_first(const void *p);   // libctru: virtual base of the linear heap
 static uintptr_t sLinBase = 0;
-static uint32_t sVboIdx = 0;   // verts written this frame
+static uint32_t sVboOff = 0;   // bytes written this frame
 static bool sVboOverflow = false;
+
+// Reserve `nverts` vertices of `stride` bytes at the next multiple of `stride`. `firstBase` is sVbo's
+// index in that stride. Returns the write pointer and the span's first index, or NULL when full.
+// Callers pass a constant stride, so the divisions compile to multiplies.
+static inline void *vboReserve(uint32_t stride, uint32_t firstBase, uint32_t nverts, uint32_t *first) {
+    uint32_t off = sVboOff + stride - 1;
+    off -= off % stride;
+    if (off + nverts * stride > VBO_BYTES) { sVboOverflow = true; return NULL; }
+    *first = firstBase + off / stride;
+    sVboOff = off + nverts * stride;
+    return (char *)sVbo + off;
+}
+
+// The vertex format the GPU holds. citro3d's attribute and buffer records (sAttrInfo, sBufInfo: its own
+// context copies) are edited in place together with the two register writes, so a later re-send by
+// citro3d (it re-sends the attribute record on every program switch) carries the same values.
+static C3D_AttrInfo *sAttrInfo;
+static C3D_BufInfo  *sBufInfo;
+static u32 sVfFmt[VF_COUNT];   // GPUREG_ATTRIBBUFFERS_FORMAT_LOW per format
+static u32 sVfCfg[VF_COUNT];   // GPUREG_ATTRIBBUFFER0_CONFIG2 per format
+static unsigned sVfCur = VF_NONE;
+// Out of line: a frame switches format a handful of times, and the replay loop stays small.
+static __attribute__((noinline)) void vtxFormatSet(unsigned vf) {
+    sVfCur = vf;
+    sAttrInfo->flags[0] = sVfFmt[vf];
+    sBufInfo->buffers[0].flags[1] = sVfCfg[vf];
+    GPUCMD_AddWrite(GPUREG_ATTRIBBUFFERS_FORMAT_LOW, sVfFmt[vf]);
+    GPUCMD_AddWrite(GPUREG_ATTRIBBUFFER0_CONFIG2, sVfCfg[vf]);
+}
+static inline void vtxFormat(unsigned vf) { if (vf != sVfCur) vtxFormatSet(vf); }
 
 // Direction of the hardware fog depth index (near/far) for the fixed-function FogLut.
 static bool    sFogZFlip = false;
@@ -788,61 +834,63 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
 static C3D_Mtx sMonoTf;
 
 // ---------------------------------------------------------------------------
-// ★ GBI-free 3DS-3b — record a NATIVE draw into the command stream.
+// Record a native draw into the command stream.
 // ---------------------------------------------------------------------------
-// Called from tgfx_c3d.c (the HAL's 3DS backend) during the RECORD phase. It writes `nverts` vertices
-// into the SAME streaming VBO the Fast3D route uses, in the SAME 10-float layout (pos4 + uv2 + rgba4),
-// and records a DrawCmd that replayRange executes in stream order.
+// Called from tgfx_c3d.c during the record phase. It copies `nverts` vertices into the streaming buffer
+// in their own format (VF_MESH or VF_DYN) and records a DrawCmd that replayRange executes in stream
+// order.
 //
-// ★ WHY THE SHARED VBO AND NOT A PRIVATE ONE. 3DS-3a drew through a retained per-mesh C3D_BufInfo and
-// measurably rasterized only when it ran AFTER the bottom-screen pass; swapping citro3d's global
-// AttrInfo/BufInfo mid-frame was one of the two surviving suspects (vault
-// citro3d-bufinfo-edits-after-the-first-draw-are-never-sent). Writing into sVbo instead means the native
-// draw runs against the single global AttrInfo/BufInfo that gfx_citro3d_init installed once, so that
-// suspect is REMOVED from the experiment rather than debugged.
+// One buffer record serves every draw: all spans are addressed from the single buffer at the linear
+// heap base, and a change of format rewrites two registers (vtxFormat). citro3d's records are never
+// swapped for a private per-mesh one (vault citro3d-bufinfo-edits-after-the-first-draw-are-never-sent).
 //
-// ★ UNITS DIFFER PER DRAW BECAUSE THE PROGRAM DIFFERS. Vertices in this range carry RAW object-space
-// attribute values (s16 position, s16 10.5 texcoord, u8 colour as 0..255 floats) because the native
-// vshader is the stage that knows about them (it applies mvp / inv255 / uvx). Fast3D ranges of the same
-// buffer carry clip-space positions for its own program. A draw never mixes the two.
+// Units differ per draw because the program differs: a native span carries raw object-space attribute
+// values (position, 10.5 texcoord, 0..255 colour) for the native program, which applies mvp / inv255 /
+// uvx; a compatibility span carries clip-space floats. A draw never mixes the two.
 //
-// ★ NO INDEX BUFFER. The native mesh has one, but DrawElements' index list is per-draw and would have to
-// be rebased onto this frame's VBO offset (u16, and sVbo holds far more than 64K verts), so the queued
-// path is DrawArrays like every other draw in this backend — the caller expands.
-/* Linear-heap vertex addressing: one BufInfo at the heap base, stride 40, so a vertex at pointer p is
- * index (p - base) / 40. Both helpers run at allocation time only; draw time never divides. */
-extern "C" uint32_t gfx_citro3d_lin_pad(const void *raw) {
-    if (!sLinBase || (uintptr_t)raw < sLinBase) return 0xFFFFFFFFu;
-    uint32_t r = (uint32_t)(((uintptr_t)raw - sLinBase) % (VBO_FLOATS_PER_VTX * sizeof(float)));
-    return r ? (uint32_t)(VBO_FLOATS_PER_VTX * sizeof(float)) - r : 0;
-}
+// No index buffer: a DrawElements index list would have to be rebased onto the frame's buffer offset
+// (u16 indices, and the heap holds far more than 64K vertices), so the queued path is DrawArrays and
+// the caller de-indexes.
+/* A resident VF_MESH span is addressed from the one buffer at the linear heap base: the vertex at pointer
+ * p is index (p - base) / 16. Runs at allocation time only; draw time never divides. linearAlloc aligns
+ * to 128 bytes from a page-aligned base, so its pointers are always representable. */
 extern "C" uint32_t gfx_citro3d_lin_first(const void *p) {   // 0xFFFFFFFF if not representable
     uintptr_t o;
     if (!sLinBase || (uintptr_t)p < sLinBase) return 0xFFFFFFFFu;
     o = (uintptr_t)p - sLinBase;
-    return (o % (VBO_FLOATS_PER_VTX * sizeof(float))) ? 0xFFFFFFFFu : (uint32_t)(o / (VBO_FLOATS_PER_VTX * sizeof(float)));
+    return (o % VF_STRIDE_MESH) ? 0xFFFFFFFFu : (uint32_t)(o / VF_STRIDE_MESH);
 }
 
-// v != NULL: copy `nverts` into the streaming VBO. v == NULL: the span is already resident in the linear
-// heap at vertex index `retFirst` (see gfx_citro3d_lin_first); nothing is copied.
-static int native_queue_impl(const float *v, uint32_t retFirst, int nverts, const float *mp,
+// v != NULL: copy `nverts` vertices of format `vf` (VF_MESH or VF_DYN) into the streaming buffer.
+// v == NULL: the VF_MESH span is already resident in the linear heap at vertex index `retFirst`
+// (see gfx_citro3d_lin_first); nothing is copied.
+static int native_queue_impl(const void *v, unsigned vf, uint32_t retFirst, int nverts, const float *mp,
                              uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                              int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
     DrawCmd *c; NatDraw *nd;
     if (!mp || nverts <= 0) return 0;
     if (sCmdCount >= MAX_DRAW_CMDS || !natdraw_reserve(sNatDrawCount + 1)) return 0;
-    if (v && sVboIdx + (uint32_t)nverts > VBO_MAX_VERTS) { sVboOverflow = true; return 0; }
     HWF_BEGIN(_hw_q)                        // INSTR: VBO copy + cmd record (accepted draws only)
-    if (v) memcpy(&sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX], v,
-                  (size_t)nverts * VBO_FLOATS_PER_VTX * sizeof(float));
+    if (v) {
+        void *dst;
+        if (vf == VF_MESH) {
+            dst = vboReserve(VF_STRIDE_MESH, sVboFirstMesh, (uint32_t)nverts, &retFirst);
+            if (dst) memcpy(dst, v, (size_t)nverts * VF_STRIDE_MESH);
+        } else {
+            dst = vboReserve(VF_STRIDE_DYN, sVboFirstDyn, (uint32_t)nverts, &retFirst);
+            if (dst) memcpy(dst, v, (size_t)nverts * VF_STRIDE_DYN);
+        }
+        if (!dst) return 0;
+    }
     nd = &sNatDraws[sNatDrawCount];
     memcpy(nd->mp, mp, 16 * sizeof(float));
     nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
     nd->matIdx = matIdx;
     c = &sCmds[sCmdCount++];
     memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
-    c->vboOffset = v ? sVboFirst + sVboIdx : retFirst;
+    c->vboOffset = retFirst;
     c->vertCount = (uint32_t)nverts;
+    c->vf = (uint8_t)vf;
     c->tex0 = c->tex1 = -1;
     c->natIdx = (uint16_t)(sNatDrawCount + 1);
     c->vpX = (int16_t)vpX; c->vpY = (int16_t)vpY; c->vpW = (int16_t)vpW; c->vpH = (int16_t)vpH;
@@ -853,21 +901,21 @@ static int native_queue_impl(const float *v, uint32_t retFirst, int nverts, cons
     if (sc) { c->scX = (int16_t)sc[0]; c->scY = (int16_t)sc[1];
               c->scW = (int16_t)sc[2]; c->scH = (int16_t)sc[3]; c->scissorOn = true; }
     else    { c->scissorOn = false; }
-    sNatDrawCount++; if (v) sVboIdx += (uint32_t)nverts;
+    sNatDrawCount++;
     HWF_END(HWB_VBO, _hw_q);
     HWI_CNT(HWC_DRAWS, 1); HWI_CNT(HWC_VERTS, nverts);
     return 1;
 }
-extern "C" int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+extern "C" int gfx_citro3d_native_queue(const void *v, int vf, int nverts, const float *mp,
                                       uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                       int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
-    if (!v) return 0;
-    return native_queue_impl(v, 0, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
+    if (!v || (vf != VF_MESH && vf != VF_DYN)) return 0;
+    return native_queue_impl(v, (unsigned)vf, 0, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
 }
 extern "C" int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const float *mp,
                                       uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                       int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx) {
-    return native_queue_impl(NULL, first, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
+    return native_queue_impl(NULL, VF_MESH, first, nverts, mp, color, flags, tex, us, vs, vpX, vpY, vpW, vpH, sc, matIdx);
 }
 
 /* Select compatibility and tell the native backend's program owner. Every
@@ -957,6 +1005,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             C3D_CullFace(GPU_CULL_NONE);
             C3D_DepthMap(true, 0.0f, 1.0f);
             C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_DEPTH);
+            vtxFormat(cmd->vf);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             /* ★ gray-world root cause (exp/fog-lut, device-measured): this path programs the depth
              * MAP and TEST directly, bypassing BOTH dedup shadows. Dropping only the Fast3D shadow
@@ -975,12 +1024,10 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             continue;
         }
         if (cmd->natIdx) {
-            /* ★ GBI-free 3DS-3b — a NATIVE draw, executed here so it lands in stream order (the reason
-             * 3DS-3a could not simply draw at record time). The viewport is this cmd's own; the vertex
-             * fetch uses the global AttrInfo/BufInfo over sVbo, which is exactly what the vertices were
-             * written for; the PROGRAM + its vertex uniforms come from tgfx_c3d.c. Nothing global is
-             * swapped, so the Fast3D path's state is untouched — but its shadows are dropped afterwards
-             * either way (the program changed), which is why cmdStateInvalidate() runs after the draw. */
+            /* A native draw, executed here so it lands in stream order. The viewport is this cmd's own;
+             * the vertex fetch reads the one buffer record in the cmd's vertex format (vtxFormat); the
+             * program and its vertex uniforms come from tgfx_c3d.c. The compatibility path's state
+             * shadows are dropped afterwards (the program changed): cmdStateInvalidate() after the draw. */
             const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
             /* `fogwas` is the SHADOW at entry, i.e. what the FogLut was doing to THIS draw before the
              * disown below. It is in the trace line for one reason: the 3DS-6 diagnosis of the invisible
@@ -1049,6 +1096,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
                 C3D_DepthTest(true, GPU_LESS, GPU_WRITE_ALL);
             }
             { HWF_BEGIN(_hw_d)
+              vtxFormat(cmd->vf);
               C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
               HWF_END(HWB_DCALL, _hw_d); }
             if (afterClear) tgfx_mat_invalidate_depth();
@@ -1090,6 +1138,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
         applyCmdState(cmd);
         sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
         { HWF_BEGIN(_hw_d)
+          vtxFormat(cmd->vf);
           C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
           HWF_END(HWB_DCALL, _hw_d); }
         tgfx_c3d_texbind_invalidate();   // a Fast3D draw bound its own unit 0
@@ -1131,6 +1180,7 @@ static bool replayBottom(void) {
         if (!cmd->bottom || cmd->fbOp == 1 || cmd->clearDepth) continue;
         if (cmd->tex0 > 0 && !cmd->fbBind && !sTexValid[cmd->tex0]) continue;
         applyCmdState(cmd);
+        vtxFormat(cmd->vf);
         C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
     }
     return true;
@@ -1166,13 +1216,13 @@ static bool prevSceneEnsure(void) {
 // for the eye blit (orient 0, full tex) AND the copy_framebuffer snapshot, which un-rotates the physical
 // scene into the logical orientation the fisheye samples in (native 320×220), excluding the POT padding.
 static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float v1, int vpW, int vpH) {
-    if (sVboIdx + 6 > VBO_MAX_VERTS) { sVboOverflow = true; return; } // flag it (was a silent skip)
+    uint32_t first;
+    float *d = (float *)vboReserve(VF_STRIDE_COMPAT, sVboFirst, 6, &first);
+    if (!d) return;
     static const float corner[6][2] = {  // fullscreen NDC quad (2 tris)
         {-1,-1}, { 1,-1}, { 1, 1},
         {-1,-1}, { 1, 1}, {-1, 1},
     };
-    uint32_t base = sVboIdx;
-    float *d = &sVbo[(size_t)base * VBO_FLOATS_PER_VTX];
     for (int i = 0; i < 6; i++) {
         float x = corner[i][0], y = corner[i][1];
         float fx = (x < 0.f) ? 0.f : 1.f, fy = (y < 0.f) ? 0.f : 1.f;  // 0..1 within the quad
@@ -1185,7 +1235,6 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
         d[6] = d[7] = d[8] = d[9] = 1.f;                         // rgba
         d += VBO_FLOATS_PER_VTX;
     }
-    sVboIdx += 6;
     C3D_Mtx idn; Mtx_Identity(&idn);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, &idn);
     C3D_TexEnv *env = C3D_GetTexEnv(0);
@@ -1200,7 +1249,8 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
     if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; } // never fog the flat blit
     C3D_SetViewport(0, 0, vpW, vpH);   // eye = TOP_W×TOP_H; the verbatim scene capture = the full 256×512 tex
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-    C3D_DrawArrays(GPU_TRIANGLES, sVboFirst + base, 6);
+    vtxFormat(VF_COMPAT);
+    C3D_DrawArrays(GPU_TRIANGLES, first, 6);
     /* This blit programmed TEV/depth/blend/alpha directly; the lens draw and the next Fast3D draw must
      * re-apply both shadows, or they inherit the blit's REPLACE(TEXTURE0) chain and depth-off state. */
     cmdStateInvalidate();
@@ -1210,6 +1260,24 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
 // ---------------------------------------------------------------------------
 // Frame lifecycle
 // ---------------------------------------------------------------------------
+
+// The two register values of each vertex format, built by citro3d's own encoders.
+static void vtxFormatInit(void) {
+    static const struct { GPU_FORMATS fmt[3]; uint8_t n[3]; uint8_t stride; } k[VF_COUNT] = {
+        { { GPU_FLOAT, GPU_FLOAT, GPU_FLOAT },         { 4, 2, 4 }, VF_STRIDE_COMPAT },
+        { { GPU_SHORT, GPU_SHORT, GPU_UNSIGNED_BYTE }, { 4, 2, 4 }, VF_STRIDE_MESH },
+        { { GPU_FLOAT, GPU_FLOAT, GPU_UNSIGNED_BYTE }, { 3, 2, 4 }, VF_STRIDE_DYN },
+    };
+    for (int i = 0; i < VF_COUNT; i++) {
+        C3D_AttrInfo ai; C3D_BufInfo bi;
+        AttrInfo_Init(&ai);
+        for (int a = 0; a < 3; a++) AttrInfo_AddLoader(&ai, a, k[i].fmt[a], k[i].n[a]);
+        BufInfo_Init(&bi);
+        BufInfo_Add(&bi, sLinBase ? (const void *)sLinBase : (const void *)sVbo, k[i].stride, 3, 0x210);
+        sVfFmt[i] = ai.flags[0];
+        sVfCfg[i] = bi.buffers[0].flags[1];
+    }
+}
 
 static void setupPipeline(void) {
     bindCompatProgram();
@@ -1221,6 +1289,8 @@ static void setupPipeline(void) {
     C3D_BufInfo *bi = C3D_GetBufInfo();
     BufInfo_Init(bi);
     BufInfo_Add(bi, sLinBase ? (const void *)sLinBase : (const void *)sVbo, VBO_FLOATS_PER_VTX * sizeof(float), 3, 0x210);
+    sAttrInfo = ai; sBufInfo = bi;
+    sVfCur = VF_COMPAT;   // both records are queued for a full re-send in this format
     C3D_CullFace(GPU_CULL_NONE); // Fast3D handles winding
     tgfx_mat_invalidate_cull();  // we just wrote cull directly; the native shadow must re-assert it next draw
     // Literal-source white texture on the always-free unit 2 (see sWhiteTex).
@@ -1273,14 +1343,21 @@ static void gfx_citro3d_init(void) {
 
     { extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx3ds] c3d_init: VBO alloc"); }
     sLinBase = (uintptr_t)__ctru_linear_heap;
-    sVboRaw = linearAlloc(VBO_BYTES + VBO_FLOATS_PER_VTX * sizeof(float));
-    sVbo = NULL; sVboFirst = 0;
+    sVboRaw = linearAlloc(VBO_BYTES + VF_STRIDE_LCM);
+    sVbo = NULL; sVboFirst = sVboFirstMesh = sVboFirstDyn = 0;
     if (sVboRaw) {
-        uint32_t pad = gfx_citro3d_lin_pad(sVboRaw);
-        if (pad == 0xFFFFFFFFu) { sLinBase = 0; pad = 0; }   // no heap base: BufInfo falls back to sVbo, first = 0
-        sVbo = (float *)((char *)sVboRaw + pad);
-        if (sLinBase) sVboFirst = gfx_citro3d_lin_first(sVbo);
+        uint32_t off = 0;
+        if (sLinBase && (uintptr_t)sVboRaw >= sLinBase) {
+            off = (uint32_t)((uintptr_t)sVboRaw - sLinBase) + (VF_STRIDE_LCM - 1);
+            off -= off % VF_STRIDE_LCM;
+            sVbo = (float *)(sLinBase + off);
+        } else {
+            sLinBase = 0;                // no heap base: the buffer record falls back to sVbo, first = 0
+            sVbo = (float *)sVboRaw;
+        }
+        sVboFirst = off / VF_STRIDE_COMPAT; sVboFirstMesh = off / VF_STRIDE_MESH; sVboFirstDyn = off / VF_STRIDE_DYN;
     }
+    vtxFormatInit();
     /* turok.cfg stereo_z/stereo_w overrides + stereo_strength + stereo_swap — on-device 3D tuning without a
      * rebuild (stereo is only visible on real hardware). Also re-callable live from the options submenu. */
     turok3dsRefreshStereo();
@@ -1331,7 +1408,7 @@ static void gfx_citro3d_start_frame(void) {
         sInFrame = true;
         tgfx_c3d_exp_retire();   // SYNCDRAW returned: the GPU is idle, retained spans freed since the last frame are dead
     }
-    sVboIdx = 0;
+    sVboOff = 0;
     sCmdCount = 0;
     sNatDrawCount = 0;
     tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
@@ -1367,6 +1444,7 @@ static bool eyeListOpen(void) {
     bindCompatProgram();    // a program switch is pending whichever program draws first
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);   // the fog-unit register is re-sent inside
     sCurFogOn = false;
+    sVfCur = VF_NONE;       // and so are the two vertex-format registers, by the first draw
     return true;
 }
 
@@ -1405,13 +1483,54 @@ static void cmdDumpWrite(const u32 *words, u32 n) {
 }
 // The list names its vertices and textures by address, so equal words do not prove equal draws. This walks
 // the dumped list and writes, per GPUREG_DRAWARRAYS, six words to sdmc:/3ds/turok/cmddata_<N>.log:
-// draw ordinal, first vertex, vertex count, and FNV-1a hashes of the vertex bytes and of the level-0 image
-// of each enabled texture unit (0 = unit off). Vertices are addressed as this backend lays them out: one
-// buffer at the linear heap base, 40 bytes each. tools/pica_cmd_diff.py `data` compares two such files.
+// draw ordinal, first vertex, vertex count, and FNV-1a hashes of the vertex values and of the level-0 image
+// of each enabled texture unit (0 = unit off). tools/pica_cmd_diff.py `data` compares two such files.
 extern "C" u32 osConvertVirtToPhys(const void *vaddr);   // libctru
-static u32 cmdDumpHash(const u8 *p, u32 n) {
-    u32 h = 2166136261u;
+static u32 cmdDumpHashMore(u32 h, const u8 *p, u32 n) {
     while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+static u32 cmdDumpHash(const u8 *p, u32 n) { return cmdDumpHashMore(2166136261u, p, n); }
+// The vertex hash covers what the vertex shader receives, not the stored bytes, so builds that store a
+// stream in different formats hash equal exactly when the streams are equal: per vertex the ten floats
+// v0.xyzw, v1.xy, v2.xyzw. The fetch follows the PICA loader from the dumped registers: buffer 0's
+// components in permutation order, each aligned to its element size, integer components converted to
+// float, and a component the format does not supply left at its default (0, or 1 for w).
+static u32 cmdDumpVtxHash(const u32 *reg, u32 first, u32 cnt) {
+    static const u8 esz[4] = { 1, 1, 2, 4 };   // GPU_BYTE, GPU_UNSIGNED_BYTE, GPU_SHORT, GPU_FLOAT
+    const u64 fmt = reg[GPUREG_ATTRIBBUFFERS_FORMAT_LOW] | ((u64)(reg[GPUREG_ATTRIBBUFFERS_FORMAT_HIGH] & 0xFFFF) << 32);
+    const u32 cfg2 = reg[GPUREG_ATTRIBBUFFER0_CONFIG2];
+    const u64 perm = reg[GPUREG_ATTRIBBUFFER0_CONFIG1] | ((u64)(cfg2 & 0xFFFF) << 32);
+    const u32 stride = (cfg2 >> 16) & 0xFF, ncomp = cfg2 >> 28;
+    const u32 off = (reg[GPUREG_ATTRIBBUFFERS_LOC] << 3) + reg[GPUREG_ATTRIBBUFFER0_OFFSET]
+                  - osConvertVirtToPhys((const void *)sLinBase);
+    if (!sLinBase || off >= 0x08000000u) return 0;
+    const u8 *base = (const u8 *)(sLinBase + off);
+    u32 h = 2166136261u;
+    for (u32 i = 0; i < cnt; i++) {
+        const u8 *p = base + (size_t)(first + i) * stride;
+        float a[3][4] = { { 0.f, 0.f, 0.f, 1.f }, { 0.f, 0.f, 0.f, 1.f }, { 0.f, 0.f, 0.f, 1.f } };
+        u32 o = 0;
+        for (u32 c = 0; c < ncomp; c++) {
+            const u32 id = (u32)(perm >> (4 * c)) & 0xF;
+            if (id >= 12) { o = ((o + 3) & ~3u) + (id - 11) * 4; continue; }   // a padding component
+            const u32 f = (u32)(fmt >> (4 * id)) & 0xF, type = f & 3, n = (f >> 2) + 1, sz = esz[type];
+            o = (o + sz - 1) & ~(sz - 1);
+            for (u32 j = 0; j < n; j++, o += sz) {
+                float v; s16 w;
+                switch (type) {
+                    case 0:  v = (float)(s8)p[o]; break;
+                    case 1:  v = (float)p[o]; break;
+                    case 2:  memcpy(&w, p + o, 2); v = (float)w; break;
+                    default: memcpy(&v, p + o, 4); break;
+                }
+                if (id < 3) a[id][j] = v;
+            }
+        }
+        const float ten[10] = { a[0][0], a[0][1], a[0][2], a[0][3], a[1][0], a[1][1],
+                                a[2][0], a[2][1], a[2][2], a[2][3] };
+        h = cmdDumpHashMore(h, (const u8 *)ten, sizeof ten);
+    }
     return h;
 }
 static u32 cmdDumpTexHash(u32 addr, u32 dim, u32 type) {
@@ -1435,6 +1554,12 @@ static void cmdDumpWriteData(const u32 *w, u32 n) {
     if (!f) return;
     u32 reg[0x300];
     memset(reg, 0, sizeof reg);
+    // The vertex buffer's location and component order are sent once per frame, in front of the list.
+    // The attribute types and the stride are not seeded: the list has to set them before its first
+    // draw, because the right eye resubmits it over whatever format the left eye ended in.
+    reg[GPUREG_ATTRIBBUFFERS_LOC] = sBufInfo->base_paddr >> 3;
+    reg[GPUREG_ATTRIBBUFFER0_OFFSET] = sBufInfo->buffers[0].offset;
+    reg[GPUREG_ATTRIBBUFFER0_CONFIG1] = sBufInfo->buffers[0].flags[0];
     u32 draw = 0;
     for (u32 i = 0; i + 1 < n; ) {
         const u32 hdr = w[i + 1], id = hdr & 0x3FF, extra = (hdr >> 20) & 0xFF, inc = hdr >> 31;
@@ -1445,8 +1570,7 @@ static void cmdDumpWriteData(const u32 *w, u32 n) {
             if (r == GPUREG_DRAWARRAYS && v) {
                 const u32 first = reg[GPUREG_VERTEX_OFFSET], cnt = reg[GPUREG_NUMVERTICES];
                 u32 rec[6] = { draw++, first, cnt, 0, 0, 0 };
-                rec[3] = cmdDumpHash((const u8 *)(sLinBase + (uintptr_t)first * VBO_FLOATS_PER_VTX * sizeof(float)),
-                                     cnt * VBO_FLOATS_PER_VTX * sizeof(float));
+                rec[3] = cmdDumpVtxHash(reg, first, cnt);
                 if (reg[GPUREG_TEXUNIT_CONFIG] & 1)
                     rec[4] = cmdDumpTexHash(reg[GPUREG_TEXUNIT0_ADDR1], reg[GPUREG_TEXUNIT0_DIM], reg[GPUREG_TEXUNIT0_TYPE]);
                 if (reg[GPUREG_TEXUNIT_CONFIG] & 2)
@@ -1752,7 +1876,9 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
     // end_frame, so only the depth-only clear is meaningful here.
     if (!depth || color) return;
     if (sCmdCount >= MAX_DRAW_CMDS) return;
-    if (sVboIdx + 6 > VBO_MAX_VERTS) { sVboOverflow = true; return; }
+    uint32_t first;
+    float *dst = (float *)vboReserve(VF_STRIDE_COMPAT, sVboFirst, 6, &first);
+    if (!dst) return;
 
     // Pre-transform clip-space quad. ±1.5 is invariant under the 90° panel
     // rotation, so it still covers the screen after the eye transform; the
@@ -1763,7 +1889,6 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
         { 1.5f,  1.5f, 0.f, 1.f}, {-1.5f,  1.5f, 0.f, 1.f}
     };
     static const int idx[6] = { 0, 1, 2, 0, 2, 3 };
-    float *dst = &sVbo[(size_t)sVboIdx * VBO_FLOATS_PER_VTX];
     for (int i = 0; i < 6; i++) {
         const float *p = quad[idx[i]];
         dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2]; dst[3] = p[3];
@@ -1778,9 +1903,8 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
                                // copy_framebuffer), which would make replayRange skip this depth clear and
                                // let the first-person weapon z-fight/clip into the world. (§7.1 3b)
     c->clearDepth = true;
-    c->vboOffset = sVboFirst + sVboIdx;
+    c->vboOffset = first;
     c->vertCount = 6;
-    sVboIdx += 6;
 }
 /* ★ P5 STEP 4 (iter 306) — the S4 mid-frame z reset reaches the C3D transport through THIS hook.
  *
