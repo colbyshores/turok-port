@@ -8682,9 +8682,9 @@ static void sh_bytes(const void *p, unsigned n)
 }
 static void sh_inst(const CGameObjectInstance *pi)
 {
-    float v[3]; short rot = (short)pi->m_RotY, hp = (short)pi->m_AI.m_Health;
+    float v[3], rot = pi->m_RotY; short hp = (short)pi->m_AI.m_Health;
     v[0] = pi->ah.ih.m_vPos.x; v[1] = pi->ah.ih.m_vPos.y; v[2] = pi->ah.ih.m_vPos.z;
-    sh_bytes(v, sizeof v); sh_bytes(&rot, sizeof rot); sh_bytes(&hp, sizeof hp);
+    sh_bytes(v, sizeof v); sh_bytes(&rot, sizeof rot); sh_bytes(&hp, sizeof hp);   /* yaw by bit pattern */
     g_sh_n++;
 }
 static void turok_statehash_inst(CGameObjectInstance *pThis)
