@@ -146,7 +146,9 @@ void alSynNew(ALSynth *drvr, ALSynConfig *c)
         alEnvmixerParam(&pv->envmixer, AL_FILTER_SET_SOURCE, &pv->resampler);
 
         alAuxBusParam(drvr->auxBus, AL_FILTER_ADD_SOURCE, &pv->envmixer);
+#ifdef TUROK_VOICES
         pv->envmixer.vidx = i;
+#endif
         
         pv->channelKnob   = (ALFilter *)&pv->envmixer;
     }
