@@ -1976,7 +1976,11 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 
 	// Play explosion sound behind turok
-	if ((pThis->m_Stage <= 6) &&  (game_frame_number & 7) == 0)
+	if ((pThis->m_Stage <= 6) &&  (game_frame_number & 7) == 0
+#ifdef PLATFORM_PORT
+		 && g_turok_logic_tick   /* SIMGATE: game_frame_number holds across render-only frames */
+#endif
+		)
 	{
 		vPos = pTurok->ah.ih.m_vPos ;
 		vPos.x += RandomRangeFLOAT(-14*SCALING_FACTOR, 14*SCALING_FACTOR) ;

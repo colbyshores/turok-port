@@ -1203,6 +1203,11 @@ void CEngineApp__BuildDispList(CEngineApp *pThis)
 			break ;
 	}
 
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the pause, options and training menus read the controller, which is processed on logic
+	 * ticks only; on a render-only frame its single-press edges are the tick's and would fire again. */
+	if (g_turok_logic_tick)
+#endif
 	if ((pThis->m_Mode == MODE_GAME) && (!CCamera__InCinemaMode(&pThis->m_Camera)))
 		CEngineApp__UpdatePause(pThis);
 
@@ -2251,7 +2256,12 @@ void CEngineApp__DrawFade(CEngineApp *pThis)
 
 				// Fudge to be black for 2 extra frames
 				if (pThis->m_FadeAlpha < (0.001*3))
+				{
+#ifdef PLATFORM_PORT
+					if (g_turok_logic_tick)   /* SIMGATE: the black hold counts logic frames, not presents */
+#endif
 					pThis->m_FadeAlpha += 0.001 ;
+				}
 				else
 					pThis->m_FadeAlpha += FadeUpSpeed * frame_increment ;
 
@@ -2287,6 +2297,9 @@ void CEngineApp__DrawFade(CEngineApp *pThis)
 void CEngineApp__UpdateFade(CEngineApp *pThis)
 {
 	// wait until faded down to switch modes
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: mode switches on logic ticks only (see the retrace handler) */
+#endif
 	if (pThis->m_FadeAlpha == 0.0)
   	{
 		CEngineApp__Reset(pThis, pThis->m_NextMode);
@@ -3233,10 +3246,25 @@ void CEngineApp__InitGraphics(CEngineApp *pThis)
 	CEngineApp__AdvanceFrameData(pThis);
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: frame_number and even_odd as they would be with one present per logic step (equal to them
+ * at fps == tick). The title starts the attract demo on a frame_number/even_odd phase. */
+static DWORD s_turok_logic_frame_number = 0, s_turok_logic_even_odd = 0;
+#endif
+
 void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
 {
 	frame_number++;
+#ifdef PLATFORM_PORT
+	/* SIMGATE: game_frame_number counts logic steps, not presents. The simulation keys AI cadences
+	 * (`& 3`, `& 7`), RNG reseeds, one-shots (`== 3`) and timers off it; frame_number stays per present
+	 * for the frame-data ring, even_odd and the cache age. */
+	if (g_turok_logic_tick)
+#endif
 	game_frame_number++;
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick) { s_turok_logic_frame_number++; s_turok_logic_even_odd ^= 1; }
+#endif
 	ToggleEvenOdd();
 
 	pThis->m_pCurrentFrameData = &pThis->m_FrameData[frame_number % 3];
@@ -3975,6 +4003,10 @@ void CEngineApp__Main(CEngineApp *pThis)
 		//	*((char*)(NULL)) = 0;
 
 		osRecvMesg(&gfxFrameMsgQ, (OSMesg*) &pMsg, OS_MESG_BLOCK);
+#ifdef PLATFORM_PORT
+		/* SIMGATE: take over the logic-tick flag the last present decided for this frame. */
+		{ extern void turok_logic_tick_begin_frame(void); turok_logic_tick_begin_frame(); }
+#endif
 
 		switch (pMsg->gen.type)
 		{
@@ -4014,6 +4046,20 @@ void CEngineApp__Main(CEngineApp *pThis)
 				      (int)pThis->m_Mode, last, (int)pThis->m_WarpID, (int)pThis->m_bGameOver); last=(int)pThis->m_Mode; } }
 #endif
 
+#ifdef PLATFORM_PORT
+				/* SIMGATE: a reset (game reset, level load, and the wait for free display lists that precedes
+				 * them) presents nothing, so the frame pump can never advance the tick flag while it runs. Treat
+				 * it as a logic frame, and the first frame of the new mode with it: a level then starts on a logic
+				 * step at any fps, as at fps == tick. Skipping the reset on a render-only frame instead left a
+				 * reset entered from a draw (CEngineApp__DrawWarp, warp portals) waiting forever. */
+				if (		(pThis->m_Mode == MODE_RESETGAME)
+						||	(pThis->m_Mode == MODE_RESETLEVEL)
+						||	(pThis->m_Mode == MODE_WAITFORDISPLAY) )
+				{
+					extern void turok_force_logic_tick(void);
+					turok_force_logic_tick();
+				}
+#endif
 				switch (pThis->m_Mode)
 				{
 					// --------------------------- STARTUP ---------------------------
@@ -4684,6 +4730,9 @@ void CEngineApp__Main(CEngineApp *pThis)
 						HWI_ZONE_END(simB);
 						CEngineApp__UpdateFade(pThis) ;
 
+#ifdef PLATFORM_PORT
+						if (g_turok_logic_tick)   /* SIMGATE: gallery input and motion on logic ticks only */
+#endif
 						if (pThis->m_Mode == MODE_GALLERY)
 							CEngineApp__UpdateGallery(pThis);
 
@@ -4756,11 +4805,17 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 	s32		ret ;
 
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -4774,6 +4829,10 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 	// 60 fps
 	CEngineApp__PrepareFrame(pThis, 1);
 
+#ifdef PLATFORM_PORT
+	if (!g_turok_logic_tick)
+		return ;
+#endif
 	ret = CGamePak__Update(&pThis->m_GamePak);
 	if (ret != -1)
 	{
@@ -4797,11 +4856,17 @@ void CEngineApp__UpdateGAMEPAK(CEngineApp *pThis)
 void CEngineApp__UpdateLEGALSCREEN(CEngineApp *pThis)
 {
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -4872,8 +4937,21 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 	CEngineApp__PrepareFrame(pThis, 1) ;
 	CEngineApp__UpdateCameraAttributes(pThis);
 
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the title menu, its input and the idle timer that starts the attract demo run on
+	 * logic ticks only; a render-only frame just re-presents the title. */
+	if (!g_turok_logic_tick)
+		return ;
+#endif
+
 	// Setup sync var
+#ifdef PLATFORM_PORT
+	/* SIMGATE: take the phase in logic steps, so the demo starts on the same tick at any fps. Counting
+	 * presents, a tick could never land on the phase at fps 60 / tick 30 and the demo never started. */
+	Sync = (pThis->m_FadeStatus == FADE_NULL) && ((s_turok_logic_frame_number % 3) == 0) && (s_turok_logic_even_odd == 0) ;
+#else
 	Sync = (pThis->m_FadeStatus == FADE_NULL) && ((frame_number % 3) == 0) && (even_odd == 0) ;
+#endif
 
 	// Request latest controller information
 	if ((validcontrollers) && (!cntrlReadInProg))
@@ -4903,6 +4981,9 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 
 		InitializeRandomSeed() ;
 		frame_number = 0 ;
+#ifdef PLATFORM_PORT
+		s_turok_logic_frame_number = 0 ;
+#endif
 		game_frame_number = 0 ;
 
 
@@ -4990,6 +5071,17 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 *****************************************************************************/
 //char	buff[32] ;
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: the player's display (interpolated) pose on a logic tick drawn with the logic pose; read by
+ * CGameObjectInstance__PreDrawPlayer for the model matrix. */
+int			g_turok_player_disp_on = 0;
+int			g_turok_logic_view_align_on = 0;   /* SIMGATE: the logic pose's view alignment, for the player's AI */
+CQuatern		g_turok_logic_view_align;
+CVector3		g_turok_player_disp_pos;
+float			g_turok_player_disp_roty;
+CQuatern		g_turok_player_disp_qg;
+#endif
+
 void CEngineApp__UpdateGAME(CEngineApp *pThis)
 {
 	HWI_MARK(update, 0);
@@ -5003,6 +5095,11 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	static float _ipPrevRotZO, _ipCurRotZO;   /* m_RotZOffset (head roll offset) — engine field */
 	static CQuatern _ipPrevQG, _ipCurQG;      /* player m_qGround (ground-slope quat, fed into the view) */
 	static int _ipHave = 0, _ipActive = 0;
+	static CVector3 _ipLivePos; static CQuatern _ipLiveQG;   /* SIMGATE: the logic pos/ground the lerp replaced */
+	static float _ipLiveRotY;                                /* SIMGATE: and the logic yaw */
+	static CVector3 _ipDispPos; static float _ipDispRotY; static CQuatern _ipDispQG;   /* SIMGATE: the lerped (display) pose */
+	static int _ipLiveDraw = 0;                              /* SIMGATE: tick frame drawn with the logic pose on the player */
+	static CQuatern _sgViewAlign; static int _sgViewSaved = 0;   /* SIMGATE: the tick's m_qViewAlign */
 #endif
 #ifdef PLATFORM_PORT
 	/* PORT (M5 collision streaming): the N64 streams collision through a small cart cache, so the
@@ -5073,6 +5170,12 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Request latest controller information
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the controller is polled, processed and played back on logic ticks only. A render-only
+	 * frame must not consume a demo frame or a button edge (BSingle/BUp, the double-tap timers), so
+	 * input reaches the game once per logic step, as on the N64. */
+	if (g_turok_logic_tick)
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
@@ -5080,6 +5183,9 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 
 	// Read controller
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadPlayerController() ;
@@ -5128,7 +5234,13 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 
 	// Attract code may modify controller values/nNextFields
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	CAttractDemo__Update() ;
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	CAttractDemo__CheckForUpdatingGameVars() ;
 
 	// Demo's were recorded at 60 frames per sec!!
@@ -5147,13 +5259,24 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Process player controller values
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	ProcessPlayerController() ;
 
 	// Start pressed? - if so signal it to camera
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if ((CTControl__IsStart(pCTControl)) && (pThis->m_FadeStatus == FADE_NULL))
 		pThis->m_Camera.m_StartPressed = TRUE ;
 
 	// Update turok
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the player moves, collides, fires and draws RNG on logic ticks only; the render
+	 * interpolation below carries the view between ticks. */
+	if (g_turok_logic_tick)
+#endif
 	if ((pThis->m_bPause==FALSE) && (pThis->m_Warp == WARP_NOT_WARPING) && (pThis->m_Death == DEATH_NOT_DIEING) &&(pThis->m_bTraining ==FALSE))
 	{
 		HWI_ZONE_BEGIN(simT);
@@ -5174,16 +5297,19 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	{ extern float g_turok_look_sens; g_turok_look_sens = (float)pThis->m_Options.m_HAnalog / 128.0f;
 	  if (g_turok_look_sens < 20.0f/128.0f) g_turok_look_sens = 20.0f/128.0f; }
 
-	{ extern float g_look_yaw, g_look_pitch; static float held_pitch = 0.0f;
+	{ extern float g_look_yaw, g_look_pitch, g_look_yaw_rate, g_look_pitch_rate; static float held_pitch = 0.0f;
 	  CGameObjectInstance *_lp = CEngineApp__GetPlayer(pThis);
-	  if (_lp && pThis->m_bPause==FALSE && pThis->m_Warp==WARP_NOT_WARPING && pThis->m_Death==DEATH_NOT_DIEING) {
-	    if (g_look_yaw != 0.0f) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + g_look_yaw);
-	    held_pitch += g_look_pitch;
+	  /* SIMGATE: look is applied on logic ticks only, the same way on both axes: the mouse deltas gathered
+	   * over the tick's presents (g_look_yaw/pitch, distances) plus the stick rate once (g_look_*_rate). */
+	  if (_lp && g_turok_logic_tick && pThis->m_bPause==FALSE && pThis->m_Warp==WARP_NOT_WARPING && pThis->m_Death==DEATH_NOT_DIEING) {
+	    float _yaw = g_look_yaw + g_look_yaw_rate;
+	    if (_yaw != 0.0f) _lp->m_RotY = turok_wrap_pi(_lp->m_RotY + _yaw);
+	    held_pitch += g_look_pitch + g_look_pitch_rate;
 	    if (held_pitch >  1.40f) held_pitch =  1.40f;   /* clamp ~ +/-80 deg */
 	    if (held_pitch < -1.40f) held_pitch = -1.40f;
 	    pThis->m_RotXOffset += held_pitch;
 	  }
-	  g_look_yaw = g_look_pitch = 0.0f; }
+	  if (g_turok_logic_tick) g_look_yaw = g_look_pitch = 0.0f; }
 #endif
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
@@ -5279,6 +5405,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 				float a = turok_render_alpha();
 				if (a > 0.0f)
 				{
+					_ipLivePos = _pl->ah.ih.m_vPos; _ipLiveQG = _pl->m_qGround; _ipLiveRotY = _pl->m_RotY;
 					_pl->ah.ih.m_vPos.x = _ipPrevPos.x + (_ipCurPos.x - _ipPrevPos.x)*a;
 					_pl->ah.ih.m_vPos.y = _ipPrevPos.y + (_ipCurPos.y - _ipPrevPos.y)*a;
 					_pl->ah.ih.m_vPos.z = _ipPrevPos.z + (_ipCurPos.z - _ipPrevPos.z)*a;
@@ -5309,6 +5436,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 					  float qm = (float)sqrt((double)(qx*qx + qy*qy + qz*qz + qt*qt));
 					  if (qm > 1e-6f) { qx/=qm; qy/=qm; qz/=qm; qt/=qm; }
 					  _pl->m_qGround.x = qx; _pl->m_qGround.y = qy; _pl->m_qGround.z = qz; _pl->m_qGround.t = qt; }
+					_ipDispPos = _pl->ah.ih.m_vPos; _ipDispRotY = _pl->m_RotY; _ipDispQG = _pl->m_qGround;
 					_ipActive = 1;
 				}
 			}
@@ -5317,10 +5445,67 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 #endif
 
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the camera update derives m_qViewAlign from the view, which on a render-only frame is the
+	 * interpolated one. The player's aim reads it (CGameObjectInstance__GetAimRotation, called by the
+	 * auto-aim in CTMove__UpdateWeaponPosition) in the next tick's player update, before that tick's
+	 * camera update, so put the tick's value back after a render-only frame is drawn. */
+	if (!g_turok_logic_tick) { _sgViewAlign = pThis->m_qViewAlign; _sgViewSaved = 1; }
+#endif
 	HWI_ZONE_BEGIN(simC);
 	CEngineApp__SetCameraToTurok(pThis);
 	CCamera__Update(&pThis->m_Camera) ;
 	HWI_ZONE_END(simC);
+#ifdef PLATFORM_PORT
+	/* SIMGATE: on a logic tick drawn with an interpolation alpha (real pacing: the present lags the tick),
+	 * the view above came from the display pose, but the draw below also runs simulation: the player's AI
+	 * and advance, enemy AI that reads the player, events, pickups. Give it the logic pose; only the player's
+	 * model matrix uses the display pose (CGameObjectInstance__PreDrawPlayer). A change the camera update made
+	 * to the player (cinematic scripts turn and move Turok) is carried onto the logic pose. At alpha 0 (every
+	 * logic frame at fps == tick in tick mode) no lerp ran and nothing here applies. */
+	if (_ipActive && g_turok_logic_tick)
+	{
+		extern int g_turok_player_disp_on; extern CVector3 g_turok_player_disp_pos;
+		extern float g_turok_player_disp_roty; extern CQuatern g_turok_player_disp_qg;
+		CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
+		if (_pl)
+		{
+			g_turok_player_disp_on = 1;
+			g_turok_player_disp_pos = _pl->ah.ih.m_vPos; g_turok_player_disp_roty = _pl->m_RotY; g_turok_player_disp_qg = _pl->m_qGround;
+			/* The camera scripts set Turok's position absolutely (CCamera__SetTurokPosition, the stage holds), so a
+			 * changed component is taken as written. Yaw too (the resurrect setup sets the warp point's facing),
+			 * except in the fall-death cinematic, whose spin (m_RotY += ...) is the one relative write: there a
+			 * changed yaw is carried onto the logic yaw. */
+#define SG_TAKE(live, disp, cur)	(((cur) == (disp)) ? (live) : (cur))
+#define SG_CARRY(live, disp, cur)	(((cur) == (disp)) ? (live) : ((live) == (disp)) ? (cur) : (live) + ((cur) - (disp)))
+			_pl->ah.ih.m_vPos.x = SG_TAKE(_ipLivePos.x, _ipDispPos.x, _pl->ah.ih.m_vPos.x);
+			_pl->ah.ih.m_vPos.y = SG_TAKE(_ipLivePos.y, _ipDispPos.y, _pl->ah.ih.m_vPos.y);
+			_pl->ah.ih.m_vPos.z = SG_TAKE(_ipLivePos.z, _ipDispPos.z, _pl->ah.ih.m_vPos.z);
+			if (pThis->m_Camera.m_Mode == CAMERA_CINEMA_TUROK_FALL_DEATH_MODE)
+				_pl->m_RotY = SG_CARRY(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
+			else
+				_pl->m_RotY = SG_TAKE(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
+#undef SG_CARRY
+#undef SG_TAKE
+			if (!memcmp(&_pl->m_qGround, &_ipDispQG, sizeof _ipDispQG))
+				_pl->m_qGround = _ipLiveQG;
+			_ipLiveDraw = 1;
+
+			/* The view alignment the player aims with (GetAimRotation) comes from the camera, so it is the
+			 * display pose's. In the follow mode give the simulation the logic pose's: PreDrawPlayer uses it
+			 * for the player's AI, and it stays after the frame for the next tick's player update. */
+			if (!CCamera__InCinemaMode(&pThis->m_Camera))
+			{
+				extern void CCamera__ViewAlignForPose(CCamera *, CQuatern *, FLOAT, FLOAT, FLOAT, FLOAT, CQuatern *);
+				extern int g_turok_logic_view_align_on; extern CQuatern g_turok_logic_view_align;
+				CCamera__ViewAlignForPose(&pThis->m_Camera, &g_turok_logic_view_align,
+												  _ipLiveRotY, _ipCurRotYO, _ipCurPitch, _ipCurRotZO, &_ipLiveQG);
+				g_turok_logic_view_align_on = 1;
+				if (!_sgViewSaved) { _sgViewAlign = g_turok_logic_view_align; _sgViewSaved = 1; }
+			}
+		}
+	}
+#endif
 #ifdef PLATFORM_PORT
 	/* PORT (death fall-through fix, corrected): the death/resurrect cinematic respawns the player but leaves
 	 * m_pCurrentRegion pointing at a VALID-but-WRONG region — one whose pointer passes PORT_REGION_BAD yet
@@ -5330,6 +5515,10 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * catches a NULL/stale/wild pointer, never a wrong-but-valid one, so re-acquire the CORRECT region
 	 * (NearestRegion at the live position) for the whole cinematic + a window after it — the respawn lands as
 	 * the cinematic ends. Scoped to cinematics, so normal play keeps the game's own region tracking. */
+	/* SIMGATE: logic ticks only. On a render-only frame m_vPos holds the interpolated position here, so the
+	 * re-acquire would store a region the logic never stood in, and the _rw window counted presents.
+	 * (A bad region pointer is still caught every frame by the guard at the top of UpdateGAME.) */
+	if (g_turok_logic_tick)
 	{ static int _rw = 0; static CVector3 _rwLast = { 1e30f, 1e30f, 1e30f }; static void *_rwColl = 0;
 	  extern int CCamera__InCinemaMode(CCamera*);
 	  CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
@@ -5364,10 +5553,17 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	HWI_ZONE_END(simG);
 
 #ifdef PLATFORM_PORT
-	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render */
-	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
-	  if (_pl) { _pl->ah.ih.m_vPos = _ipCurPos; _pl->m_RotY = _ipCurRotY; _pl->m_qGround = _ipCurQG; }
-	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0; }
+	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render.
+	 * SIMGATE: pos and ground go back to the values the lerp replaced, not the _ipCur snapshot: the snapshot is
+	 * taken before the tick's draw, and the player's Advance in that draw (PreDrawPlayer) still moves it (ground
+	 * height, slope). Restoring the snapshot on a render-only frame undid that and the next tick started from a
+	 * position a tick-only run never had. On a tick frame the two are equal. */
+	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis); extern int g_turok_player_disp_on;
+	  if (_pl && !_ipLiveDraw) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipLiveRotY; _pl->m_qGround = _ipLiveQG; }
+	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0;
+	  _ipLiveDraw = 0; g_turok_player_disp_on = 0; }   /* a tick drawn with the logic pose keeps what its sim did */
+	{ extern int g_turok_logic_view_align_on; g_turok_logic_view_align_on = 0; }
+	if (_sgViewSaved) { pThis->m_qViewAlign = _sgViewAlign; _sgViewSaved = 0; }
 #endif
 
 	// Update Region Music
@@ -5391,6 +5587,9 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Play sounds in audio list
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: game_frame_number holds at 3 across render-only frames */
+#endif
 	if (game_frame_number == 3)
 		CAudioList__Flush() ;
 }
@@ -5411,12 +5610,18 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 void CEngineApp__UpdateCREDITS(CEngineApp *pThis)
 {
 	// request latest controller information
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: front-end input and logic on logic ticks only */
+#endif
 	if (validcontrollers && !cntrlReadInProg)
 	{
 		cntrlReadInProg = TRUE;
 		osContStartReadData(&gfxFrameMsgQ);
 	}
 
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)
+#endif
 	if (cntrlReadYet)
 	{
 		ReadControllerAdvanced();
@@ -5427,6 +5632,10 @@ void CEngineApp__UpdateCREDITS(CEngineApp *pThis)
 
 	CEngineApp__UpdateCameraAttributes(pThis);
 	CEngineApp__PrepareFrame(pThis, 4);				// 15 fps
+#ifdef PLATFORM_PORT
+	if (!g_turok_logic_tick)
+		return ;
+#endif
 	CCredits__Update();
 
 	if	(pThis->m_bPause)
@@ -5450,9 +5659,21 @@ void CEngineApp__PrepareFrame(CEngineApp *pThis, int nMinimumFields)
 
 
 	nNextFields = CALC_FRAMERATE(nMinimumFields);
+#ifdef PLATFORM_PORT
+	/* PORT: without realstep a logic step is one tick interval (os_shim.c), longer than the title's
+	 * one-field floor at TICK 30; floor the step at it so front-end fades keep their N64 duration. */
+	{ extern int turok_tick_step_fields(void); int tf = turok_tick_step_fields();
+	  if (tf > nNextFields) nNextFields = tf; }
+#endif
 
 //	frame_increment = nNextFields/(float) FRAME_RATE;
 	frame_increment = REFRESHES_TO_FRAME_INC(nNextFields, refresh_rate);
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the front-end modes (legal screen, game pak, title, credits) step their timers on
+	 * logic ticks only, as UpdateGAME does; a render-only frame just re-presents. */
+	if (!g_turok_logic_tick)
+		frame_increment = 0.0;
+#endif
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;
 

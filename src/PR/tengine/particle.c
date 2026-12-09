@@ -2619,6 +2619,23 @@ void CParticle__CalculateOrientationMatrix(CParticle *pThis,
 	}
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: a particle drawn with a random bitmap used to draw from the game RNG, so the logic's random
+ * stream depended on which particles the view drew (and on render-only frames, on the fps). Use a
+ * per-particle, per-frame hash instead: drawing no longer touches the game RNG, and each particle still
+ * picks its own bitmap. */
+static int CParticle__DrawRandom(CParticle *pThis, int range)
+{
+	DWORD	h;
+
+	h = ((DWORD) pThis >> 4) ^ (frame_number * 2654435761u);
+	h ^= h >> 15;
+	h *= 2246822519u;
+	h ^= h >> 13;
+	return (int) (h % (DWORD) range);
+}
+#endif
+
 void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 {
 	CTextureInfo			textureInfo;
@@ -2726,13 +2743,21 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 				break;
 
 			case PARTICLE_PLAYBACK_RANDOM:
+#ifdef PLATFORM_PORT
+				*pUseFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
+#else
 				*pUseFrame = RANDOM(textureInfo.m_nBitmaps);
+#endif
 				crossfade = FALSE;
 				break;
 
 			case PARTICLE_PLAYBACK_RANDOMANDHOLD:
 				if (pThis->m_nRandomFrame == -1)
+#ifdef PLATFORM_PORT
+					pThis->m_nRandomFrame = CParticle__DrawRandom(pThis, textureInfo.m_nBitmaps);
+#else
 					pThis->m_nRandomFrame = RANDOM(textureInfo.m_nBitmaps);
+#endif
 				*pUseFrame = pThis->m_nRandomFrame;
 				crossfade = FALSE;
 				break;

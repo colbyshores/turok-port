@@ -84,6 +84,15 @@ static short g_retrace_msg = OS_SC_RETRACE_MSG;
  * CEngineApp__UpdateGAME (tengine.c) to force frame_increment=0 when 0, decoupling the logic tick
  * rate from the render/present rate. See the TUROK_TICK_FPS block in osViSwapBuffer below. */
 int g_turok_logic_tick = 1;
+/* SIMGATE: the present decides whether the NEXT frame is a logic frame (g_turok_logic_tick_next); the main
+ * loop takes it over at the start of that frame (turok_logic_tick_begin_frame, after each frame-queue
+ * receive), so g_turok_logic_tick holds one value for a whole frame, including the work a frame does after
+ * its own present (CEngineApp__PrepareFrame presents before the front-end modes run their logic). */
+static int g_turok_logic_tick_next = 1;
+void turok_logic_tick_begin_frame(void) { g_turok_logic_tick = g_turok_logic_tick_next; }
+/* SIMGATE: make the current frame a logic frame (tengine.c: a reset presents nothing, so it would
+ * otherwise keep the flag of the last present), and the frames after it until the next present. */
+void turok_force_logic_tick(void) { g_turok_logic_tick = g_turok_logic_tick_next = 1; }
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
 
@@ -124,9 +133,14 @@ static void port_sleep_ns(long ns) { if (ns > 0) { struct timespec d = {0, ns}; 
 static int   g_dettick_div   = -1;     /* -1 = env not read yet; 0 = off */
 static float g_dettick_alpha = 0.0f;
 static unsigned g_dettick_n  = 0;      /* presents seen in this mode */
+static float g_dettick_alpha0 = 0.0f;   /* TUROK_TICK_DIV=N,a: alpha offset of every frame (see below) */
 static int dettick_div(void)
 {
-    if (g_dettick_div < 0) { const char *e = getenv("TUROK_TICK_DIV"); g_dettick_div = (e && atoi(e) > 0) ? atoi(e) : 0; }
+    if (g_dettick_div < 0) {
+        const char *e = getenv("TUROK_TICK_DIV"), *c;
+        g_dettick_div = (e && atoi(e) > 0) ? atoi(e) : 0;
+        if (e && (c = strchr(e, ',')) != 0) g_dettick_alpha0 = (float)atof(c + 1);
+    }
     return g_dettick_div;
 }
 void turok_statehash_print(unsigned p, unsigned gf, unsigned rng, unsigned n, unsigned crc)
@@ -135,6 +149,23 @@ void turok_statehash_print(unsigned p, unsigned gf, unsigned rng, unsigned n, un
 #else
 #define DETTICK_ON() 0
 #endif
+
+/* realstep switch, resolved at the first present (osViSwapBuffer): -2 = not yet, 0 = off, 1 = on. */
+static int s_realstep = -2;
+
+/* PORT: the fields one logic step stands for when realstep is off and the tick gate is armed: one
+ * tick interval (2 at TICK 30). With realstep on, n_fields already carries the measured step; with
+ * no gate (TICK 0) the step length is unknown and the engine's own floor stands. 0 = no override.
+ * CEngineApp__PrepareFrame floors the front-end step with it, so the title menu, whose floor is one
+ * 60 Hz field, does not run at half speed when it steps only on 30 Hz ticks. */
+int turok_tick_step_fields(void)
+{
+    extern float refresh_rate;
+    long long hz;
+    if (s_realstep != 0 || g_tick_interval_ns <= 0 || DETTICK_ON()) return 0;
+    hz = (refresh_rate < 55.0f) ? 50 : 60;
+    return (int) ((hz * g_tick_interval_ns + 500000000LL) / 1000000000LL);
+}
 
 float turok_render_alpha(void)
 {
@@ -342,8 +373,11 @@ void osViSwapBuffer(void *frameBuf)
             int div = dettick_div(), k;
             if (g_turok_logic_tick && g_dettick_n) turok_statehash_emit(g_dettick_n);  /* state after the tick just run */
             k = (int)(g_dettick_n % (unsigned)div);
-            g_turok_logic_tick = (k == 0);
-            g_dettick_alpha = (float)k / (float)div;
+            g_turok_logic_tick_next = (k == 0);
+            /* TUROK_TICK_DIV=N,a (a defaults to 0): every frame's alpha is offset by a, so logic ticks are
+             * drawn with alpha a, as under real pacing where the present lags the tick. */
+            g_dettick_alpha = g_dettick_alpha0 + (float)k / (float)div;
+            if (g_dettick_alpha > 1.0f) g_dettick_alpha = 1.0f;
             g_tick_interval_ns = 1;       /* nonzero: callers treat the tick gate as armed */
             g_dettick_n++;
         } else
@@ -363,11 +397,11 @@ void osViSwapBuffer(void *frameBuf)
         if (s_tick > 0) {
             g_tick_interval_ns = 1000000000L / s_tick;
             struct timespec now; port_mono(&now);
-            if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick = 1; }
+            if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick_next = 1; }
             else {
                 long el = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
                 if (el >= g_tick_interval_ns) {
-                    g_turok_logic_tick = 1;
+                    g_turok_logic_tick_next = 1;
                     /* PHASE-ACCUMULATE: advance the tick time by exactly one interval, NOT to 'now'.
                      * Reseeding to 'now' every fire re-randomises the phase, so when the tick interval
                      * equals the v-sync frame time (TICK_FPS == monitor Hz, e.g. 60 on a 60Hz panel) tiny
@@ -380,9 +414,9 @@ void osViSwapBuffer(void *frameBuf)
                      * one logic tick per present) — snap forward so we don't fast-forward to "catch up". */
                     { long beh = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
                       if (beh >= g_tick_interval_ns) g_tick_last = now; }
-                } else g_turok_logic_tick = 0;
+                } else g_turok_logic_tick_next = 0;
             }
-        } else { g_turok_logic_tick = 1; g_tick_interval_ns = 0; }
+        } else { g_turok_logic_tick_next = 1; g_tick_interval_ns = 0; }
         }
     }
     /* PORT: N64 FIELD ACCOUNTING (perf/o3ds-60fps). On the N64 the scheduler's RDP-done handler
@@ -398,7 +432,6 @@ void osViSwapBuffer(void *frameBuf)
      * the carry; tools/test_realstep.c checks it with CALC_FRAMERATE).
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
     {
-        static int s_realstep = -2;
         if (s_realstep == -2) {
             extern int g_cfg_realstep;
 #ifdef PLATFORM_3DS
@@ -410,7 +443,7 @@ void osViSwapBuffer(void *frameBuf)
             if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
 #endif
         }
-        if (s_realstep && g_turok_logic_tick) {
+        if (s_realstep && g_turok_logic_tick_next) {
             extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
             extern float refresh_rate;
             static struct timespec s_flast = {0, 0};
@@ -462,8 +495,15 @@ s32 osContInit(OSMesgQueue *mq, u8 *bitpattern, OSContStatus *st)
 { (void)mq; if (bitpattern) *bitpattern = 1; if (st) memset(st, 0, sizeof(*st)); return 0; }
 s32  osContStartReadData(OSMesgQueue *mq)
 {
-    /* PORT: post the registered SI-event message so the loop reads the controller this frame. */
-    if (g_si_msg) osSendMesg(g_si_mq ? g_si_mq : mq, g_si_msg, OS_MESG_NOBLOCK);
+    /* PORT: post the registered SI-event message so the loop reads the controller this frame.
+     * SIMGATE: jam it to the FRONT of the queue. On the N64 the SI read completes within the frame, so
+     * the CONTROLLER_MSG arrives before the next frame's update and the pad is read every frame. Here the
+     * frame queue already holds the next RETRACE+DONE when UpdateGAME requests the read, so an appended
+     * message landed after the next update, which then saw cntrlReadInProg still set and skipped its
+     * request: at fps == tick the pad was read every OTHER logic step, while at fps > tick the render-only
+     * frame let it catch up and it was read every step. Jamming restores one read per logic step at any
+     * fps/tick ratio. */
+    if (g_si_msg) osJamMesg(g_si_mq ? g_si_mq : mq, g_si_msg, OS_MESG_NOBLOCK);
     return 0;
 }
 extern s32 inputReadController(s32 idx, void *npad); /* input.c: fill controller 0's pad (PD/banjo contract) */
