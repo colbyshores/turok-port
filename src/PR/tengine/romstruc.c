@@ -4917,6 +4917,15 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			CGameObjectInstance__Advance(pThis);
 			HWI_END(HWB_ADV, _hw_adv); }
 
+#ifdef PLATFORM_PORT
+			/* SIMGATE: on a logic tick drawn with an interpolation alpha the player holds the logic pose for the
+			 * simulation (tengine.c); draw the model and shadow at the display pose, then put the logic pose back. */
+			{ extern int g_turok_player_disp_on; extern CVector3 g_turok_player_disp_pos;
+			  extern float g_turok_player_disp_roty; extern CQuatern g_turok_player_disp_qg;
+			  CVector3 _sgPos = pThis->ah.ih.m_vPos; float _sgRotY = pThis->m_RotY; CQuatern _sgQG = pThis->m_qGround;
+			  if (g_turok_player_disp_on)
+			  { pThis->ah.ih.m_vPos = g_turok_player_disp_pos; pThis->m_RotY = g_turok_player_disp_roty; pThis->m_qGround = g_turok_player_disp_qg; }
+#endif
 			// Don't follow turok if in cinema mode, else do!
 			if (GetApp()->m_Camera.m_CinemaMode)
 				CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vt_player_corners, mf_player_orient);
@@ -4926,6 +4935,10 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			// draw shadow before z-buffer is cleared
 			vShadowOffset.x = vShadowOffset.y = vShadowOffset.z = 0;
 			CGameObjectInstance__DrawShadow(pThis, ppDLP, &vShadowOffset);
+#ifdef PLATFORM_PORT
+			  if (g_turok_player_disp_on)
+			  { pThis->ah.ih.m_vPos = _sgPos; pThis->m_RotY = _sgRotY; pThis->m_qGround = _sgQG; } }
+#endif
 
 
  			CIndexedSet__ConstructFromRawData(&isCurrentAnim,

@@ -5078,6 +5078,15 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 *****************************************************************************/
 //char	buff[32] ;
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: the player's display (interpolated) pose on a logic tick drawn with the logic pose; read by
+ * CGameObjectInstance__PreDrawPlayer for the model matrix. */
+int			g_turok_player_disp_on = 0;
+CVector3		g_turok_player_disp_pos;
+float			g_turok_player_disp_roty;
+CQuatern		g_turok_player_disp_qg;
+#endif
+
 void CEngineApp__UpdateGAME(CEngineApp *pThis)
 {
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
@@ -5095,6 +5104,8 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	static int _ipHave = 0, _ipActive = 0;
 	static CVector3 _ipLivePos; static CQuatern _ipLiveQG;   /* SIMGATE: the logic pos/ground the lerp replaced */
 	static float _ipLiveRotY;                                /* SIMGATE: and the logic yaw */
+	static CVector3 _ipDispPos; static float _ipDispRotY; static CQuatern _ipDispQG;   /* SIMGATE: the lerped (display) pose */
+	static int _ipLiveDraw = 0;                              /* SIMGATE: tick frame drawn with the logic pose on the player */
 	static CQuatern _sgViewAlign; static int _sgViewSaved = 0;   /* SIMGATE: the tick's m_qViewAlign */
 #endif
 #ifdef PLATFORM_PORT
@@ -5449,6 +5460,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 					  float qm = (float)sqrt((double)(qx*qx + qy*qy + qz*qz + qt*qt));
 					  if (qm > 1e-6f) { qx/=qm; qy/=qm; qz/=qm; qt/=qm; }
 					  _pl->m_qGround.x = qx; _pl->m_qGround.y = qy; _pl->m_qGround.z = qz; _pl->m_qGround.t = qt; }
+					_ipDispPos = _pl->ah.ih.m_vPos; _ipDispRotY = _pl->m_RotY; _ipDispQG = _pl->m_qGround;
 					_ipActive = 1;
 				}
 			}
@@ -5474,6 +5486,34 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #else
 	CEngineApp__SetCameraToTurok(pThis);
 	CCamera__Update(&pThis->m_Camera) ;
+#endif
+#ifdef PLATFORM_PORT
+	/* SIMGATE: on a logic tick drawn with an interpolation alpha (real pacing: the present lags the tick),
+	 * the view above came from the display pose, but the draw below also runs simulation: the player's AI
+	 * and advance, enemy AI that reads the player, events, pickups. Give it the logic pose; only the player's
+	 * model matrix uses the display pose (CGameObjectInstance__PreDrawPlayer). A change the camera update made
+	 * to the player (cinematic scripts turn and move Turok) is carried onto the logic pose. At alpha 0 (every
+	 * logic frame at fps == tick in tick mode) no lerp ran and nothing here applies. */
+	if (_ipActive && g_turok_logic_tick)
+	{
+		extern int g_turok_player_disp_on; extern CVector3 g_turok_player_disp_pos;
+		extern float g_turok_player_disp_roty; extern CQuatern g_turok_player_disp_qg;
+		CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
+		if (_pl)
+		{
+			g_turok_player_disp_on = 1;
+			g_turok_player_disp_pos = _pl->ah.ih.m_vPos; g_turok_player_disp_roty = _pl->m_RotY; g_turok_player_disp_qg = _pl->m_qGround;
+#define SG_CARRY(live, disp, cur)	(((cur) == (disp)) ? (live) : ((live) == (disp)) ? (cur) : (live) + ((cur) - (disp)))
+			_pl->ah.ih.m_vPos.x = SG_CARRY(_ipLivePos.x, _ipDispPos.x, _pl->ah.ih.m_vPos.x);
+			_pl->ah.ih.m_vPos.y = SG_CARRY(_ipLivePos.y, _ipDispPos.y, _pl->ah.ih.m_vPos.y);
+			_pl->ah.ih.m_vPos.z = SG_CARRY(_ipLivePos.z, _ipDispPos.z, _pl->ah.ih.m_vPos.z);
+			_pl->m_RotY = SG_CARRY(_ipLiveRotY, _ipDispRotY, _pl->m_RotY);
+#undef SG_CARRY
+			if (!memcmp(&_pl->m_qGround, &_ipDispQG, sizeof _ipDispQG))
+				_pl->m_qGround = _ipLiveQG;
+			_ipLiveDraw = 1;
+		}
+	}
 #endif
 #ifdef PLATFORM_PORT
 	/* PORT (death fall-through fix, corrected): the death/resurrect cinematic respawns the player but leaves
@@ -5535,9 +5575,10 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * taken before the tick's draw, and the player's Advance in that draw (PreDrawPlayer) still moves it (ground
 	 * height, slope). Restoring the snapshot on a render-only frame undid that and the next tick started from a
 	 * position a tick-only run never had. On a tick frame the two are equal. */
-	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
-	  if (_pl) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipLiveRotY; _pl->m_qGround = _ipLiveQG; }
-	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0; }
+	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis); extern int g_turok_player_disp_on;
+	  if (_pl && !_ipLiveDraw) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipLiveRotY; _pl->m_qGround = _ipLiveQG; }
+	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0;
+	  _ipLiveDraw = 0; g_turok_player_disp_on = 0; }   /* a tick drawn with the logic pose keeps what its sim did */
 	if (_sgViewSaved) { pThis->m_qViewAlign = _sgViewAlign; _sgViewSaved = 0; }
 #endif
 
