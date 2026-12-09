@@ -2248,7 +2248,12 @@ void CEngineApp__DrawFade(CEngineApp *pThis)
 
 				// Fudge to be black for 2 extra frames
 				if (pThis->m_FadeAlpha < (0.001*3))
+				{
+#ifdef PLATFORM_PORT
+					if (g_turok_logic_tick)   /* SIMGATE: the black hold counts logic frames, not presents */
+#endif
 					pThis->m_FadeAlpha += 0.001 ;
+				}
 				else
 					pThis->m_FadeAlpha += FadeUpSpeed * frame_increment ;
 
@@ -2284,6 +2289,9 @@ void CEngineApp__DrawFade(CEngineApp *pThis)
 void CEngineApp__UpdateFade(CEngineApp *pThis)
 {
 	// wait until faded down to switch modes
+#ifdef PLATFORM_PORT
+	if (g_turok_logic_tick)   /* SIMGATE: mode switches on logic ticks only (see the retrace handler) */
+#endif
 	if (pThis->m_FadeAlpha == 0.0)
   	{
 		CEngineApp__Reset(pThis, pThis->m_NextMode);
@@ -4032,6 +4040,14 @@ void CEngineApp__Main(CEngineApp *pThis)
 				      (int)pThis->m_Mode, last, (int)pThis->m_WarpID, (int)pThis->m_bGameOver); last=(int)pThis->m_Mode; } }
 #endif
 
+#ifdef PLATFORM_PORT
+				/* SIMGATE: the mode machine's resets (game reset, level load, the wait for free display
+				 * lists that precedes them) happen on logic ticks only, so a level starts on the same
+				 * logic step at any fps. Otherwise a reset landing on a render-only present gave the new
+				 * level one more logic step relative to game_frame_number than at fps == tick. */
+				if (g_turok_logic_tick || ((pThis->m_Mode != MODE_RESETGAME) && (pThis->m_Mode != MODE_RESETLEVEL)
+												  && (pThis->m_Mode != MODE_WAITFORDISPLAY)))
+#endif
 				switch (pThis->m_Mode)
 				{
 					// --------------------------- STARTUP ---------------------------
