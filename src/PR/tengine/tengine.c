@@ -5082,6 +5082,8 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 /* SIMGATE: the player's display (interpolated) pose on a logic tick drawn with the logic pose; read by
  * CGameObjectInstance__PreDrawPlayer for the model matrix. */
 int			g_turok_player_disp_on = 0;
+int			g_turok_logic_view_align_on = 0;   /* SIMGATE: the logic pose's view alignment, for the player's AI */
+CQuatern		g_turok_logic_view_align;
 CVector3		g_turok_player_disp_pos;
 float			g_turok_player_disp_roty;
 CQuatern		g_turok_player_disp_qg;
@@ -5517,6 +5519,19 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 			if (!memcmp(&_pl->m_qGround, &_ipDispQG, sizeof _ipDispQG))
 				_pl->m_qGround = _ipLiveQG;
 			_ipLiveDraw = 1;
+
+			/* The view alignment the player aims with (GetAimRotation) comes from the camera, so it is the
+			 * display pose's. In the follow mode give the simulation the logic pose's: PreDrawPlayer uses it
+			 * for the player's AI, and it stays after the frame for the next tick's player update. */
+			if (!CCamera__InCinemaMode(&pThis->m_Camera))
+			{
+				extern void CCamera__ViewAlignForPose(CCamera *, CQuatern *, FLOAT, FLOAT, FLOAT, FLOAT, CQuatern *);
+				extern int g_turok_logic_view_align_on; extern CQuatern g_turok_logic_view_align;
+				CCamera__ViewAlignForPose(&pThis->m_Camera, &g_turok_logic_view_align,
+												  _ipLiveRotY, _ipCurRotYO, _ipCurPitch, _ipCurRotZO, &_ipLiveQG);
+				g_turok_logic_view_align_on = 1;
+				if (!_sgViewSaved) { _sgViewAlign = g_turok_logic_view_align; _sgViewSaved = 1; }
+			}
 		}
 	}
 #endif
@@ -5584,6 +5599,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	  if (_pl && !_ipLiveDraw) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipLiveRotY; _pl->m_qGround = _ipLiveQG; }
 	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0;
 	  _ipLiveDraw = 0; g_turok_player_disp_on = 0; }   /* a tick drawn with the logic pose keeps what its sim did */
+	{ extern int g_turok_logic_view_align_on; g_turok_logic_view_align_on = 0; }
 	if (_sgViewSaved) { pThis->m_qViewAlign = _sgViewAlign; _sgViewSaved = 0; }
 #endif
 

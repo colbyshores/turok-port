@@ -664,6 +664,30 @@ void CCamera__WarpOut(CCamera *pThis)
 *
 *****************************************************************************/
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: m_qViewAlign as CCamera__Update computes it in the follow (Turok's eyes) mode, for a given
+ * pose: the same operations, in the same order, on the same inputs (the engine's RotY, head offsets and
+ * ground quaternion) plus the current tremor. Used to give a logic tick drawn with an interpolation alpha
+ * the alignment of its logic pose (tengine.c). */
+void CCamera__ViewAlignForPose(CCamera *pThis, CQuatern *pqAlign,
+										 FLOAT RotY, FLOAT RotYOffset, FLOAT RotXOffset, FLOAT RotZOffset, CQuatern *pqGround)
+{
+	CQuatern	qRotX, qRotY, qRotZ, qTemp1, qNoZ ;
+
+	RotZOffset = -RotZOffset ;
+	RotXOffset += pThis->m_vTremor.x ;
+	RotZOffset += pThis->m_vTremor.z ;
+
+	CQuatern__BuildFromAxisAngle(&qRotZ, 0,0,1, RotZOffset) ;
+	CQuatern__BuildFromAxisAngle(&qRotX, 1,0,0, RotXOffset) ;
+	CQuatern__BuildFromAxisAngle(&qRotY, 0,1,0, RotY + RotYOffset) ;
+
+	CQuatern__Mult(&qTemp1, &qRotX, &qRotY) ;
+	CQuatern__Mult(&qNoZ, &qTemp1, pqGround) ;
+	CQuatern__Mult(pqAlign, &qRotZ, &qNoZ) ;
+}
+#endif
+
 void CCamera__Update(CCamera *pThis)
 {
 #ifdef PLATFORM_PORT

@@ -4874,6 +4874,22 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 }
 
 
+#ifdef PLATFORM_PORT
+extern int		g_turok_logic_view_align_on;
+extern CQuatern	g_turok_logic_view_align;
+static CQuatern	s_sgDrawViewAlign;
+static BOOL		s_sgViewAlignSwapped = FALSE;
+/* SIMGATE: put the camera's (display) view alignment back after the player's AI and advance. */
+static void CGameObjectInstance__RestoreDrawViewAlign(void)
+{
+	if (s_sgViewAlignSwapped)
+	{
+		GetApp()->m_qViewAlign = s_sgDrawViewAlign;
+		s_sgViewAlignSwapped = FALSE;
+	}
+}
+#endif
+
 void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 {
 	CIndexedSet		isCurrentAnim;
@@ -4894,6 +4910,16 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 	{
 		CCacheEntry__ResetAge(pThis->m_asCurrent.m_pceAnim);
 
+#ifdef PLATFORM_PORT
+		/* SIMGATE: on a logic tick drawn with an interpolation alpha the player aims with the logic pose's
+		 * view alignment (tengine.c); the camera left the display pose's in m_qViewAlign. */
+		if (g_turok_logic_view_align_on)
+		{
+			s_sgDrawViewAlign = GetApp()->m_qViewAlign;
+			GetApp()->m_qViewAlign = g_turok_logic_view_align;
+			s_sgViewAlignSwapped = TRUE;
+		}
+#endif
 #ifdef PLATFORM_PORT
 		/* SIMGATE: the player's AI (weapons, RNG) and its animation/movement advance on logic ticks
 		 * only. On render-only frames m_vPos holds the interpolated position here, so an Advance would
@@ -4918,6 +4944,7 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			HWI_END(HWB_ADV, _hw_adv); }
 
 #ifdef PLATFORM_PORT
+			CGameObjectInstance__RestoreDrawViewAlign();
 			/* SIMGATE: on a logic tick drawn with an interpolation alpha the player holds the logic pose for the
 			 * simulation (tengine.c); draw the model and shadow at the display pose, then put the logic pose back. */
 			{ extern int g_turok_player_disp_on; extern CVector3 g_turok_player_disp_pos;
@@ -4951,6 +4978,9 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 		}
 	}
 
+#ifdef PLATFORM_PORT
+	CGameObjectInstance__RestoreDrawViewAlign();
+#endif
 	// Restore frame increment
 	frame_increment = PrevFrameIncrement ;
 }
