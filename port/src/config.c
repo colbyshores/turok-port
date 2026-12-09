@@ -78,6 +78,7 @@ int   g_cfg_audio_voices = 0;        /* AUDIO-HW: 1 = the synthesizer drives voi
 int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opcode mix timing in the 3DS [audio] line. turok.cfg `audio_prof`. */
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
 int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
+int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever `debug 1`); implies `debug 1` so the results reach boot.log. Dev key `selftest`. */
 int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
                                          (bbox/owner/shade walks, binding census) while keeping the
                                          lifecycle boot.log. The census already banked its findings;
@@ -593,6 +594,7 @@ static const CfgKey s_keys[] = {
     { "diagperf",          CK_BOOL, CC_DEV, 0, &g_cfg_diagperf },
     { "memlog",            CK_BOOL, CC_DEV, 0, &g_cfg_memlog },
     { "nocensus",          CK_BOOL, CC_DEV, 0, &g_cfg_nocensus },
+    { "selftest",          CK_BOOL, CC_DEV, 0, &g_cfg_selftest },
     { "linstress",         CK_INT,  CC_DEV, 0, &g_cfg_linstress },
     { "linlock",           CK_BOOL, CC_DEV, 0, &g_cfg_linlock },
 #ifdef PLATFORM_3DS
@@ -756,6 +758,8 @@ void turokConfigLoad(void)
 
     cfg_parse_file(cfg_path(), 0);
     cfg_parse_file(dev_cfg_path(), 1);
+    if (g_cfg_selftest)
+        g_cfg_debug = 1;                  /* the self-test results are boot.log lines */
 
     /* Clamp the draw distance to the platform ceiling (PC 3x; 3DS 1x). */
     { float mx = turok_drawdist_max();
