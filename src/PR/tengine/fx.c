@@ -1165,6 +1165,12 @@ void CFxSystem__Update(CFxSystem *pThis)
 		CFxSystem__UpdateSwooshes(pThis) ;
 
 		// Update timer fx's
+#ifdef PLATFORM_PORT
+		/* SIMGATE: timer fx count down frame_increment, so a spacing-0 timer fires on every call. Their
+		 * callbacks (cinematic explosions and tremors, cinecam.c) spawn particles, draw RNG and play
+		 * sounds: run them on logic ticks only. */
+		if (g_turok_logic_tick)
+#endif
 		CFxSystem__UpdateAllTimerFx(pThis) ;
 	}
 }
