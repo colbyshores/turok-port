@@ -5065,6 +5065,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	static float _ipPrevRotZO, _ipCurRotZO;   /* m_RotZOffset (head roll offset) — engine field */
 	static CQuatern _ipPrevQG, _ipCurQG;      /* player m_qGround (ground-slope quat, fed into the view) */
 	static int _ipHave = 0, _ipActive = 0;
+	static CVector3 _ipLivePos; static CQuatern _ipLiveQG;   /* SIMGATE: the logic pos/ground the lerp replaced */
 #endif
 #ifdef PLATFORM_PORT
 	/* PORT (M5 collision streaming): the N64 streams collision through a small cart cache, so the
@@ -5384,6 +5385,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 				float a = turok_render_alpha();
 				if (a > 0.0f)
 				{
+					_ipLivePos = _pl->ah.ih.m_vPos; _ipLiveQG = _pl->m_qGround;
 					_pl->ah.ih.m_vPos.x = _ipPrevPos.x + (_ipCurPos.x - _ipPrevPos.x)*a;
 					_pl->ah.ih.m_vPos.y = _ipPrevPos.y + (_ipCurPos.y - _ipPrevPos.y)*a;
 					_pl->ah.ih.m_vPos.z = _ipPrevPos.z + (_ipCurPos.z - _ipPrevPos.z)*a;
@@ -5484,9 +5486,13 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 #ifdef PLATFORM_PORT
-	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render */
+	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render.
+	 * SIMGATE: pos and ground go back to the values the lerp replaced, not the _ipCur snapshot: the snapshot is
+	 * taken before the tick's draw, and the player's Advance in that draw (PreDrawPlayer) still moves it (ground
+	 * height, slope). Restoring the snapshot on a render-only frame undid that and the next tick started from a
+	 * position a tick-only run never had. On a tick frame the two are equal. */
 	if (_ipActive) { CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
-	  if (_pl) { _pl->ah.ih.m_vPos = _ipCurPos; _pl->m_RotY = _ipCurRotY; _pl->m_qGround = _ipCurQG; }
+	  if (_pl) { _pl->ah.ih.m_vPos = _ipLivePos; _pl->m_RotY = _ipCurRotY; _pl->m_qGround = _ipLiveQG; }
 	  pThis->m_RotXOffset = _ipCurPitch; pThis->m_RotYOffset = _ipCurRotYO; pThis->m_RotZOffset = _ipCurRotZO; _ipActive = 0; }
 #endif
 
