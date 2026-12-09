@@ -85,13 +85,6 @@ extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3
 // ---------------------------------------------------------------------------
 
 #define VBO_FLOATS_PER_VTX 10        // compatibility format: pos4 + uv2 + rgba4 floats
-#define VBO_MAX_VERTS      (64 * 1024)   // ~2.8 MB. Measured peak is ~6K verts/frame (busy combat),
-                                         // so 64K is a ~10x overflow margin while freeing ~8 MB of the
-                                         // linear heap vs the old 256K — that wasted 8 MB was the
-                                         // building-interior OOM ("scratch ram"): bakes pushed free heap
-                                         // to ~1.7 MB and the next texture upload failed → dropped geometry.
-                                         // Watch vpeak=N/65536 in the heartbeat; raise only if it nears cap.
-#define VBO_BYTES          (VBO_MAX_VERTS * VBO_FLOATS_PER_VTX * sizeof(float))
 
 // Vertex formats. Every draw reads three attributes (v0 position, v1 texcoord, v2 colour) from one
 // buffer registered at the linear heap base, so a vertex at pointer p is index (p - base) / stride in
@@ -106,6 +99,13 @@ enum { VF_COMPAT = 0, VF_MESH = 1, VF_DYN = 2, VF_COUNT = 3, VF_NONE = 0xFF };  
 #define VF_STRIDE_MESH     16u
 #define VF_STRIDE_DYN      24u
 #define VF_STRIDE_LCM      240u          // the streaming buffer starts on a multiple of every stride
+
+// The streaming buffer holds a frame's dynamic draws and the meshes without a resident span (morph
+// destinations, meshes refused a span); static meshes are drawn in place. It is sized in vertices of
+// the widest native format, so it holds at least VBO_MAX_VERTS native vertices of any mix: 1,536 KB
+// of linear heap. A full buffer rejects the draw (sVboOverflow), so the margin is deliberate.
+#define VBO_MAX_VERTS      (64 * 1024)
+#define VBO_BYTES          (VBO_MAX_VERTS * VF_STRIDE_DYN)
 
 #define MAX_DRAW_CMDS      16384
 #define TEX_POOL_SIZE      4096
