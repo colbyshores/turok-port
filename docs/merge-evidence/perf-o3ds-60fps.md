@@ -157,7 +157,7 @@ ok   real pack minus its last byte                    rc=-4 (want -4)
 test_voicepack: PASS
 ```
 
-2. `27881d7` realstep floor: see the realstep owner-decision section (new rows and mutations there).
+2. `27881d7` realstep floor (superseded by 0a466a2, which keeps its jitter fix and also serves the minimum-1 front-end sites; see "Gate outputs at 2be6562").
 
 3. `53d0729` `tools/check_unaligned_stores.sh` now covers all 21 constant-size `turok_memcpy_unaligned`
    sites. Sites are found in the source by name and matched to their function through objdump's
@@ -223,6 +223,486 @@ byte-identical (`cmp`). Gates on 515ffeb: `check_hwi_sites` PASS (96 marker line
 `gbi_census` CLEAN, `check_no_fast3d` PASS on the fresh 3DS ELF, `pristine_census` WITHIN BUDGET,
 `test_realstep` PASS, `test_voicepack` PASS, `make -f Makefile.3ds` builds `turok.3dsx`.
 
+## Gate outputs at 2be6562 (2026-12-09)
+
+For reverse-pr-merge-master-20261209-115549 (UNCERTAIN: the reviewer could run only read-only git). 2be6562
+is the final code commit of perf/o3ds-60fps; the commit that adds this section changes only this file.
+Every output below was produced on the host on 2026-12-09 from 2be6562 with scratch build directories
+(`TUROK_OUT=/tmp/kilo/out_tip`, 3DS `BUILD=/tmp/kilo/b3ds_tip`, a fresh `make -f Makefile.3ds all`), GCC
+host, devkitARM GCC 15.2.0. Literal stdout unless marked as trimmed.
+
+### Appliance soak of the final tip
+
+The realstep change 0a466a2 postdates the v4 appliance soak (which ran on dba4306); the coordinator will
+attach a new Old-3DS appliance soak of the final tip here.
+
+> PLACEHOLDER (coordinator): appliance soak of the final tip -- build sha, harness overlay, warps /
+> fakeinput / duration, SOAK verdicts, stall / WATCHDOG count, `[memw]` lines (texOOM, regFail), resets.
+
+### Fixes in this round (one commit each)
+
+| commit | finding | change |
+|---|---|---|
+| 1663b52 | voicepack decode overflow | `turokVoiceDecode` sums in `int64_t`; `turokVoicePackOpen` rejects a frame whose predictor index is 8-15 (past `coefs[16]`); the decoder masks it to 3 bits. Coefficients are not bounded: with the 64-bit sum every int16 value decodes correctly. The real pack decodes identically to the 32-bit formula (2445194 samples). |
+| 8ab8f85 | layout assert only in the host test | `_Static_assert` of `sizeof(TurokVoiceSample) == 96` and the coefs/nparts/part offsets in `turok_voicepack.h`, compiled by every TU that reads a pack, 3DS included. |
+| 2f6ad01 | SD I/O on the audio thread | `turokVoiceResolve` only records the first 8 misses; `turokVoiceReport()` writes them on the main thread (`audioFlushReport` on the 3DS, `osViSwapBuffer` on the PC). Checked on the host with a pack missing every other sample. |
+| acf8cf8 | ungated libaudio additions | `turoksnd/abi` is the original SGI libaudio source (IRIX smake Makefile still in the tree), built by the port with `-DPLATFORM_PORT=1`. The `turok_voice.h` include is now under `PLATFORM_PORT`, the seven `ALEnvMixer` fields and the `vidx` store under `TUROK_VOICES`. All 105 TUs compile without `PLATFORM_PORT` (before: `env.c` failed on `turok_voice.h`). `ALEnvMixer` 76 bytes off-port, 112 on the port. Host audio heap after `initAudio`: used 282928 of 299008, headroom 16080 bytes (audio_voices 0 and 1); d22efb3 used 281776 (+1152 = 32 voices x 36 bytes). |
+| 0a466a2 | realstep vs minimum-1 sites | the wall-clock budget described in the realstep owner section; `test_realstep.c` rows for `CALC_FRAMERATE(1)`, `(2)`, `(3)`, `(4)`. |
+| 2be6562 | merged loads outside the call-site lines | `check_unaligned_stores.sh` scans the full body of every call-site section; triage below. |
+
+Host measurement of 0a466a2, `realstep 1`, `GFX=egl` headless, windows of 120 presents, game time from
+`frame_increment` per present (a temporary instrument, not committed), game/wall:
+
+| screen (engine mode) | fps / tick | acf8cf8 (before) | 0a466a2 (after) |
+|---|---|---|---|
+| LEGALSCREEN (min 1) | 60 / 0 | 1.95 | 0.99 |
+| TITLE (min 1) | 60 / 0 | 1.99 | 1.00 |
+| TITLE (min 1) | 60 / 30 | 1.99 | 1.00 |
+| TITLE (min 1) | 30 / 0 | 1.00 | 1.00 |
+| GAME warp 2000 (min 2) | 60 / 30 | 1.00 | 1.00 |
+| GAME warp 2000 (min 2) | 30 / 0 | 1.00 | 1.00 |
+| INTRO cinematic (UpdateGAME, min 3/4) | 30 / 0 | 1.40-1.50 | 1.40-1.50 |
+
+The intro cinematic runs ahead in both arms: its minimum (3 or 4 fields) exceeds the 2-field present
+interval, and the port does not hold a frame on screen for `m_nPredictFields` fields as the N64
+scheduler did. That predates realstep (with `n_fields` 0, `CALC_FRAMERATE(3)` was 3 per present too) and
+is not changed here; it is the FLOOR case documented in `turok_realstep.h`.
+
+### tools/test_realstep.sh
+
+```
+min2 uneven 2,2,6,2,8,2                      @60Hz  presents=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.00
+min2 uneven 2,2,6,2,8,2                      @50Hz  presents=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.40
+min2 sustained 6,6,6,6                       @60Hz  presents=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.50
+min2 sustained 6,6,6,6                       @50Hz  presents=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.80
+min2 12-field hitch 2,2,12,2,2               @60Hz  presents=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.50
+min2 12-field hitch 2,2,12,2,2               @50Hz  presents=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.60
+min2 1 s hitch (60 fields)                   @60Hz  presents=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.50
+min2 1 s hitch (60 fields)                   @50Hz  presents=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.60
+min2 cap edge 8,9,8                          @60Hz  presents=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.00
+min2 cap edge 8,9,8                          @50Hz  presents=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.40
+min2 jitter 2.0-7.5 x600                     @60Hz  presents=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.00
+min2 jitter 2.0-7.5 x600                     @50Hz  presents=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.40
+min2 alternating 1.98/2.02 x600              @60Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.50
+min2 alternating 1.98/2.02 x600              @50Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.60
+min2 alternating 1.5/3.0 x600                @60Hz  presents=600 wall=1350.00 game= 1350 (game/wall 1.000)  max frame_increment 0.75
+min2 alternating 1.5/3.0 x600                @50Hz  presents=600 wall=1350.00 game= 1350 (game/wall 1.000)  max frame_increment 0.90
+min2 vsync 30, timestamp jitter +-0.1 x600   @60Hz  presents=600 wall=1200.08 game= 1200 (game/wall 1.000)  max frame_increment 0.50
+min2 vsync 30, timestamp jitter +-0.1 x600   @50Hz  presents=600 wall=1200.08 game= 1200 (game/wall 1.000)  max frame_increment 0.60
+min2 bursts 0.5,0.5,5 x600                   @60Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.50
+min2 bursts 0.5,0.5,5 x600                   @50Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.60
+min2 1-field presents, logic each FLOOR      @60Hz  presents=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.50
+min2 1-field presents, logic each FLOOR      @50Hz  presents=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.60
+min2 fps60 tick30 1-field presents x600      @60Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.50
+min2 fps60 tick30 1-field presents x600      @50Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.60
+min2 fps60 tick30 timestamp jitter +-0.05    @60Hz  presents=600 wall= 599.96 game=  600 (game/wall 1.000)  max frame_increment 0.50
+min2 fps60 tick30 timestamp jitter +-0.05    @50Hz  presents=600 wall= 599.96 game=  600 (game/wall 1.000)  max frame_increment 0.60
+min1 front-end fps 60 x600                   @60Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.25
+min1 front-end fps 60 x600                   @50Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.30
+min1 front-end fps 30 x600                   @60Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.50
+min1 front-end fps 30 x600                   @50Hz  presents=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.60
+min1 alternating 0.98/1.02 x600              @60Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.25
+min1 alternating 0.98/1.02 x600              @50Hz  presents=600 wall= 600.00 game=  600 (game/wall 1.000)  max frame_increment 0.30
+min1 jitter 1.0-5.0 x600                     @60Hz  presents=600 wall=1799.89 game= 1799 (game/wall 1.000)  max frame_increment 1.25
+min1 jitter 1.0-5.0 x600                     @50Hz  presents=600 wall=1799.89 game= 1799 (game/wall 1.000)  max frame_increment 1.50
+min1 12-field hitch 1,1,12,1,1               @60Hz  presents=5   wall=  16.00 game=    6 (game/wall 0.375)  max frame_increment 0.50
+min1 12-field hitch 1,1,12,1,1               @50Hz  presents=5   wall=  16.00 game=    6 (game/wall 0.375)  max frame_increment 0.60
+min1 half-field presents (fps 120) FLOOR     @60Hz  presents=6   wall=   3.00 game=    6 (game/wall 2.000)  max frame_increment 0.25
+min1 half-field presents (fps 120) FLOOR     @50Hz  presents=6   wall=   3.00 game=    6 (game/wall 2.000)  max frame_increment 0.30
+min3 jitter 3.0-7.5 x600                     @60Hz  presents=600 wall=3158.75 game= 3158 (game/wall 1.000)  max frame_increment 2.00
+min3 jitter 3.0-7.5 x600                     @50Hz  presents=600 wall=3158.75 game= 3158 (game/wall 1.000)  max frame_increment 2.40
+min3 sustained 3                             @60Hz  presents=6   wall=  18.00 game=   18 (game/wall 1.000)  max frame_increment 0.75
+min3 sustained 3                             @50Hz  presents=6   wall=  18.00 game=   18 (game/wall 1.000)  max frame_increment 0.90
+min3 2-field presents (fps 30) FLOOR         @60Hz  presents=6   wall=  12.00 game=   18 (game/wall 1.500)  max frame_increment 0.75
+min3 2-field presents (fps 30) FLOOR         @50Hz  presents=6   wall=  12.00 game=   18 (game/wall 1.500)  max frame_increment 0.90
+min4 jitter 4.0-7.5 x600                     @60Hz  presents=600 wall=3463.73 game= 3463 (game/wall 1.000)  max frame_increment 2.00
+min4 jitter 4.0-7.5 x600                     @50Hz  presents=600 wall=3463.73 game= 3463 (game/wall 1.000)  max frame_increment 2.40
+min4 uneven 4,5,6,4                          @60Hz  presents=4   wall=  19.00 game=   19 (game/wall 1.000)  max frame_increment 1.50
+min4 uneven 4,5,6,4                          @50Hz  presents=4   wall=  19.00 game=   19 (game/wall 1.000)  max frame_increment 1.80
+min4 2-field presents (fps 30) FLOOR         @60Hz  presents=6   wall=  12.00 game=   24 (game/wall 2.000)  max frame_increment 1.00
+min4 2-field presents (fps 30) FLOOR         @50Hz  presents=6   wall=  12.00 game=   24 (game/wall 2.000)  max frame_increment 1.20
+test_realstep: PASS
+(exit 0)
+```
+
+Mutations of `turok_realstep_fields`, each must fail (FAIL lines): offer floored at 2, the 27881d7 rule
+at every site (8); no debt (2); clamp a 9+ field gap to 8 instead of a hitch (8); drop the carry (22);
+unclamped debt (6); ignore the consumed fields (48).
+
+### tools/test_voicepack.sh /tmp/kilo/ahw_vp/voices.pak
+
+```
+ok   well-formed synthetic pack                     rc=0 (want 0)
+ok   wrap: count 0xFFFFFFF3, dataBytes 0            rc=-4 (want -4)
+ok   wrap: part count 0xFFFFFFFF > nsamples         rc=-4 (want -4)
+ok   part count disagrees with nsamples             rc=-4 (want -4)
+ok   loop part count disagrees with loop            rc=-4 (want -4)
+ok   nparts disagrees with loop                     rc=-4 (want -4)
+ok   zero bytes: empty sample                       rc=-4 (want -4)
+ok   zero bytes: 100 samples, dataBytes 0           rc=-4 (want -4)
+ok   offset past end: at the end of the file        rc=-4 (want -4)
+ok   offset past end: last sample overruns by 8     rc=-4 (want -4)
+ok   offset past end: offset + bytes wraps uint32   rc=-4 (want -4)
+ok   offset inside the index                        rc=-4 (want -4)
+ok   overlapping: two samples share data            rc=-4 (want -4)
+ok   overlapping: by one frame                      rc=-4 (want -4)
+ok   truncated header (31 bytes)                    rc=-1 (want -1)
+ok   truncated index                                rc=-2 (want -2)
+ok   truncated data (one byte short)                rc=-4 (want -4)
+ok   wrong version                                  rc=-1 (want -1)
+ok   header dataOffset not after the index          rc=-2 (want -2)
+ok   header totalSamples mismatch                   rc=-4 (want -4)
+ok   index out of order                             rc=-3 (want -3)
+ok   loopStart + 16 wraps: still a whole sample     rc=0 (want 0)
+ok   frame predictor 8 (past coefs[16])             rc=-4 (want -4)
+ok   last frame predictor 15                        rc=-4 (want -4)
+ok   frame predictor 7 (valid)                      rc=0 (want 0)
+ok   decode with int16-extreme coefficients and history: no overflow, clamped
+ok   real pack /tmp/kilo/ahw_vp/voices.pak: 243 samples, 1421448 bytes, rc=0
+ok   real pack decode: 2445194 samples, 0 differ from the 32-bit formula
+ok   real pack minus its last byte                    rc=-4 (want -4)
+test_voicepack: PASS
+(exit 0)
+```
+
+### tools/check_hwi_sites.sh
+
+```
+check_hwi_sites: PASS - 96 marker lines in 12 files (ceiling 96); TUROK_HW_HARNESS only in port/include/turok_hwinstr.h
+(exit 0)
+```
+
+### tools/pristine_census.sh (last lines)
+
+```
+TOTAL                        618  214980  33776   967   156   63   190   296
+
+WITHIN BUDGET
+(exit 0)
+```
+
+### tools/check_unaligned_stores.sh /tmp/kilo/b3ds_tip (fresh 3DS build of 2be6562)
+
+```
+ok    src/PR/tengine/geometry.c:2837 (CGeometry__MorphInc, dest buffer): 2 insns, mem ops: 1 str 
+ok    src/PR/tengine/geometry.c:2909 (CGeometry__Morph, dest buffer): 3 insns, mem ops: 1 str 
+ok    body CGeometry__Morph: 0 non-sp accesses, all triaged (fingerprint da39a3ee5e)
+ok    body CGeometry__MorphInc: 0 non-sp accesses, all triaged (fingerprint da39a3ee5e)
+ok    src/PR/tengine/map.c:133 (DoRevealMap, dest named): 6 insns, mem ops: 4 ldr 1 stmia 
+ok    src/PR/tengine/map.c:134 (DoRevealMap, dest named): 5 insns, mem ops: 4 ldr 1 stmia 
+ok    src/PR/tengine/map.c:135 (DoRevealMap, dest named): 5 insns, mem ops: 4 ldr 1 stmia 
+ok    src/PR/tengine/map.c:708 (DoDrawMap, dest named): 6 insns, mem ops: 4 ldr 1 stmia 
+ok    src/PR/tengine/map.c:730 (DoDrawMap, dest named): 8 insns, mem ops: 4 ldr 1 stmia 2 vldr 
+ok    src/PR/tengine/map.c:805 (DoDrawMap, dest named): 9 insns, mem ops: 4 ldr 1 stmia 3 vldr 
+ok    src/PR/tengine/map.c:806 (DoDrawMap, dest named): 5 insns, mem ops: 3 ldr 1 stmia 
+ok    body DoDrawMap.part.0.isra.0: 11 non-sp accesses, all triaged (fingerprint 18b4876dbe)
+ok    body DoRevealMap: 1 non-sp accesses, all triaged (fingerprint 9e329ac751)
+ok    src/PR/tengine/romstruc.c:663 (CGameRegion__GetGroundNormal, dest named): 6 insns, mem ops: 3 ldr 1 stmia 1 str 
+ok    src/PR/tengine/romstruc.c:664 (CGameRegion__GetGroundNormal, dest named): 5 insns, mem ops: 3 ldr 1 stmia 
+ok    src/PR/tengine/romstruc.c:665 (CGameRegion__GetGroundNormal, dest named): 6 insns, mem ops: 3 ldr 1 stmia 
+ok    src/PR/tengine/romstruc.c:749 (CGameRegion__GetGroundHeight, dest named): 5 insns, mem ops: 3 ldr 1 stmia 
+ok    src/PR/tengine/romstruc.c:894 (CGameRegion__GetGroundIntersection, dest named): 6 insns, mem ops: 4 ldrne 1 stmiane 
+ok    src/PR/tengine/romstruc.c:3212 (CGameObjectInstance__CalculateOrientationMatrix, dest named): 9 insns, mem ops: 6 ldr 2 stmia 
+ok    body CGameObjectInstance__CalculateOrientationMatrix: 33 non-sp accesses, all triaged (fingerprint 5cf59f6aae)
+ok    body CGameRegion__GetGroundHeight: 0 non-sp accesses, all triaged (fingerprint da39a3ee5e)
+ok    body CGameRegion__GetGroundIntersection: 2 non-sp accesses, all triaged (fingerprint aba2afa5c7)
+ok    body CGameRegion__GetGroundNormal: 2 non-sp accesses, all triaged (fingerprint 31eca78eec)
+ok    src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived, dest buffer): 15 insns, mem ops: 5 ldr 5 str 
+ok    body CScene__WarpPointsReceived: 4 non-sp accesses, all triaged (fingerprint adc8f8f4cd)
+ok    src/PR/tengine/unicol.c:720 (CCollide__IntersectCylinder, dest named): 7 insns, mem ops: 3 ldr 1 stmia 2 vldr 
+ok    body CCollide__IntersectCylinder: 11 non-sp accesses, all triaged (fingerprint d8cc1fa917)
+ok    src/PR/tengine/wallcoll.c:30 (CLine__Construct, dest buffer): 3 insns, mem ops: 3 str 
+ok    src/PR/tengine/wallcoll.c:31 (CLine__Construct, dest buffer): 6 insns, mem ops: 3 ldr 3 str 
+ok    body CLine__Construct: 6 non-sp accesses, all triaged (fingerprint 0b8a1c6329)
+ok    src/PR/tengine/wradcol.c:77 (CWallRadiusCollision2__Recurse, dest named): 5 insns, mem ops: 3 ldr 1 stmia 
+ok    src/PR/tengine/wradcol.c:78 (CWallRadiusCollision2__Recurse, dest named): 4 insns, mem ops: 3 ldr 1 stmia 
+ok    body CWallRadiusCollision2__Recurse: 42 non-sp accesses, all triaged (fingerprint 6ea065b87a)
+check_unaligned_stores: PASS
+(exit 0)
+```
+
+### check_unaligned_stores full-body triage
+
+The second pass lists every multi-word / dual / VFP / NEON access (ldm stm ldrd strd vldr vstr vldm vstm
+vld1 vst1) in the 12 sections that hold a call site, outside the call-site lines, whose base register is
+not sp, pc, or provably derived from sp or a literal-pool (global) address along straight-line code (the
+tracker forgets everything at each branch target). 112 accesses, `LIST=1` prints them; triaged by hand,
+none has a base derived from a byte-parsed source:
+
+| section | n | bases (source expression) | class |
+|---|---|---|---|
+| DoDrawMap.part.0.isra.0 | 11 | `CTurokMovement` (global, map.c:615); `vTCorners[]` (local array, 653-654); `pInstance->m_RotY`, `->ah.ih.m_vPos` (object instance, 973-987) | A, B |
+| DoRevealMap | 1 | `GetApp()->m_ZPos` (global app; address register crossed a branch merge, map.c:136) | A |
+| CGameObjectInstance__CalculateOrientationMatrix | 33 | `pThis->m_vScale`, `->m_RotY`, `->m_cMelt`, `->ah.ih.m_vPos`, `->m_BoundsRect` (the instance, incl. inlined `CBoundsRect__EncloseVectors`); `V[]` = local `vTCorners`; `qRotY` (local); `pThis->ah.ih.m_pEA->m_CollisionHeight` (romstruc.c:3141) | A, B, C |
+| CGameRegion__GetGroundIntersection | 2 | `*Out` (the caller's float) | A |
+| CGameRegion__GetGroundNormal | 2 | `return vNormalCache` (static, copied to the caller's return slot) | A |
+| CScene__WarpPointsReceived | 4 | `pThis->m_WarpPoint = GetApp()->m_CinemaWarp / m_ReturnWarp` (CScene, CEngineApp) | A |
+| CCollide__IntersectCylinder | 11 | `pThis->vDelta`, `->clint.t`, the slide-cylinder fields (CCollide); `pThis->pInst->ih.m_vPos` | A |
+| CLine__Construct | 6 | `pThis->m_vDelta`, `->m_vNormal` stores (the CLine: `CCollision::m_Line[]` or a caller local, coll.c 408/657/662/676) | A |
+| CWallRadiusCollision2__Recurse | 42 | `p_wc->...` (`p_wc` = the caller's local `wallCollision`, wradcol.c:218); `p_wc->pCollide->vDelta`, `->vDesired`, slide fields (CCollide); `->pInst->ih.m_vPos` | A |
+| CGeometry__Morph, CGeometry__MorphInc, CGameRegion__GetGroundHeight | 0 | - | - |
+
+- A: engine objects through their own pointers (instances, CCollide, CLine, CScene, CEngineApp, the
+  wall-collision state, statics, the caller's out-parameters). The compiler places these; none lives
+  in a byte-parsed buffer, and the engine accesses the same objects with vldr/vstr in every other TU.
+- B: locals reached through a register the straight-line tracker dropped at a branch merge.
+- C: `m_pEA` = `&Variations[i]`, the `CEnemyAttributes` array of a cart unindexed set (scene.c:1679,
+  `CUnindexedSet__GetBasePtr` = block + `US_HEADER_SIZE`). Not one of the byte-parsed buffers the align
+  contract covers; the AI reads EA fields through `AI_GetEA` with vldr in every AI update, so a
+  misaligned EA block would fault on the first enemy frame (none on any appliance run, including the
+  300 s combat soak at 2252).
+- In every one of these functions the copied value is afterwards read from its aligned local (`_vc`,
+  `_alignedCorner`, `_alignedCorner2`, `_blockBounds`, `_bnd`, `_c0`-`_c2`, `vPoint`, `vCorner`, `_vca`/
+  `_vcb`, CLine__Construct's `turok_rd_f32` locals), never from the source pointer: the CLine__Construct
+  loads the per-line pass attributes to line 26 are `turok_rd_f32`'s single `ldr`s (excerpt below).
+
+`TRIAGED` in the script pins the count and a fingerprint of (load/store, file, source text) per section:
+line drift passes (checked: wradcol.c shifted by three lines), a new or changed access fails until
+re-triaged (checked: `turok_rd_f32(&pvPt1->x)` -> `pvPt1->x` in CLine__Construct adds `vldr s13, [r1]`
+and fails).
+
+### objdump -d -l --inlines excerpts (2be6562, Makefile.3ds flags plus -g)
+
+scene.c:516 (store side `str` into CScene::m_WarpPoint, load side `ldr` from the byte-parsed
+warpPoints[]), geometry.c:2837 and :2909 (the two `m_cMorph` stores into the byte-parsed geometry-info
+block: one `str` each), and the whole of CLine__Construct (wallcoll.c:30-31: `str` into the CLine, `ldr`
+from the caller's pointers; the line-30 loads were merged into line 26's `turok_rd_f32` `ldr`s):
+
+```
+### scene.c:516
+ 17c:	ebfffffe 	bl	0 <__aeabi_idivmod>
+ 180:	e59d3010 	ldr	r3, [sp, #16]
+ 184:	e081e003 	add	lr, r1, r3
+src/PR/tengine/scene.c:516
+ 188:	e08e310e 	add	r3, lr, lr, lsl #2
+ 18c:	e1a03103 	lsl	r3, r3, #2
+ 190:	e2833008 	add	r3, r3, #8
+ 194:	e0892003 	add	r2, r9, r3
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 198:	e7991003 	ldr	r1, [r9, r3]
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 19c:	e592c008 	ldr	ip, [r2, #8]
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1a0:	e592e004 	ldr	lr, [r2, #4]
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1a4:	e592000c 	ldr	r0, [r2, #12]
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1a8:	e2853b5d 	add	r3, r5, #95232	@ 0x17400
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1ac:	e58312f8 	str	r1, [r3, #760]	@ 0x2f8
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1b0:	e583e2fc 	str	lr, [r3, #764]	@ 0x2fc
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1b4:	e583c300 	str	ip, [r3, #768]	@ 0x300
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1b8:	e5830304 	str	r0, [r3, #772]	@ 0x304
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1bc:	e5921010 	ldr	r1, [r2, #16]
+inlined by src/PR/tengine/scene.c:516 (CScene__WarpPointsReceived)
+ 1c0:	e5831308 	str	r1, [r3, #776]	@ 0x308
+CScene__WarpPointsReceived():
+### geometry.c:2837
+  7c:	ee380a27 	vadd.f32	s0, s16, s15
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/geometry.c:2837 (CGeometry__MorphInc)
+  80:	ee102a10 	vmov	r2, s0
+CGeometry__MorphInc():
+src/PR/tengine/geometry.c:2839
+  84:	e1a00004 	mov	r0, r4
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/geometry.c:2837 (CGeometry__MorphInc)
+  88:	e5832004 	str	r2, [r3, #4]
+CGeometry__MorphInc():
+### geometry.c:2909
+ 168:	eefd7ac8 	vcvt.s32.f32	s15, s16
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/geometry.c:2909 (CGeometry__Morph)
+ 16c:	ee182a10 	vmov	r2, s16
+inlined by src/PR/tengine/geometry.c:2909 (CGeometry__Morph)
+ 170:	eef08a48 	vmov.f32	s17, s16
+inlined by src/PR/tengine/geometry.c:2909 (CGeometry__Morph)
+ 174:	e5832004 	str	r2, [r3, #4]
+CGeometry__Morph():
+### wallcoll.c:30-31 (CLine__Construct, whole function)
+Disassembly of section .text.CLine__Construct:
+
+00000000 <CLine__Construct>:
+CLine__Construct():
+src/PR/tengine/wallcoll.c:22
+   0:	e52de004 	push	{lr}		@ (str lr, [sp, #-4]!)
+turok_rd_f32():
+port/include/turok_align.h:76
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+   4:	e591c004 	ldr	ip, [r1, #4]
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+   8:	e5913008 	ldr	r3, [r1, #8]
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+   c:	e591e000 	ldr	lr, [r1]
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+  10:	e5921000 	ldr	r1, [r2]
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+  14:	ee06ea90 	vmov	s13, lr
+port/include/turok_align.h:78
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+  18:	ee071a10 	vmov	s14, r1
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+  1c:	e5921004 	ldr	r1, [r2, #4]
+inlined by src/PR/tengine/wallcoll.c:26 (CLine__Construct)
+  20:	ee07ca90 	vmov	s15, ip
+CLine__Construct():
+src/PR/tengine/wallcoll.c:34
+  24:	ee377a66 	vsub.f32	s14, s14, s13
+  28:	ee061a90 	vmov	s13, r1
+  2c:	e5921008 	ldr	r1, [r2, #8]
+src/PR/tengine/wallcoll.c:40
+  30:	ed9f6a14 	vldr	s12, [pc, #80]	@ 88 <CLine__Construct+0x88>
+  34:	ee053a90 	vmov	s11, r3
+src/PR/tengine/wallcoll.c:35
+  38:	ee766ae7 	vsub.f32	s13, s13, s15
+  3c:	ee071a90 	vmov	s15, r1
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/wallcoll.c:30 (CLine__Construct)
+  40:	e580e000 	str	lr, [r0]
+inlined by src/PR/tengine/wallcoll.c:30 (CLine__Construct)
+  44:	e580c004 	str	ip, [r0, #4]
+inlined by src/PR/tengine/wallcoll.c:30 (CLine__Construct)
+  48:	e5803008 	str	r3, [r0, #8]
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  4c:	e592c000 	ldr	ip, [r2]
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  50:	e5921004 	ldr	r1, [r2, #4]
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  54:	e5923008 	ldr	r3, [r2, #8]
+CLine__Construct():
+src/PR/tengine/wallcoll.c:36
+  58:	ee777ae5 	vsub.f32	s15, s15, s11
+src/PR/tengine/wallcoll.c:40
+  5c:	ed806a0d 	vstr	s12, [r0, #52]	@ 0x34
+src/PR/tengine/wallcoll.c:41
+  60:	eeb16a47 	vneg.f32	s12, s14
+src/PR/tengine/wallcoll.c:34
+  64:	ed807a06 	vstr	s14, [r0, #24]
+src/PR/tengine/wallcoll.c:35
+  68:	edc06a07 	vstr	s13, [r0, #28]
+src/PR/tengine/wallcoll.c:36
+  6c:	edc07a08 	vstr	s15, [r0, #32]
+src/PR/tengine/wallcoll.c:39
+  70:	edc07a0c 	vstr	s15, [r0, #48]	@ 0x30
+src/PR/tengine/wallcoll.c:41
+  74:	ed806a0e 	vstr	s12, [r0, #56]	@ 0x38
+turok_memcpy_unaligned():
+port/include/turok_align.h:55
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  78:	e580c00c 	str	ip, [r0, #12]
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  7c:	e5801010 	str	r1, [r0, #16]
+inlined by src/PR/tengine/wallcoll.c:31 (CLine__Construct)
+  80:	e5803014 	str	r3, [r0, #20]
+CLine__Construct():
+src/PR/tengine/wallcoll.c:42
+  84:	e49df004 	pop	{pc}		@ (ldr pc, [sp], #4)
+  88:	00000000 	.word	0x00000000
+
+```
+
+### tools/verify_identical.sh 082727e, run from a checkout of eb61f35 (marker-only isolation)
+
+eb61f35 is the commit that turned the harness call sites into one-line `HWI_*` markers; 082727e is its
+parent. A detached worktree of eb61f35 (`/tmp/kilo/wt_eb61f35`), `VERIFY_DIR=/tmp/kilo/verify_eb61`:
+
+```
+IDENTICAL  3ds (223 objects + linked binary)
+IDENTICAL  host (223 objects + linked binary)
+(exit 0)
+```
+
+### tools/verify_identical.sh d22efb3 (work tree = 2be6562)
+
+`VERIFY_DIR=/tmp/kilo/verify_tip_d22`; the base predates the `VERIFY_CFLAGS` hook, so both sides use this
+tree's Makefile.3ds and build_port.sh (same flags, including `-fno-math-errno` on the 3DS):
+
+```
+NOTE base d22efb36278a predates the VERIFY_CFLAGS hook: using this tree's Makefile.3ds
+NOTE base d22efb36278a predates the VERIFY_CFLAGS hook: using this tree's tools/build_port.sh
+DIFFERS    3ds  objects: ./port/fast3d/gfx_citro3d.cpp.o ./port/src/audio_3ds.c.o ./port/src/config.c.o ./port/src/os_shim.c.o ./port/src/tgfx_c3d.c.o ./port/src/tgfx_common.c.o ./port/src/turok_audiobank.c.o ./shaders/tgfx_native_shbin.o ./src/PR/tengine/ai.c.o ./src/PR/tengine/audio.c.o ./src/PR/tengine/audiomgr.c.o ./src/PR/tengine/cart.c.o ./src/PR/tengine/geometry.c.o ./src/PR/tengine/map.c.o ./src/PR/tengine/onscrn.c.o ./src/PR/tengine/romstruc.c.o ./src/PR/tengine/scene.c.o ./src/PR/tengine/tengine.c.o ./src/PR/tengine/textload.c.o ./src/PR/tengine/unicol.c.o ./src/PR/tengine/wallcoll.c.o ./src/PR/tengine/wradcol.c.o ./turoksnd/abi/auxbus.c.o ./turoksnd/abi/env.c.o ./turoksnd/abi/mainbus.c.o ./turoksnd/abi/synallocvoice.c.o ./turoksnd/abi/synfreevoice.c.o ./turoksnd/abi/synsetfxmix.c.o ./turoksnd/abi/synsetpan.c.o ./turoksnd/abi/synsetpitch.c.o ./turoksnd/abi/synsetvol.c.o ./turoksnd/abi/synstartvoice.c.o ./turoksnd/abi/synstartvoiceparam.c.o ./turoksnd/abi/synstopvoice.c.o ./turoksnd/abi/synthesizer.c.o  linked:DIFF
+           only in work: ./port/src/turok_env.c.o ./port/src/turok_voice.c.o ./port/src/turok_voicestats.c.o ./port/src/turok_wavedump.c.o ./port/src/voice_3ds.c.o ./port/src/voice_soft.c.o 
+NOTE      host: no longer a strong global symbol: gfx_opengl_dump_state _Z27gfx_opengl_copy_framebufferiiiibb _Z28gfx_opengl_select_texture_fbi _Z28gfx_opengl_set_mipmap_filter19MipmapFilteringMode _Z29gfx_opengl_get_texture_filterv _Z29gfx_opengl_set_texture_filter13FilteringMode _Z36gfx_opengl_resolve_msaa_color_bufferii _Z37gfx_opengl_get_framebuffer_texture_idi 
+DIFFERS    host  objects: ./ai.o ./audiomgr.o ./audio.o ./cart.o ./f3d_gfx_opengl.o ./geometry.o ./map.o ./onscrn.o ./port_audio.o ./port_config.o ./port_os_shim.o ./port_tgfx_common.o ./port_tgfx_gl.o ./port_turok_amixer.o ./port_turok_audiobank.o ./port_turok_main.o ./romstruc.o ./scene.o ./tengine.o ./textload.o ./tsnd_auxbus.o ./tsnd_env.o ./tsnd_load.o ./tsnd_mainbus.o ./tsnd_synallocvoice.o ./tsnd_synfreevoice.o ./tsnd_synsetfxmix.o ./tsnd_synsetpan.o ./tsnd_synsetpitch.o ./tsnd_synsetvol.o ./tsnd_synstartvoice.o ./tsnd_synstartvoiceparam.o ./tsnd_synstopvoice.o ./tsnd_synthesizer.o ./unicol.o ./wallcoll.o ./wradcol.o  linked:DIFF
+           only in work: ./port_turok_env.o ./port_turok_voice.o ./port_turok_voicestats.o ./port_turok_wavedump.o ./port_voice_3ds.o ./port_voice_soft.o 
+(exit 1: objects differ, as expected for a feature range)
+```
+
+Every differing object, by cause (commits in d22efb3..2be6562 touching its source or a header it uses;
+for the 3DS objects of the unchanged files the differing sections were listed with objdump):
+
+| objects (3ds / host) | cause |
+|---|---|
+| map, unicol, wallcoll, wradcol (both) | no source change: `turok_align.h` constant-size `turok_memcpy_unaligned` is now an inline `__builtin_memcpy` (5f9d0b5) instead of the noinline byte loop; on the 3DS only the call-site functions and the dropped out-of-line copy differ (map: DoDrawMap, DoRevealMap; unicol: CCollide__IntersectCylinder; wallcoll: CLine__Construct; wradcol: CWallRadiusCollision2__Recurse) |
+| scene (both) | the same (CScene__WarpPointsReceived); HWI markers compile to nothing |
+| romstruc (both) | the same (the 4 call-site functions); host also the DETTICK state hash (43880e4, host only) |
+| geometry (both) | the same (CGeometry__Morph, MorphInc) plus the divisor-1 texture-animation shortcut in CGeometry__DrawSection (07e8fc5) |
+| tengine (both) | realstep step accounting in CEngineApp__PrepareFrame and UpdateGAME (0a466a2) |
+| ai (both) | debug env switches through the env table (13815ef; 3DS: AI_Advance) |
+| cart (both) | CCartCache__ResetAge head early-out (6c81990) |
+| textload (both) | texture identity cache (6dcbf67, c75810a), residency class (eb16676), re-upload throttle (29d80f0) |
+| onscrn (both) | HUD cache (407c80e), font cache (c8f31e9), HUD registry fixes (777bcd2, e118e67), env table (13815ef) |
+| audio, audiomgr (both) | voice-mode setup (ca2cf70, 13c2b14, 0e65ea3, d3779f0) |
+| turoksnd/abi env, auxbus, mainbus, synthesizer (both); load (host) | voice mode, gated `TUROK_VOICES` (13c2b14, 0e65ea3, acf8cf8); load.c host-only voice statistics |
+| turoksnd/abi synallocvoice, synfreevoice, synsetfxmix, synsetpan, synsetpitch, synsetvol, synstartvoice, synstartvoiceparam, synstopvoice (both) | no source change: `ALEnvMixer` grew by the voice-mode fields, so `PVoice` member offsets past `envmixer` moved |
+| os_shim (both) | realstep (1594a35 ... 0a466a2), tick/render, voice-miss report (2f6ad01) |
+| config (both) | cfg keys realstep, audio_voices, VBO retain (1594a35, 13c2b14, a94c08e, 3cb41dd) |
+| 3ds: gfx_citro3d, tgfx_c3d, tgfx_common, shaders/tgfx_native_shbin | renderer items (VBO retain, right-eye replay, texture residency LRU, OWNER-O1, matreg, per-eye clip delta in the shader 6ca93d4) |
+| 3ds: audio_3ds, turok_audiobank | ndsp voice backend (0e65ea3), voice-miss report (2f6ad01) |
+| host: f3d_gfx_opengl, port_tgfx_gl | GL split and entry-point trim (b0e5b05, ac46bc7, 478f85f); the 8 symbols in the NOTE are the trimmed entry points |
+| host: port_audio, port_turok_amixer, port_turok_main, port_tgfx_common, port_turok_audiobank, port_config | audio A/B lockstep and env table (cd17e4f, 9cf35d5), voice mode (13c2b14), ownership ledger (c040bac) |
+| only in work: turok_env, turok_voice, turok_voicestats, turok_wavedump, voice_3ds, voice_soft | new files: env table, voice interface and backends, host-only instruments |
+
+### tools/gbi_census.sh, tools/check_no_fast3d.sh
+
+```
+$ tools/gbi_census.sh | tail -2
+TUROK_GBI_DL=0: 0 file(s) still emit GBI commands; 0 command(s) total
+CLEAN: no game TU emits a GBI command in the native build
+(exit 0)
+$ NM=.../arm-none-eabi-nm tools/check_no_fast3d.sh /tmp/kilo/b3ds_tip/turok.elf | tail -2
+     ok   turok_gfx_viewport_rect
+check_no_fast3d: PASS — no rasteriser linked; residue matches the 12-function contract
+(exit 0)
+```
+
+### Host goldens, d22efb3 vs 2be6562
+
+`GFX=egl tools/build_port.sh` of each (`TUROK_OUT=/tmp/kilo/out_d22`, `/tmp/kilo/out_tip`), then
+`tools/golden_capture.sh --no-build --bin <turok> --out <dir>` (16 scenes, `TUROK_TICK_FPS=0 TUROK_FPS=0`,
+so realstep and render-only frames are not exercised; realstep is off on the PC by default) and `cmp`.
+scene, sha1 (first 12) base, head:
+
+```
+fx6000.png     3e550a952d3b 3e550a952d3b IDENTICAL
+fxglare.png    a6c30f7801e7 a6c30f7801e7 IDENTICAL
+fxtocolor.png  34d970649240 34d970649240 IDENTICAL
+fxtotrans.png  f310ba6e2624 f310ba6e2624 IDENTICAL
+map.png        240f7efb14d8 240f7efb14d8 IDENTICAL
+particles.png  c180797ca65c c180797ca65c IDENTICAL
+pause.png      03d13c249d8c 03d13c249d8c IDENTICAL
+pflame.png     78dcad7f41bf 78dcad7f41bf IDENTICAL
+sun.png        443301a67cf4 443301a67cf4 IDENTICAL
+tint.png       0a4266ee841c 0a4266ee841c IDENTICAL
+title.png      62040f66ff7a 62040f66ff7a IDENTICAL
+w0-nohud.png   ef07a2030de5 ef07a2030de5 IDENTICAL
+w0.png         2bd21240b4b4 2bd21240b4b4 IDENTICAL
+w2000.png      aaa4baf63136 aaa4baf63136 IDENTICAL
+w6000.png      bcf8fcfa7bfb bcf8fcfa7bfb IDENTICAL
+w8000.png      8716f863e295 8716f863e295 IDENTICAL
+16/16 IDENTICAL
+```
+
 ## Still open (not closable here)
 
 - No Old-3DS hardware captures (texture residency, VBO retention, right-eye command-list replay, both
@@ -234,10 +714,11 @@ byte-identical (`cmp`). Gates on 515ffeb: `check_hwi_sites` PASS (96 marker line
 
 ### Realstep (`port/src/os_shim.c`, `osViSwapBuffer`, commits 1594a35 f43c70f 3bbb27e)
 
-Current: on the 3DS realstep is on by default; each logic step writes the measured field count f (2-8;
-a gap under 2 fields steps 2 and carries the overshoot as debt, see "Gate fixes" item 2; above 8 treated
-as a hitch -> 2) into all four of `n_fields n_l_fields n_ll_fields n_lll_fields`. Then
-`CALC_FRAMERATE` (`tengine.c:3862`) = `max(min, (sum + 2 - max4) / 3)` returns exactly f. Effect: game
+Current (0a466a2, superseding the 27881d7 floor; see "Gate outputs at 2be6562"): on the 3DS realstep is
+on by default; every present offers the whole fields of wall time not yet stepped (at least 1; above 8
+treated as a hitch -> 2) in all four of `n_fields n_l_fields n_ll_fields n_lll_fields`, and the fields the
+engine actually stepped (counted where each step is applied) are subtracted. Then `CALC_FRAMERATE`
+(`tengine.c:3862`) = `max(min, (sum + 2 - max4) / 3)` returns max(min, f). Effect: game
 time tracks wall time down to the cap (the commit measured 63 % game speed at ~12 fps with the original
 smoothing), but an isolated 3-8 field frame gives a step of f (frame_increment up to 2.0, four times
 normal) instead of being discarded, and every step is exact and uneven. That is where exact-equality and
@@ -267,43 +748,16 @@ floored at 2 (or 2 for a gap over 8), that total game fields equal total wall fi
 drop (exact for integer gaps, within one field for 600 fractional gaps via the carry), and that
 `frame_increment` never exceeds `REFRESHES_TO_FRAME_INC(8, hz)`. Both 60 and 50 Hz.
 
-```
-$ tools/test_realstep.sh            (head, after the gate fix 27881d7)
-uneven 2,2,6,2,8,2                 @60Hz  steps=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.00 (cap 2.00)
-uneven 2,2,6,2,8,2                 @50Hz  steps=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.40 (cap 2.40)
-sustained 6,6,6,6                  @60Hz  steps=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.50 (cap 2.00)
-sustained 6,6,6,6                  @50Hz  steps=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.80 (cap 2.40)
-12-field hitch 2,2,12,2,2          @60Hz  steps=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.50 (cap 2.00)
-12-field hitch 2,2,12,2,2          @50Hz  steps=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.60 (cap 2.40)
-1 s hitch (60 fields)              @60Hz  steps=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.50 (cap 2.00)
-1 s hitch (60 fields)              @50Hz  steps=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.60 (cap 2.40)
-cap edge 8,9,8                     @60Hz  steps=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.00 (cap 2.00)
-cap edge 8,9,8                     @50Hz  steps=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.40 (cap 2.40)
-1-field steps (logic > 30 Hz) FLOOR @60Hz  steps=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.50 (cap 2.00)
-1-field steps (logic > 30 Hz) FLOOR @50Hz  steps=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.60 (cap 2.40)
-jitter 2.0-7.5 fields x600         @60Hz  steps=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.00 (cap 2.00)
-jitter 2.0-7.5 fields x600         @50Hz  steps=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.40 (cap 2.40)
-alternating 1.98/2.02 x600         @60Hz  steps=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.50 (cap 2.00)
-alternating 1.98/2.02 x600         @50Hz  steps=600 wall=1200.00 game= 1200 (game/wall 1.000)  max frame_increment 0.60 (cap 2.40)
-alternating 1.5/3.0 x600           @60Hz  steps=600 wall=1350.00 game= 1350 (game/wall 1.000)  max frame_increment 0.75 (cap 2.00)
-alternating 1.5/3.0 x600           @50Hz  steps=600 wall=1350.00 game= 1350 (game/wall 1.000)  max frame_increment 0.90 (cap 2.40)
-test_realstep: PASS
-```
-
-Mutations of `turok_realstep_fields` that the test must catch (each fails): the pre-fix floor `f >= 1`
-(the alternating rows run 25 % / 11 % fast, 4 failures), clamping a 9+ field gap to 8 instead of
-treating it as a hitch (18), dropping the carry (fractional jitter loses ~10 % game time, 4), floor
-without negative carry (2), unclamped debt (2).
-
-Reading the numbers: hitches lose their time by design (the 12-field and 1 s rows), and `CALC_FRAMERATE`'s
-floor of 2 means a logic step shorter than 2 fields still advances 2. An isolated short gap is repaid
-by the next ones (the alternating rows track wall time); sustained sub-2 gaps keep at most 2 fields of
-debt, so the 1-field row runs game time at 2x wall. Realstep cannot slow logic that ticks faster than 30 Hz; that only arises with `tick` above 30,
-or with `tick 0` and a present cap above 30 (`fps 60` / `fps 0` in turok.cfg) on a scene that renders
-faster than 30 fps. The 3DS defaults (`fps 30`, `tick 0`) and the soak setting (`fps 60`, `tick 30`)
-pace logic at 2 fields, so a measured gap can still land a hair under 2 by timer jitter; before the
-floor fix that step measured 1 and the next 3 (2, 3 after `CALC_FRAMERATE`), now both step 2. The jitter row is the case the reviewer worried about: uneven 2-7.5 field steps, game time within
-one field of wall time over 600 steps, and frame_increment at most 2.0 (four times normal) at 60 Hz.
+The current test (0a466a2) models one call per present with the call site's minimum and which presents
+take a step, and covers `CALC_FRAMERATE(1)`, `(2)`, `(3)` and `(4)`; its output and mutation results are
+in "Gate outputs at 2be6562". Reading the numbers: hitches lose their time by design (the 12-field and
+1 s rows); every other row tracks wall time within one field (two when only every other present steps),
+including gaps that straddle the minimum (1.98/2.02 at min 2, 0.98/1.02 at min 1), timestamp jitter around
+vsync, and short presents between slow ones (the floor's overshoot is repaid as debt). The FLOOR rows
+present faster than their minimum (logic above 30 Hz at min 2, fps 120 at min 1, min 3/4 at fps 30):
+every step is the minimum and game time runs ahead of wall time, with the debt clamped to 2 fields.
+The 3DS defaults (`fps 30`, `tick 0`) and the play setting (`fps 60`, `tick 30`) track wall time on the
+front-end (min 1) and in game (min 2); only the min 3/4 intro cinematics run ahead, as before realstep.
 
 verify_identical for the refactor (base eb61f35): `IDENTICAL 3ds (223 objects + linked binary)`;
 `DIFFERS host objects: ./port_os_shim.o`, register allocation only (99 changed lines, all in the inlined
@@ -406,6 +860,7 @@ Last `[memw]` line of each run:
 
 Covered: repeated death/respawn (RESETLEVEL reload) and warp/level entry under sustained sub-20 fps
 load at 2252, with realstep on. Not covered: enemy regeneration was not specifically exercised (no run
-targets a regenerating enemy). The runs predate the gate fixes (section "Gate fixes" above; realstep floor 27881d7 changes
-3DS steps only for gaps under 2 fields; voicepack, matreg and the alignment gate do not change the
-soaked paths with `audio_voices 0`).
+targets a regenerating enemy). The runs predate the gate fixes (sections "Gate fixes" and "Gate outputs at 2be6562" above): the
+realstep accounting changed in 27881d7 and again in 0a466a2, so a new appliance soak of the final tip
+is owed (placeholder in "Gate outputs at 2be6562"); the voicepack, matreg and alignment-gate changes do
+not touch the soaked paths with `audio_voices 0`.
