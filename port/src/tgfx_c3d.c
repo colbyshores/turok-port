@@ -3894,95 +3894,12 @@ static int c3d_nat_mats_grow(void)
     return 1;
 }
 
-/* Build the material record of a queued native draw. Returns its 1-based index (0 = not stageable),
- * which is what the queued cmd carries. `v`/`n`/`mp` are the draw's expanded vertices and matrix: the
- * per-draw fog factor is a function of them. */
-static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const float *v, int n,
-                                const float *mp)
+/* The frame census tallies of a staged plan (fog channel, alpha-cutoff class, fog stage position, cull,
+ * mip and wrap requests) and the lines that name the first draws of each class. Only the census report
+ * reads the tallies, so this runs only while the census does (`debug 1` without `nocensus 1`). */
+static __attribute__((noinline)) void c3d_stage_census(const C3dMatPlan *p, const TGfxMaterial *m)
 {
-    C3dNatMat *e;
-    const C3dMatPlan *p;
-    int i, pi;
-    if (!m || m->key.combine >= TGFX_CC_COUNT) return 0;
-    if (s_nat_mat_count >= s_nat_mat_cap && !c3d_nat_mats_grow()) return 0;
-    e = &s_nat_mats[s_nat_mat_count];
-    /* The canonical material: fields are copied one by one into a zeroed record. Producers build
-     * TGfxMaterial on the stack and may leave tex1 and the padding after prim_lod unset; tex1 survives
-     * only when TGFX_MF_TEX1 says the combiner samples TEXEL1, so stack residue never becomes an
-     * owner-ledger handle or a unit-1 binding. */
-    memset(&e->mat, 0, sizeof e->mat);
-    e->mat.key = m->key;
-    e->mat.tex = m->tex;
-    e->mat.tex1 = (m->key.flags & TGFX_MF_TEX1) ? m->tex1 : TGFX_NULL;
-    memcpy(e->mat.prim, m->prim, sizeof e->mat.prim);
-    memcpy(e->mat.env, m->env, sizeof e->mat.env);
-    e->mat.prim_lod = m->prim_lod;
-    e->mat.tex_scale_s = m->tex_scale_s;
-    e->mat.tex_scale_t = m->tex_scale_t;
-    e->mat.tex_q_s = m->tex_q_s;
-    e->mat.tex_q_t = m->tex_q_t;
-    m = &e->mat;
-    pi = c3d_plan_get(pm, m);
-    if (pi < 0) { s_nat_mat_rejects++; return 0; }
-    e->plan_i = (uint16_t) pi;
-    p = &s_plans[pi].plan;
-    /* The per-draw fog factor, only for the plan that needs it (fog mode 2). The same call hands back
-     * the factor's spread over the sampled vertices for the frame census. */
-    e->fog_alpha = -1;
-    if (p->fog == 2) {
-        int sp = -1;
-        e->fog_alpha = (int16_t) c3d_nat_fog_alpha(v, n, mp, &sp);
-        if (sp >= 0) {
-            if (sp <= 1)       s_nfog_pd_sp_le1++;
-            else if (sp <= 4)  s_nfog_pd_sp_le4++;
-            else if (sp <= 16) s_nfog_pd_sp_le16++;
-            else if (sp <= 32) s_nfog_pd_sp_le32++;
-            else               s_nfog_pd_sp_gt32++;
-            if (sp > s_nfog_pd_sp_max) s_nfog_pd_sp_max = sp;
-        }
-        /* One line per mode-2 draw of the census frame (`debug 1`, capped): the mean beside the spread,
-         * because a ramp is only a loss when there is fog to lose. */
-        { extern int g_cfg_debug, g_cfg_capture_frame;
-          int rf = turokGfxRenderFrame();
-          int want = (g_cfg_capture_frame < 0) ? (s_own_frames % 300 == 0)
-                                                : (rf == g_cfg_capture_frame);
-          if (g_cfg_debug && want && s_nfog_pd_log < 8 && e->fog_alpha >= 0) {
-              char ln[160];
-              s_nfog_pd_log++;
-              snprintf(ln, sizeof ln, "[tgfx3ds] natfogd ord=%d alpha=%d spread=%d nv=%d",
-                       s_nat_mat_count + 1, (int) e->fog_alpha, sp, n);
-              plat3dsBootLog(ln);
-          }
-        }
-    }
-    { extern int g_cfg_debug, g_cfg_nocensus;
-      const int census = g_cfg_debug && !g_cfg_nocensus;
-      /* The light set and the reflect-map axes published for this draw: they depend on its modelview,
-       * so they are frozen here (see C3dLitSet). The apply reads them only under these two flags. */
-      if ((m->key.flags & (TGFX_MF_LIGHTING | TGFX_MF_TEXGEN)) || census) {
-          e->lit.n = s_light_n;
-          e->lit.amb[0] = s_lit_amb[0]; e->lit.amb[1] = s_lit_amb[1]; e->lit.amb[2] = s_lit_amb[2];
-          for (i = 0; i < 4; i++) {
-              e->lit.dir[i][0] = s_lit_coeff[i][0]; e->lit.dir[i][1] = s_lit_coeff[i][1];
-              e->lit.dir[i][2] = s_lit_coeff[i][2];
-              e->lit.col[i][0] = s_lit_col[i][0];   e->lit.col[i][1] = s_lit_col[i][1];
-              e->lit.col[i][2] = s_lit_col[i][2];
-          }
-          e->lit.lk_valid = s_lookat_valid;
-          memcpy(e->lit.lk, s_lookat, sizeof e->lit.lk);
-      }
-      /* Census only: which chain the reference would pick for this batch (see c3d_ref_chain). */
-      e->ref_chain = (census && s_natcen_want)
-                   ? c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n) : 0; }
-    s_nat_mat_count++;
     if (p->fog == 2) s_nfog_pd++; else if (p->fog == 1) s_nfog_pv++; else s_nfog_off++;
-    /* Hold this draw's textures until the queued cmds have executed (see C3D_FRAME_TEX_OWNER): a
-     * texture whose creating owner is evicted between staging and execution would otherwise be freed
-     * and the draw would sample nothing. */
-    if (m->tex > TGFX_NULL) c3d_tex_hold(m->tex);
-    if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) c3d_tex_hold(m->tex1);
-    /* Frame census tallies: the alpha-cutoff class, the fog stage position, cull, mip and wrap requests.
-     * Each names its first few draws once under `debug 1`. */
     if (!p->at_en)                 s_nat_atoff++;
     else if (p->at_ref == 0xC0)    s_nat_cut++;
     else if (p->at_ref == 0x08)    s_nat_mask++;
@@ -4025,6 +3942,95 @@ static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const fl
             s_wl++;
         }
     }
+}
+
+/* Build the material record of a queued native draw. Returns its 1-based index (0 = not stageable),
+ * which is what the queued cmd carries. `v`/`n`/`mp` are the draw's expanded vertices and matrix: the
+ * per-draw fog factor is a function of them. */
+static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const float *v, int n,
+                                const float *mp)
+{
+    extern int g_cfg_debug, g_cfg_nocensus;
+    const int census = g_cfg_debug && !g_cfg_nocensus;
+    C3dNatMat *e;
+    const C3dMatPlan *p;
+    int i, pi;
+    if (!m || m->key.combine >= TGFX_CC_COUNT) return 0;
+    if (s_nat_mat_count >= s_nat_mat_cap && !c3d_nat_mats_grow()) return 0;
+    e = &s_nat_mats[s_nat_mat_count];
+    /* The canonical material: fields are copied one by one into a zeroed record. Producers build
+     * TGfxMaterial on the stack and may leave tex1 and the padding after prim_lod unset; tex1 survives
+     * only when TGFX_MF_TEX1 says the combiner samples TEXEL1, so stack residue never becomes an
+     * owner-ledger handle or a unit-1 binding. */
+    memset(&e->mat, 0, sizeof e->mat);
+    e->mat.key = m->key;
+    e->mat.tex = m->tex;
+    e->mat.tex1 = (m->key.flags & TGFX_MF_TEX1) ? m->tex1 : TGFX_NULL;
+    memcpy(e->mat.prim, m->prim, sizeof e->mat.prim);
+    memcpy(e->mat.env, m->env, sizeof e->mat.env);
+    e->mat.prim_lod = m->prim_lod;
+    e->mat.tex_scale_s = m->tex_scale_s;
+    e->mat.tex_scale_t = m->tex_scale_t;
+    e->mat.tex_q_s = m->tex_q_s;
+    e->mat.tex_q_t = m->tex_q_t;
+    m = &e->mat;
+    pi = c3d_plan_get(pm, m);
+    if (pi < 0) { s_nat_mat_rejects++; return 0; }
+    e->plan_i = (uint16_t) pi;
+    p = &s_plans[pi].plan;
+    /* The per-draw fog factor, only for the plan that needs it (fog mode 2). The same call hands back
+     * the factor's spread over the sampled vertices for the frame census. */
+    e->fog_alpha = -1;
+    if (p->fog == 2) {
+        int sp = -1;
+        e->fog_alpha = (int16_t) c3d_nat_fog_alpha(v, n, mp, &sp);
+        if (sp >= 0) {
+            if (sp <= 1)       s_nfog_pd_sp_le1++;
+            else if (sp <= 4)  s_nfog_pd_sp_le4++;
+            else if (sp <= 16) s_nfog_pd_sp_le16++;
+            else if (sp <= 32) s_nfog_pd_sp_le32++;
+            else               s_nfog_pd_sp_gt32++;
+            if (sp > s_nfog_pd_sp_max) s_nfog_pd_sp_max = sp;
+        }
+        /* One line per mode-2 draw of the census frame (`debug 1`, capped): the mean beside the spread,
+         * because a ramp is only a loss when there is fog to lose. */
+        { extern int g_cfg_capture_frame;
+          int rf = turokGfxRenderFrame();
+          int want = (g_cfg_capture_frame < 0) ? (s_own_frames % 300 == 0)
+                                                : (rf == g_cfg_capture_frame);
+          if (g_cfg_debug && want && s_nfog_pd_log < 8 && e->fog_alpha >= 0) {
+              char ln[160];
+              s_nfog_pd_log++;
+              snprintf(ln, sizeof ln, "[tgfx3ds] natfogd ord=%d alpha=%d spread=%d nv=%d",
+                       s_nat_mat_count + 1, (int) e->fog_alpha, sp, n);
+              plat3dsBootLog(ln);
+          }
+        }
+    }
+    /* The light set and the reflect-map axes published for this draw: they depend on its modelview,
+     * so they are frozen here (see C3dLitSet). The apply reads them only under these two flags. */
+    if ((m->key.flags & (TGFX_MF_LIGHTING | TGFX_MF_TEXGEN)) || census) {
+        e->lit.n = s_light_n;
+        e->lit.amb[0] = s_lit_amb[0]; e->lit.amb[1] = s_lit_amb[1]; e->lit.amb[2] = s_lit_amb[2];
+        for (i = 0; i < 4; i++) {
+            e->lit.dir[i][0] = s_lit_coeff[i][0]; e->lit.dir[i][1] = s_lit_coeff[i][1];
+            e->lit.dir[i][2] = s_lit_coeff[i][2];
+            e->lit.col[i][0] = s_lit_col[i][0];   e->lit.col[i][1] = s_lit_col[i][1];
+            e->lit.col[i][2] = s_lit_col[i][2];
+        }
+        e->lit.lk_valid = s_lookat_valid;
+        memcpy(e->lit.lk, s_lookat, sizeof e->lit.lk);
+    }
+    /* Census only: which chain the reference would pick for this batch (see c3d_ref_chain). */
+    e->ref_chain = (census && s_natcen_want)
+                 ? c3d_ref_chain(g_turok_cc_selectors[m->key.combine], s_cycle_2cyc, v, n) : 0;
+    s_nat_mat_count++;
+    /* Hold this draw's textures until the queued cmds have executed (see C3D_FRAME_TEX_OWNER): a
+     * texture whose creating owner is evicted between staging and execution would otherwise be freed
+     * and the draw would sample nothing. */
+    if (m->tex > TGFX_NULL) c3d_tex_hold(m->tex);
+    if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) c3d_tex_hold(m->tex1);
+    if (census) c3d_stage_census(p, m);
     return s_nat_mat_count;
 }
 
