@@ -54,6 +54,9 @@ void turokVideoSwap(void *frameBuf)
 {
     (void)frameBuf;
     g_frame++;
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+    { extern void audioLockstepFrame(void); audioLockstepFrame(); }   /* TUROK_AUDIO_LOCKSTEP (default off) */
+#endif
     if (g_frame <= 8 || (g_frame % 60) == 0)
         fprintf(stderr, "[turok] frame %ld\n", g_frame);
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)

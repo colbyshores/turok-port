@@ -13,6 +13,9 @@
 #include "scaling.h"
 #include "snddefs.h"
 #include "tmove.h"
+#ifdef PLATFORM_PORT
+#include "turok_audiodiag.h"
+#endif
 
 #ifdef PLATFORM_PORT
 /* PORT: the N64 serialised these audio-event-queue critical sections by raising to PRIORITY_AUDIOLOCK
@@ -174,7 +177,10 @@ void initAudio(void)
          seqbankPtr = (ALBankFile *)turokAudioLoadBank("src/PR/testbank.ctl", &bankLen);
          seqtbl     = turokAudioLoadBank("src/PR/testbank.tbl", &seqtblLen);
       }
-      if (seqbankPtr && seqtbl) turokBnkfNew(seqbankPtr, seqtbl);
+      if (seqbankPtr && seqtbl) {
+         turokBnkfNew(seqbankPtr, seqtbl);
+         turokAudioBankRegister(TUROK_BANK_SEQ, seqbankPtr, seqtbl);
+      }
    }
 #else
    bankLen = _seqctlSegmentRomEnd - _seqctlSegmentRomStart;
@@ -285,8 +291,10 @@ void initAudio(void)
 			AW.SndPlayerList.sfxBankPtr = turokAudioLoadBank("src/PR/tengine/sfx.ctl", &bankLen);
 			sfxtbl = turokAudioLoadBank("src/PR/tengine/sfx.tbl", &sfxtblLen);
 		}
-		if (AW.SndPlayerList.sfxBankPtr && sfxtbl)
+		if (AW.SndPlayerList.sfxBankPtr && sfxtbl) {
 			turokBnkfNew((ALBankFile *) AW.SndPlayerList.sfxBankPtr, sfxtbl);
+			turokAudioBankRegister(TUROK_BANK_SFX, AW.SndPlayerList.sfxBankPtr, sfxtbl);
+		}
 	}
 #else
 	bankLen = _sfxctlSegmentRomEnd - _sfxctlSegmentRomStart;
@@ -326,6 +334,10 @@ void initAudio(void)
 	InitCFXVars();
 
 #ifdef PLATFORM_PORT
+#ifndef PLATFORM_3DS
+	turokWaveDumpIfRequested();   /* TUROK_WAVEDUMP: dump both banks and exit (default: no-op) */
+#endif
+	{ extern void turokVoiceSetup(int outputRate); turokVoiceSetup(OUTPUT_RATE); }   /* cfg audio_voices: voices through the voice interface (default: software mixer) */
 	turok_audio_ready = 1;   /* synth + players + banks built — audio thread may now drive the synth */
 #endif
 
