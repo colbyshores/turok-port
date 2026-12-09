@@ -232,7 +232,7 @@ static int			s_on16_tex_point = 1;
  * Latching only ENV.a (the old `s_on16_opacity`) meant the `sun` scene's flare chain — 7 tinted
  * ghosts at ENV.a=24 staged against a latched 255 — came out ~10x too opaque AND untinted, while
  * the fonts ignored their colour entirely. Latched here. The 16-bit blocks carry it as the quad's
- * vertex colour (on16_stage_block, BURST-FIX); the single-texture font precombine still bakes it into
+ * vertex colour (on16_stage_block); the single-texture font precombine still bakes it into
  * the texel and keys its cache on it. */
 static int			s_on16_env[4] = { 255, 255, 255, 255 };
 
@@ -341,7 +341,7 @@ static int on16_stage_texrect(Gfx **ppDLP, TGfxTex tex, float x, float y, float 
  * consumes + clears it, so the pending tile1 can never leak onto a later 2-D quad. */
 static TGfxTex s_on16_tex1 = TGFX_NULL;
 static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1);
-/* ★ BURST-FIX (16-bit blocks tinted at DRAW time): `on16_stage_block` sets this vertex colour
+/* 16-bit blocks are tinted at draw time: `on16_stage_block` sets this vertex colour
  * immediately before on16_stage and clears it right after; on16_stage_uv puts it on the quad's four
  * verts (white otherwise). See on16_stage_block. */
 static int s_on16_shade_on = 0;
@@ -3721,8 +3721,8 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
 	return on16_stage_uv(ppDLP, tex, x, y, w, h, 1.0f);
 }
 
-/* ★ BURST-FIX — a 16-bit HUD block, TINTED AT DRAW TIME. The reference combiner is
- * G_CC_16RGBA_4A: RGB = TEXEL0*ENV, A = TEXEL1(I4 opacity)*ENV.a (geometry.h:97-99). The block used
+/* A 16-bit HUD block, tinted at draw time. The reference combiner is
+ * G_CC_16RGBA_4A: RGB = TEXEL0*ENV, A = TEXEL1(I4 opacity)*ENV.a. The block used
  * to be precombined WITH the latched ENV (`on16_tex(..., s_on16_env)`), so every distinct tint was a
  * distinct texture. The weapon-select barrel re-tints every icon every frame (the selected icon's
  * `192+64*cos(frame_number/2)` pulse, the others' spin/fade alpha), so each block of each icon missed
