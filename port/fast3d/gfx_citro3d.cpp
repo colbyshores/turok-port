@@ -1415,13 +1415,54 @@ static void cmdDumpWrite(const u32 *words, u32 n) {
 }
 // The list names its vertices and textures by address, so equal words do not prove equal draws. This walks
 // the dumped list and writes, per GPUREG_DRAWARRAYS, six words to sdmc:/3ds/turok/cmddata_<N>.log:
-// draw ordinal, first vertex, vertex count, and FNV-1a hashes of the vertex bytes and of the level-0 image
-// of each enabled texture unit (0 = unit off). Vertices are addressed as this backend lays them out: one
-// buffer at the linear heap base, 40 bytes each. tools/pica_cmd_diff.py `data` compares two such files.
+// draw ordinal, first vertex, vertex count, and FNV-1a hashes of the vertex values and of the level-0 image
+// of each enabled texture unit (0 = unit off). tools/pica_cmd_diff.py `data` compares two such files.
 extern "C" u32 osConvertVirtToPhys(const void *vaddr);   // libctru
-static u32 cmdDumpHash(const u8 *p, u32 n) {
-    u32 h = 2166136261u;
+static u32 cmdDumpHashMore(u32 h, const u8 *p, u32 n) {
     while (n--) { h ^= *p++; h *= 16777619u; }
+    return h;
+}
+static u32 cmdDumpHash(const u8 *p, u32 n) { return cmdDumpHashMore(2166136261u, p, n); }
+// The vertex hash covers what the vertex shader receives, not the stored bytes, so builds that store a
+// stream in different formats hash equal exactly when the streams are equal: per vertex the ten floats
+// v0.xyzw, v1.xy, v2.xyzw. The fetch follows the PICA loader from the dumped registers: buffer 0's
+// components in permutation order, each aligned to its element size, integer components converted to
+// float, and a component the format does not supply left at its default (0, or 1 for w).
+static u32 cmdDumpVtxHash(const u32 *reg, u32 first, u32 cnt) {
+    static const u8 esz[4] = { 1, 1, 2, 4 };   // GPU_BYTE, GPU_UNSIGNED_BYTE, GPU_SHORT, GPU_FLOAT
+    const u64 fmt = reg[GPUREG_ATTRIBBUFFERS_FORMAT_LOW] | ((u64)(reg[GPUREG_ATTRIBBUFFERS_FORMAT_HIGH] & 0xFFFF) << 32);
+    const u32 cfg2 = reg[GPUREG_ATTRIBBUFFER0_CONFIG2];
+    const u64 perm = reg[GPUREG_ATTRIBBUFFER0_CONFIG1] | ((u64)(cfg2 & 0xFFFF) << 32);
+    const u32 stride = (cfg2 >> 16) & 0xFF, ncomp = cfg2 >> 28;
+    const u32 off = (reg[GPUREG_ATTRIBBUFFERS_LOC] << 3) + reg[GPUREG_ATTRIBBUFFER0_OFFSET]
+                  - osConvertVirtToPhys((const void *)sLinBase);
+    if (!sLinBase || off >= 0x08000000u) return 0;
+    const u8 *base = (const u8 *)(sLinBase + off);
+    u32 h = 2166136261u;
+    for (u32 i = 0; i < cnt; i++) {
+        const u8 *p = base + (size_t)(first + i) * stride;
+        float a[3][4] = { { 0.f, 0.f, 0.f, 1.f }, { 0.f, 0.f, 0.f, 1.f }, { 0.f, 0.f, 0.f, 1.f } };
+        u32 o = 0;
+        for (u32 c = 0; c < ncomp; c++) {
+            const u32 id = (u32)(perm >> (4 * c)) & 0xF;
+            if (id >= 12) { o = ((o + 3) & ~3u) + (id - 11) * 4; continue; }   // a padding component
+            const u32 f = (u32)(fmt >> (4 * id)) & 0xF, type = f & 3, n = (f >> 2) + 1, sz = esz[type];
+            o = (o + sz - 1) & ~(sz - 1);
+            for (u32 j = 0; j < n; j++, o += sz) {
+                float v; s16 w;
+                switch (type) {
+                    case 0:  v = (float)(s8)p[o]; break;
+                    case 1:  v = (float)p[o]; break;
+                    case 2:  memcpy(&w, p + o, 2); v = (float)w; break;
+                    default: memcpy(&v, p + o, 4); break;
+                }
+                if (id < 3) a[id][j] = v;
+            }
+        }
+        const float ten[10] = { a[0][0], a[0][1], a[0][2], a[0][3], a[1][0], a[1][1],
+                                a[2][0], a[2][1], a[2][2], a[2][3] };
+        h = cmdDumpHashMore(h, (const u8 *)ten, sizeof ten);
+    }
     return h;
 }
 static u32 cmdDumpTexHash(u32 addr, u32 dim, u32 type) {
@@ -1445,6 +1486,15 @@ static void cmdDumpWriteData(const u32 *w, u32 n) {
     if (!f) return;
     u32 reg[0x300];
     memset(reg, 0, sizeof reg);
+    // The vertex buffer's location and layout are sent once per frame, in front of the list.
+    { const C3D_BufInfo *bi = C3D_GetBufInfo();
+      const C3D_AttrInfo *ai = C3D_GetAttrInfo();
+      reg[GPUREG_ATTRIBBUFFERS_LOC] = bi->base_paddr >> 3;
+      reg[GPUREG_ATTRIBBUFFER0_OFFSET] = bi->buffers[0].offset;
+      reg[GPUREG_ATTRIBBUFFER0_CONFIG1] = bi->buffers[0].flags[0];
+      reg[GPUREG_ATTRIBBUFFER0_CONFIG2] = bi->buffers[0].flags[1];
+      reg[GPUREG_ATTRIBBUFFERS_FORMAT_LOW] = ai->flags[0];
+      reg[GPUREG_ATTRIBBUFFERS_FORMAT_HIGH] = ai->flags[1]; }
     u32 draw = 0;
     for (u32 i = 0; i + 1 < n; ) {
         const u32 hdr = w[i + 1], id = hdr & 0x3FF, extra = (hdr >> 20) & 0xFF, inc = hdr >> 31;
@@ -1455,8 +1505,7 @@ static void cmdDumpWriteData(const u32 *w, u32 n) {
             if (r == GPUREG_DRAWARRAYS && v) {
                 const u32 first = reg[GPUREG_VERTEX_OFFSET], cnt = reg[GPUREG_NUMVERTICES];
                 u32 rec[6] = { draw++, first, cnt, 0, 0, 0 };
-                rec[3] = cmdDumpHash((const u8 *)(sLinBase + (uintptr_t)first * VBO_FLOATS_PER_VTX * sizeof(float)),
-                                     cnt * VBO_FLOATS_PER_VTX * sizeof(float));
+                rec[3] = cmdDumpVtxHash(reg, first, cnt);
                 if (reg[GPUREG_TEXUNIT_CONFIG] & 1)
                     rec[4] = cmdDumpTexHash(reg[GPUREG_TEXUNIT0_ADDR1], reg[GPUREG_TEXUNIT0_DIM], reg[GPUREG_TEXUNIT0_TYPE]);
                 if (reg[GPUREG_TEXUNIT_CONFIG] & 2)

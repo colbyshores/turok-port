@@ -12,7 +12,7 @@ With the consecutive bit the k-th parameter goes to reg+k, otherwise every param
 
   pica_cmd_diff.py show  A.log [--draws N]       per-draw table
   pica_cmd_diff.py diff  A.log B.log [--ignore-addr] [--ignore-reg 0x200,...]
-  pica_cmd_diff.py data  A.log B.log             compare two cmddata_<N>.log files (see below)
+  pica_cmd_diff.py data  A.log B.log [--ignore-first]   compare two cmddata_<N>.log files (see below)
   pica_cmd_diff.py selftest
 
 diff exit codes: 0 IDENTICAL (byte-identical words) or EQUIVALENT (see below), 1 DIFFERENT, 2 usage/parse.
@@ -25,9 +25,18 @@ Redundant writes matter: the PICA alpha quirk is provoked by them, so the writte
 just the final state.
 
 The list names vertices and textures by address, so the same build also writes cmddata_<N>.log: six u32
-per draw (ordinal, first vertex, vertex count, hash of the vertex bytes, hash of each enabled texture
+per draw (ordinal, first vertex, vertex count, hash of the vertex values, hash of each enabled texture
 unit's level-0 image). `data` exits 0 (IDENTICAL) when every record is equal, 1 with the first differing
 draw otherwise. A pass needs both `diff` and `data`.
+
+The vertex hash is taken over the ten floats per vertex the shader receives (decoded from the buffer by
+the dumped attribute format), so it does not depend on how a build stores them. Two builds that store
+vertices in different formats are compared with
+  diff --ignore-addr --ignore-reg 0x201,0x22A     (attribute types and first-vertex index; the buffer
+                                                    stride 0x205 is among the address registers)
+  data --ignore-first                             (the first-vertex index counts in the format's stride)
+and pass when `diff` is EQUIVALENT and `data` is IDENTICAL: same draws, same register state and
+written-set outside the vertex-fetch registers, same vertex values, same texture images.
 """
 import struct
 import sys
@@ -194,31 +203,33 @@ def cmd_diff(a, b, ignore):
     return 0
 
 
-def cmd_data(a, b):
+def cmd_data(a, b, ignore_first=False):
     def load(path):
         raw = open(path, "rb").read()
         if len(raw) % 24:
             raise ValueError("%s: not a cmddata file (size %d is not a multiple of 24)" % (path, len(raw)))
         return [struct.unpack_from("<6I", raw, o) for o in range(0, len(raw), 24)]
     ra, rb = load(a), load(b)
-    names = ("ordinal", "first vertex", "vertex count", "vertex bytes", "texture 0", "texture 1")
+    names = ("ordinal", "first vertex", "vertex count", "vertex values", "texture 0", "texture 1")
+    cols = [i for i in range(6) if not (ignore_first and i == 1)]
     nbad = 0
     first = None
     for x, y in zip(ra, rb):
-        if x != y:
+        if any(x[i] != y[i] for i in cols):
             nbad += 1
             if first is None:
                 first = (x, y)
     if len(ra) != len(rb) or nbad:
         if first:
             x, y = first
-            k = next(i for i in range(6) if x[i] != y[i])
+            k = next(i for i in cols if x[i] != y[i])
             print("DIFFERENT: %d of %d draws differ; first is draw %d (first %d verts %d): %s A=0x%08X B=0x%08X"
                   % (nbad, min(len(ra), len(rb)), x[0], x[1], x[2], names[k], x[k], y[k]))
         if len(ra) != len(rb):
             print("DIFFERENT: draw count %d vs %d" % (len(ra), len(rb)))
         return 1
-    print("IDENTICAL: %d draws, equal vertex bytes and texture images" % len(ra))
+    print("IDENTICAL: %d draws, equal vertex values and texture images%s"
+          % (len(ra), " (first-vertex index not compared)" if ignore_first else ""))
     return 0
 
 
@@ -260,7 +271,10 @@ def selftest():
     tex = [(0, 100, 6, 0xAAAA0001, 0xBBBB0002, 0), good[1]]        # one draw's texture image changed
     da, dv, dt, ds = data(good), data(vtx), data(tex), data(good[:1])
     ok = ok and cmd_data(da, da) == 0 and cmd_data(da, dv) == 1 and cmd_data(da, dt) == 1 and cmd_data(da, ds) == 1
-    for p in (da, dv, dt, ds):
+    moved = [(0, 400, 6, 0xAAAA0001, 0xBBBB0001, 0), (1, 424, 12, 0xAAAA0002, 0xBBBB0001, 0)]   # other first-vertex units
+    dm = data(moved)
+    ok = ok and cmd_data(da, dm) == 1 and cmd_data(da, dm, True) == 0 and cmd_data(dm, dv, True) == 1
+    for p in (da, dv, dt, ds, dm):
         os.unlink(p)
     print("selftest:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
@@ -280,7 +294,7 @@ def main(argv):
             ign |= {int(x, 0) for x in argv[argv.index("--ignore-reg") + 1].split(",")}
         return cmd_diff(argv[2], argv[3], ign)
     if len(argv) >= 4 and argv[1] == "data":
-        return cmd_data(argv[2], argv[3])
+        return cmd_data(argv[2], argv[3], "--ignore-first" in argv)
     print(__doc__)
     return 2
 
