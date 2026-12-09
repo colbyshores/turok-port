@@ -325,7 +325,9 @@ coordinator strikes any name it still uses before brief A5 starts. `TUROK_NATIVE
 `_NODCLEAR` change behaviour, not logging: keep the default arm.]** Audio names wait for item 32.
 
 **Owner decision — Phase 5b bake (10)**: `TUROK_BAKE_DUMP`, `_DUMP_RAW`, `_LOG`, `_MESH`, `_MESH_DUMP`,
-`_MESHPFX`, `_SWZ`, `_SWZPFX`, `_TEXTEX`, `_TEXTURES`.
+`_MESHPFX`, `_SWZ`, `_SWZPFX`, `_TEXTEX`, `_TEXTURES`. **Done (§10.1 item 2, branch `cleanup/retire-bake`):**
+eight are deleted with the bake; `_DUMP` / `_DUMP_RAW` were kept but renamed `TUROK_TEXDUMP` /
+`TUROK_TEXDUMP_RAW`, because `tools/tex_census.py` and the HD manifest key (`turokNativeTexKey`) use them.
 
 **Dead on the tool side (set, never read)** **[verified]**: `TUROK_GFX_DUMP` (`run_turok.sh`,
 `buildrun.sh`), `TUROK_VTXBAD` (`play_level.sh`).
@@ -1187,6 +1189,9 @@ port edits, +500 of new tools and docs, +250 of slice headers), ≈ −12,300 wi
 2. **Phase 5b offline texture bake: retire it.** Delete the bake/swizzle loader and its tools. The
    HD pack manifest (`docs/RENDER_FEATURES_ROADMAP.md` §4.1) becomes the single offline-texture
    path.
+   **Done** on `cleanup/retire-bake`: `tgfx_texbake.c`, `tgfx_meshbake.c` and headers, the `TGFX_SWZ_*`
+   upload branch in `tgfx_c3d.c`, the mesh-bake hooks in `geometry.c`, `tools/bake_*`, and the cfg keys
+   `bake_textures` / `bake_mesh` / `bake_swz` (now in the retired-key list, one log line per key).
 3. **Frame rate becomes a player setting** (locked 30 / 60) once 60 fps is solid. The logic tick
    stays internal (60 = render 60 + logic 30 with interpolation), so `fps` joins the player keys in
    §3.3 and `tick` does not.
