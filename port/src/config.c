@@ -167,7 +167,6 @@ float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
 int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
-int   g_cfg_mpflip       = 0;        /* TEMPORARY gray-world A/B: 1 = compose MP as proj*modelview instead of modelview*proj. turok.cfg `mpflip`. */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
  * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
@@ -312,20 +311,6 @@ int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS
                                         all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
                                         the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
                                         plan (the control arm for "per-draw is wrong"). */
-int   g_cfg_nativepoint = 0;         /* turok.cfg `nativepoint <0|1>` — 3DS-6 (iter 181) THE PER-DRAW SAMPLER
-                                        FILTER, the one SAMPLING property the native arm is known not to mirror.
-                                        At create the native path stamps `C3D_TexSetFilter(GPU_LINEAR, GPU_LINEAR)`
-                                        on every texture (tgfx_c3d.c c3d_tex_upload) while the reference honours the
-                                        material's own `G_TF_POINT` bit per draw (gfx_citro3d.cpp:1809-1814,
-                                        `other_mode_h & (3<<G_MDSFT_TEXTFILT) != G_TF_POINT`). The lever
-                                        re-asserts the filter at the SAME per-draw bind site as the wrap pair and
-                                        the LOD ceiling — all three are properties of the shared (content-hash
-                                        keyed) C3D_Tex object, so a per-material value has to be re-applied before
-                                        every bind or it belongs to whichever draw ran last. Direction it tests
-                                        (iter 180 §4-5): native bilinear vs reference nearest makes the native arm
-                                        the SMOOTHER one, i.e. it ATTENUATES detail at the measured hp ratio 0.611
-                                        without moving the mean. 0 = shipped (create-time bilinear for every draw,
-                                        frame byte-identical); 1 = per-draw. */
 int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3DS-6 (iter 143) STAGE ABLATION.
                                         Neutralises the (n-1)-th TEV stage of every native plan to a pass-through
                                         (REPLACE(PREVIOUS) on both pipes — the same neutralisation the chain's tail
@@ -642,16 +627,18 @@ static const CfgKey s_keys[] = {
     { "nativefogwinv",     CK_BOOL, CC_DEV, 0, &g_cfg_nativefogwinv },
     { "nativeuvbias",      CK_CLAMP, CC_DEV, 0, &g_cfg_nativeuvbias, -100, 100 },
     { "nativestagepass",   CK_INT,  CC_DEV, 0, &g_cfg_nativestagepass },
-    { "nativepoint",       CK_BOOL, CC_DEV, 0, &g_cfg_nativepoint },
     { "nativeshade",       CK_BOOL, CC_DEV, 0, &g_cfg_nativeshade },
     { "nativeshadeprev",   CK_BOOL, CC_DEV, 0, &g_cfg_nativeshadeprev },
     { "nativeaprimshade",  CK_BOOL, CC_DEV, 0, &g_cfg_nativeaprimshade },
     { "nativefogref",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogref },
     { "fogclamp",          CK_CLAMP, CC_DEV, 0, &g_cfg_fogclamp, 0, 6 },
     { "natfog",            CK_CLAMP, CC_DEV, 0, &g_cfg_natfog, 0, 2 },
-    { "mpflip",            CK_BOOL, CC_DEV, 0, &g_cfg_mpflip },
 };
 #define N_KEYS ((int)(sizeof s_keys / sizeof s_keys[0]))
+
+/* Keys whose levers are gone. An old card that still carries one is ignored, with one log line per key. */
+static const char *const s_retired[] = { "mpflip", "nativepoint" };
+#define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
 
 #ifdef PLATFORM_3DS
 #define CP_HERE CP_3DS
@@ -699,7 +686,7 @@ static void cfg_apply(const CfgKey *k, double val)
  * log line telling the player to move it. Unknown keys are ignored. */
 static void cfg_parse_file(const char *path, int is_dev)
 {
-    static unsigned char warned[N_KEYS];
+    static unsigned char warned[N_KEYS], warned_retired[N_RETIRED];
     FILE *f = fopen(path, "r");
     char  line[160], key[64], sval[64];
     double val;
@@ -738,6 +725,16 @@ static void cfg_parse_file(const char *path, int is_dev)
             g_cfg_forcetint = g_cfg_forcetint_rgba[3] ? 1 : 0;
             continue;
         }
+        for (i = 0; i < N_RETIRED; i++) {
+            if (!strcmp(key, s_retired[i])) {
+                if (!warned_retired[i])
+                    fprintf(stderr, "[config] retired key '%s' ignored\n", key);
+                warned_retired[i] = 1;
+                break;
+            }
+        }
+        if (i < N_RETIRED)
+            continue;
         for (i = 0; i < N_KEYS && strcmp(key, s_keys[i].name); i++)
             ;
         if (i == N_KEYS || sscanf(line, "%*s %lf", &val) != 1)
