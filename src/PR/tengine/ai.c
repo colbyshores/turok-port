@@ -44,6 +44,16 @@ extern float g_cfg_drawdist;
 // if not defined sniper will turn on spot
 #define	ALLOW_SNIPER_TURNING
 
+/* PORT: AI_AssistSniperTurn and AI_Make_Turn pass nItems = 6 for their 3-entry 90-degree turn tables, so
+ * the retail IDO build read the next local array on the stack (asm-verified: retail 0x80072880 and
+ * 0x800722dc copy every table from rodata, so the extra words are constants). Spell those words out so
+ * any compiler picks the same turn animations as the N64; without this the host reads its own stack. */
+#ifdef PLATFORM_PORT
+#define RETAIL_TAIL(a, b, c)	, a, b, c
+#else
+#define RETAIL_TAIL(a, b, c)
+#endif
+
 #define AI_IsValid(pThis) ((pThis)->ah.ih.m_Type == I_ANIMATED)
 void AI_AssistSniperTurn(CGameObjectInstance *pAI);
 
@@ -9208,23 +9218,23 @@ void AI_AssistSniperTurn(CGameObjectInstance *pAI)
 
 	int		turnl90type1[]={AI_ANIM_RTURNL90,
 									 AI_ANIM_WTURNL90,
-									 AI_ANIM_TURNL90   };
+									 AI_ANIM_TURNL90    RETAIL_TAIL(100, 1, 10)};
 
 	int		turnl90type2[]={AI_ANIM_RTURNL902,
 									 AI_ANIM_WTURNL902,
-									 AI_ANIM_TURNL902   };
+									 AI_ANIM_TURNL902    RETAIL_TAIL(10, 7, 3)};
 
-	int		turnl90weight[]={1, 10000, 1000000};
+	int		turnl90weight[]={1, 10000, 1000000 RETAIL_TAIL(138, 135, 132)};
 
 	int		turnr90type1[]={AI_ANIM_RTURNR90,
 									 AI_ANIM_WTURNR90,
-									 AI_ANIM_TURNR90   };
+									 AI_ANIM_TURNR90    RETAIL_TAIL(1, 10000, 1000000)};
 
 	int		turnr90type2[]={AI_ANIM_RTURNR902,
 									 AI_ANIM_WTURNR902,
-									 AI_ANIM_TURNR902   };
+									 AI_ANIM_TURNR902    RETAIL_TAIL(11, 8, 4)};
 
-	int		turnr90weight[]={1, 10000, 1000000};
+	int		turnr90weight[]={1, 10000, 1000000 RETAIL_TAIL(139, 136, 133)};
 #endif
 
 
@@ -9320,23 +9330,23 @@ BOOL AI_Make_Turn ( CGameObjectInstance *pAI, float ang )
 
 	int		turnl90type1[]={AI_ANIM_RTURNL90,
 									 AI_ANIM_WTURNL90,
-									 AI_ANIM_TURNL90   };
+									 AI_ANIM_TURNL90    RETAIL_TAIL(100, 1, 10)};
 
 	int		turnl90type2[]={AI_ANIM_RTURNL902,
 									 AI_ANIM_WTURNL902,
-									 AI_ANIM_TURNL902   };
+									 AI_ANIM_TURNL902    RETAIL_TAIL(10, 7, 3)};
 
-	int		turnl90weight[]={1, 10000, 1000000};
+	int		turnl90weight[]={1, 10000, 1000000 RETAIL_TAIL(138, 135, 132)};
 
 	int		turnr90type1[]={AI_ANIM_RTURNR90,
 									 AI_ANIM_WTURNR90,
-									 AI_ANIM_TURNR90   };
+									 AI_ANIM_TURNR90    RETAIL_TAIL(1, 10000, 1000000)};
 
 	int		turnr90type2[]={AI_ANIM_RTURNR902,
 									 AI_ANIM_WTURNR902,
-									 AI_ANIM_TURNR902   };
+									 AI_ANIM_TURNR902    RETAIL_TAIL(11, 8, 4)};
 
-	int		turnr90weight[]={1, 10000, 1000000};
+	int		turnr90weight[]={1, 10000, 1000000 RETAIL_TAIL(139, 136, 133)};
 
 	int		swimtype[]={AI_ANIM_IDLE_SWIM};
 	int		swimweight[]={2};

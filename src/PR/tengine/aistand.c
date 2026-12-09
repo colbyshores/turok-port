@@ -954,7 +954,14 @@ void AI_Standard_Death(CGameObjectInstance *pMe)
 								  AI_ANIM_DEATH_NORMAL};
 	int	wipeouttypes2[]={AI_ANIM_DEATH_WIPEOUT2,
 								  AI_ANIM_DEATH_NORMAL2};
+#ifdef PLATFORM_PORT
+	/* PORT: both wipeout calls below pass nItems = 2 for this 1-entry table; the retail IDO build read the next
+	 * stack word, wipeouttypes2[0] = AI_ANIM_DEATH_WIPEOUT2 (145), as the second weight (asm-verified,
+	 * retail 0x80077c9c). Spell it out so every compiler picks the N64's death animation odds. */
+	int	wipeoutweights[]={2, 145};
+#else
 	int	wipeoutweights[]={2};
+#endif
 
 	int	swimtypes[]={AI_ANIM_DEATH_SWIM};
 	int	swimweights[]={1};
