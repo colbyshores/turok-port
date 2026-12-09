@@ -325,11 +325,10 @@ void tgfx_clear_depth_apply(void);                            /* executor (repla
  * Fast3D owns the frame (a `TUROK_GBI_DL=1` build, i.e. the fill rects are still in the display list),
  * 1 when they are compiled out (`TUROK_GBI_DL=0`) and the native path MUST clear instead. Keeping the
  * two facts on one switch is deliberate — a build cannot compile the clear away and still believe
- * Fast3D performs it. `TUROK_NATIVE_FRAMEOWN` overrides for instrumentation only (with the rects still
- * emitted BOTH clears run, and the rects win, being later in the stream).
+ * Fast3D performs it.
  *
  * The band decomposition lives in ONE place (`tgfx_frame_clear_bands`, tgfx_common.c) and is
- * validated without a GPU by `TUROK_NATIVE_FRAMETEST=1`. Coordinates are the game's own
+ * validated without a GPU by `TUROK_SELFTEST=frame`. Coordinates are the game's own
  * 320x240 display space (SCREEN_WD/SCREEN_HT) because that is the space the fill rects use;
  * `tgfx_frame_clear_apply()` takes the real target size and scales, exactly like Fast3D's
  * RATIO_X/RATIO_Y conversion of those same rects. */
@@ -525,7 +524,7 @@ void tgfx_owner_end(void);
 void tgfx_owner_release(const void *owner); /* the owner's block left the cart cache */
 int  tgfx_owner_adopt(int kind, uint32_t handle);  /* 1 = first time this owner holds it */
 int  tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle);  /* adopt under an explicit owner, restoring the current one */
-int  tgfx_owner_selftest(void);   /* TUROK_NATIVE_OWNERTEST=1: falsifiable ownership contract */
+int  tgfx_owner_selftest(void);   /* TUROK_SELFTEST=owner: falsifiable ownership contract */
 void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak probe) */
 
 /* ---------- Fast3D ⇄ native shared-GPU-state invalidation (PD-revision 1) ----------
