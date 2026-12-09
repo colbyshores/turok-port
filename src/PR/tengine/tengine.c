@@ -3223,9 +3223,21 @@ void CEngineApp__InitGraphics(CEngineApp *pThis)
 	CEngineApp__AdvanceFrameData(pThis);
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: the logic-tick flag of the frame CEngineApp__SendGraphicsTask is sending. The present inside
+ * scSendCommand already sets g_turok_logic_tick for the NEXT frame, so AdvanceFrameData reads this. */
+static int s_turok_frame_is_tick = 1;
+#endif
+
 void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
 {
 	frame_number++;
+#ifdef PLATFORM_PORT
+	/* SIMGATE: game_frame_number counts logic steps, not presents. The simulation keys AI cadences
+	 * (`& 3`, `& 7`), RNG reseeds, one-shots (`== 3`) and timers off it; frame_number stays per present
+	 * for the frame-data ring, even_odd and the cache age. */
+	if (s_turok_frame_is_tick)
+#endif
 	game_frame_number++;
 	ToggleEvenOdd();
 
@@ -3640,6 +3652,9 @@ void CEngineApp__SendGraphicsTask(CEngineApp *pThis, CFrameData *pFData)
 	// dump whole cache because of dynamic data
 	osWritebackDCacheAll();
 
+#ifdef PLATFORM_PORT
+	s_turok_frame_is_tick = g_turok_logic_tick;
+#endif
 	scSendCommand(&sc, &pFData->m_Task);
 
 	if (pFData->m_DrawMap)
@@ -5449,6 +5464,9 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 #endif
 
 	// Play sounds in audio list
+#ifdef PLATFORM_PORT
+	if (s_turok_frame_is_tick)   /* SIMGATE: game_frame_number holds at 3 across render-only frames */
+#endif
 	if (game_frame_number == 3)
 		CAudioList__Flush() ;
 }
