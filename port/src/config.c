@@ -84,9 +84,9 @@ int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-
                                          ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
                                          turok.cfg key: `nocensus 1`. */
 #ifdef PLATFORM_3DS
-int   g_cfg_c3ddiet = 0;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
-                                        (lib/citro3d/gdx/c3d_gdx.h). 0 = the stock citro3d draw path; 7 = the diet (same command
-                                        words, less CPU per draw); +256 runs stock and diet for every draw and compares words
+int   g_cfg_c3ddiet = 7;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
+                                        (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (the default: same command words as stock,
+                                        less CPU per draw); 0 = the stock citro3d draw path; +256 runs stock and diet for every draw and compares words
                                         and state (263), +2048 adds the comparer's self-test (2311); 512 = per-section profile
                                         of the stock path; 1024 = whole-call profile of stock, 1031 of the diet.
                                         turok.cfg `c3ddiet`. */
