@@ -5655,6 +5655,12 @@ void CEngineApp__PrepareFrame(CEngineApp *pThis, int nMinimumFields)
 
 
 	nNextFields = CALC_FRAMERATE(nMinimumFields);
+#ifdef PLATFORM_PORT
+	/* PORT: without realstep a logic step is one tick interval (os_shim.c), longer than the title's
+	 * one-field floor at TICK 30; floor the step at it so front-end fades keep their N64 duration. */
+	{ extern int turok_tick_step_fields(void); int tf = turok_tick_step_fields();
+	  if (tf > nNextFields) nNextFields = tf; }
+#endif
 
 //	frame_increment = nNextFields/(float) FRAME_RATE;
 	frame_increment = REFRESHES_TO_FRAME_INC(nNextFields, refresh_rate);

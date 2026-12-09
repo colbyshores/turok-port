@@ -145,6 +145,23 @@ void turok_statehash_print(unsigned p, unsigned gf, unsigned rng, unsigned n, un
 #define DETTICK_ON() 0
 #endif
 
+/* realstep switch, resolved at the first present (osViSwapBuffer): -2 = not yet, 0 = off, 1 = on. */
+static int s_realstep = -2;
+
+/* PORT: the fields one logic step stands for when realstep is off and the tick gate is armed: one
+ * tick interval (2 at TICK 30). With realstep on, n_fields already carries the measured step; with
+ * no gate (TICK 0) the step length is unknown and the engine's own floor stands. 0 = no override.
+ * CEngineApp__PrepareFrame floors the front-end step with it, so the title menu, whose floor is one
+ * 60 Hz field, does not run at half speed when it steps only on 30 Hz ticks. */
+int turok_tick_step_fields(void)
+{
+    extern float refresh_rate;
+    long long hz;
+    if (s_realstep != 0 || g_tick_interval_ns <= 0 || DETTICK_ON()) return 0;
+    hz = (refresh_rate < 55.0f) ? 50 : 60;
+    return (int) ((hz * g_tick_interval_ns + 500000000LL) / 1000000000LL);
+}
+
 float turok_render_alpha(void)
 {
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
@@ -411,7 +428,6 @@ void osViSwapBuffer(void *frameBuf)
      * the carry; tools/test_realstep.c checks it with CALC_FRAMERATE).
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
     {
-        static int s_realstep = -2;
         if (s_realstep == -2) {
             extern int g_cfg_realstep;
 #ifdef PLATFORM_3DS
