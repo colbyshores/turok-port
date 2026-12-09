@@ -140,7 +140,57 @@ it under-steps at a steady ~12 fps, which is the 63 % speed the current code was
 Options: keep (document as a deliberate deviation, ask for an Old-3DS soak < 20 fps covering respawn,
 warp, enemy regeneration, plus a host test feeding a scripted field sequence such as 2,2,6,2,8,2), or
 switch to history-shift (N64-faithful, slower under sustained load), or clamp per-step f (e.g. <= 4) as a
-middle road. No code was touched.
+middle road.
+
+Decision (owner, 2026-12-09): **keep**. Game time stays wall-clock under load and frames drop; no
+N64-style slowdown; a gap over 8 fields is a discontinuity (step 2, time dropped). Deviation from the N64
+documented here and in `port/include/turok_realstep.h`.
+
+Host test: the per-step computation moved out of `osViSwapBuffer` into
+`port/include/turok_realstep.h` (`turok_realstep_fields`, static inline; os_shim.c calls it), and
+`tools/test_realstep.sh` builds `tools/test_realstep.c` against that header plus the engine's own
+`CALC_FRAMERATE`, `REFRESHES_TO_FRAME_INC`, `FRAME_FPS`, `max` and `MAX`, extracted from tengine.c /
+defs.h / gu.h on every run. It asserts per step that `nNextFields` equals the measured whole fields
+floored at 2 (or 2 for a gap over 8), that total game fields equal total wall fields minus what hitches
+drop (exact for integer gaps, within one field for 600 fractional gaps via the carry), and that
+`frame_increment` never exceeds `REFRESHES_TO_FRAME_INC(8, hz)`. Both 60 and 50 Hz.
+
+```
+$ tools/test_realstep.sh
+uneven 2,2,6,2,8,2                 @60Hz  steps=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.00 (cap 2.00)
+uneven 2,2,6,2,8,2                 @50Hz  steps=6   wall=  22.00 game=   22 (game/wall 1.000)  max frame_increment 2.40 (cap 2.40)
+sustained 6,6,6,6                  @60Hz  steps=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.50 (cap 2.00)
+sustained 6,6,6,6                  @50Hz  steps=8   wall=  48.00 game=   48 (game/wall 1.000)  max frame_increment 1.80 (cap 2.40)
+12-field hitch 2,2,12,2,2          @60Hz  steps=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.50 (cap 2.00)
+12-field hitch 2,2,12,2,2          @50Hz  steps=5   wall=  20.00 game=   10 (game/wall 0.500)  max frame_increment 0.60 (cap 2.40)
+1 s hitch (60 fields)              @60Hz  steps=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.50 (cap 2.00)
+1 s hitch (60 fields)              @50Hz  steps=5   wall=  68.00 game=   10 (game/wall 0.147)  max frame_increment 0.60 (cap 2.40)
+cap edge 8,9,8                     @60Hz  steps=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.00 (cap 2.00)
+cap edge 8,9,8                     @50Hz  steps=3   wall=  25.00 game=   18 (game/wall 0.720)  max frame_increment 2.40 (cap 2.40)
+1-field steps (logic > 30 Hz)      @60Hz  steps=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.50 (cap 2.00)
+1-field steps (logic > 30 Hz)      @50Hz  steps=6   wall=   6.00 game=   12 (game/wall 2.000)  max frame_increment 0.60 (cap 2.40)
+jitter 2.0-7.5 fields x600         @60Hz  steps=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.00 (cap 2.00)
+jitter 2.0-7.5 fields x600         @50Hz  steps=600 wall=2864.91 game= 2864 (game/wall 1.000)  max frame_increment 2.40 (cap 2.40)
+test_realstep: PASS
+```
+
+The test catches the two ways the rule can break: clamping a 9+ field gap to 8 instead of treating it
+as a hitch (13 failures) and dropping the carry (fractional jitter loses ~10 % game time, 2 failures).
+
+Reading the numbers: hitches lose their time by design (the 12-field and 1 s rows), and `CALC_FRAMERATE`'s
+floor of 2 means a logic step shorter than 2 fields still advances 2 (the 1-field row runs game time at
+2x wall). Realstep cannot slow logic that ticks faster than 30 Hz; that only arises with `tick` above 30,
+or with `tick 0` and a present cap above 30 (`fps 60` / `fps 0` in turok.cfg) on a scene that renders
+faster than 30 fps. The 3DS defaults (`fps 30`, `tick 0`) and the soak setting (`fps 60`, `tick 30`)
+never step under 2 fields. The jitter row is the case the reviewer worried about: uneven 2-7.5 field steps, game time within
+one field of wall time over 600 steps, and frame_increment at most 2.0 (four times normal) at 60 Hz.
+
+verify_identical for the refactor (base eb61f35): `IDENTICAL 3ds (223 objects + linked binary)`;
+`DIFFERS host objects: ./port_os_shim.o`, register allocation only (99 changed lines, all in the inlined
+block, 4 bytes shorter; same operations, same stores to `s_carry` and the four field counts). It is a pure
+refactor: the function body is the removed statements verbatim with `s_carry` passed by pointer, and the
+host path runs only with `realstep 1` (off by default on the PC). The shipped 3DS binary is identical.
+Still owed: the Old-3DS soak below 20 fps covering respawn, warp and enemy regeneration (device off limits).
 
 ### Harness call sites in master engine source
 
