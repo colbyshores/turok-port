@@ -600,6 +600,13 @@ int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for TH
  * conventions — no half-texel centre bias (gfx_pc.cpp gfx_dp_texture_rectangle builds a rect's verts with
  * no `+0.5`; tgfx_gl.c:2785 zeroes its uvBias for the same reason). */
 #define TGFX3DS_NATF_2D 0x40u
+/* The vertex format of a queued 3DS native draw (shared constant, like the flag word above). Both feed
+ * the native program the values it reads as attributes v0 (position), v1 (raw texcoord) and v2
+ * (colour or normal, 0..255); the PICA converts integer components to float exactly.
+ *   MESH  TGfxVtxN64, 16 bytes: s16 x,y,z and `flag` holding 1 (the position's w), s16 s,t, u8 cn[4].
+ *   DYN   TGfxVtxDyn, 24 bytes: float x,y,z (w defaults to 1), float u,v, u8 rgba[4]. */
+#define TGFX3DS_VF_MESH 1
+#define TGFX3DS_VF_DYN  2
 void     tgfx_native_end_frame(void);       /* rewind the staging list + drain deferred frees
                                              * AFTER both eyes replay (PD-revision 4); also
                                              * drops the recorded frame-clear intent (S4) */

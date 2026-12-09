@@ -39,6 +39,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <math.h>
 #include <malloc.h>   /* mallinfo: the [memw] malloc-heap columns */
 
@@ -70,9 +71,8 @@ typedef struct { uint32_t gen; uint16_t plan; } C3dPlanMemo;
 typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
-    float     *exp;    /* resident de-indexed float expansion in the linear heap (VBO-RETAIN), or NULL */
-    void      *exp_raw;   /* the linearFree pointer of `exp`; non-NULL exactly when `exp` is */
-    uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp_raw) */
+    TGfxVtxN64 *exp;      /* resident de-indexed expansion in the linear heap (VBO-RETAIN), or NULL */
+    uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp) */
     uint32_t   exp_use;   /* frame of the last draw from `exp` (the c3d_ret_reclaim age) */
     uint8_t    noretain;  /* morph destination: its expansion is rewritten, so it never lives in the linear heap */
     uint64_t   hash;   int used;
@@ -111,8 +111,12 @@ typedef struct {
 #define C3D_RET_IDLE_AGE   120u   /* frames undrawn before a span yields to a refused mesh */
 extern int g_cfg_debug;
 extern int g_cfg_selftest;
-extern uint32_t gfx_citro3d_lin_pad(const void *raw);
 extern uint32_t gfx_citro3d_lin_first(const void *p);
+/* The two layouts the GPU reads native vertices in (TGFX3DS_VF_MESH, TGFX3DS_VF_DYN) are these structs. */
+_Static_assert(sizeof(TGfxVtxN64) == 16 && offsetof(TGfxVtxN64, flag) == 6 && offsetof(TGfxVtxN64, s) == 8 &&
+               offsetof(TGfxVtxN64, cn) == 12, "TGFX3DS_VF_MESH layout");
+_Static_assert(sizeof(TGfxVtxDyn) == 24 && offsetof(TGfxVtxDyn, u) == 12 && offsetof(TGfxVtxDyn, rgba) == 20,
+               "TGFX3DS_VF_DYN layout");
 typedef struct { void *p; uint32_t bytes; } C3dRetire;
 static C3dRetire *s_retire; static int s_nretire, s_capretire;
 static uint32_t s_ret_live_n, s_ret_live_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
@@ -125,21 +129,19 @@ static void c3d_ret_log(const char *why) {
              (unsigned)s_ret_refused, (unsigned)s_ret_fail, (unsigned)(linearSpaceFree() >> 10));
     plat3dsBootLog(b);
 }
-static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
-    size_t bytes = (size_t)ni * 40 + 40;
-    uint32_t pad, first; void *raw; float *p;
+static TGfxVtxN64 *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
+    size_t bytes = (size_t)ni * sizeof(TGfxVtxN64);
+    uint32_t first; TGfxVtxN64 *p;
     if (s_ret_live_b + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
         (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) {
         s_ret_refused++; s_ret_want = 1;
         return NULL;
     }
-    raw = linearAlloc(bytes);
-    if (!raw) { s_ret_fail++; return NULL; }
-    pad = gfx_citro3d_lin_pad(raw);
-    p = (float *)((char *)raw + (pad == 0xFFFFFFFFu ? 0 : pad));
-    first = (pad == 0xFFFFFFFFu) ? 0xFFFFFFFFu : gfx_citro3d_lin_first(p);
-    if (first == 0xFFFFFFFFu) { linearFree(raw); s_ret_fail++; return NULL; }
-    m->exp_raw = raw; m->exp_first = first;
+    p = (TGfxVtxN64 *)linearAlloc(bytes);
+    if (!p) { s_ret_fail++; return NULL; }
+    first = gfx_citro3d_lin_first(p);
+    if (first == 0xFFFFFFFFu) { linearFree(p); s_ret_fail++; return NULL; }
+    m->exp_first = first;
     s_ret_live_n++; s_ret_live_b += (uint32_t)bytes;
     if (s_ret_live_b > s_ret_peak_b) s_ret_peak_b = s_ret_live_b;
     if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; if (g_cfg_debug) c3d_ret_log("grow"); }
@@ -147,7 +149,7 @@ static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
 }
 /* Drop a mesh's resident expansion: the span waits on the retire list. */
 static void c3d_exp_drop(C3dMesh *m) {
-    if (m->exp_raw) {
+    if (m->exp) {
         if (s_nretire == s_capretire) {
             int nc = s_capretire ? s_capretire * 2 : 256;
             C3dRetire *a = (C3dRetire *)realloc(s_retire, (size_t)nc * sizeof *a);
@@ -157,17 +159,17 @@ static void c3d_exp_drop(C3dMesh *m) {
                  * shrinks permanently by every leaked span. The bytes stay leaked; only the live
                  * accounting (budget gate) is corrected. */
                 s_ret_fail++;
-                s_ret_live_n--; s_ret_live_b -= (uint32_t)m->ni * 40 + 40;
+                s_ret_live_n--; s_ret_live_b -= (uint32_t)m->ni * sizeof(TGfxVtxN64);
                 goto done;
             }
             s_retire = a; s_capretire = nc;
         }
-        s_retire[s_nretire].p = m->exp_raw;
-        s_retire[s_nretire].bytes = (uint32_t)m->ni * 40 + 40;
+        s_retire[s_nretire].p = m->exp;
+        s_retire[s_nretire].bytes = (uint32_t)m->ni * sizeof(TGfxVtxN64);
         s_nretire++;
     }
 done:
-    m->exp = NULL; m->exp_raw = NULL; m->exp_first = 0;
+    m->exp = NULL; m->exp_first = 0;
 }
 void tgfx_c3d_exp_retire(void) {
     int i;
@@ -177,15 +179,14 @@ void tgfx_c3d_exp_retire(void) {
     }
     s_nretire = 0;
 }
-static void c3d_expand(float *ne, const C3dMesh *me, int ni) {
+/* De-index a mesh into TGFX3DS_VF_MESH vertices: the source vertex with `flag` holding the position's w.
+ * The PICA reads x,y,z,flag as four s16 and converts them to float exactly, so the shader's position is
+ * (x, y, z, 1). */
+static void c3d_expand(TGfxVtxN64 *ne, const C3dMesh *me, int ni) {
     int k;
     for (k = 0; k < ni; k++) {
-        const TGfxVtxN64 *v = &me->verts[me->idx[k]];
-        float *d = &ne[k * 10];
-        d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
-        d[4] = (float) v->s; d[5] = (float) v->t;
-        d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
-        d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+        ne[k] = me->verts[me->idx[k]];
+        ne[k].flag = 1;
     }
 }
 typedef struct {
@@ -240,7 +241,7 @@ static void c3d_ret_shed(void) {
         s_shed_rf = rf;
     }
     for (i = 0; i < s_nmesh; i++)
-        if (s_meshes[i].used && s_meshes[i].exp_raw) c3d_exp_drop(&s_meshes[i]);
+        if (s_meshes[i].used && s_meshes[i].exp) c3d_exp_drop(&s_meshes[i]);
 }
 static C3dTex  *s_textures; static int s_ntex, s_captex;
 /* TEXLOOKUP-O1: content-hash registry index (tgfx_hashidx.h; 8 KB heads + 13 B/slot, grown with
@@ -415,7 +416,7 @@ static void c3d_ret_reclaim(void) {
     s_ret_want = 0;
     for (i = 0; i < s_nmesh; i++) {
         C3dMesh *m = &s_meshes[i];
-        if (m->used && m->exp_raw && (uint32_t) (s_texpool_frame - m->exp_use) >= C3D_RET_IDLE_AGE)
+        if (m->used && m->exp && (uint32_t) (s_texpool_frame - m->exp_use) >= C3D_RET_IDLE_AGE)
             c3d_exp_drop(m);
     }
 }
@@ -3048,10 +3049,11 @@ int  tgfx_native_seam_supported(uint32_t seam)
 /* ★ GBI-free 3DS-3c — the backend's queue entry (defined in gfx_citro3d.cpp). `matIdx` names a
  * material this file retained for the frame (`c3d_native_stage_mat`), 0 = a probe with no material.
  * Declared HERE, above its first use, because the world record path below is what fills it. */
-extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+extern int gfx_citro3d_native_queue(const void *v, int vf, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
-/* VBO-RETAIN: same, but the span is already resident at vertex index `first` of the linear heap. */
+/* VBO-RETAIN: same, but the TGFX3DS_VF_MESH span is already resident at vertex index `first` of the
+ * linear heap. */
 extern int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
@@ -3085,16 +3087,14 @@ extern int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const f
  * query in the game (`geometry.c:1528`, `scene.c:3988`, `onscrn.c:3272`, `fx.c:1051`, `map.c:573`).
  * Flipping it to 1 before those exist would drop the sky, the particles and the whole HUD on 3DS — so the
  * flip belongs to the step that makes the last of them native, not to this one. */
-/* ★ 3DS-3d — THE PER-DRAW FOG FACTOR (plan fog mode 2). A material whose combiner already spends the
- * shade alpha (foliage `texel.a * shade.a`, the shade-alpha blends) cannot carry the fog factor there, so
- * the factor rides the appended fog stage's CONSTANT alpha instead — the same split the Fast3D route
- * documents (CLAUDE.md's perVertexFog/perDrawFog). A TEV constant is per DRAW, so the backend has to
- * reduce this draw's vertices to one byte ONCE, at RECORD time (replay must stay a pure playback).
- * The transform used is the MONO one, not the pass's eye transform: the factor is a function of z/w, which
- * differs between the eyes only by the shear/depth remap, while the plan (and this byte) are shared by both
- * eyes' replays — averaging with the mono transform is the same approximation a single per-draw constant
- * imposes anyway. Sampling every k-th vertex keeps the cost O(32) for a long strip rather than O(n). */
-static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
+/* The per-draw fog factor (plan fog mode 2). A material whose combiner already spends the shade alpha
+ * (foliage `texel.a * shade.a`, the shade-alpha blends) cannot carry the fog factor there, so the factor
+ * rides the appended fog stage's constant alpha. A TEV constant is per draw, so this reduces the draw's
+ * vertices (format `vf`, TGFX3DS_VF_*) to one byte at record time; replay stays a pure playback. The
+ * transform is the mono one: the byte is shared by both eyes, whose z/w differ only by the stereo shear.
+ * Sampling every k-th vertex bounds the cost at 32 vertices.
+ * Out of line: only fog mode 2 draws call it, and c3d_native_stage_mat runs for every draw. */
+static __attribute__((noinline)) int c3d_nat_fog_alpha(const void *v, int vf, int n, const float *mp)
 {
     C3D_Mtx mvp, mono;
     float sum = 0.0f;
@@ -3104,10 +3104,16 @@ static int c3d_nat_fog_alpha(const float *v, int n, const float *mp)
     c3d_native_mvp(&mvp, mp, &mono);
     step = (n > 32) ? (n / 32) : 1;
     for (i = 0; i < n; i += step) {
-        const float *p = &v[i * 10];
-        float x = p[0], y = p[1], z = p[2];
-        float cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
-        float cz = mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w;
+        float x, y, z, cw, cz;
+        if (vf == TGFX3DS_VF_MESH) {
+            const TGfxVtxN64 *p = &((const TGfxVtxN64 *) v)[i];
+            x = (float) p->x; y = (float) p->y; z = (float) p->z;
+        } else {
+            const TGfxVtxDyn *p = &((const TGfxVtxDyn *) v)[i];
+            x = p->x; y = p->y; z = p->z;
+        }
+        cw = mvp.r[3].x * x + mvp.r[3].y * y + mvp.r[3].z * z + mvp.r[3].w;
+        cz = mvp.r[2].x * x + mvp.r[2].y * y + mvp.r[2].z * z + mvp.r[2].w;
         if (cw == 0.0f) continue;
         /* ★ 3DS-6: c3d_native_mvp now yields PICA-range z/w ([-1,0]); c3d_fog_factor is the REFERENCE
          * expression, which indexes fog with the GL/N64-range z/w ([-1,+1], near=-1 far=+1). Convert
@@ -3369,9 +3375,9 @@ static int c3d_nat_mats_grow(void)
 }
 
 /* Build the material record of a queued native draw. Returns its 1-based index (0 = not stageable),
- * which is what the queued cmd carries. `v`/`n`/`mp` are the draw's expanded vertices and matrix: the
- * per-draw fog factor is a function of them. */
-static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const float *v, int n,
+ * which is what the queued cmd carries. `v`/`n`/`mp` are the draw's vertices (format `vf`,
+ * TGFX3DS_VF_*) and matrix: the per-draw fog factor is a function of them. */
+static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const void *v, int vf, int n,
                                 const float *mp)
 {
     C3dNatMat *e;
@@ -3402,7 +3408,7 @@ static int c3d_native_stage_mat(C3dPlanMemo *pm, const TGfxMaterial *m, const fl
     p = &s_plans[pi].plan;
     /* The per-draw fog factor, only for the plan that needs it (fog mode 2). */
     e->fog_alpha = -1;
-    if (p->fog == 2) e->fog_alpha = (int16_t) c3d_nat_fog_alpha(v, n, mp);
+    if (p->fog == 2) e->fog_alpha = (int16_t) c3d_nat_fog_alpha(v, vf, n, mp);
     /* The light set and the reflect-map axes published for this draw: they depend on its modelview,
      * so they are frozen here (see C3dLitSet). The apply reads them only under these two flags. */
     if (m->key.flags & (TGFX_MF_LIGHTING | TGFX_MF_TEXGEN)) {
@@ -3702,18 +3708,15 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     return 1;
 }
 
-/* 3DS-3c record path: expand a retained mesh into the shared streaming-VBO layout and QUEUE it with its
- * material. The mesh keeps the game's own 16-bit index list (3DS-3 drew it with DrawElements), but the
- * queued path is DrawArrays over sVbo — one layout, one global AttrInfo — so the de-indexing happens
- * here, into a CPU scratch that the backend copies from. Measured cost is reported by the boot line
- * below rather than assumed: it is proportional to the section's triangle count, once per draw per frame. */
-static float *s_exp;
+/* The de-index scratch of a mesh draw that has no resident span: the queue copies from it into the
+ * streaming buffer. */
+static TGfxVtxN64 *s_exp;
 static int    s_exp_cap;
 static int    s_exp_bad;
 
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
 {
-    int idx = (int)m - 1, mi, ni, k;
+    int idx = (int)m - 1, mi, ni;
     int didx;
     const C3dMesh *me;
     if (!mp || !s_nat_ready) return;
@@ -3768,31 +3771,24 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
      * tgfx_mesh_update_verts (morph destinations rewrite the retained verts through that API),
      * tgfx_mesh_release, and slot reuse (create memsets the record). A mesh without a resident span
      * is expanded into the shared scratch below, which produces the same bytes for this draw. */
-    const float *exp = me->exp;
+    const TGfxVtxN64 *exp = me->exp;
     if (!exp && !me->noretain) {
         C3dMesh *mw = (C3dMesh *) me;
-        float *ne = c3d_exp_alloc_lin(mw, ni);
+        TGfxVtxN64 *ne = c3d_exp_alloc_lin(mw, ni);
         if (ne) {
             c3d_expand(ne, me, ni);
-            GSPGPU_FlushDataCache(ne, (size_t) ni * 40);
+            GSPGPU_FlushDataCache(ne, (size_t) ni * sizeof *ne);
             mw->exp = ne; exp = ne;
         }
     }
     if (exp) ((C3dMesh *) me)->exp_use = s_texpool_frame;
     if (!exp) {
         if (ni > s_exp_cap) {
-            float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
+            TGfxVtxN64 *ne = (TGfxVtxN64 *) realloc(s_exp, (size_t) ni * sizeof *ne);
             if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: expansion alloc FAILED"); return; }
             s_exp = ne; s_exp_cap = ni;
         }
-        for (k = 0; k < ni; k++) {
-            const TGfxVtxN64 *v = &me->verts[me->idx[k]];
-            float *d = &s_exp[k * 10];
-            d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
-            d[4] = (float) v->s; d[5] = (float) v->t;
-            d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
-            d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
-        }
+        c3d_expand(s_exp, me, ni);
         exp = s_exp;
     }
     /* 3DS-3d: the plan is staged AFTER the expansion because the per-draw fog factor (plan mode 2) is a
@@ -3807,7 +3803,7 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
           plat3dsBootLog(lb); s_mplog++;
       } }
     { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(&((C3dMesh *) me)->pm, mat, exp, ni, mp);
+      mi = c3d_native_stage_mat(&((C3dMesh *) me)->pm, mat, exp, TGFX3DS_VF_MESH, ni, mp);
       HWF_END(HWB_MAT, _hw_m); }
     if (!mi) {
         extern int g_cfg_debug;
@@ -3844,11 +3840,11 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
               plat3dsBootLog(lb); s_vplog++;
           } }
         int queued;
-        if (me->exp_raw && exp == me->exp) {
+        if (me->exp) {
             queued = gfx_citro3d_native_queue_retained(me->exp_first, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
                                                        vpx, vpy, vpw, vph, sc, mi);
         } else {
-            queued = gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+            queued = gfx_citro3d_native_queue(exp, TGFX3DS_VF_MESH, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
                                               vpx, vpy, vpw, vph, sc, mi);
         }
         if (!queued) {
@@ -4153,67 +4149,39 @@ void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px)
     m.tex_scale_s = m.tex_scale_t = 1.0f;
     c3d_dyn_submit(s_lnv, n, &m, ident, 1);
 }
-/* ==================== 3DS-7a: the DYNAMIC transport (S6 sky first) ====================
+/* ==================== the dynamic transport ====================
  *
- * The world path (tgfx_draw_mesh_mvp) draws a RETAINED mesh: positions are s16 object-space ints pulled
- * from an index list. A dynamic draw has neither — the game hands float world-space vertices that change
- * every frame — so the two cannot share a mesh. They CAN share everything downstream of the vertex
- * source, and that is the whole point of this function: expand the caller's TGfxVtxDyn into the SAME
- * 10-float VBO layout the mesh path writes (pos4 + uv2 + rgba4, rgba as 0..255 floats because the native
- * program divides by 255 itself), stage the SAME material plan at the SAME record-time marker, and queue
- * the SAME `NATF_WORLD` cmd. Replay therefore has one code path (tgfx_c3d_apply_native_draw + the shared
- * viewport/clip rect + DrawArrays), so a dynamic draw lands in DL stream order and per-eye exactly like a
- * world section — no second renderer, no second state block.
+ * A dynamic draw has no retained mesh: the game hands float vertices that change every frame. It shares
+ * everything downstream of the vertex source with the world path (tgfx_draw_mesh_mvp): the same native
+ * program, the same material plan staged at the same record-time marker and the same `NATF_WORLD` cmd,
+ * so replay has one code path and a dynamic draw lands in stream order and per eye like a world section.
+ * Only the vertex format differs: a TGfxVtxDyn is what the GPU reads (TGFX3DS_VF_DYN: float position
+ * and texcoord, u8 colour), where a mesh vertex is TGFX3DS_VF_MESH.
  *
- * ★ WHAT IS UNITS-IDENTICAL TO THE WORLD PATH, and therefore inherited rather than re-derived: the
- * uv convention. The sky's staged verts carry the RAW 10.5 texcoord the GBI fan puts in its Vtx
- * (`scene.c` sky staging: `pd->u = (float) pv->v.tc[0]`, with the material's tex_scale carrying
- * `mult/65536/32/texW`), which is exactly what a world section's `TGfxVtxN64.s` is. So the same
- * `uvx[0].xy = tex_scale * (w/pw)` + half-texel bias + integer quantiser in `tgfx_c3d_apply_native_draw`
- * serve both, and the 3DS-4 padded-dimension correction applies unchanged.
+ * Units shared with the world path: the texcoord is the raw 10.5 value as a float (the material's
+ * tex_scale carries `mult/65536/32/texW`), which is what a section's `TGfxVtxN64.s` holds, so the same
+ * uv scale, half-texel bias and integer quantiser in `tgfx_c3d_apply_native_draw` serve both.
  *
- * ★ PRIMITIVES: only TGFX_PRIM_TRIS exists so far, and that is sufficient for the seam this lands
- * (S6 sky — `scene.c` expands every sky quad to two triangles before staging, so the staged list is
- * already a triangle list). The other transports are separate units with their own acceptance, and each
- * is gated off in `tgfx_native_seam_supported()` until its shape exists here; drawing them through a
- * TRIANGLES draw would render garbage rather than fail, so a non-TRIS prim is REFUSED (the seam gate is
- * the reason a caller never stages one — this is the belt to that suspenders).
+ * Primitives: a triangle list. Quads and lines are fanned or expanded to triangles by the callers below;
+ * any other primitive is refused, because a TRIANGLES draw of it would render garbage.
  *
- * ★ NO NEAR-PLANE CLASSIFICATION, deliberately: the world path can drop a section whose AABB is wholly
- * behind the eye because a retained mesh has an AABB (C3dMesh.mn/mx). A per-frame float list has none,
- * and the seams that ride this transport are screen-covering or billboard geometry that the reference
- * also clips per-triangle only. When S11's line expansion and S13's NDC quad arrive they carry their own
- * conventions (see tgfx_draw_lines / the QUADS_NDC branch on GL); they are not this unit. */
-/* ★ 3DS-7c — THE SHARED SUBMIT: expand a caller's vertex list into the 10-float VBO layout, stage the
- * material plan, and queue the cmd. Every dynamic consumer (world-space TRIS from S6/S8/S9, the
- * screen-space QUADS_NDC of S10/S13) funnels through here, so there is exactly ONE place that decides the
- * vertex units, the viewport/clip rect and the queue flags — the same discipline the world mesh path
- * follows with `c3d_native_stage_mat` + `gfx_citro3d_native_queue`.
+ * No near-plane classification: a per-frame float list has no AABB, and the geometry on this transport
+ * is screen-covering or billboard geometry that is clipped per triangle only. */
+/* The shared submit of every dynamic consumer (world-space triangles, screen-space quads and lines):
+ * stage the material plan and queue the caller's vertices as they are. The one place that decides the
+ * viewport/clip rect and the queue flags, like the world mesh path.
  * `is2d` marks a screen-space draw: its vertices are already clip-space (so `mp` is the identity) and the
  * replay must use the MONO transform, not the eye's (TGFX3DS_NATF_2D). */
 static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int is2d)
 {
-    int mi, k, vpx, vpy, vpw, vph;
+    int mi, vpx, vpy, vpw, vph;
     const int *sc;
-    if (nv > s_exp_cap) {
-        float *ne = (float *) realloc(s_exp, (size_t) nv * 10 * sizeof(float));
-        if (!ne) { if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: expansion alloc FAILED"); return; }
-        s_exp = ne; s_exp_cap = nv;
-    }
-    for (k = 0; k < nv; k++) {
-        const TGfxVtxDyn *q = &v[k];
-        float *d = &s_exp[k * 10];
-        d[0] = q->x; d[1] = q->y; d[2] = q->z; d[3] = 1.0f;
-        d[4] = q->u; d[5] = q->v;
-        d[6] = (float) q->rgba[0]; d[7] = (float) q->rgba[1];
-        d[8] = (float) q->rgba[2]; d[9] = (float) q->rgba[3];
-    }
     /* Same request as the world path, same reason: the per-draw fog factor (plan mode 2) is a function
-     * of THIS draw's vertices and mp, so the plan is staged after the expansion. */
+     * of this draw's vertices and mp. */
     s_frame_draw++;          /* keep the frame's draw ordinal unique across both transports */
     { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(&s_dyn_pm, mat, s_exp, nv, mp);
+      mi = c3d_native_stage_mat(&s_dyn_pm, mat, v, TGFX3DS_VF_DYN, nv, mp);
       HWF_END(HWB_MAT, _hw_m); }
     if (!mi) {
         { extern int g_cfg_debug; static int s_nm;
@@ -4230,7 +4198,7 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     vpx = s_vp[0]; vpy = s_vp[1]; vpw = s_vp[2]; vph = s_vp[3];
     sc = (s_sc[2] > 0 && s_sc[3] > 0) ? s_sc : NULL;
     if (vpw <= 0 || vph <= 0) { vpx = vpy = vpw = vph = 0; }
-    if (!gfx_citro3d_native_queue(s_exp, nv, mp, 0xFFFFFFFFu,
+    if (!gfx_citro3d_native_queue(v, TGFX3DS_VF_DYN, nv, mp, 0xFFFFFFFFu,
                                   TGFX3DS_NATF_WORLD | (is2d ? TGFX3DS_NATF_2D : 0u),
                                   NULL, 1.0f, 1.0f, vpx, vpy, vpw, vph, sc, mi)) {
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
