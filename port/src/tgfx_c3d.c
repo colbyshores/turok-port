@@ -2652,6 +2652,10 @@ void tgfx_mat_invalidate_depth(void) { s_st.dtest = -1; s_st.dzoff = -1.0f; }
  * is what keeps a `natcull 1/2` build from inheriting NONE while the shadow still says back-face. */
 void tgfx_mat_invalidate_cull(void) { s_st.cull = -1; }
 
+/* Alpha-test-only invalidation: the depth-clear quad writes C3D_AlphaTest(false) directly, so the shadow's
+ * aten must not still claim the previous plan's GREATER-0 test is live (the PICA alpha==0 quirk fix). */
+void tgfx_mat_invalidate_alpha(void) { s_st.aten = -1; }
+
 /* ★ 3DS-3c — THE STAGE CONSTANT IS A COMBINER OPERAND, NOT A PLACEHOLDER. PICA has ONE constant
  * register per TEV stage, and the N64 combiners Turok actually ships name TWO different ones in the
  * same cycle all the time — `(PRIM-ENV)*TEXEL0+ENV` is G_CC_ROB_SELFILLUM_PSEUDO, used by half the

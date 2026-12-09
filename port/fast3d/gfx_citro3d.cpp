@@ -82,6 +82,7 @@ extern "C" void tgfx_c3d_depth_gequal(void);       // port/src/tgfx_c3d.c — 3D
                                                    // its blend/depth/cull/alpha-test and vertex uniforms intact.
 extern "C" void tgfx_mat_invalidate(void);          // port/src/tgfx_c3d.c — drop the NATIVE material shadow
 extern "C" void tgfx_mat_invalidate_depth(void);    // ... depth block only (compare/mask + map), keeps TEV shadow
+extern "C" void tgfx_mat_invalidate_alpha(void);    // ... alpha test only (depth-clear quad writes AlphaTest(false))
 extern "C" void tgfx_mat_invalidate_cull(void);     // ... cull only (setupPipeline's per-frame CullFace(NONE))
 extern "C" void tgfx_c3d_texbind_invalidate(void);  // ... unit-0 texture-bind dedup shadow
 extern "C" void tgfx_c3d_program_note_compat(void); // ... native-program ownership: compatibility selected
@@ -3424,6 +3425,8 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * TEV state. */
             cmdStateInvalidate();          // Fast3D shadow: next applyCmdState must re-apply
             tgfx_mat_invalidate_depth();   // native shadow: re-emit depth test + map next draw
+            tgfx_mat_invalidate_alpha();   // the quad wrote AlphaTest(false) and CullFace(NONE) directly:
+            tgfx_mat_invalidate_cull();    // the next native draw must re-assert its GREATER-0 test and cull
             afterClear = true;
             continue;
         }

@@ -559,6 +559,7 @@ int      tgfx_c3d_program_is_native(void);    /* current program ownership, for 
 /* Cull-only drop for a per-frame direct C3D_CullFace (setupPipeline). Forces the next native draw to
  * re-emit cull without touching the TEV/depth/blend shadows. */
 void     tgfx_mat_invalidate_cull(void);
+void     tgfx_mat_invalidate_alpha(void);   /* alpha test only: a direct C3D_AlphaTest (depth-clear quad) */
 void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------
