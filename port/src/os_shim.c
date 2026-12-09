@@ -83,9 +83,15 @@ static short g_retrace_msg = OS_SC_RETRACE_MSG;
  * CEngineApp__UpdateGAME (tengine.c) to force frame_increment=0 when 0, decoupling the logic tick
  * rate from the render/present rate. See the TUROK_TICK_FPS block in osViSwapBuffer below. */
 int g_turok_logic_tick = 1;
+/* SIMGATE: the present decides whether the NEXT frame is a logic frame (g_turok_logic_tick_next); the main
+ * loop takes it over at the start of that frame (turok_logic_tick_begin_frame, after each frame-queue
+ * receive), so g_turok_logic_tick holds one value for a whole frame, including the work a frame does after
+ * its own present (CEngineApp__PrepareFrame presents before the front-end modes run their logic). */
+static int g_turok_logic_tick_next = 1;
+void turok_logic_tick_begin_frame(void) { g_turok_logic_tick = g_turok_logic_tick_next; }
 /* SIMGATE: make the current frame a logic frame (tengine.c: a reset presents nothing, so it would
- * otherwise keep the flag of the last present). The next present decides the frame after as usual. */
-void turok_force_logic_tick(void) { g_turok_logic_tick = 1; }
+ * otherwise keep the flag of the last present), and the frames after it until the next present. */
+void turok_force_logic_tick(void) { g_turok_logic_tick = g_turok_logic_tick_next = 1; }
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
 
@@ -346,7 +352,7 @@ void osViSwapBuffer(void *frameBuf)
             int div = dettick_div(), k;
             if (g_turok_logic_tick && g_dettick_n) turok_statehash_emit(g_dettick_n);  /* state after the tick just run */
             k = (int)(g_dettick_n % (unsigned)div);
-            g_turok_logic_tick = (k == 0);
+            g_turok_logic_tick_next = (k == 0);
             g_dettick_alpha = (float)k / (float)div;
             g_tick_interval_ns = 1;       /* nonzero: callers treat the tick gate as armed */
             g_dettick_n++;
@@ -367,11 +373,11 @@ void osViSwapBuffer(void *frameBuf)
         if (s_tick > 0) {
             g_tick_interval_ns = 1000000000L / s_tick;
             struct timespec now; port_mono(&now);
-            if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick = 1; }
+            if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick_next = 1; }
             else {
                 long el = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
                 if (el >= g_tick_interval_ns) {
-                    g_turok_logic_tick = 1;
+                    g_turok_logic_tick_next = 1;
                     /* PHASE-ACCUMULATE: advance the tick time by exactly one interval, NOT to 'now'.
                      * Reseeding to 'now' every fire re-randomises the phase, so when the tick interval
                      * equals the v-sync frame time (TICK_FPS == monitor Hz, e.g. 60 on a 60Hz panel) tiny
@@ -384,9 +390,9 @@ void osViSwapBuffer(void *frameBuf)
                      * one logic tick per present) — snap forward so we don't fast-forward to "catch up". */
                     { long beh = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
                       if (beh >= g_tick_interval_ns) g_tick_last = now; }
-                } else g_turok_logic_tick = 0;
+                } else g_turok_logic_tick_next = 0;
             }
-        } else { g_turok_logic_tick = 1; g_tick_interval_ns = 0; }
+        } else { g_turok_logic_tick_next = 1; g_tick_interval_ns = 0; }
         }
     }
     /* PORT: N64 FIELD ACCOUNTING (perf/o3ds-60fps). On the N64 the scheduler's RDP-done handler
@@ -416,7 +422,7 @@ void osViSwapBuffer(void *frameBuf)
             if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
 #endif
         }
-        if (s_realstep && g_turok_logic_tick) {
+        if (s_realstep && g_turok_logic_tick_next) {
             extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
             extern float refresh_rate;
             static struct timespec s_flast = {0, 0};

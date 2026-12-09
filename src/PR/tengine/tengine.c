@@ -3244,9 +3244,6 @@ void CEngineApp__InitGraphics(CEngineApp *pThis)
 }
 
 #ifdef PLATFORM_PORT
-/* SIMGATE: the logic-tick flag of the frame CEngineApp__SendGraphicsTask is sending. The present inside
- * scSendCommand already sets g_turok_logic_tick for the NEXT frame, so AdvanceFrameData reads this. */
-static int s_turok_frame_is_tick = 1;
 /* SIMGATE: frame_number and even_odd as they would be with one present per logic step (equal to them
  * at fps == tick). The title starts the attract demo on a frame_number/even_odd phase. */
 static DWORD s_turok_logic_frame_number = 0, s_turok_logic_even_odd = 0;
@@ -3259,11 +3256,11 @@ void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
 	/* SIMGATE: game_frame_number counts logic steps, not presents. The simulation keys AI cadences
 	 * (`& 3`, `& 7`), RNG reseeds, one-shots (`== 3`) and timers off it; frame_number stays per present
 	 * for the frame-data ring, even_odd and the cache age. */
-	if (s_turok_frame_is_tick)
+	if (g_turok_logic_tick)
 #endif
 	game_frame_number++;
 #ifdef PLATFORM_PORT
-	if (s_turok_frame_is_tick) { s_turok_logic_frame_number++; s_turok_logic_even_odd ^= 1; }
+	if (g_turok_logic_tick) { s_turok_logic_frame_number++; s_turok_logic_even_odd ^= 1; }
 #endif
 	ToggleEvenOdd();
 
@@ -3678,9 +3675,6 @@ void CEngineApp__SendGraphicsTask(CEngineApp *pThis, CFrameData *pFData)
 	// dump whole cache because of dynamic data
 	osWritebackDCacheAll();
 
-#ifdef PLATFORM_PORT
-	s_turok_frame_is_tick = g_turok_logic_tick;
-#endif
 	scSendCommand(&sc, &pFData->m_Task);
 
 	if (pFData->m_DrawMap)
@@ -4006,6 +4000,10 @@ void CEngineApp__Main(CEngineApp *pThis)
 		//	*((char*)(NULL)) = 0;
 
 		osRecvMesg(&gfxFrameMsgQ, (OSMesg*) &pMsg, OS_MESG_BLOCK);
+#ifdef PLATFORM_PORT
+		/* SIMGATE: take over the logic-tick flag the last present decided for this frame. */
+		{ extern void turok_logic_tick_begin_frame(void); turok_logic_tick_begin_frame(); }
+#endif
 
 		switch (pMsg->gen.type)
 		{
@@ -4740,7 +4738,7 @@ void CEngineApp__Main(CEngineApp *pThis)
 						CEngineApp__UpdateFade(pThis) ;
 
 #ifdef PLATFORM_PORT
-						if (s_turok_frame_is_tick)   /* SIMGATE: gallery input and motion once per logic step (after the task, so the built frame's flag) */
+						if (g_turok_logic_tick)   /* SIMGATE: gallery input and motion on logic ticks only */
 #endif
 						if (pThis->m_Mode == MODE_GALLERY)
 							CEngineApp__UpdateGallery(pThis);
@@ -5567,7 +5565,7 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 	// Play sounds in audio list
 #ifdef PLATFORM_PORT
-	if (s_turok_frame_is_tick)   /* SIMGATE: game_frame_number holds at 3 across render-only frames */
+	if (g_turok_logic_tick)   /* SIMGATE: game_frame_number holds at 3 across render-only frames */
 #endif
 	if (game_frame_number == 3)
 		CAudioList__Flush() ;

@@ -99,8 +99,8 @@ extern void turok_gfx_scissor_rect(int ulx, int uly, int lrx, int lry, int out[4
  * signature. (Matches <math.h>, so a TU that also includes <math.h> sees a compatible decl.) */
 extern float fmodf(float, float);
 
-/* SIMGATE: 1 on presents that advance the game LOGIC, 0 on render-only presents (fps above the
- * logic tick rate). Owned by port/src/os_shim.c. The game simulation (input, attract playback,
+/* SIMGATE: 1 on frames that advance the game LOGIC, 0 on render-only frames (fps above the logic tick
+ * rate). Owned by port/src/os_shim.c; one value for the whole frame, set when the main loop starts it. The game simulation (input, attract playback,
  * player update, AI, animation advance, events, pools, particles, RNG) runs only when it is set, so
  * the game plays the same at any fps/tick ratio, as the N64 did with one logic step per present.
  * Rendering and render interpolation still run on every present. */
