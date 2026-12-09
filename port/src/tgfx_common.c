@@ -641,6 +641,19 @@ int tgfx_owner_selftest(void)
  * be recomputed before the next draw. */
 static int    s_nat_mtx_dirty = 1;
 
+/* CAP-ONCE (item 40). s_nat_pub_valid: s_nat_pub_* already hold what turok_native_publish_lights
+ * would write and the backend already received those values; cleared by every write of an input
+ * of the publish. s_nat_mp_valid: s_nat_mp is modelview * projection of the current stack top;
+ * cleared by every write to the matrix stack, its depth or the projection. */
+static int    s_nat_pub_valid;
+static float  s_nat_mp[16];
+static int    s_nat_mp_valid;
+#if !defined(PLATFORM_3DS)
+static int    s_caponce_check = -1;      /* TUROK_CAPONCE_CHECK=1: self-check the skips */
+static unsigned s_caponce_bad;
+unsigned tgfx_native_frame_no(void);
+#endif
+
 /* ============================ the native path's own modelview stack ============================
  * The GBI-free replacement for the RSP's modelview stack. Until this existed the native path
  * read the interpreter's LIVE `rsp.MP_matrix` at the S2 marker (gfx_pc.cpp's G_NOOP handler),
@@ -773,12 +786,14 @@ void turok_native_walk_matrix(int flags, const float m[16])
 {
     if (flags & TUROK_G_MTX_PUSH) {
         if (s_nmtx_depth + 1 < TGFX_NATIVE_MTX_DEPTH) {
+            s_nat_mp_valid = 0;
             memcpy(s_nmtx_stack[s_nmtx_depth + 1], s_nmtx_stack[s_nmtx_depth], sizeof s_nmtx_stack[0]);
             s_nmtx_depth++;
         }
     }
     if (flags & TUROK_G_MTX_PROJECTION) {
         memcpy(s_nmtx_proj, m, sizeof s_nmtx_proj);
+        s_nat_mp_valid = 0;
         {   /* The interpreter's 2D-ortho classification (gfx_pc.cpp:1701): the perspective
              * column's L1 norm; the native C3D arm reads g_turok_proj_is_2d for its
              * pillarbox decision, and at DL=0 this walk is its only source. */
@@ -793,6 +808,8 @@ void turok_native_walk_matrix(int flags, const float m[16])
          * coefficients from a newer modelview than the interpreter's cached ones, and the two
          * would disagree on every draw after a projection op. */
     } else {
+        s_nat_mp_valid = 0;
+        s_nat_pub_valid = 0;
         if (flags & TUROK_G_MTX_LOAD) {
             memcpy(s_nmtx_stack[s_nmtx_depth], m, 16 * sizeof(float));
         } else {
@@ -808,7 +825,7 @@ void turok_native_walk_matrix(int flags, const float m[16])
 void turok_native_walk_pop(void)
 {
     /* The RSP floors a POP at the base (gfx_sp_pop_matrix refuses to pop the camera away). */
-    if (s_nmtx_depth > 0) s_nmtx_depth--;
+    if (s_nmtx_depth > 0) { s_nmtx_depth--; s_nat_mp_valid = 0; }
     /* ★ A POP DOES NOT INVALIDATE THE CACHED COEFFICIENTS. The interpreter's POP
      * (gfx_sp_pop_matrix) does NOT set `lights_changed` — so the coefficients it keeps cached
      * stay keyed to the modelview from BEFORE the pop. The native path must do the same: dirtying
@@ -824,7 +841,22 @@ int turok_native_mtx_depth(void) { return s_nmtx_depth; }
  * layout (so the bytes are identical to the interpreter's `rsp.MP_matrix`). */
 static void turok_native_mtx_get_mp(float out[16])
 {
-    turok_nmtx_mul(out, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+    if (s_nat_mp_valid) {
+#if !defined(PLATFORM_3DS)
+        if (s_caponce_check < 0) s_caponce_check = turokEnv(TENV_CAPONCE_CHECK) ? 1 : 0;
+        if (s_caponce_check) {
+            float chk[16];
+            turok_nmtx_mul(chk, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+            if (memcmp(chk, s_nat_mp, sizeof chk) && s_caponce_bad++ < 8)
+                fprintf(stderr, "[caponce] MP mismatch f=%u\n", tgfx_native_frame_no());
+        }
+#endif
+        memcpy(out, s_nat_mp, sizeof s_nat_mp);
+        return;
+    }
+    turok_nmtx_mul(s_nat_mp, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+    s_nat_mp_valid = 1;
+    memcpy(out, s_nat_mp, sizeof s_nat_mp);
 }
 
 /* ============================ the native path's own light set ============================
@@ -907,6 +939,7 @@ static void turok_native_calculate_normal_dir(const uint8_t *light, float coeffs
 void turok_native_walk_num_lights(int n)
 {
     s_nat_num_lights = n;
+    s_nat_pub_valid = 0;
     /* The interpreter sets `lights_changed` on the NUMLIGHT word (gfx_pc.cpp:2779). */
     s_nat_mtx_dirty = 1;
 }
@@ -915,6 +948,7 @@ void turok_native_walk_light(int index, const void *data)
 {
     if (index < 0 || index >= TUROK_NATIVE_MAX_LIGHTS) return;
     memcpy(s_nat_light[index], data, TUROK_N64_LIGHT_SZ);
+    s_nat_pub_valid = 0;
 }
 
 void turok_native_walk_lookat(int index, const void *data)
@@ -923,6 +957,7 @@ void turok_native_walk_lookat(int index, const void *data)
     /* The interpreter copies the Light record's `l` member (gfx_pc.cpp:2757) — i.e. the Light_t
      * at the address, which is what the RSP reads. */
     memcpy(s_nat_lookat[index], data, TUROK_N64_LIGHT_SZ);
+    s_nat_pub_valid = 0;
     s_nat_lookat_enabled = (index == 0) ||
         (s_nat_lookat[1][8] || s_nat_lookat[1][9]);
     /* The interpreter sets `lights_changed` on the lookat MOVEMEM (gfx_pc.cpp:2759). */
@@ -946,6 +981,26 @@ void turok_native_publish_lights(void)
     float    coeff[TUROK_NATIVE_MAX_LIGHTS][3];
     uint8_t  col[TUROK_NATIVE_MAX_LIGHTS][3];
     int      n = s_nat_num_lights, i, ndir;
+
+    if (s_nat_pub_valid) {
+#if !defined(PLATFORM_3DS)
+        if (s_caponce_check < 0) s_caponce_check = turokEnv(TENV_CAPONCE_CHECK) ? 1 : 0;
+        if (s_caponce_check) {   /* recompute through the full path and compare with the cache */
+            int   sn = s_nat_pub_n, sl = s_nat_pub_lookat_enabled;
+            float sc[TUROK_NATIVE_MAX_LIGHTS][3], sa[2][3];
+            uint8_t so[TUROK_NATIVE_MAX_LIGHTS][3];
+            memcpy(sc, s_nat_pub_coeff, sizeof sc); memcpy(so, s_nat_pub_col, sizeof so);
+            memcpy(sa, s_nat_pub_lookat, sizeof sa);
+            s_nat_pub_valid = 0;
+            turok_native_publish_lights();
+            if ((sn != s_nat_pub_n || sl != s_nat_pub_lookat_enabled ||
+                 memcmp(sc, s_nat_pub_coeff, sizeof sc) || memcmp(so, s_nat_pub_col, sizeof so) ||
+                 memcmp(sa, s_nat_pub_lookat, sizeof sa)) && s_caponce_bad++ < 8)
+                fprintf(stderr, "[caponce] publish mismatch f=%u\n", tgfx_native_frame_no());
+        }
+#endif
+        return;
+    }
 
     /* ★ THE COEFFICIENTS ARE CACHED, AND RECOMPUTED ONLY WHEN THE MODELVIEW (OR THE LIGHT SET)
      * CHANGED — the interpreter's own `lights_changed` semantics (gfx_pc.cpp:1828-1834: recompute
@@ -997,6 +1052,7 @@ void turok_native_publish_lights(void)
     } else {
         memset(s_nat_pub_lookat, 0, sizeof s_nat_pub_lookat);
     }
+    s_nat_pub_valid = 1;
 }
 
 /* ===================== todo 8: fog / combiner / depth / aspect =====================
@@ -1045,6 +1101,7 @@ void turok_native_walk_render_mode(uint32_t combined)
 void turok_native_lit_cache_cleared(void)
 {
     s_nat_mtx_dirty = 0;
+    s_nat_pub_valid = 0;
 }
 
 /* Has the native path published its own light/lookat state? When it has, the interpreter must
@@ -1496,6 +1553,7 @@ static uint64_t stagehash_frame(void)
 
 void tgfx_native_end_frame(void)
 {
+    s_nat_pub_valid = 0;   /* the replay overwrote the backend's published lights */
 #if !defined(PLATFORM_3DS)
     {   /* TUROK_STAGEHASH: one line per replayed frame (docs/PERF_O3DS_60FPS_PLAN.md item 36). */
         static int s_sh = -1;
