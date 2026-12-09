@@ -2619,6 +2619,20 @@ void CParticle__CalculateOrientationMatrix(CParticle *pThis,
 	}
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: a particle drawn with a random bitmap draws from the game RNG. On a render-only frame read it
+ * without advancing it, so the stream the logic draws from is the same at any fps/tick ratio. */
+static int CParticle__DrawRandom(int range)
+{
+	DWORD	seed = random_value;
+	int	r = RANDOM(range);
+
+	if (!g_turok_logic_tick)
+		random_value = seed;
+	return r;
+}
+#endif
+
 void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 {
 	CTextureInfo			textureInfo;
@@ -2726,11 +2740,25 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 				break;
 
 			case PARTICLE_PLAYBACK_RANDOM:
+#ifdef PLATFORM_PORT
+				*pUseFrame = CParticle__DrawRandom(textureInfo.m_nBitmaps);
+#else
 				*pUseFrame = RANDOM(textureInfo.m_nBitmaps);
+#endif
 				crossfade = FALSE;
 				break;
 
 			case PARTICLE_PLAYBACK_RANDOMANDHOLD:
+#ifdef PLATFORM_PORT
+				/* SIMGATE: the held frame is chosen (from the RNG) on a logic tick; until then a render-only
+				 * frame shows one without holding it. */
+				if ((pThis->m_nRandomFrame == -1) && !g_turok_logic_tick)
+				{
+					*pUseFrame = CParticle__DrawRandom(textureInfo.m_nBitmaps);
+					crossfade = FALSE;
+					break;
+				}
+#endif
 				if (pThis->m_nRandomFrame == -1)
 					pThis->m_nRandomFrame = RANDOM(textureInfo.m_nBitmaps);
 				*pUseFrame = pThis->m_nRandomFrame;
