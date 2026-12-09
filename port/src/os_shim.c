@@ -17,7 +17,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ultra64.h>
-#include "turok_hwinstr.h"   /* INSTR: harness-only brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 /* note: no <string.h> — glibc's <strings.h> bcopy/bzero conflict with libultra's
  * os_libc.h declarations. Use __builtin_mem* (no header, no conflict). */
 #define memset __builtin_memset
@@ -225,9 +225,7 @@ void osSpTaskStartGo(OSTask *t)
 {
     if (t && t->t.type == M_GFXTASK) {
         g_turok_phase = "gfx_run";              /* watchdog: in the F3DEX interpreter */
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        { extern void plat3dsHwMarkGfx(void); plat3dsHwMarkGfx(); }
-#endif
+        HWI_MARK(gfx, 0);
         turokGfxRun(t->t.data_ptr);             /* interpret this frame's display list */
         g_turok_phase = "gfx_done";
     }
@@ -246,9 +244,7 @@ extern void turokGfxEndFrame(void);                  /* present the rendered fra
 extern void turokGfxStartFrame(void);                /* open the next frame */
 void osViSwapBuffer(void *frameBuf)
 {
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
-#endif
+    HWI_MARK(present, 0);
 #ifdef PLATFORM_3DS
     /* Present-interval diagnostic (cfg diagperf 1, off by default): a 240-entry ring of
      * wall-clock present intervals (osGetTime is CPU-clock independent), summarised to
@@ -320,10 +316,12 @@ void osViSwapBuffer(void *frameBuf)
             if (plast.tv_sec) {
                 long tgt = 1000000000L / s_pfps;
                 long el = (now.tv_sec - plast.tv_sec) * 1000000000L + (now.tv_nsec - plast.tv_nsec);
-                if (el < tgt) { HWI_BEGIN(_hw_p)           /* INSTR: the present-path fps-cap sleep */
-                                port_sleep_ns(tgt - el);
-                                HWI_END(HWB_PACE, _hw_p);
-                                port_mono(&now); }
+                if (el < tgt) {
+                    HWI_ZONE_BEGIN(pace);
+                    port_sleep_ns(tgt - el);
+                    HWI_ZONE_END(pace);
+                    port_mono(&now);
+                }
             }
             plast = now;
         }
@@ -445,7 +443,7 @@ void osViSwapBuffer(void *frameBuf)
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
     turokGfxEndFrame();          /* finish + present this frame's Fast3D rendering */
-    HWI_TAIL();                  /* INSTR: everything after this (video swap, start-frame, audio flush) is the `tail` bucket */
+    HWI_MARK(tail, 0);           /* the harness `tail` bucket: video swap, start-frame, audio flush */
     turokVideoSwap(frameBuf);    /* frame count; capture PNG if requested; longjmp at max */
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */
@@ -453,9 +451,7 @@ void osViSwapBuffer(void *frameBuf)
 #ifdef PLATFORM_3DS
     { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
 #endif
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
-#endif
+    HWI_MARK(frame, 0);
 #ifdef PLATFORM_3DS
     { extern void plat3dsBootLogFrame(void); plat3dsBootLogFrame(); }  /* commit batched SD handle */
 #endif

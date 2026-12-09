@@ -119,7 +119,7 @@ script is not wired into another gate; run it after any toolchain bump.
 - No base-vs-head audio capture.
 - No combined-branch frame check beyond the host goldens (which are 3DS-neutral by construction).
 
-## Owner decisions pending (nothing changed)
+## Owner decisions
 
 ### Realstep (`port/src/os_shim.c`, `osViSwapBuffer`, commits 1594a35 f43c70f 3bbb27e)
 
@@ -144,16 +144,58 @@ middle road. No code was touched.
 
 ### Harness call sites in master engine source
 
-`port/include/turok_hwinstr.h` plus `HWI_*` calls in `cart.c`, `textload.c`, `onscrn.c`, `scene.c`,
-`romstruc.c`, `os_shim.c`, `tgfx_c3d.c` and `gfx_citro3d.cpp`. The macros are empty unless
-`PLATFORM_3DS` and `TUROK_HW_HARNESS`; master passes no harness `-D` and `release` refuses it, so
-runtime effect is none.
-- Option A: accept as a documented exception to CLAUDE.md section 9b (the header and the call sites live
-  on master, the definitions/harness stay on `hw-soak`).
-- Option B: revert the call sites and the wrapper-and-rename blocks (cart.c, textload.c, onscrn.c, scene.c,
-  romstruc.c; the header) on this branch and carry them only on `hw-soak` (rebased onto master), which
-  shrinks the engine-source diff and keeps `hw-soak` deletable in one step, at the cost of a larger
-  `hw-soak` patch to maintain. Object-identity (verify_identical) should be rerun after either.
+Decision (owner, 2026-12-09): **Option A**, kept on master as compiled-out profiling markers, cleaned up.
+This is a documented exception to the CLAUDE.md rule that harness code stays on `hw-soak`: the tree
+carries only the marker lines and the header; every hook definition stays in the harness overlay.
+
+- `port/include/turok_hwinstr.h` is the only harness surface. Vocabulary: `HWI_ZONE_BEGIN(z)` /
+  `HWI_ZONE_END(z)` (inclusive wall time, zones nest LIFO), `HWI_COUNT(c, n)`, `HWI_MARK(m, p)`. Outside a
+  harness build (`PLATFORM_3DS && TUROK_HW_HARNESS`) each marker is `((void)<enum constant>)`: the zone
+  name is still checked and no code is generated. Per-draw zones (`mat vbo apply dcall`) also need
+  `TUROK_HW_FINE`, decided in the header so a coarse harness build makes no call for them.
+- Removed from engine/port source: every `#if ... TUROK_HW_HARNESS` block (tengine.c sim/simB/simR/simT/
+  simC/simG/simM and the `[campos]` snprintf, geometry.c drawp/draws/texr/texd, textload.c texdec,
+  tgfx_common.c stage, os_shim.c, turok_gfx.c, audio_3ds.c `[hwphase]`, input.c) and the four
+  wrapper-and-rename blocks (`CCartCache__BlockReceived`, `CTextureLoader__LoadTexture`,
+  `COnScreen__Draw`, `CScene__DrawEnvironment`): the first two now open/close a zone in their own body
+  (neither has an early return), the last two are bracketed at their single call site.
+- Moved to the overlay as plain hunks (behaviour knobs, not markers): the harness `.ppm.log` capture
+  path (turok_gfx.c), the per-poll fake-input re-read (input.c), and the `[gbitex]` texture-change
+  census (textload.c; it needs a dozen locals, so it is not a marker).
+- Line shifts: `tools/check_unaligned_stores.sh` sites moved (geometry.c 2863/2935 -> 2837/2909;
+  PASS on the new build), and `turok_align.h` now names the files and points at that script for the
+  line numbers, which also clears the pre-existing `pristine_census` fileline over-budget on that header.
+- Gate: `tools/check_hwi_sites.sh` fails if `TUROK_HW_HARNESS` or a hook name (`plat3dsHw*`,
+  `plat3dsTick`) appears in any tracked source file other than the header, if a line holds two markers,
+  if a zone is opened but not closed in its file, or if the marker-line count exceeds its ceiling (96,
+  the count at this change; lower it when sites go).
+
+```
+$ VERIFY_DIR=/tmp/kilo/verify_hwi tools/verify_identical.sh        (base 082727e, work = this change)
+IDENTICAL  3ds (223 objects + linked binary)
+IDENTICAL  host (223 objects + linked binary)
+$ tools/check_hwi_sites.sh
+check_hwi_sites: PASS - 96 marker lines in 12 files (ceiling 96); TUROK_HW_HARNESS only in port/include/turok_hwinstr.h
+$ tools/gbi_census.sh | tail -1
+CLEAN: no game TU emits a GBI command in the native build
+$ NM=.../arm-none-eabi-nm tools/check_no_fast3d.sh /tmp/kilo/b3ds_hwi/turok.elf | tail -1
+check_no_fast3d: PASS — no rasteriser linked; residue matches the 12-function contract
+$ tools/pristine_census.sh | tail -1
+WITHIN BUDGET
+$ tools/check_unaligned_stores.sh /tmp/kilo/b3ds_hwi | tail -1
+check_unaligned_stores: PASS
+```
+
+Harness overlay: `harness_overlay_v4.diff` (scratch, not in the tree) replaces v3. The hook definitions
+are one new file, `port/src/hw_harness.c`, compiled as a game TU by one added Makefile.3ds rule (the
+`[campos]` mark reads `CEngineApp`; the file therefore avoids `<3ds.h>` and takes ticks from
+`plat3dsTick()` in sys_3ds.c). Zones keep the old semantics: each END adds its own inclusive interval,
+so same-zone nesting counts as before; an unbalanced END logs `[hwzone]` once. `git apply` on this
+commit plus `TUROK_HW_HARNESS=1 make -f Makefile.3ds ... hw-3dsx` builds with and without
+`TUROK_HW_FINE`. Every format string the v3 harness and the removed in-tree blocks printed
+(`[hwtime]` x2, `[campos]`, `[gbitex]`, `[hwphase]`, `[hwlog]`, `[hw]`, the `# hw_ring:` / `# hw_blk:`
+dump headers and CSV column line, `done tick=`) is byte-identical in v4; `[hwphase]` stays muted as in v3
+(`-DTUROK_HW_PHASELOG` prints it). Not run on hardware (device off limits in this pass).
 
 ## Old 3DS hardware evidence (appliance, stereo on, harness builds; 2026-12-08/09)
 

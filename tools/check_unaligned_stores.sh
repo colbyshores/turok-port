@@ -18,7 +18,7 @@ DK=${DEVKITARM:-/opt/devkitpro/devkitARM}
 OD=$DK/bin/arm-none-eabi-objdump
 [ -x "$OD" ] || { echo "check_unaligned_stores: $OD missing" >&2; exit 2; }
 SITES="src/PR/tengine/wallcoll.c:30 src/PR/tengine/wallcoll.c:31 src/PR/tengine/scene.c:516
-src/PR/tengine/geometry.c:2863 src/PR/tengine/geometry.c:2935"
+src/PR/tengine/geometry.c:2837 src/PR/tengine/geometry.c:2909"
 BAD='^[[:space:]]*[0-9a-f]+:[[:space:]]+([0-9a-f]{8}[[:space:]]+)?(ldm|stm|ldrd|strd|vldr|vstr|vldm|vstm|vld1|vst1)[a-z.0-9]*[[:space:]]'
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail=0

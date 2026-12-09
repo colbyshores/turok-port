@@ -61,7 +61,7 @@ extern void plat3dsBootLog(const char *msg);
 /* The native (retained-mesh) PICA vertex shader, embedded by picasso+bin2s from
  * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
 #include "tgfx_native_shbin.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets; empty macros otherwise */
+#include "turok_hwinstr.h"
 
 /* ============================ handle tables ============================ */
 typedef struct {
@@ -3603,8 +3603,8 @@ static const char s_frame_tex_owner_token;
 
 void tgfx_c3d_native_frame_reset(void)
 {
-    HWI_CNT(HWC_MATS, s_nat_mat_count);     /* INSTR: distinct materials this frame, read before the clear below */
-    HWI_CNT(HWC_BEHIND, s_near_skip);       /* INSTR: meshes dropped wholly behind the eye */
+    HWI_COUNT(mats, s_nat_mat_count);       /* read before the clear below */
+    HWI_COUNT(behind, s_near_skip);
     tgfx_owner_release(C3D_FRAME_TEX_OWNER);
     c3d_texpool_frame();
     c3d_ret_reclaim();
@@ -5608,9 +5608,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                    mp[8],mp[9],mp[10],mp[11], mp[12],mp[13],mp[14],mp[15]);
           plat3dsBootLog(lb); s_mplog++;
       } }
-    { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(mat, exp, ni, mp);
-      HWF_END(HWB_MAT, _hw_m); }
+    HWI_ZONE_BEGIN(mat);
+    mi = c3d_native_stage_mat(mat, exp, ni, mp);
+    HWI_ZONE_END(mat);
     /* ★ 3DS-6 (iter 141): the shade census — see c3d_census_shade's block comment for why the residual's
      * shape (a mix to a constant, ceiling 124 vs 146) makes the SHADE INPUT the thing to count, not the
      * shading formula (that was checked term-for-term in iter 138 and is faithful). */
@@ -6635,9 +6635,9 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     /* Same request as the world path, same reason: the per-draw fog factor (plan mode 2) is a function
      * of THIS draw's vertices and mp, so the plan is staged after the expansion. */
     s_cen_frame_draw++;          /* keep the frame's draw ordinal unique across both transports */
-    { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(mat, s_exp, nv, mp);
-      HWF_END(HWB_MAT, _hw_m); }
+    HWI_ZONE_BEGIN(mat);
+    mi = c3d_native_stage_mat(mat, s_exp, nv, mp);
+    HWI_ZONE_END(mat);
     if (!mi) {
         { extern int g_cfg_debug; static int s_nm;
           if (g_cfg_debug && s_nm < 4) {
@@ -6659,7 +6659,7 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
         return;
     }
-    HWI_CNT(HWC_DYN, 1);                    /* INSTR: a dynamic draw reached the queue */
+    HWI_COUNT(dyn, 1);
     { extern int g_cfg_debug; static int s_ok;
       if (g_cfg_debug && s_ok < 8) {
           char lb[160];
