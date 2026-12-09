@@ -19,8 +19,6 @@
 #include <string.h>
 #include "turok_voicepack.h"
 
-_Static_assert(sizeof(TurokVoiceSample) == TUROK_VOICEPACK_ENTRY, "index entry is 96 bytes");
-
 #define MAXS 4
 static uint32_t s_buf[(TUROK_VOICEPACK_HEADER + MAXS * TUROK_VOICEPACK_ENTRY + 8192) / 4];
 static int s_fail;

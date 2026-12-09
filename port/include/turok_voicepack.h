@@ -76,6 +76,11 @@ typedef struct TurokVoiceSample {
     TurokVoicePartInfo part[TUROK_VOICEPACK_MAXPARTS];
     uint32_t reserved;
 } TurokVoiceSample;
+/* The index is read in place (turokVoicePackOpen casts the image), so the struct must be the stored entry
+ * byte for byte on every target that reads a pack (host, 3DS ARM EABI). */
+_Static_assert(sizeof(TurokVoiceSample) == TUROK_VOICEPACK_ENTRY, "TurokVoiceSample is the 96-byte index entry");
+_Static_assert(offsetof(TurokVoiceSample, coefs) == 32 && offsetof(TurokVoiceSample, nparts) == 64
+               && offsetof(TurokVoiceSample, part) == 68, "TurokVoiceSample field offsets match the file layout");
 
 typedef struct TurokVoicePack {
     const uint8_t          *image;      /* the whole file */
