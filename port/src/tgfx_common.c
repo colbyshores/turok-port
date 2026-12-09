@@ -555,13 +555,15 @@ int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
  * used, and the set answers adopt() exactly as before. Tombstones are trimmed off the tail at once
  * and compacted away (one rebuild) only when they outnumber the live entries, so the rebuild cost
  * is amortised over at least as many releases as there are live entries. */
-void tgfx_owner_release(const void *owner)
+/* Release every owner whose address lies in [lo, hi). */
+static void owner_release_span(uintptr_t lo, uintptr_t hi)
 {
     int i, kept, n = 0;
-    if (owner == NULL || s_nown == 0) return;
+    if (lo == 0 || s_nown == 0) return;
     for (i = 0; i < s_nown; i++) {
-        if (s_ownrefs[i].owner == owner) {
-            own_push(owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+        const uintptr_t o = (uintptr_t) s_ownrefs[i].owner;
+        if (o >= lo && o < hi) {
+            own_push(s_ownrefs[i].owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
             if (s_oidx_ok) oidx_del(i);
             s_ownrefs[i].owner = NULL;
             n++;
@@ -579,6 +581,19 @@ void tgfx_owner_release(const void *owner)
         oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
     }
     /* With the set abandoned (OIDX_MAX) adopt() scans the ledger, where a tombstone never matches. */
+}
+void tgfx_owner_release(const void *owner)
+{
+    owner_release_span((uintptr_t) owner, (uintptr_t) owner + 1u);
+}
+/* The level reset constructs a new cart cache over the old one's entry table without emptying it (the
+ * N64 re-initialises its pool), so the previous scene's entries never reach tgfx_owner_release. The cache
+ * releases its whole entry table here instead; without it every level visited stays resident for the
+ * session. The frees are deferred to the end of the frame like any other owner release.
+ * (vault: turok/findings/level-reset-orphans-cart-owned-resources) */
+void tgfx_owner_release_span(const void *lo, const void *hi)
+{
+    owner_release_span((uintptr_t) lo, (uintptr_t) hi);
 }
 
 /* Drain the queued releases. Runs at END of frame, after every stereo eye has replayed the

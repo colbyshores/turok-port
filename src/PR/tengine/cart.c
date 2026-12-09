@@ -1300,6 +1300,11 @@ void CCartCache__Construct(CCartCache *pThis)
 
 	TRACE0("CCartCache construction\r\n");
 
+#ifdef PLATFORM_PORT
+   /* A level reset constructs the cache over the previous scene's entries without emptying it; release
+    * the native resources those entries own (tgfx_owner_release_span). */
+   tgfx_owner_release_span(&pThis->m_CacheEntries[0], &pThis->m_CacheEntries[CARTCACHE_CACHEENTRY_COUNT]);
+#endif
    pThis->m_DiscardAge = 2;
    pThis->m_pNotifyHead = pThis->m_pNotifyTail = NULL;
    pThis->m_pCacheHead = pThis->m_pCacheTail = NULL;
