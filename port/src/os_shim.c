@@ -17,7 +17,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ultra64.h>
-#include "turok_hwinstr.h"   /* INSTR: harness-only brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
+#include "turok_realstep.h"
 /* note: no <string.h> — glibc's <strings.h> bcopy/bzero conflict with libultra's
  * os_libc.h declarations. Use __builtin_mem* (no header, no conflict). */
 #define memset __builtin_memset
@@ -225,9 +226,7 @@ void osSpTaskStartGo(OSTask *t)
 {
     if (t && t->t.type == M_GFXTASK) {
         g_turok_phase = "gfx_run";              /* watchdog: in the F3DEX interpreter */
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        { extern void plat3dsHwMarkGfx(void); plat3dsHwMarkGfx(); }
-#endif
+        HWI_MARK(gfx, 0);
         turokGfxRun(t->t.data_ptr);             /* interpret this frame's display list */
         g_turok_phase = "gfx_done";
     }
@@ -246,9 +245,7 @@ extern void turokGfxEndFrame(void);                  /* present the rendered fra
 extern void turokGfxStartFrame(void);                /* open the next frame */
 void osViSwapBuffer(void *frameBuf)
 {
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
-#endif
+    HWI_MARK(present, 0);
 #ifdef PLATFORM_3DS
     /* Present-interval diagnostic (cfg diagperf 1, off by default): a 240-entry ring of
      * wall-clock present intervals (osGetTime is CPU-clock independent), summarised to
@@ -320,10 +317,12 @@ void osViSwapBuffer(void *frameBuf)
             if (plast.tv_sec) {
                 long tgt = 1000000000L / s_pfps;
                 long el = (now.tv_sec - plast.tv_sec) * 1000000000L + (now.tv_nsec - plast.tv_nsec);
-                if (el < tgt) { HWI_BEGIN(_hw_p)           /* INSTR: the present-path fps-cap sleep */
-                                port_sleep_ns(tgt - el);
-                                HWI_END(HWB_PACE, _hw_p);
-                                port_mono(&now); }
+                if (el < tgt) {
+                    HWI_ZONE_BEGIN(pace);
+                    port_sleep_ns(tgt - el);
+                    HWI_ZONE_END(pace);
+                    port_mono(&now);
+                }
             }
             plast = now;
         }
@@ -395,10 +394,8 @@ void osViSwapBuffer(void *frameBuf)
      * runs in the port (sched.c:207), so n_fields stayed 0, CALC_FRAMERATE always returned its floor
      * of 2, and every logic step was a fixed 1/30 s: at 20 fps the whole game ran at 2/3 speed (the
      * Old-3DS "slow motion"). Restore it: on every present that advances the logic, record the real
-     * fields elapsed since the previous logic step. A gap above the 8-field cap (a level load) is treated
-     * as a discontinuity, not a slow frame: it records the engine's normal minimum step (2) and
-     * carries nothing, the N64's drop-the-outlier behaviour (CALC_FRAMERATE discarded the largest of
-     * four counts). Gaps under the cap are tracked exactly, with the sub-field remainder carried.
+     * fields elapsed since the previous logic step (turok_realstep_fields: the cap, the hitch rule and
+     * the carry; tools/test_realstep.c checks it with CALC_FRAMERATE).
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
     {
         static int s_realstep = -2;
@@ -423,16 +420,7 @@ void osViSwapBuffer(void *frameBuf)
                 long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
                 long long per = 1000000000LL / hz;                   /* one field, ns */
                 static long long s_carry;                            /* sub-field remainder, ns */
-                long long f;
-                /* Whole fields elapsed, carrying the remainder so no time is lost to rounding. */
-                el += s_carry;
-                f = el / per;
-                if (f < 1) f = 1;
-                /* Above 8 fields (7.5 Hz) the gap is a load hitch, not a slow frame: step the normal
-                 * minimum (2) and drop the time (carry 0) instead of advancing the game 8 fields. */
-                if (f > 8) { f = 2; el = 2 * per; }
-                s_carry = el - f * per;
-                if (s_carry < -per) s_carry = -per;
+                long long f = turok_realstep_fields(el, per, &s_carry);
                 /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
                  * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
                  * Old 3DS. Filling the history with this step makes it return f exactly, so game time
@@ -445,7 +433,7 @@ void osViSwapBuffer(void *frameBuf)
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
     turokGfxEndFrame();          /* finish + present this frame's Fast3D rendering */
-    HWI_TAIL();                  /* INSTR: everything after this (video swap, start-frame, audio flush) is the `tail` bucket */
+    HWI_MARK(tail, 0);           /* the harness `tail` bucket: video swap, start-frame, audio flush */
     turokVideoSwap(frameBuf);    /* frame count; capture PNG if requested; longjmp at max */
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */
@@ -453,9 +441,7 @@ void osViSwapBuffer(void *frameBuf)
 #ifdef PLATFORM_3DS
     { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
 #endif
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
-#endif
+    HWI_MARK(frame, 0);
 #ifdef PLATFORM_3DS
     { extern void plat3dsBootLogFrame(void); plat3dsBootLogFrame(); }  /* commit batched SD handle */
 #endif

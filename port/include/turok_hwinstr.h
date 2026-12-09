@@ -1,104 +1,67 @@
-/* turok_hwinstr.h - sub-bucket instrumentation call-site macros (PERF item 1, INSTR).
+/* turok_hwinstr.h - hardware-harness profiling markers.
  *
- * EVERYTHING here compiles to nothing unless the hardware soak harness is on:
- *     PLATFORM_3DS && TUROK_HW_HARNESS        (per-draw brackets additionally need TUROK_HW_FINE)
- * Release builds never define TUROK_HW_HARNESS (Makefile.3ds refuses it), so this header adds no
- * code and no symbols to a shipped binary.
+ * Contract: in every build except a hardware-harness build (PLATFORM_3DS && TUROK_HW_HARNESS) each
+ * marker is a no-op that generates no code: release objects are byte-identical with or without the
+ * marker lines (tools/verify_identical.sh). Master never defines TUROK_HW_HARNESS and
+ * `make -f Makefile.3ds release` refuses it. The hook definitions are NOT in this tree: they live in
+ * the hw-soak harness overlay (port/src/hw_harness.c), so a harness build without the overlay fails
+ * at link time instead of measuring nothing.
  *
- * The hook DEFINITIONS (accumulators, counters, the all-frame ring, the [hwtime] line) are NOT in
- * this tree: they live in the harness overlay's port/src/sys_3ds.c. This file only declares them,
- * so a harness build against a tree without the overlay fails at link time, not silently.
+ * Call sites hold one marker per line and no other harness code; tools/check_hwi_sites.sh enforces
+ * this (TUROK_HW_HARNESS and the hook names appear only in this header).
  *
- * Deliberately has no <3ds.h> include (libultra u32 clash in game TUs): ticks come from
- * plat3dsTick() (svcGetSystemTick, 268.111856 MHz). All math is on u64 tick deltas; nothing here
- * divides or touches floating point.
+ *   HWI_ZONE_BEGIN(z); ... HWI_ZONE_END(z);   inclusive wall time of a region (zones nest LIFO;
+ *                                             every exit of the region needs its END)
+ *   HWI_COUNT(c, n);                          add n to a per-frame value
+ *   HWI_MARK(m, p);                           a point in the frame, with a context pointer or 0
  *
- * Buckets are INCLUSIVE wall time between the two tick reads. They can nest (LoadTexture inside
- * the HUD draw, BlockReceived inside LoadTexture or the sim), so do not sum them blindly.
+ * Zones from HWZ_FINE_FIRST on are per-draw; they also need TUROK_HW_FINE, so a coarse harness
+ * build pays nothing for them.
  */
 #ifndef TUROK_HWINSTR_H
 #define TUROK_HWINSTR_H
+
+enum {
+    HWZ_sim, HWZ_simB, HWZ_simT, HWZ_simC, HWZ_simG, HWZ_simR, HWZ_simM,
+    HWZ_stage, HWZ_capture, HWZ_drawp, HWZ_draws, HWZ_texr, HWZ_texd, HWZ_texdec,
+    HWZ_ltex, HWZ_hud, HWZ_env, HWZ_ai, HWZ_adv,
+    HWZ_blk, HWZ_blkdec, HWZ_blkrecv, HWZ_unpack, HWZ_pace, HWZ_eyeL, HWZ_eyeR,
+    HWZ_FINE_FIRST,
+    HWZ_mat = HWZ_FINE_FIRST, HWZ_vbo, HWZ_apply, HWZ_dcall,
+    HWZ_COUNT
+};
+enum { HWC_draws, HWC_dyn, HWC_verts, HWC_mats, HWC_behind, HWC_stereo, HWC_blkrlen, HWC_unpackbytes, HWC_on16miss, HWC_COUNT };
+enum { HWM_update, HWM_gfx, HWM_present, HWM_end, HWM_tail, HWM_frame, HWM_campos, HWM_blkdesc, HWM_audio, HWM_COUNT };
 
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-unsigned long long plat3dsTick(void);
-void plat3dsHwAcc(int bucket, unsigned long long dt);   /* bucket += dt ticks (frame-local) */
-void plat3dsHwCnt(int counter, unsigned n);             /* counter += n (frame-local)        */
-void plat3dsHwMarkTail(void);                           /* turokGfxEndFrame() has returned    */
-/* Per-block cart event (item 11 stage 0). Open/Close bracket one CCartCache__BlockReceived (they nest:
- * a requester's block-received callback can request and complete another block synchronously). */
-void plat3dsHwBlkOpen(unsigned rlen);                   /* compressed block length                     */
-void plat3dsHwBlkDesc(const char *desc);                /* requester description; first call sets type */
-void plat3dsHwBlkPhase(int phase, unsigned long long dt); /* 0 = pfnDecompress, 1 = pfnBlockReceived   */
-void plat3dsHwBlkUnpack(unsigned dlen, unsigned long long dt); /* pure CMP_DecompressData, decompressed size */
-void plat3dsHwBlkClose(void);
+void plat3dsHwZoneBegin(int zone);
+void plat3dsHwZoneEnd(int zone);
+void plat3dsHwCount(int counter, unsigned n);
+void plat3dsHwMark(int mark, const void *context);
 #ifdef __cplusplus
 }
 #endif
 
-enum {                      /* tick accumulators */
-    HWB_CAP,                /* stage-time state capture (turok_native_capture_state + mp get)  [FINE]  */
-    HWB_MAT,                /* c3d_native_stage_mat                                            [FINE]  */
-    HWB_VBO,                /* gfx_citro3d_native_queue (VBO memcpy + cmd record)              [FINE]  */
-    HWB_APPLY,              /* tgfx_c3d_apply_native_draw (replay-time plan+uniforms, per eye) [FINE]  */
-    HWB_DCALL,              /* C3D_DrawArrays (summed over eyes and ranges)                    [FINE]  */
-    HWB_EYEL,               /* left / main eye block of gfx_citro3d_end_frame                          */
-    HWB_EYER,               /* right eye block (0 in mono)                                             */
-    HWB_PACE,               /* time inside port_sleep_ns in the present-path fps cap                   */
-    HWB_LTEX,               /* CTextureLoader__LoadTexture                                             */
-    HWB_HUD,                /* COnScreen__Draw                                                         */
-    HWB_ENV,                /* CScene__DrawEnvironment                                                 */
-    HWB_AI,                 /* CGameObjectInstance__DoAI (all call sites)                              */
-    HWB_ADV,                /* CGameObjectInstance__Advance (all call sites)                           */
-    HWB_BLK,                /* CCartCache__BlockReceived (outermost event only, so nesting is not double-counted) */
-    HWB_UNPACK,             /* CMP_DecompressData: the pure RNC unpack, wherever it is called from           */
-    HWB_COUNT
-};
-enum {                      /* per-frame counters */
-    HWC_DRAWS,              /* native draws queued (world + dyn)                                       */
-    HWC_DYN,                /* of which dynamic (c3d_dyn_submit)                                       */
-    HWC_VERTS,              /* vertices copied into the streaming VBO                                  */
-    HWC_MATS,              /* s_nat_mat_count at frame reset (distinct materials this frame)           */
-    HWC_BEHIND,             /* s_near_skip at frame reset (meshes dropped wholly behind the eye)       */
-    HWC_STEREO,             /* 1 if the end_frame replayed both eyes                                   */
-    HWC_BLKN,               /* BlockReceived calls                                                     */
-    HWC_ON16MISS,           /* HUD 16-bit block texture creates (on16_tex_full registry misses)        */
-    HWC_COUNT
-};
-
-#define HWI_BEGIN(v)        unsigned long long v = plat3dsTick();
-#define HWI_END(b, v)       plat3dsHwAcc((b), plat3dsTick() - (v))
-#define HWI_CNT(c, n)       plat3dsHwCnt((c), (unsigned)(n))
-#define HWI_TAIL()          plat3dsHwMarkTail()
-#define HWI_BLK_OPEN(rlen)  plat3dsHwBlkOpen((unsigned)(rlen))
-#define HWI_BLK_DESC(d)     plat3dsHwBlkDesc(d)
-#define HWI_BLK_PHASE(p, v) plat3dsHwBlkPhase((p), plat3dsTick() - (v))
-#define HWI_BLK_UNPACK(n, v) plat3dsHwBlkUnpack((unsigned)(n), plat3dsTick() - (v))
-#define HWI_BLK_CLOSE()     plat3dsHwBlkClose()
 #ifdef TUROK_HW_FINE
-#define HWF_BEGIN(v)        unsigned long long v = plat3dsTick();
-#define HWF_END(b, v)       plat3dsHwAcc((b), plat3dsTick() - (v))
+#define HWI_ZONE_ON(z)      1
 #else
-#define HWF_BEGIN(v)
-#define HWF_END(b, v)
+#define HWI_ZONE_ON(z)      ((z) < HWZ_FINE_FIRST)
 #endif
+#define HWI_ZONE_BEGIN(z)   (HWI_ZONE_ON(HWZ_##z) ? plat3dsHwZoneBegin(HWZ_##z) : (void)0)
+#define HWI_ZONE_END(z)     (HWI_ZONE_ON(HWZ_##z) ? plat3dsHwZoneEnd(HWZ_##z) : (void)0)
+#define HWI_COUNT(c, n)     plat3dsHwCount(HWC_##c, (unsigned)(n))
+#define HWI_MARK(m, p)      plat3dsHwMark(HWM_##m, (const void *)(p))
 
-#else /* not a harness build: everything vanishes */
+#else /* not a harness build: the names are still checked, nothing is generated */
 
-#define HWI_BEGIN(v)
-#define HWI_END(b, v)
-#define HWI_CNT(c, n)
-#define HWI_TAIL()
-#define HWI_BLK_OPEN(rlen)
-#define HWI_BLK_DESC(d)
-#define HWI_BLK_PHASE(p, v)
-#define HWI_BLK_UNPACK(n, v)
-#define HWI_BLK_CLOSE()
-#define HWF_BEGIN(v)
-#define HWF_END(b, v)
+#define HWI_ZONE_BEGIN(z)   ((void)HWZ_##z)
+#define HWI_ZONE_END(z)     ((void)HWZ_##z)
+#define HWI_COUNT(c, n)     ((void)HWC_##c)
+#define HWI_MARK(m, p)      ((void)HWM_##m)
 
 #endif
 #endif

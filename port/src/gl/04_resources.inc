@@ -13,6 +13,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
+    if (!texels) return TGFX_NULL;   /* NULL texels = "name an existing hash only"; a miss creates nothing (matches the C3D backend) */
     if (turokEnv(TENV_TEX_CENSUS)) {
         unsigned sum = 0;
         const unsigned char *bp = (const unsigned char *) texels;

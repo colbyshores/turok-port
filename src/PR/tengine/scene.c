@@ -2,7 +2,7 @@
 
 #include "cppu64.h"
 #include "scene.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 #include "cartdir.h"
 #include "tengine.h"
 #include "mattable.h"
@@ -2742,7 +2742,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 		}
 
 
+		HWI_ZONE_BEGIN(env);
 		CScene__DrawEnvironment(pThis, ppDLP);
+		HWI_ZONE_END(env);
 		CScene__SendStaticEvents(pThis);
 
 		CScene__DrawInstances(pThis, ppDLP, &usInstances);
@@ -3621,9 +3623,6 @@ int SortCompare(const void *pA, const void *pB)
 }
 
 #define MAX_SORT 2048
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#define CScene__DrawEnvironment CScene__DrawEnvironment_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
-#endif
 void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
 {
 	CUnindexedSet			usStaticInstances,
@@ -3833,15 +3832,6 @@ void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
 
 	CIndexedSet__Destruct(&isGridSections);
 }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#undef CScene__DrawEnvironment
-void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
-{
-	HWI_BEGIN(_hw_w)
-	CScene__DrawEnvironment_hwinner(pThis, ppDLP);
-	HWI_END(HWB_ENV, _hw_w);
-}
-#endif
 
 void CScene__DrawTransparentInstances(CScene *pThis, Gfx **ppDLP)
 {

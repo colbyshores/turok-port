@@ -14,7 +14,7 @@
 #ifdef PLATFORM_PORT
 #include "turok_env.h"   /* turokEnv() debug switches */
 #endif
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 
 /* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
  * carries filter/perspective per draw); gate at DL=0. */
@@ -863,9 +863,6 @@ void COnScreen__Update(COnScreen *pThis)
 //--------------------------------------------------------------------------------------
 char	textbuffer[8] ;
 
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#define COnScreen__Draw COnScreen__Draw_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
-#endif
 void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 {
 	INT16				nRunWalkMode;
@@ -1354,15 +1351,6 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 
 	//--------------------------------------------------------------------------------------
 }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#undef COnScreen__Draw
-void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
-{
-	HWI_BEGIN(_hw_w)
-	COnScreen__Draw_hwinner(pThis, ppDLP);
-	HWI_END(HWB_HUD, _hw_w);
-}
-#endif
 
 
 // draw sun flare
@@ -3256,7 +3244,7 @@ static TGfxTex on16_tex_full(void *image, void *opacity, int w, int h, const int
 					s_on16_fc[k].valid = 0;
 		}
 		tgfx_owner_begin(&s_on16_tex[slot]);
-		HWI_CNT(HWC_ON16MISS, 1);	/* INSTR: a HUD block texture create (the weapon-barrel churn) */
+		HWI_COUNT(on16miss, 1);	/* a HUD block texture create (the weapon-barrel churn) */
 		t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
 		tgfx_owner_end();
 		if (t == TGFX_NULL)
