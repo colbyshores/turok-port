@@ -2829,6 +2829,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 #endif
 		CParticleSystem__Advance(&pThis->m_ParticleSystem);
 
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: pickup generators choose and spawn (RNG) on logic ticks only */
+#endif
 		CPickupMonitor__Update(&pThis->m_PickupMonitor) ;
 
 		CUnindexedSet__Destruct(&usInstances);
