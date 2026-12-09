@@ -345,25 +345,25 @@ static void turokNativeBakeDump(const char *pDir,
 	        nNumBitmaps, nNumPalettes);
 }
 
-/* Identity decode cache (exp/game-split step 2): the ROM content behind
- * (textureSet, bitmap, palette) is static — animation cycles bitmap INDICES,
- * never mutates bytes in place (the palette R/B version-swap runs once inside
- * Decompress, before the first decode). So the RGBA this function produces is
- * a pure function of its inputs, and re-decoding it ~200x/frame is pure waste.
- * The cache is keyed by ROM identity (survives cart-cache evict+reload, since
- * the bytes are the same); a miss re-decodes and stores. Eviction only costs
- * a re-decode — never correctness. 256-entry ring (~2-4MB live; the full
- * population does not need to fit). Byte-identical output by construction. */
+/* Identity cache: the ROM content behind (textureSet, bitmap, palette) is static (animation cycles
+ * bitmap INDICES and never mutates bytes in place; the palette R/B version-swap runs once inside
+ * Decompress, before the first decode), so the decode and its content hash are a pure function of
+ * that identity. The cache maps the identity to the content hash. A known identity whose image the
+ * backend still holds needs no decode: the hash alone names the texture. Anything else decodes.
+ * The entries hold no texels: the backend's image is the only copy. Cached texel blocks of mixed
+ * size, replaced in ring order, split the allocator's free space into holes smaller than a 64x64
+ * decode, after which every decode buffer and every registry growth fails.
+ * MEASURED 2026-12-08, emulator with the Old 3DS heap split (10 MB malloc heap): 4.9 MB free, largest block 15 KB.
+ * A ring: a full cache forgets its oldest identity, which costs one decode on its next use. */
 #define TUROK_TXIDC_N 256
-typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned nbytes; uint64_t hash; } TurokTxidcEntry;
+typedef struct { const void *set; int bmp, pal, w, h, fmt; uint64_t hash; int used; } TurokTxidcEntry;
 static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
 static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls, s_texCalls;
 /* TXIDC-O1: open-hashed index over s_txidc. 512 buckets x uint16 head + 256 x uint16 next =
- * 1.5 KB static. Entries are linked while (and only while) their rgba is non-NULL, which is
- * exactly the condition the old linear scan tested. The old scan returned the LOWEST matching
- * entry index, so the chain walk keeps the minimum matching index (chains are ~0.5 long). */
+ * 1.5 KB static. Entries are linked while (and only while) they are used. The chain walk keeps
+ * the minimum matching index (chains are ~0.5 long). */
 #define TUROK_TXIDC_B 512                 /* power of two (R11: mask, not %) */
 static unsigned short s_txidc_head[TUROK_TXIDC_B];   /* 1-based entry index, 0 = empty */
 static unsigned short s_txidc_nx[TUROK_TXIDC_N];     /* 1-based next in chain */
@@ -400,18 +400,14 @@ static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int 
     }
     return best;
 }
-static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes, uint64_t hash)
+static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, uint64_t hash)
 {
     unsigned i = s_txidc_next % TUROK_TXIDC_N;
     s_txidc_next++;
-    if (s_txidc[i].rgba) { turokTxidcUnlink(i); free(s_txidc[i].rgba); }
-    s_txidc[i].rgba = 0;
+    if (s_txidc[i].used) turokTxidcUnlink(i);
     s_txidc[i].set = set; s_txidc[i].bmp = bmp; s_txidc[i].pal = pal;
     s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt; s_txidc[i].hash = hash;
-    s_txidc[i].rgba = (BYTE *)malloc(nbytes ? nbytes : 1);
-    if (!s_txidc[i].rgba) return;
-    { unsigned k; for (k = 0; k < nbytes; k++) s_txidc[i].rgba[k] = rgba[k]; }
-    s_txidc[i].nbytes = nbytes;
+    s_txidc[i].used = 1;
     { unsigned short *hd = &s_txidc_head[turokTxidcBucket(set, bmp, pal, w, h, fmt)];
       s_txidc_nx[i] = *hd; *hd = (unsigned short)(i + 1); }
 }
@@ -429,6 +425,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	static int			s_swzwant = -1;	/* Phase 5b: the pre-swizzled bake's own one-shot probe */
 	unsigned long long	bakeKey;
 	uint64_t				hash;
+	BOOL					known = FALSE;	/* the identity cache already maps this texture to its hash */
 
 	g_turok_native_tex = TGFX_NULL;
 
@@ -461,10 +458,10 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		return;
 	}
 
-	/* Identity fast path: the ROM content behind this key never changes, so a
-	 * hit hands the cached decode straight to create — no malloc, no memcpy,
-	 * no re-hash. Byte-identical to decoding (verified by the PC golden
-	 * ablation: 16/16 scenes identical). */
+	/* Identity fast path: a known identity whose image the backend holds is named by its hash
+	 * alone, with no decode and no texels. A known identity without a resident image (released
+	 * with its owner, evicted, or never uploaded) takes the decode below, which supplies the
+	 * texels for the upload. */
 	{ TurokTxidcEntry *e = NULL;
 	  s_txidc_calls++;
 #ifdef PLATFORM_3DS
@@ -480,13 +477,17 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 #ifndef TUROK_HW_TXIDC_OFF
 	  e = turokTxidcLookup(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format);
 #endif
-	  if (e && e->nbytes == (unsigned)(n * 4)) {
-	      s_txidc_hit++;
-	      g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
-	      g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, e->rgba, e->hash);
-	      CIndexedSet__Destruct(&isPalettes);
-	      CIndexedSet__Destruct(&isBitmaps);
-	      return;
+	  if (e) {
+	      TGfxTex live = tgfx_tex_lookup(e->hash);
+	      known = TRUE;
+	      if (live != TGFX_NULL && tgfx_tex_alive(live)) {
+	          s_txidc_hit++;
+	          g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
+	          g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, NULL, e->hash);
+	          CIndexedSet__Destruct(&isPalettes);
+	          CIndexedSet__Destruct(&isBitmaps);
+	          return;
+	      }
 	  }
 	  s_txidc_miss++;
 	}
@@ -661,8 +662,9 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		for (i = 0; i < n * 4; i++) { hash ^= rgba[i]; hash *= 1099511628211ULL; }
 	}
 
-	/* Store the fresh decode for identity hits (bake or C path — same bytes). */
-	turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, rgba, (unsigned)(n * 4), hash);
+	/* Record the identity's hash for later hits (bake or C path: same bytes, same hash). */
+	if (!known)
+		turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, hash);
 
 	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
 	 * and it is cleared here too so a later create can never inherit a stale key). */
