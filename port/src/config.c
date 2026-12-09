@@ -741,7 +741,6 @@ void turokConfigSave(void)
     fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
     fprintf(f, "fps %d\n",                 g_cfg_fps);
     fprintf(f, "tick %d\n",                g_cfg_tick);
-    fprintf(f, "realstep %d\n",            g_cfg_realstep);
     fprintf(f, "bake %d\n",                g_cfg_bake);
     fprintf(f, "bake_textures %d\n",       g_cfg_bake_textures);
     fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
