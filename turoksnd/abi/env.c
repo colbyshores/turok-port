@@ -69,6 +69,15 @@ static  s16 _getRate(f64 vol, f64 tgt, s32 count, u16* ratel);
 
 static  f32 _getVol(f32 ivol, s32 samples, s16 ratem, u16 ratel);
 
+#ifdef TUROK_VOICES
+static void _voiceStart(ALEnvMixer *e, ALWaveTable *wave);
+static void _voiceStop(ALEnvMixer *e);
+static void _voiceAdvance(ALEnvMixer *e, s32 samples);
+#else
+#define _voiceStart(e, w)   ((void)0)
+#define _voiceStop(e)       ((void)0)
+#endif
+
 /***********************************************************************
  * Enveloper filter public interfaces
  ***********************************************************************/
@@ -154,7 +163,8 @@ Acmd *alEnvmixerPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset,
                       (*f->source->setParam)(f->source, AL_FILTER_SET_PITCH,
                                             (void *)data.i);
                   }
-                  
+                  if (AL_VOICE_MODE())
+                      _voiceStart(e, param->wave);
               }
               
               break;
@@ -246,6 +256,8 @@ Acmd *alEnvmixerPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset,
                   (*e->filter.setParam)(&e->filter, AL_FILTER_SET_WAVETABLE,
                                         p->wave);
                   (*e->filter.setParam)(&e->filter, AL_FILTER_START, 0);
+                  if (AL_VOICE_MODE())
+                      _voiceStart(e, p->wave);
               }
               break;
               
@@ -257,6 +269,8 @@ Acmd *alEnvmixerPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset,
                   ptr = _pullSubFrame(e, &inp, &loutp, samples,
                                       sampleOffset, ptr);
                   (*e->filter.setParam)(&e->filter, AL_FILTER_RESET, 0);
+                  if (AL_VOICE_MODE())
+                      _voiceStop(e);
               }
               break;
 
@@ -264,6 +278,8 @@ Acmd *alEnvmixerPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset,
               {                  
                   ALSynth *drvr = &alGlobals->drvr;
                   ALFreeParam *param = (ALFreeParam *)e->ctrlList;
+                  if (AL_VOICE_MODE())
+                      _voiceStop(e);
                   param->pvoice->offset = 0;
                   _freePVoice(drvr, (PVoice *)param->pvoice);
               }
@@ -366,6 +382,14 @@ Acmd* _pullSubFrame(void *filter, s16 *inp, s16 *outp, s32 outCount,
 
     if (!outCount)
         return ptr;
+
+#ifdef TUROK_VOICES
+    if (AL_VOICE_MODE()) {
+        /* control only: track the envelope, build no audio commands (the voice interface plays it) */
+        _voiceAdvance(e, outCount);
+        return ptr;
+    }
+#endif
 
     /*
      * ask all filters upstream from us to build their command
@@ -591,3 +615,118 @@ f32 _getVol(f32 ivol, s32 samples, s16 ratem, u16 ratel)
 
 
 
+
+#ifdef TUROK_VOICES
+/***********************************************************************
+ * Voice mode: the envelope mixer as control engine
+ *
+ * The events above run exactly as before. Only the audio is different: instead of commands for the
+ * RSP envelope mixer, the filter tracks the mixer's own ramp state (vt/vrate/vtgt, the registers
+ * turok_amixer.c k_envmixer keeps) and, once per frame, hands the voice's gains and rate to the
+ * voice interface (turok_voice.h).
+ ***********************************************************************/
+
+/* Where a ramp of `rate` per sample has got to after `n` samples (k_envmixer's per-sample step in one go). */
+static void _rampAdvance(s32 *t, s32 *rate, s32 tgt, s32 n)
+{
+    const s32 r = *rate;
+    s64 steps;
+
+    if (r == 0) {
+        if (*t < tgt) *t = tgt;
+        return;
+    }
+    if (r > 0) steps = (*t < tgt) ? ((s64)tgt - *t + r - 1) / r : 1;
+    else       steps = (*t > tgt) ? ((s64)*t - tgt - r - 1) / -(s64)r : 1;
+    if (steps <= n) {
+        *t = tgt;
+        *rate = 0;
+    } else {
+        *t = (s32)(*t + (s64)r * n);
+    }
+}
+
+/* The voice's four gains for envelope levels `volL`/`volR` (k_envmixer's dry/wet gain stage). */
+static void _voiceGains(s32 dry, s32 wet, s32 volL, s32 volR, TurokVoiceMix *m)
+{
+    m->front[0] = (float)((volL * dry + 0x4000) >> 15) * (1.0f / 32768.0f);
+    m->front[1] = (float)((volR * dry + 0x4000) >> 15) * (1.0f / 32768.0f);
+    m->aux[0]   = (float)((volL * wet + 0x4000) >> 15) * (1.0f / 32768.0f);
+    m->aux[1]   = (float)((volR * wet + 0x4000) >> 15) * (1.0f / 32768.0f);
+}
+
+/* The voice's sample rate: the resampler's pitch ratio, clipped and quantized as alResamplePull does. */
+static float _voiceRate(const ALEnvMixer *e)
+{
+    const ALResampler *r = (const ALResampler *)e->filter.source;
+    f32 ratio = r->ratio;
+
+    if (ratio > MAX_RATIO) ratio = MAX_RATIO;
+    ratio = (f32)(s32)(ratio * UNITY_PITCH) / UNITY_PITCH;
+    return ratio * (f32)alGlobals->drvr.outputRate;
+}
+
+static void _voiceStart(ALEnvMixer *e, ALWaveTable *wave)
+{
+    const TurokVoiceSample *sample = turokVoiceResolve((const struct ALWaveTable_s *)wave);
+    TurokVoiceMix m;
+
+    e->vlive = 0;
+    if (!sample) {
+        turokVoiceStop(e->vidx);
+        return;
+    }
+    _voiceGains(e->dryamt, e->wetamt, e->cvolL, e->cvolR, &m);
+    turokVoiceStart(e->vidx, sample, _voiceRate(e), &m);
+    e->vlive = 1;
+}
+
+static void _voiceStop(ALEnvMixer *e)
+{
+    if (e->vlive) turokVoiceStop(e->vidx);
+    e->vlive = 0;
+}
+
+/* One sub-frame of the envelope: the derived-parameter setup _pullSubFrame does on `first`, then the ramp. */
+static void _voiceAdvance(ALEnvMixer *e, s32 samples)
+{
+    if (e->first) {
+        e->first = 0;
+        e->ltgt = (e->volume * eqpower[e->pan]) >> 15;
+        e->lratm = _getRate((f64)e->cvolL, (f64)e->ltgt, e->segEnd, &(e->lratl));
+        e->rtgt = (e->volume * eqpower[EQPOWER_LENGTH - e->pan - 1]) >> 15;
+        e->rratm = _getRate((f64)e->cvolR, (f64)e->rtgt, e->segEnd, &(e->rratl));
+
+        e->vt[0]    = (s32)((u32)(u16)e->cvolL << 16);
+        e->vt[1]    = (s32)((u32)(u16)e->cvolR << 16);
+        e->vrate[0] = (s32)(((u32)(u16)e->lratm << 16) | e->lratl) >> 3;
+        e->vrate[1] = (s32)(((u32)(u16)e->rratm << 16) | e->rratl) >> 3;
+        e->vtgt[0]  = (s32)((u32)(u16)e->ltgt << 16);
+        e->vtgt[1]  = (s32)((u32)(u16)e->rtgt << 16);
+        e->vdry     = e->dryamt;
+        e->vwet     = e->wetamt;
+    }
+    _rampAdvance(&e->vt[0], &e->vrate[0], e->vtgt[0], samples);
+    _rampAdvance(&e->vt[1], &e->vrate[1], e->vtgt[1], samples);
+}
+
+/* End of the frame: give every playing voice its level at the end of it, and its pitch. */
+void __voiceFrameEnd(ALSynth *drvr)
+{
+    ALAuxBus *bus = drvr->auxBus;
+    s32 i;
+
+    for (i = 0; i < bus->sourceCount; i++) {
+        ALEnvMixer *e = (ALEnvMixer *)bus->sources[i];
+        TurokVoiceMix m;
+
+        if (!e->vlive || e->motion != AL_PLAYING)
+            continue;
+        /* `first` set: an event just re-based the envelope on the estimate in cvol */
+        if (e->first) _voiceGains(e->dryamt, e->wetamt, e->cvolL, e->cvolR, &m);
+        else          _voiceGains(e->vdry, e->vwet, e->vt[0] >> 16, e->vt[1] >> 16, &m);
+        turokVoiceSetMix(e->vidx, &m);
+        turokVoiceSetRate(e->vidx, _voiceRate(e));
+    }
+}
+#endif /* TUROK_VOICES */

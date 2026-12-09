@@ -11,6 +11,7 @@
 #endif
 
 #include "debug.h"
+#include "turok_hwinstr.h"
 
 #ifdef WIN32
 
@@ -1264,7 +1265,10 @@ BOOL CCacheEntry__DoDecompress(CCacheEntry *pThis, BOOL AllocTop)
 		pBytes = CCacheEntry__DoAllocDataForReplacement(pThis, allocSize, AllocTop);
 		if (pBytes)
 		{
+			HWI_ZONE_BEGIN(unpack);
 			ret = CMP_DecompressData(pCompressedData, pBytes);
+			HWI_ZONE_END(unpack);
+			HWI_COUNT(unpackbytes, allocSize);
 			ASSERT(ret);
 		}
 
@@ -1351,6 +1355,11 @@ void CCartCache__ResetAge(CCartCache *pThis, CCacheEntry *pCacheEntry)
 	ASSERT(pCacheEntry->m_pOwner == pThis);
 
 	pCacheEntry->m_LastAccessed = frame_number;
+
+	// PERF 23: already the head -> unlink + relink-at-head is the identity on the list
+	// (head->m_pLast is already NULL, tail/neighbours untouched). Age was set above.
+	if (pThis->m_pCacheHead == pCacheEntry)
+		return;
 
 	// remove from linked list
    if (pThis->m_pCacheHead == pCacheEntry)
@@ -1789,6 +1798,8 @@ void CCartCache__BlockReceived(CCartCache *pThis,
 
 	CCacheEntry **ppceTarget;
 
+	HWI_ZONE_BEGIN(blk);
+	HWI_COUNT(blkrlen, rLength);
 	pCacheEntry = CCartCache__AllocCacheEntry(pThis);
    if (pCacheEntry)
    {
@@ -1843,6 +1854,7 @@ void CCartCache__BlockReceived(CCartCache *pThis,
             pNotifyPtr        = pNotify->m_pNotifyPtr;
             pfnDecompress     = pNotify->m_pfnDecompress;
             pfnBlockReceived	= pNotify->m_pfnBlockReceived;
+            HWI_MARK(blkdesc, pCacheEntry->m_szDescription);
 
             pDeleteEntry = pNotify;
 
@@ -1861,14 +1873,20 @@ void CCartCache__BlockReceived(CCartCache *pThis,
             {
                if ((!decompressed) && pfnDecompress)
 					{
+						HWI_ZONE_BEGIN(blkdec);
 						pfnDecompress(pNotifyPtr, ppceTarget);
+						HWI_ZONE_END(blkdec);
 						decompressed = TRUE;
 					}
 
 					if (pCacheEntry->m_pData)
 					{
 						if (pfnBlockReceived)
+						{
+							HWI_ZONE_BEGIN(blkrecv);
 							pfnBlockReceived(pNotifyPtr, ppceTarget);
+							HWI_ZONE_END(blkrecv);
+						}
 					}
 					else
 					{
@@ -1909,6 +1927,7 @@ void CCartCache__BlockReceived(CCartCache *pThis,
 			}
 		}
 	}
+	HWI_ZONE_END(blk);
 }
 
 /*

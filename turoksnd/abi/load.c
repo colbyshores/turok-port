@@ -360,6 +360,9 @@ alLoadParam(void *filter, s32 paramID, void *param)
     switch (paramID) {
         case (AL_FILTER_SET_WAVETABLE):
             a->table = (ALWaveTable *) param;
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+            { extern void turokVoiceStatsWave(const ALWaveTable *w); turokVoiceStatsWave(a->table); }
+#endif
             a->memin = (s32) a->table->base;
             a->sample = 0;
             switch (a->table->type){

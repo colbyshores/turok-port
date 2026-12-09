@@ -34,6 +34,24 @@ Acmd *alMainBusPull(void *filter, s16 *outp, s32 outCount, s32 sampleOffset, Acm
     aClearBuffer(ptr++, AL_MAIN_L_OUT, outCount<<1);
     aClearBuffer(ptr++, AL_MAIN_R_OUT, outCount<<1);
 
+#ifdef TUROK_VOICES
+    if (AL_VOICE_MODE()) {
+        /*
+         * the voices' dry signal, mixed by the voice backend, in place of what the envelope mixers
+         * would have added to the cleared buffers (none when the hardware plays it: dryL is NULL)
+         */
+        const TurokVoiceBus *bus = turokVoiceBus();
+        const s32 at = sampleOffset - __alVoiceFrameBase;
+
+        if (bus->dryL) {
+            aSetBuffer(ptr++, 0, AL_MAIN_L_OUT, 0, outCount<<1);
+            aLoadBuffer(ptr++, bus->dryL + at);
+            aSetBuffer(ptr++, 0, AL_MAIN_R_OUT, 0, outCount<<1);
+            aLoadBuffer(ptr++, bus->dryR + at);
+        }
+    }
+#endif
+
     for (i = 0; i < m->sourceCount; i++) {
         ptr = (sources[i]->handler)(sources[i], outp, outCount, sampleOffset,
                                     ptr);

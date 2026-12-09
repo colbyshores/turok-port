@@ -17,6 +17,8 @@
 #include <stdlib.h>
 #include <time.h>
 #include <ultra64.h>
+#include "turok_hwinstr.h"
+#include "turok_realstep.h"
 /* note: no <string.h> — glibc's <strings.h> bcopy/bzero conflict with libultra's
  * os_libc.h declarations. Use __builtin_mem* (no header, no conflict). */
 #define memset __builtin_memset
@@ -82,6 +84,10 @@ static short g_retrace_msg = OS_SC_RETRACE_MSG;
  * CEngineApp__UpdateGAME (tengine.c) to force frame_increment=0 when 0, decoupling the logic tick
  * rate from the render/present rate. See the TUROK_TICK_FPS block in osViSwapBuffer below. */
 int g_turok_logic_tick = 1;
+/* PORT: fields the engine stepped since the last present. Each applied step adds its nNextFields
+ * (tengine.c: CEngineApp__UpdateGAME on a logic tick, CEngineApp__PrepareFrame); realstep in
+ * osViSwapBuffer reads and clears it (turok_realstep.h). */
+unsigned long g_turok_step_fields = 0;
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
 
@@ -114,8 +120,31 @@ static void port_sleep_ns(long ns) { if (ns > 0) { struct timespec d = {0, ns}; 
 /* PORT: render-side interpolation factor (0..1) — how far the current real time is from the last
  * logic tick toward the next. CEngineApp__UpdateGAME renders the player at lerp(prev,cur,alpha) so
  * motion is smooth at the 60fps render rate despite the 30Hz logic. 0 when TUROK_TICK_FPS=0. */
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+/* DETTICK (host only, default off): TUROK_TICK_DIV=N fires the logic tick on every Nth present and
+ * feeds the render interpolation k/N for the k-th render-only frame. No wall clock is read anywhere
+ * in this mode (no cap sleeps, no tick/field accounting), so a run is a pure function of the build +
+ * inputs. It is the bit-identity instrument for render-only-frame work (tools/dettick_ab.sh). */
+static int   g_dettick_div   = -1;     /* -1 = env not read yet; 0 = off */
+static float g_dettick_alpha = 0.0f;
+static unsigned g_dettick_n  = 0;      /* presents seen in this mode */
+static int dettick_div(void)
+{
+    if (g_dettick_div < 0) { const char *e = getenv("TUROK_TICK_DIV"); g_dettick_div = (e && atoi(e) > 0) ? atoi(e) : 0; }
+    return g_dettick_div;
+}
+void turok_statehash_print(unsigned p, unsigned gf, unsigned rng, unsigned n, unsigned crc)
+{ fprintf(stderr, "[statehash] p=%u gf=%u rng=%08x n=%u crc=%08x\n", p, gf, rng, n, crc); }
+#define DETTICK_ON() (dettick_div() > 0)
+#else
+#define DETTICK_ON() 0
+#endif
+
 float turok_render_alpha(void)
 {
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+    if (DETTICK_ON()) return g_dettick_alpha;
+#endif
     if (g_tick_interval_ns <= 0 || g_tick_last.tv_sec == 0) return 0.0f;
     struct timespec now; port_mono(&now);
     long el = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
@@ -136,7 +165,7 @@ s32 osRecvMesg(OSMesgQueue *mq, OSMesg *msg, s32 flag)
         {
             static int s_fps = -1;
             if (s_fps < 0) { const char *e = getenv("TUROK_FPS"); s_fps = e ? atoi(e) : 60; }
-            if (s_fps > 0) {
+            if (s_fps > 0 && !DETTICK_ON()) {
                 static struct timespec last = {0, 0};
                 struct timespec now; port_mono(&now);
                 if (last.tv_sec) {
@@ -201,9 +230,7 @@ void osSpTaskStartGo(OSTask *t)
 {
     if (t && t->t.type == M_GFXTASK) {
         g_turok_phase = "gfx_run";              /* watchdog: in the F3DEX interpreter */
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        { extern void plat3dsHwMarkGfx(void); plat3dsHwMarkGfx(); }
-#endif
+        HWI_MARK(gfx, 0);
         turokGfxRun(t->t.data_ptr);             /* interpret this frame's display list */
         g_turok_phase = "gfx_done";
     }
@@ -222,9 +249,7 @@ extern void turokGfxEndFrame(void);                  /* present the rendered fra
 extern void turokGfxStartFrame(void);                /* open the next frame */
 void osViSwapBuffer(void *frameBuf)
 {
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwMarkPresent(void); plat3dsHwMarkPresent(); }
-#endif
+    HWI_MARK(present, 0);
 #ifdef PLATFORM_3DS
     /* Present-interval diagnostic (cfg diagperf 1, off by default): a 240-entry ring of
      * wall-clock present intervals (osGetTime is CPU-clock independent), summarised to
@@ -290,14 +315,18 @@ void osViSwapBuffer(void *frameBuf)
             const char *e = getenv("TUROK_FPS"); s_pfps = (e && *e) ? atoi(e) : 0;
 #endif
         }
-        if (s_pfps > 0) {
+        if (s_pfps > 0 && !DETTICK_ON()) {
             static struct timespec plast = {0, 0};
             struct timespec now; port_mono(&now);
             if (plast.tv_sec) {
                 long tgt = 1000000000L / s_pfps;
                 long el = (now.tv_sec - plast.tv_sec) * 1000000000L + (now.tv_nsec - plast.tv_nsec);
-                if (el < tgt) { port_sleep_ns(tgt - el);
-                                port_mono(&now); }
+                if (el < tgt) {
+                    HWI_ZONE_BEGIN(pace);
+                    port_sleep_ns(tgt - el);
+                    HWI_ZONE_END(pace);
+                    port_mono(&now);
+                }
             }
             plast = now;
         }
@@ -310,6 +339,20 @@ void osViSwapBuffer(void *frameBuf)
      * fast. TUROK_TICK_FPS=0 = logic every frame (old behaviour); higher = faster, lower = slower. */
     {
         static int s_tick = -1;
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+        if (DETTICK_ON()) {
+            /* DETTICK: counter-driven tick, see the block comment above turok_render_alpha. */
+            extern void turok_statehash_emit(unsigned present);
+            int div = dettick_div(), k;
+            if (g_turok_logic_tick && g_dettick_n) turok_statehash_emit(g_dettick_n);  /* state after the tick just run */
+            k = (int)(g_dettick_n % (unsigned)div);
+            g_turok_logic_tick = (k == 0);
+            g_dettick_alpha = (float)k / (float)div;
+            g_tick_interval_ns = 1;       /* nonzero: callers treat the tick gate as armed */
+            g_dettick_n++;
+        } else
+#endif
+        {
         if (s_tick < 0) {
 #ifdef PLATFORM_3DS
             /* 3DS: logic tick rate from turok.cfg `tick`. Default 0 = advance LOGIC every present
@@ -344,20 +387,69 @@ void osViSwapBuffer(void *frameBuf)
                 } else g_turok_logic_tick = 0;
             }
         } else { g_turok_logic_tick = 1; g_tick_interval_ns = 0; }
+        }
+    }
+    /* PORT: N64 FIELD ACCOUNTING (perf/o3ds-60fps). On the N64 the scheduler's RDP-done handler
+     * (sched.c:617-620) recorded how many vblank fields each frame actually took (n_fields, with the
+     * three previous frames kept), and CEngineApp__UpdateGAME sized the next logic step from them:
+     * frame_increment = REFRESHES_TO_FRAME_INC(CALC_FRAMERATE(2), refresh_rate) (tengine.c:3862,
+     * ~5145) - the mean of the three smallest of the last four, floored at 2 fields. That is how the
+     * original kept real game speed when a scene dropped below 30 fps. The scheduler thread never
+     * runs in the port (sched.c:207), so n_fields stayed 0, CALC_FRAMERATE always returned its floor
+     * of 2, and every logic step was a fixed 1/30 s: at 20 fps the whole game ran at 2/3 speed (the
+     * Old-3DS "slow motion"). Restore it: on every present, offer the engine the whole fields of wall
+     * time not yet stepped (turok_realstep_fields: the budget, the debt, the hitch rule; the fields the
+     * engine stepped are counted in g_turok_step_fields where each step is applied, UpdateGAME and
+     * PrepareFrame; tools/test_realstep.c checks it with CALC_FRAMERATE at every minimum).
+     * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
+    {
+        static int s_realstep = -2;
+        if (s_realstep == -2) {
+            extern int g_cfg_realstep;
+#ifdef PLATFORM_3DS
+            s_realstep = (g_cfg_realstep >= 0) ? (g_cfg_realstep != 0) : 1;
+#else
+            s_realstep = (g_cfg_realstep > 0);
+#endif
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+            if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
+#endif
+        }
+        if (s_realstep) {
+            extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
+            extern float refresh_rate;
+            static struct timespec s_flast = {0, 0};
+            const long long consumed = (long long)g_turok_step_fields;   /* fields stepped in the frame just run */
+            struct timespec now; port_mono(&now);
+            g_turok_step_fields = 0;
+            if (s_flast.tv_sec) {
+                long long el = (long long)(now.tv_sec - s_flast.tv_sec) * 1000000000LL + (now.tv_nsec - s_flast.tv_nsec);
+                long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
+                long long per = 1000000000LL / hz;                   /* one field, ns */
+                static long long s_owed;                             /* wall time not yet stepped, ns (< 0: debt) */
+                long long f = turok_realstep_fields(el, per, consumed, &s_owed);
+                /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
+                 * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
+                 * Old 3DS. Filling the history with this offer makes it return max(min, f) exactly. */
+                n_fields = n_l_fields = n_ll_fields = n_lll_fields = (unsigned long)f;
+            }
+            s_flast = now;
+        }
     }
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
     turokGfxEndFrame();          /* finish + present this frame's Fast3D rendering */
+    HWI_MARK(tail, 0);           /* the harness `tail` bucket: video swap, start-frame, audio flush */
     turokVideoSwap(frameBuf);    /* frame count; capture PNG if requested; longjmp at max */
     turokGfxStartFrame();        /* open the next frame */
     g_turok_phase = "game";      /* watchdog: about to run the next frame's GAME update (collision/AI/camera) */
     g_turok_hb++;                /* heartbeat: the audio-thread watchdog reads this to detect a stall */
 #ifdef PLATFORM_3DS
     { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
+#else
+    { extern void turokVoiceReport(void); turokVoiceReport(); }   /* voice-pack misses the synth thread recorded */
 #endif
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwPresentTick(void); plat3dsHwPresentTick(); }  /* P0.2 present-pace probe */
-#endif
+    HWI_MARK(frame, 0);
 #ifdef PLATFORM_3DS
     { extern void plat3dsBootLogFrame(void); plat3dsBootLogFrame(); }  /* commit batched SD handle */
 #endif

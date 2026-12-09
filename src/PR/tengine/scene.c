@@ -2,6 +2,7 @@
 
 #include "cppu64.h"
 #include "scene.h"
+#include "turok_hwinstr.h"
 #include "cartdir.h"
 #include "tengine.h"
 #include "mattable.h"
@@ -2740,7 +2741,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 		}
 
 
+		HWI_ZONE_BEGIN(env);
 		CScene__DrawEnvironment(pThis, ppDLP);
+		HWI_ZONE_END(env);
 		CScene__SendStaticEvents(pThis);
 
 		CScene__DrawInstances(pThis, ppDLP, &usInstances);

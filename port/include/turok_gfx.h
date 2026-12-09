@@ -1,5 +1,5 @@
 /*
- * turok_gfx.h — the GBI-free renderer HAL (as-built spec: GBI_FREE_SPEC.md).
+ * turok_gfx.h — the GBI-free renderer HAL (as-built spec: docs/GBI_FREE_SPEC.md).
  *
  * Backend-agnostic, plain C, NO N64 types in the API (except the explicit n64mtx
  * helpers, which take the raw N64 Mtx as void*). One implementation file per backend:
@@ -466,10 +466,21 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
 
 /* ---------- textures ---------- */
 typedef enum { TGFX_TF_RGBA16, TGFX_TF_RGBA32, TGFX_TF_IA8, TGFX_TF_IA16, TGFX_TF_I8 } TGfxTexFmt;
+/* texels == NULL means "name an existing hash only": a dedup hit returns (and takes a reference on) the
+ * live texture; a miss returns TGFX_NULL and creates nothing, on every backend. */
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash);
 TGfxTex tgfx_tex_lookup(uint64_t content_hash);    /* survives cart-cache relocation */
 int     tgfx_tex_alive(TGfxTex h);                 /* handle still resolves to a GPU image */
+#ifdef PLATFORM_3DS
+int     tgfx_tex_retry_throttled(uint64_t content_hash);   /* a create of this content just failed transiently: skip the decode */
+#endif
 void    tgfx_tex_release(TGfxTex t);
+/* Residency class request for the next tgfx_tex_create (it reads and clears this). Set it to 1 only
+ * when the caller passes the texels on EVERY use and re-creates whenever tgfx_tex_alive is false: the
+ * texture is then `evictable` — the backend may drop its GPU image under memory pressure and the next
+ * create re-uploads it into the same handle. Any create without it (a caller that keeps the handle)
+ * makes the texture `pinned` for the rest of its life. */
+extern int g_tgfx_tex_evictable;
 
 /* ---------- static meshes ---------- */
 TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int ni, uint64_t content_hash);
@@ -550,6 +561,7 @@ int      tgfx_c3d_program_is_native(void);    /* current program ownership, for 
 /* Cull-only drop for a per-frame direct C3D_CullFace (setupPipeline). Forces the next native draw to
  * re-emit cull without touching the TEV/depth/blend shadows. */
 void     tgfx_mat_invalidate_cull(void);
+void     tgfx_mat_invalidate_alpha(void);   /* alpha test only: a direct C3D_AlphaTest (depth-clear quad) */
 void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------

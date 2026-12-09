@@ -11,6 +11,9 @@
 #include "sun.h"
 
 #include "gfx16bit.h"
+#ifdef PLATFORM_PORT
+#include "turok_env.h"   /* turokEnv() debug switches */
+#endif
 
 /* Todo 9: HUD texture filter/persp words have no native reader (the HAL material
  * carries filter/perspective per draw); gate at DL=0. */
@@ -1218,7 +1221,7 @@ void COnScreen__Draw(COnScreen *pThis, Gfx **ppDLP)
 		//--------------------------------------------------------------------------------------
 		// Display run / walk icon
 #ifdef PLATFORM_PORT
-		{ extern char *getenv(const char*); if (getenv("TUROK_FORCERUN")) pThis->m_RunWalkOverlay.m_OnScreen = 1; }
+		if (turokEnv(TENV_FORCERUN)) pThis->m_RunWalkOverlay.m_OnScreen = 1;
 #endif
 		if (COverlay__OnScreen(&pThis->m_RunWalkOverlay))
 		{
@@ -3117,18 +3120,41 @@ static uint64_t on16_hash(const void *img, const void *op, int w, int h, const i
 /* Image RGBA16 (big-endian, 5/5/5/1) + 4bpp `I` opacity -> one RGBA32 texel per pixel: RGB is the
  * image expanded to 8 bits then scaled by ENV.rgb, A is `nibble*17 * ENV.a / 255` — what the RDP's
  * `(TEXEL0-0)*ENV+0` / `(TEXEL1-0)*ENV+0` rows produce once the live ENV is folded in. */
-static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env)
+/* ★ HUDCACHE front cache (perf item 8). `on16_hash` is a byte-wise FNV-64 over `w*h*2.5` bytes of
+ * BOTH source blocks, run on every call (every HUD block, every frame) just to find the texture the
+ * registry already holds. Every `image`/`opacity` pair that reaches `on16_tex` points into a
+ * compiled-in `UINT8 X[]` overlay array (src/PR/tengine/overlay/**, pulled in by gfx16bit.c; reached
+ * only through the C16BitGraphic/C16BitPart walk of those arrays), nothing in the tree writes them
+ * (`ONSCRN_SW*` swaps at READ time, onscrn.h:8) and the registries below are never reset, so the key
+ * (image, opacity, w, h, env[0..3]) determines the hash for the life of the process. A direct-mapped
+ * table remembers the registry's answer; a collision or a first sight just falls through to the full
+ * path. Only results the registry OWNS are remembered (a full registry re-creates per call, which a
+ * cache must not freeze). `on16_hash` and the texel content are untouched. */
+#define	ON16_FC_SIZE	128		/* power of two; 128 * 40 B = 5 KB (32-bit) */
+typedef struct {
+	const void	*image, *opacity;
+	int			w, h, env[4];
+	TGfxTex		tex;
+	int			valid;
+} On16FC;
+static On16FC	s_on16_fc[ON16_FC_SIZE];
+
+static TGfxTex on16_tex_full(void *image, void *opacity, int w, int h, const int *env, int *owned)
 {
 	uint64_t hash;
 	int i, k;
 	TGfxTex t;
 
+	*owned = 0;
 	if (w <= 0 || h <= 0 || (w * h) > ONSCRN_NATIVE_MAXPIX)
 		return TGFX_NULL;
 	hash = on16_hash(image, opacity, w, h, env);
 	for (i = 0; i < s_on16_ntex; i++)
 		if (s_on16_hash[i] == hash)
+		{
+			*owned = 1;
 			return s_on16_tex[i];
+		}
 	{
 		const uint8_t *img = (const uint8_t *) image;
 		const uint8_t *op  = (const uint8_t *) opacity;
@@ -3190,14 +3216,66 @@ static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env
 			}
 		}
 	}
-	t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
-	if (t == TGFX_NULL)
-		return TGFX_NULL;
-	if (s_on16_ntex < ONSCRN_NATIVE_TEXES)
+	/* Each slot owns its texture under its own address as the ownership token, so a full registry
+	 * can recycle the oldest slot: tgfx_owner_release queues the free until END of frame (draws
+	 * already staged this frame still name the handle). The old code created ownerless textures
+	 * once the 96 slots filled: every new ENV colour/alpha (HUD fades) leaked one texture for the
+	 * rest of the session (~0.2 textures/frame, linear heap 22 -> 7 MB over 10 min on the 3DS). */
 	{
-		s_on16_tex[s_on16_ntex]  = t;
-		s_on16_hash[s_on16_ntex] = hash;
-		s_on16_ntex++;
+		static unsigned s_on16_next;
+		int slot = s_on16_ntex < ONSCRN_NATIVE_TEXES ? s_on16_ntex : (int) (s_on16_next++ % ONSCRN_NATIVE_TEXES);
+
+		if (slot < s_on16_ntex)
+		{
+			const TGfxTex old = s_on16_tex[slot];
+
+			tgfx_owner_release(&s_on16_tex[slot]);	/* before the create: the token is reused */
+			for (k = 0; k < ON16_FC_SIZE; k++)
+				if (s_on16_fc[k].valid && s_on16_fc[k].tex == old)
+					s_on16_fc[k].valid = 0;
+		}
+		tgfx_owner_begin(&s_on16_tex[slot]);
+		t = tgfx_tex_create(w, h, TGFX_TF_RGBA32, s_on16_pix, hash);
+		tgfx_owner_end();
+		if (t == TGFX_NULL)
+		{
+			if (slot < s_on16_ntex)
+			{
+				s_on16_hash[slot] = 0;	/* slot was emptied above */
+				if (s_on16_ntex == ONSCRN_NATIVE_TEXES)
+					s_on16_next--;	/* recycle path: retry this emptied slot, do not destroy another live texture */
+			}
+			return TGFX_NULL;
+		}
+		if (slot >= s_on16_ntex)
+			s_on16_ntex++;
+		s_on16_tex[slot]  = t;
+		s_on16_hash[slot] = hash;
+		*owned = 1;
+	}
+	return t;
+}
+
+static TGfxTex on16_tex(void *image, void *opacity, int w, int h, const int *env)
+{
+	On16FC *e;
+	int owned;
+	TGfxTex t;
+	unsigned ix = (unsigned) (((uintptr_t) image >> 2) * 2654435761u + ((uintptr_t) opacity >> 3) * 40503u
+				+ (unsigned) env[3] * 31u + (unsigned) env[0] * 7u + (unsigned) env[1] * 3u + (unsigned) env[2]);
+
+	e = &s_on16_fc[(ix >> 7) & (ON16_FC_SIZE - 1)];
+	if (e->valid && e->image == image && e->opacity == opacity && e->w == w && e->h == h
+		&& e->env[0] == env[0] && e->env[1] == env[1] && e->env[2] == env[2] && e->env[3] == env[3])
+	{
+		return e->tex;
+	}
+	t = on16_tex_full(image, opacity, w, h, env, &owned);
+	if (owned)
+	{
+		e->image = image; e->opacity = opacity; e->w = w; e->h = h;
+		e->env[0] = env[0]; e->env[1] = env[1]; e->env[2] = env[2]; e->env[3] = env[3];
+		e->tex = t; e->valid = 1;
 	}
 	return t;
 }
@@ -3334,13 +3412,14 @@ static TGfxTex onfont_tex(void *tile0, void *tile1, int gw, int gh, const int *p
  * 0..15 onto 0..255 linearly), so the two arms decode the tile identically.
  * The tint is NOT baked in: it rides `mat.prim`/`mat.env` (the combiner's PRIM/ENV selectors), which
  * is why this cache can key on the block bytes alone. Returns 1 on success. */
-static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1)
+static int onfont_tex2_full(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1, int *owned)
 {
 	uint64_t	x = 1469598103934665603ULL;
 	const uint8_t *g = (const uint8_t *) tile0;
 	const uint8_t *r = (const uint8_t *) tile1;
 	int			i, n, k;
 
+	*owned = 0;
 	if (o0 == 0 || o1 == 0 || g == 0 || r == 0 || gw <= 0 || gh <= 0
 		|| (gw * gh) > ONSCRN_NATIVE_FONT_MAXPIX)
 		return 0;
@@ -3356,6 +3435,7 @@ static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TG
 		if (s_onfont2_hash[i] == x) {
 			*o0 = s_onfont2_tex0[i];
 			*o1 = s_onfont2_tex1[i];
+			*owned = 1;
 			return 1;
 		}
 
@@ -3388,7 +3468,49 @@ static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TG
 	s_onfont2_tex1[s_onfont2_ntex] = *o1;
 	s_onfont2_hash[s_onfont2_ntex] = x;
 	s_onfont2_ntex++;
+	*owned = 1;
 	return 1;
+}
+
+/* ★ FONTCACHE front cache (perf item 14), same shape and same proof as HUDCACHE (on16_tex above).
+ * `onfont_tex2_full` walks `gw*gh` nibbles of BOTH tiles through FNV-64 for every glyph drawn, every
+ * frame, to find a pair the registry already owns. Its key (tile0, tile1, gw, gh) is the whole
+ * hash input (the tint rides the PRIM/ENV uniforms, not the pixels). tile0 is a glyph from the
+ * compiled-in overlay/font/*.h arrays (pNumbers4Bit, Font*, pCheatCodeFont) or `GradientOverlay`;
+ * tile1 is `FontRamp`/`BarGradient` -- all static, never written, and the registry is never reset.
+ * Direct-mapped, 256 * 24 B = 6 KB (32-bit). Only registry-owned results are remembered. */
+#define	ONFONT_FC_SIZE	256
+typedef struct {
+	const void	*t0, *t1;
+	int			gw, gh;
+	TGfxTex		o0, o1;
+	int			valid;
+} OnFontFC;
+static OnFontFC	s_onfont_fc[ONFONT_FC_SIZE];
+
+static int onfont_tex2(void *tile0, void *tile1, int gw, int gh, TGfxTex *o0, TGfxTex *o1)
+{
+	OnFontFC *e;
+	int owned, r;
+	unsigned ix = (unsigned) (((uintptr_t) tile0 >> 2) * 2654435761u + ((uintptr_t) tile1 >> 3) * 40503u
+				+ (unsigned) gw * 31u + (unsigned) gh);
+
+	if (o0 == 0 || o1 == 0)
+		return 0;
+	e = &s_onfont_fc[(ix >> 8) & (ONFONT_FC_SIZE - 1)];
+	if (e->valid && e->t0 == tile0 && e->t1 == tile1 && e->gw == gw && e->gh == gh)
+	{
+		*o0 = e->o0;
+		*o1 = e->o1;
+		return 1;
+	}
+	r = onfont_tex2_full(tile0, tile1, gw, gh, o0, o1, &owned);
+	if (r && owned)
+	{
+		e->t0 = tile0; e->t1 = tile1; e->gw = gw; e->gh = gh;
+		e->o0 = *o0; e->o1 = *o1; e->valid = 1;
+	}
+	return r;
 }
 
 /* Stage ONE block as a screen-space quad and emit its marker. `x`/`y`/`w`/`h` are N64 on-screen

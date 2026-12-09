@@ -28,6 +28,7 @@
 #if defined(PLATFORM_3DS)
 
 #include "turok_gfx.h"
+#include "tgfx_hashidx.h"   /* TEXLOOKUP-O1: O(1) content-hash -> slot for tgfx_tex_lookup */
 #include "turok_statetrace.h"
 /* Phase 5b wiring step 3: the pre-swizzled texture bake's reader + the pending input-identity key
  * (see the header's note — the bake is keyed by the cart bytes, `tgfx_tex_create` is handed the
@@ -39,6 +40,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <malloc.h>   /* mallinfo: the [memw] malloc-heap columns */
 
 #include <3ds.h>
 #include <citro3d.h>
@@ -59,12 +61,17 @@ extern void plat3dsBootLog(const char *msg);
 /* The native (retained-mesh) PICA vertex shader, embedded by picasso+bin2s from
  * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
 #include "tgfx_native_shbin.h"
+#include "turok_hwinstr.h"
 
 /* ============================ handle tables ============================ */
 typedef struct {
     TGfxVtxN64 *verts; int nv;
     uint16_t  *idx;    int ni;
-    float     *exp;    /* cached de-indexed float expansion (frame-independent); NULL until first draw */
+    float     *exp;    /* resident de-indexed float expansion in the linear heap (VBO-RETAIN), or NULL */
+    void      *exp_raw;   /* the linearFree pointer of `exp`; non-NULL exactly when `exp` is */
+    uint32_t   exp_first; /* vertex index of `exp` from the linear heap base (valid when exp_raw) */
+    uint32_t   exp_use;   /* frame of the last draw from `exp` (the c3d_ret_reclaim age) */
+    uint8_t    noretain;  /* morph destination: its expansion is rewritten, so it never lives in the linear heap */
     uint64_t   hash;   int used;
     int        refs;   /* PD-revision 4: owners sharing this content hash (dedup) */
     /* PD-revision 3: object-space AABB for the near-plane straddle test. */
@@ -82,6 +89,100 @@ typedef struct {
     C3D_BufInfo bi;
     int        bi_ok;
 } C3dMesh;
+
+/* ============================ VBO-RETAIN ============================
+ * A static mesh's de-indexed expansion is allocated in the linear heap, flushed once, and drawn in place
+ * (gfx_citro3d_native_queue_retained) instead of being copied into the streaming VBO each frame.
+ * Never written after the flush; freed only through the retire list, drained once C3D_FrameBegin(SYNCDRAW)
+ * has returned (GPU idle), so a span queued in frame N is never freed or reused while frame N is in flight.
+ * The linear heap is the only home of an expansion: a mesh without a resident span (morph destination,
+ * budget full, heap reserve reached) is expanded per draw into the shared scratch. No expansion lives in
+ * the malloc heap, which on the Old 3DS is 10 MB shared with the audio banks and every registry.
+ * The budget follows the drawn set: when a mesh is refused, spans that have gone undrawn for
+ * C3D_RET_IDLE_AGE frames are released at the frame boundary (c3d_ret_reclaim). */
+#define C3D_RET_RESERVE_KB 4096   /* keep at least this much linear heap free for textures */
+#define C3D_RET_BUDGET_KB  2048   /* hard cap on retained expansions: a long session crossing levels retained
+                                   * ~6.7 MB and starved texture uploads (objects vanished); the timedemo win
+                                   * needs ~0.5 MB. Past the cap a mesh takes the streaming path. */
+#define C3D_RET_IDLE_AGE   120u   /* frames undrawn before a span yields to a refused mesh */
+extern int g_cfg_debug;
+extern uint32_t gfx_citro3d_lin_pad(const void *raw);
+extern uint32_t gfx_citro3d_lin_first(const void *p);
+typedef struct { void *p; uint32_t bytes; } C3dRetire;
+static C3dRetire *s_retire; static int s_nretire, s_capretire;
+static uint32_t s_ret_live_n, s_ret_live_b, s_ret_peak_b, s_ret_logged_b, s_ret_fail, s_ret_refused;
+static int s_ret_want;   /* a mesh was refused a span since the last frame boundary */
+
+static void c3d_ret_log(const char *why) {
+    char b[200];
+    snprintf(b, sizeof b, "[tgfx3ds] vboretain %s: live=%u meshes %uKB peak=%uKB refused=%u failed=%u linFreeKB=%u",
+             why, (unsigned)s_ret_live_n, (unsigned)(s_ret_live_b >> 10), (unsigned)(s_ret_peak_b >> 10),
+             (unsigned)s_ret_refused, (unsigned)s_ret_fail, (unsigned)(linearSpaceFree() >> 10));
+    plat3dsBootLog(b);
+}
+static float *c3d_exp_alloc_lin(C3dMesh *m, int ni) {
+    size_t bytes = (size_t)ni * 40 + 40;
+    uint32_t pad, first; void *raw; float *p;
+    if (s_ret_live_b + bytes > ((size_t)C3D_RET_BUDGET_KB << 10) ||
+        (size_t)linearSpaceFree() < bytes + ((size_t)C3D_RET_RESERVE_KB << 10)) {
+        s_ret_refused++; s_ret_want = 1;
+        return NULL;
+    }
+    raw = linearAlloc(bytes);
+    if (!raw) { s_ret_fail++; return NULL; }
+    pad = gfx_citro3d_lin_pad(raw);
+    p = (float *)((char *)raw + (pad == 0xFFFFFFFFu ? 0 : pad));
+    first = (pad == 0xFFFFFFFFu) ? 0xFFFFFFFFu : gfx_citro3d_lin_first(p);
+    if (first == 0xFFFFFFFFu) { linearFree(raw); s_ret_fail++; return NULL; }
+    m->exp_raw = raw; m->exp_first = first;
+    s_ret_live_n++; s_ret_live_b += (uint32_t)bytes;
+    if (s_ret_live_b > s_ret_peak_b) s_ret_peak_b = s_ret_live_b;
+    if (s_ret_peak_b >= s_ret_logged_b + (512u << 10)) { s_ret_logged_b = s_ret_peak_b; if (g_cfg_debug) c3d_ret_log("grow"); }
+    return p;
+}
+/* Drop a mesh's resident expansion: the span waits on the retire list. */
+static void c3d_exp_drop(C3dMesh *m) {
+    if (m->exp_raw) {
+        if (s_nretire == s_capretire) {
+            int nc = s_capretire ? s_capretire * 2 : 256;
+            C3dRetire *a = (C3dRetire *)realloc(s_retire, (size_t)nc * sizeof *a);
+            if (!a) {
+                /* Leak the span rather than free it under the GPU. It will never reach the retire
+                 * list, so tgfx_c3d_exp_retire never subtracts it: do it here, or the 2 MB budget
+                 * shrinks permanently by every leaked span. The bytes stay leaked; only the live
+                 * accounting (budget gate) is corrected. */
+                s_ret_fail++;
+                s_ret_live_n--; s_ret_live_b -= (uint32_t)m->ni * 40 + 40;
+                goto done;
+            }
+            s_retire = a; s_capretire = nc;
+        }
+        s_retire[s_nretire].p = m->exp_raw;
+        s_retire[s_nretire].bytes = (uint32_t)m->ni * 40 + 40;
+        s_nretire++;
+    }
+done:
+    m->exp = NULL; m->exp_raw = NULL; m->exp_first = 0;
+}
+void tgfx_c3d_exp_retire(void) {
+    int i;
+    for (i = 0; i < s_nretire; i++) {
+        linearFree(s_retire[i].p);
+        s_ret_live_n--; s_ret_live_b -= s_retire[i].bytes;
+    }
+    s_nretire = 0;
+}
+static void c3d_expand(float *ne, const C3dMesh *me, int ni) {
+    int k;
+    for (k = 0; k < ni; k++) {
+        const TGfxVtxN64 *v = &me->verts[me->idx[k]];
+        float *d = &ne[k * 10];
+        d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
+        d[4] = (float) v->s; d[5] = (float) v->t;
+        d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
+        d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
+    }
+}
 typedef struct {
     int w, h; int fmt; uint64_t hash; int used; int refs;
     /* 3DS-6 (iter 184): a BYTES-ONLY content hash over the decoded RGBA32 (w,h,then the
@@ -107,6 +208,10 @@ typedef struct {
     C3D_Tex tex;
     int     ok;
     int     perm_fail;   /* unsupported fmt/dimensions: never retry this content */
+    /* Residency (docs/RENDER_FEATURES_ROADMAP.md, texture residency architecture). */
+    uint8_t  cls;        /* C3D_TEXCLS_PINNED or C3D_TEXCLS_EVICTABLE (the GPU image may be dropped) */
+    uint32_t last_use;   /* frame of the last replay that drew it, or will draw it (C3D_TEXPOOL_NEXT) */
+    uint32_t bytes;      /* linear-heap bytes of the resident image at its uploaded format, chain included */
     int     pw, ph;
     float   us, vs;
     /* ★ 3DS-6 (iter 135) — THE MIP CHAIN, and the reason it is optional. `hasmips` is set only by the
@@ -129,7 +234,199 @@ typedef struct {
 } C3dTex;
 
 static C3dMesh *s_meshes; static int s_nmesh, s_capmesh;
+static unsigned s_reg_fail;   /* creates refused because the texture or mesh registry could not grow */
+extern unsigned int plat3dsHeapLargestFree(void);
+/* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
+ * (freed after the next C3D_FrameBegin, so nothing in flight is touched). Those meshes fall back to the
+ * streaming path on their next draw; the texture retries a few frames later into the freed space. */
+extern int turokGfxRenderFrame(void);
+static void c3d_ret_shed(void) {
+    static int s_shed_rf = -1;
+    int i, rf = turokGfxRenderFrame();
+    if (rf >= 0) {                       /* at most one sweep per render frame: a repeat finds nothing left to drop */
+        if (rf == s_shed_rf) return;
+        s_shed_rf = rf;
+    }
+    for (i = 0; i < s_nmesh; i++)
+        if (s_meshes[i].used && s_meshes[i].exp_raw) c3d_exp_drop(&s_meshes[i]);
+}
 static C3dTex  *s_textures; static int s_ntex, s_captex;
+/* TEXLOOKUP-O1: content-hash registry index (tgfx_hashidx.h; 8 KB heads + 13 B/slot, grown with
+ * the slot table). Linked at the one create point where a slot becomes used, unlinked at release,
+ * reset at shutdown. s_texidx_bad latches on an insert OOM; lookups then fall back to the scan. */
+static TGfxHashIdx s_texidx;
+static int s_texidx_bad;
+
+/* ============================ texture residency ============================
+ * LRU eviction of GPU images under linear-heap pressure. Eviction frees only the image: the slot,
+ * handle, hash, owner refs and perm_fail stay, `ok` drops to 0 so tgfx_tex_alive is false, and the
+ * texture loader's next create re-uploads into the same slot (the hydrate branch of tgfx_tex_create).
+ * Only C3D_TEXCLS_EVICTABLE textures are candidates.
+ * Frame order: the frame reset (after C3D_FrameBegin(SYNCDRAW) has drained the GPU), then the game's
+ * build phase (texture loader: tgfx_tex_create / tgfx_tex_alive), then the stage that replays and
+ * queues the draws, executed in end_frame (see os_shim.c, the present sequence). Build-phase uses stamp C3D_TEXPOOL_NEXT, the replay they
+ * feed; staging stamps the current frame. An image unused for C3D_TEXPOOL_MIN_AGE frames has no draw
+ * queued and none in flight.
+ * (vault: turok/findings/texture-residency-lru-eviction) */
+enum { C3D_TEXCLS_PINNED = 0, C3D_TEXCLS_EVICTABLE = 1 };
+#define C3D_TEXPOOL_MIN_AGE    2u     /* this frame and last frame are never evicted */
+#define C3D_TEXPOOL_IDLE_AGE   120u   /* proactive eviction takes only images unused this many frames */
+#define C3D_TEXPOOL_LOW_KB     6144u  /* proactive eviction runs below this much free linear heap... */
+#define C3D_TEXPOOL_HIGH_KB    8192u  /* ...and stops once this much is free */
+#define C3D_TEXPOOL_FRAME_MAX  32     /* proactive evictions per frame */
+#ifdef TUROK_TEXPOOL_STRESS
+#define C3D_TEXPOOL_PROOF 1           /* the residency regression build (Makefile.3ds TEXPOOL_STRESS=1) */
+#define C3D_TEXPOOL_MEMW_EVERY 30u    /* the proof run reads the eviction count before its capture frame */
+#else
+#define C3D_TEXPOOL_MEMW_EVERY 600u   /* frames between [memw] lines (debug 1) */
+#endif
+static uint32_t s_texpool_frame = C3D_TEXPOOL_MIN_AGE;   /* the replaying frame; advanced at frame reset */
+#define C3D_TEXPOOL_NEXT (s_texpool_frame + 1u)          /* the replay a build-phase use feeds */
+static uint32_t s_texpool_bytes;      /* bytes of every resident texture image */
+static unsigned s_texpool_evicted;    /* all evictions */
+static unsigned s_texpool_ev_oom;     /* evictions made to admit an upload that did not fit */
+static unsigned s_texpool_oom;        /* uploads that failed after eviction ran out of candidates */
+static unsigned s_texpool_untex;      /* replayed draws skipped because their texture has no image */
+static int *s_texpool_cand; static int s_texpool_ncap;
+extern int turokGfxRenderFrame(void);
+
+static uint32_t c3d_texpool_price(int pw, int ph, int bpp, int maxlevel) {
+    uint32_t b = 0; int lv;
+    for (lv = 0; lv <= maxlevel; lv++) b += (uint32_t) ((pw >> lv) * (ph >> lv) * bpp);
+    return b;
+}
+/* Mark the slot image-less; the caller has freed or retired `t->tex`. */
+static void c3d_texpool_drop(C3dTex *t) {
+    t->ok = 0; t->swzfmt = 0; t->hasmips = 0; t->maxlevel = 0;
+    s_texpool_bytes -= t->bytes; t->bytes = 0;
+    s_texpool_evicted++;
+    tgfx_c3d_texbind_invalidate();   /* the slot keeps its C3D_Tex address; drop the bind shadow */
+}
+static void c3d_texpool_evict_one(C3dTex *t) {
+    C3D_TexDelete(&t->tex);
+    c3d_texpool_drop(t);
+}
+#ifdef C3D_TEXPOOL_PROOF
+/* Proof builds only: while s_texpool_touch_on, drop an evictable image at its first build-phase use of
+ * the frame, so every use re-uploads through the hydrate branch. The previous replay may still be
+ * reading it on the GPU, so the image is freed at the next frame reset (after FrameBegin(SYNCDRAW)). */
+static C3D_Tex *s_texpool_retired; static int s_texpool_nretired, s_texpool_capretired;
+static int s_texpool_touch_on;
+static void c3d_texpool_stress_touch(C3dTex *t) {
+    if (!s_texpool_touch_on) return;
+    if (!t->ok || t->cls != C3D_TEXCLS_EVICTABLE || t->last_use == C3D_TEXPOOL_NEXT) return;
+    if (s_texpool_nretired == s_texpool_capretired) {
+        int nc = s_texpool_capretired ? s_texpool_capretired * 2 : 256;
+        C3D_Tex *r = (C3D_Tex *) realloc(s_texpool_retired, (size_t) nc * sizeof *r);
+        if (!r) return;
+        s_texpool_retired = r; s_texpool_capretired = nc;
+    }
+    s_texpool_retired[s_texpool_nretired++] = t->tex;
+    c3d_texpool_drop(t);
+}
+static void c3d_texpool_stress_drain(void) {
+    int i;
+    for (i = 0; i < s_texpool_nretired; i++) C3D_TexDelete(&s_texpool_retired[i]);
+    s_texpool_nretired = 0;
+}
+#endif
+/* Frames since the last use; 0 for a texture stamped for the coming replay. */
+static uint32_t c3d_texpool_age(const C3dTex *t) {
+    int32_t a = (int32_t) (s_texpool_frame - t->last_use);
+    return a > 0 ? (uint32_t) a : 0u;
+}
+static int c3d_texpool_age_cmp(const void *a, const void *b) {
+    uint32_t ga = c3d_texpool_age(&s_textures[*(const int *) a]);
+    uint32_t gb = c3d_texpool_age(&s_textures[*(const int *) b]);
+    return (ga < gb) - (ga > gb);    /* oldest first */
+}
+/* Fill s_texpool_cand with evictable resident textures unused for >= min_age frames, oldest first. */
+static int c3d_texpool_collect(uint32_t min_age) {
+    int i, n = 0;
+    if (s_texpool_ncap < s_ntex) {
+        int *c = (int *) realloc(s_texpool_cand, (size_t) s_captex * sizeof *c);
+        if (!c) return 0;
+        s_texpool_cand = c; s_texpool_ncap = s_captex;
+    }
+    for (i = 0; i < s_ntex; i++) {
+        const C3dTex *t = &s_textures[i];
+        if (t->used && t->ok && t->cls == C3D_TEXCLS_EVICTABLE && c3d_texpool_age(t) >= min_age)
+            s_texpool_cand[n++] = i;
+    }
+    if (n > 1) qsort(s_texpool_cand, (size_t) n, sizeof *s_texpool_cand, c3d_texpool_age_cmp);
+    return n;
+}
+/* C3D_TexInit, evicting least-recently-used images until the allocation succeeds. */
+static int c3d_texpool_admit(C3D_Tex *tex, int pw, int ph, GPU_TEXCOLOR fmt, size_t need) {
+    int n, k;
+    if (C3D_TexInit(tex, (u16) pw, (u16) ph, fmt)) return 1;
+    n = c3d_texpool_collect(C3D_TEXPOOL_MIN_AGE);
+    for (k = 0; k < n; k++) {
+        c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+        s_texpool_ev_oom++;
+        if ((size_t) linearSpaceFree() >= need && C3D_TexInit(tex, (u16) pw, (u16) ph, fmt)) return 1;
+    }
+    return 0;
+}
+/* The line also watches the malloc heap: its largest free block is what a registry growth or a decode
+ * buffer needs, and free bytes alone do not show a heap split into small holes. regFail counts texture
+ * and mesh creates refused because their registry could not grow. */
+static void c3d_texpool_memw(void) {
+    int i, live = 0, gpu = 0, meshes = 0;
+    char b[288];
+    for (i = 0; i < s_ntex; i++) if (s_textures[i].used) { live++; if (s_textures[i].ok) gpu++; }
+    for (i = 0; i < s_nmesh; i++) if (s_meshes[i].used) meshes++;
+    snprintf(b, sizeof b, "[memw] f=%d linFreeKB=%u liveTex=%d gpuTex=%d texKB=%u retKB=%u texOOM=%u "
+             "evicted=%u evOOM=%u untex=%u liveMesh=%d regFail=%u mainUsedKB=%u mainBigKB=%u",
+             turokGfxRenderFrame(), (unsigned) (linearSpaceFree() >> 10),
+             live, gpu, (unsigned) (s_texpool_bytes >> 10), (unsigned) (s_ret_live_b >> 10),
+             s_texpool_oom, s_texpool_evicted, s_texpool_ev_oom, s_texpool_untex, meshes, s_reg_fail,
+             (unsigned) mallinfo().uordblks >> 10, plat3dsHeapLargestFree() >> 10);
+    plat3dsBootLog(b);
+}
+/* Frame boundary (after C3D_FrameBegin(SYNCDRAW): the GPU is idle). Proactive eviction keeps headroom
+ * so uploads rarely have to evict mid-frame. TUROK_TEXPOOL_STRESS instead evicts every evictable image
+ * not used this frame and re-uploads every used one on its first use: its output must equal a normal
+ * build's, which proves rehydration exact. */
+static void c3d_texpool_frame(void) {
+    extern int g_cfg_debug;
+    int n, k;
+    s_texpool_frame++;
+#ifdef C3D_TEXPOOL_PROOF
+    c3d_texpool_stress_drain();
+#endif
+#ifdef TUROK_TEXPOOL_STRESS
+    { static int s_said;
+      if (!s_said++) plat3dsBootLog("[texpool] STRESS build: every evictable image evicted each frame"); }
+    s_texpool_touch_on = 1;
+    n = c3d_texpool_collect(1u);
+    for (k = 0; k < n; k++) c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+#else
+    if ((size_t) linearSpaceFree() < ((size_t) C3D_TEXPOOL_LOW_KB << 10)) {
+        n = c3d_texpool_collect(C3D_TEXPOOL_IDLE_AGE);
+        for (k = 0; k < n && k < C3D_TEXPOOL_FRAME_MAX
+                    && (size_t) linearSpaceFree() < ((size_t) C3D_TEXPOOL_HIGH_KB << 10); k++)
+            c3d_texpool_evict_one(&s_textures[s_texpool_cand[k]]);
+    }
+#endif
+    if (g_cfg_debug && (s_texpool_frame % C3D_TEXPOOL_MEMW_EVERY) == 0) c3d_texpool_memw();
+}
+/* Frame boundary, after c3d_texpool_frame has advanced the frame. When a mesh was refused a span, release
+ * the spans no draw has used for C3D_RET_IDLE_AGE frames, so the budget holds the meshes being drawn and
+ * not the ones a previous scene left resident. The spans go through the retire list; the refused mesh
+ * takes its span on a later draw, once they are freed. One pass over the mesh table, only after a refusal
+ * and at most every C3D_RET_RECLAIM_EVERY frames (a full budget refuses on every frame). */
+#define C3D_RET_RECLAIM_EVERY 32u   /* power of two */
+static void c3d_ret_reclaim(void) {
+    int i;
+    if (!s_ret_want || (s_texpool_frame & (C3D_RET_RECLAIM_EVERY - 1u))) return;
+    s_ret_want = 0;
+    for (i = 0; i < s_nmesh; i++) {
+        C3dMesh *m = &s_meshes[i];
+        if (m->used && m->exp_raw && (uint32_t) (s_texpool_frame - m->exp_use) >= C3D_RET_IDLE_AGE)
+            c3d_exp_drop(m);
+    }
+}
 
 /* CPU-side transform state (unused until the native C3D draw lands; kept so the HAL
  * transform contract is honoured from day one). */
@@ -170,6 +467,8 @@ typedef struct {
     int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
     int fogwinv;                                  /* 3DS-6 (iter 165) lever: the reference's behind-camera
                                                      reciprocal rule in the fog factor (default false) */
+    int eye;                                      /* right-eye replay clip-y delta, else zero */
+    int eye3d;                                    /* bool: the draw takes the eye delta (false for 2-D) */
 } C3dNativeUniforms;
 
 static DVLB_s           *s_nat_dvlb;
@@ -220,22 +519,28 @@ static void c3d_native_shader_init(void) {
     s_nat_u.fog_en    = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fog_en");
     s_nat_u.shade_white = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "shade_white");
     s_nat_u.fogwinv   = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "fogwinv");
+    s_nat_u.eye       = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye");
+    s_nat_u.eye3d     = shaderInstanceGetUniformLocation(s_nat_prog.vertexShader, "eye3d");
     {
-        char line[192];
+        char line[224];
         snprintf(line, sizeof line,
-                 "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d "
-                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x",
+                 "[tgfx3ds] native vshader: shbin=%uB loc mvp=%d uvx=%d tgv=%d lights=%d fogv=%d eye=%d "
+                 "bools uv_quant=0x%02x texgen=0x%02x light=0x%02x fog=0x%02x shadew=0x%02x fogwinv=0x%02x "
+                 "eye3d=0x%02x",
                  (unsigned) tgfx_native_shbin_size,
-                 s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv,
+                 s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv, s_nat_u.eye,
                  (unsigned) (s_nat_u.uv_quant & 0xff), (unsigned) (s_nat_u.texgen_en & 0xff),
                  (unsigned) (s_nat_u.light_en & 0xff), (unsigned) (s_nat_u.fog_en & 0xff),
-                 (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff));
+                 (unsigned) (s_nat_u.shade_white & 0xff), (unsigned) (s_nat_u.fogwinv & 0xff),
+                 (unsigned) (s_nat_u.eye3d & 0xff));
         plat3dsBootLog(line);
     }
     if (s_nat_u.mvp < 0 || s_nat_u.uvx < 0 || s_nat_u.tgv < 0 || s_nat_u.lights < 0 || s_nat_u.fogv < 0
+        || s_nat_u.eye < 0
         || !C3D_BOOL_LOC_OK(s_nat_u.uv_quant) || !C3D_BOOL_LOC_OK(s_nat_u.texgen_en)
         || !C3D_BOOL_LOC_OK(s_nat_u.light_en) || !C3D_BOOL_LOC_OK(s_nat_u.fog_en)
-        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)) {
+        || !C3D_BOOL_LOC_OK(s_nat_u.shade_white) || !C3D_BOOL_LOC_OK(s_nat_u.fogwinv)
+        || !C3D_BOOL_LOC_OK(s_nat_u.eye3d)) {
         /* A stale/mismatched .pica, or picasso renamed a uniform. Uploading a uniform to a -1
          * location is undefined, so refuse to arm the native path at all — 3DS-3's draw gates on
          * this flag, and until then Fast3D renders the world (spec §7 fail-safe). */
@@ -267,6 +572,8 @@ static void c3d_native_shader_init(void) {
         return;
     }
     s_nat_ready = 1;
+    /* No constant upload ever writes the eye register, so it starts from a defined zero. */
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye, 0.0f, 0.0f, 0.0f, 0.0f);
     plat3dsBootLog("[tgfx3ds] native vshader ready (3DS-1); attr layout s16x3/s16x2/u8x4 accepted (3DS-3)");
 }
 
@@ -316,15 +623,18 @@ void tgfx_shutdown(void) {
     for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
         if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
         if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-        if (s_meshes[i].exp) free(s_meshes[i].exp);   // cached expansion (bb169a2) - shutdown must balance release
+        c3d_exp_drop(&s_meshes[i]);   // cached expansion (bb169a2) - shutdown must balance release
         s_meshes[i].exp = NULL;
         s_meshes[i].used = 0;
     }
+    tgfx_c3d_exp_retire();
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
         /* 3DS-4: the tiled image belongs to citro3d — one release path, C3D_TexDelete. */
         if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
         s_textures[i].used = 0;
     }
+    s_texpool_bytes = 0;
+    tgfx_hidx_reset(&s_texidx);   /* TEXLOOKUP-O1: every slot is gone */
     if (s_nat_dvlb) {
         if (s_nat_ready) shaderProgramFree(&s_nat_prog);
         DVLB_Free(s_nat_dvlb);
@@ -847,7 +1157,7 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
         }
         return -1;
     }
-    t->hasmips = 0; t->maxlevel = 0;
+    t->hasmips = 0; t->maxlevel = 0; t->swzfmt = 0;
     /* ★ Phase 5b wiring step 3 — THE PRE-SWIZZLED FAST PATH. `tools/bake_3ds.py --emit-swz` ships the
      * payload already in the exact byte layout `C3D_TexInit` allocates (8x8 Morton blocks, ABGR /
      * 16-bit texels, POT-padded), so a hit here is `C3D_TexInit(fmt)` + one `memcpy` instead of the
@@ -929,12 +1239,14 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
             }
         }
         if (!built) {
-            if (!C3D_TexInit(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) {
+            if (!c3d_texpool_admit(&t->tex, pw, ph, GPU_RGBA8, (size_t) pw * ph * 4)) {
                 /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
                  * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
                  * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
                 static int s_oom_logged;
                 if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
+                s_texpool_oom++;
+                c3d_ret_shed();
                 return 0;
             }
             c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
@@ -961,6 +1273,9 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
     t->us = (float) t->w / (float) pw;
     t->vs = (float) t->h / (float) ph;
     t->ok = 1;
+    t->bytes = c3d_texpool_price(pw, ph, (t->swzfmt && t->swzfmt != TGFX_SWZ_RGBA8) ? 2 : 4,
+                                 t->hasmips ? t->maxlevel : 0);
+    s_texpool_bytes += t->bytes;
     /* FCRAM census: the LINEAR heap is where every one of these lives, and the whole reason the
      * upload is gated on a consuming seam is that a level decodes hundreds of them. One line every
      * 128 uploads is enough to answer "what does arming a native texture seam cost" without
@@ -1092,43 +1407,61 @@ static void c3d_bytes_sums(int w, int h, const void *texels, uint32_t *r, uint32
  * use this table - they tombstone their slot (perm_fail below). */
 static struct { uint64_t hash; int frame; } s_tex_retry[16];
 static unsigned s_tex_retry_i;
-extern int turokGfxRenderFrame(void);
+
+/* Nonzero while `hash` failed a transient upload within the last 60 render frames. */
+int tgfx_tex_retry_throttled(uint64_t hash) {
+    int rf = turokGfxRenderFrame(), ri;
+    if (rf < 0 || hash == 0) return 0;
+    for (ri = 0; ri < 16; ri++)
+        if (s_tex_retry[ri].hash == hash && rf - s_tex_retry[ri].frame < 60) return 1;
+    return 0;
+}
+static void c3d_tex_retry_note(uint64_t hash) {
+    int rf = turokGfxRenderFrame();
+    if (rf >= 0 && hash != 0) {
+        s_tex_retry[s_tex_retry_i % 16].hash = hash;
+        s_tex_retry[s_tex_retry_i % 16].frame = rf;
+        s_tex_retry_i++;
+    }
+}
 
 TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64_t content_hash) {
+    const int evictable = g_tgfx_tex_evictable;
+    g_tgfx_tex_evictable = 0;
     if (!s_inited) tgfx_init();
     TGfxTex h2 = tgfx_tex_lookup(content_hash);
     if (h2 != TGFX_NULL) {
         C3dTex *et = &s_textures[(int) h2 - 1];
+        if (!evictable) et->cls = C3D_TEXCLS_PINNED;   /* a caller that keeps the handle pins the image */
+#ifdef C3D_TEXPOOL_PROOF
+        c3d_texpool_stress_touch(et);
+#endif
+        et->last_use = C3D_TEXPOOL_NEXT;
         if (et->perm_fail) return TGFX_NULL;   /* permanent rejection: never re-attempt */
         if (!et->ok && texels && w > 0 && h > 0
             && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
             /* Hydrate a slot created while the consuming seam was unarmed (or
              * otherwise left GPU-less). Upload into the EXISTING slot: handles
              * already naming it stay valid, unlike a rollback/recreate cycle. */
-            int up = c3d_tex_upload(et, (const uint32_t *) texels);
+            int up;
+            if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* failed within the last 60 frames */
+            up = c3d_tex_upload(et, (const uint32_t *) texels);
             if (up < 0) { et->perm_fail = 1; return TGFX_NULL; }
-            if (up == 0) return TGFX_NULL;   /* transient: retry on a later create */
+            if (up == 0) { c3d_tex_retry_note(content_hash); return TGFX_NULL; }   /* transient: retried after the window */
         }
         if (tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t) h2))
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
-    {
-        int rf = turokGfxRenderFrame();
-        if (rf >= 0 && content_hash != 0) {
-            int ri;
-            for (ri = 0; ri < 16; ri++)
-                if (s_tex_retry[ri].hash == content_hash && rf - s_tex_retry[ri].frame < 60)
-                    return TGFX_NULL;   /* transient failure inside the throttle window */
-        }
-    }
+    if (!texels) return TGFX_NULL;   /* NULL texels = "name an existing hash only": a miss creates nothing (turok_gfx.h, as GL) */
+    if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* transient failure inside the throttle window */
     /* 3DS-6 census (iter 170): per-channel byte sums of the DECODED RGBA32 the native arm uploads,
      * keyed by content hash, so the reference arm's [gbitx] line for the same texture can be diffed
      * offline. Gated on `debug 1` (the on-device instrument channel) and reached only for NEW
      * textures (the dedup hit above returns early), so a level's distinct texture set appears once. */
     {   extern int g_cfg_debug;
         static int s_txn = 0;
-        if (g_cfg_debug && texels && w > 0 && h > 0 && s_txn < 1500) {
+        if (g_cfg_debug && texels && w > 0 && h > 0 && s_txn < 200) {
             const unsigned char *bp = (const unsigned char *) texels;
             unsigned long long r = 0, g = 0, b = 0, a = 0;
             int k, n = w * h;
@@ -1150,7 +1483,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             if (s_ntex == s_captex) {
                 int nc = s_captex ? s_captex * 2 : 128;
                 C3dTex *nt = (C3dTex *)realloc(s_textures, nc * sizeof(C3dTex));
-                if (!nt) return TGFX_NULL;
+                if (!nt) { s_reg_fail++; return TGFX_NULL; }
                 s_textures = nt; s_captex = nc;
             }
             id = s_ntex++;
@@ -1160,6 +1493,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             memset(t, 0, sizeof *t);
             t->w = w; t->h = h; t->fmt = (int)fmt;
             t->hash = content_hash; t->used = 1; t->refs = 1;
+            t->cls = evictable ? C3D_TEXCLS_EVICTABLE : C3D_TEXCLS_PINNED;
+            t->last_use = C3D_TEXPOOL_NEXT;
             /* The bytes hash + channel sums feed only the debug census ([nattx]/natdraw
              * thb lines, themselves debug-gated); computing them per texture in play
              * builds was pure diagnostic tax on every create. */
@@ -1184,13 +1519,8 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                      * render frames so a sustained-OOM window does not pay a TexInit
                      * attempt on every texture-change event. */
                     static int s_oomlog; static unsigned s_tex_oom;
-                    int rf = turokGfxRenderFrame();
                     s_tex_oom++;
-                    if (rf >= 0 && content_hash != 0) {
-                        s_tex_retry[s_tex_retry_i % 16].hash = content_hash;
-                        s_tex_retry[s_tex_retry_i % 16].frame = rf;
-                        s_tex_retry_i++;
-                    }
+                    c3d_tex_retry_note(content_hash);
                     if (s_oomlog++ < 4) {
                         char lb[128];
                         snprintf(lb, sizeof lb, "[tgfx3ds] tex create rolled back (no GPU image, oom #%u)", s_tex_oom);
@@ -1201,6 +1531,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
                 }
             }
         }
+        if (!tgfx_hidx_insert(&s_texidx, id, content_hash)) s_texidx_bad = 1;   /* TEXLOOKUP-O1 */
         tgfx_owner_adopt(TGFX_RES_TEX, (uint32_t)(id + 1));
         return (TGfxTex)(id + 1);
     }
@@ -1220,15 +1551,36 @@ int tgfx_c3d_tex_gpu(TGfxTex h, const void **tex, float *us, float *vs)
     if (vs) *vs = s_textures[i].vs;
     return 1;
 }
-TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
-    if (content_hash == 0) return TGFX_NULL;
+/* Linear scan; used only after a failed index insert latched s_texidx_bad. */
+static TGfxTex tex_lookup_scan_fallback(uint64_t content_hash) {
     for (int i = 0; i < s_ntex; i++)
         if (s_textures[i].used && s_textures[i].hash == content_hash) return (TGfxTex)(i + 1);
     return TGFX_NULL;
 }
+TGfxTex tgfx_tex_lookup(uint64_t content_hash) {
+    static unsigned s_steps;
+    TGfxTex r = TGFX_NULL;
+    int i;
+    if (content_hash == 0) return TGFX_NULL;
+    if (s_texidx_bad) {
+        r = tex_lookup_scan_fallback(content_hash);
+    } else {
+        i = tgfx_hidx_find(&s_texidx, content_hash, &s_steps);
+        if (i >= 0 && i < s_ntex && s_textures[i].used && s_textures[i].hash == content_hash)
+            r = (TGfxTex)(i + 1);
+    }
+    return r;
+}
+/* A true answer is a use: the texture loader asks this, then draws with the handle without a create. */
 int tgfx_tex_alive(TGfxTex h) {
     int i = (int) h - 1;
-    return i >= 0 && i < s_ntex && s_textures[i].used && s_textures[i].ok;
+    if (i < 0 || i >= s_ntex || !s_textures[i].used) return 0;
+#ifdef C3D_TEXPOOL_PROOF
+    c3d_texpool_stress_touch(&s_textures[i]);
+#endif
+    if (!s_textures[i].ok) return 0;
+    s_textures[i].last_use = C3D_TEXPOOL_NEXT;
+    return 1;
 }
 void tgfx_tex_release(TGfxTex t) {
     int i = (int)t - 1;
@@ -1236,7 +1588,11 @@ void tgfx_tex_release(TGfxTex t) {
     /* PD-revision 4: refcounted (content-hash dedup shares one object between blocks). */
     if (--s_textures[i].refs > 0) return;
     /* 3DS-4: citro3d owns the tiled allocation — C3D_TexDelete is the ONLY release path. */
-    if (s_textures[i].ok) { C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0; }
+    if (s_textures[i].ok) {
+        C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0;
+        s_texpool_bytes -= s_textures[i].bytes; s_textures[i].bytes = 0;
+    }
+    tgfx_hidx_remove(&s_texidx, i);   /* TEXLOOKUP-O1: unlink before the slot stops being used */
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
 }
 
@@ -1258,7 +1614,7 @@ TGfxMesh tgfx_mesh_create(const TGfxVtxN64 *v, int nv, const uint16_t *idx, int 
             if (s_nmesh == s_capmesh) {
                 int nc = s_capmesh ? s_capmesh * 2 : 256;
                 C3dMesh *nm = (C3dMesh *)realloc(s_meshes, nc * sizeof(C3dMesh));
-                if (!nm) return TGFX_NULL;
+                if (!nm) { s_reg_fail++; return TGFX_NULL; }
                 s_meshes = nm; s_capmesh = nc;
             }
             id = s_nmesh++;
@@ -1361,7 +1717,8 @@ void tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv) {
     if (!s_inited || i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
     if (!v || nv <= 0 || nv != s_meshes[i].nv || !s_meshes[i].verts) return;
     memcpy(s_meshes[i].verts, v, (size_t)nv * sizeof(TGfxVtxN64));
-    if (s_meshes[i].exp) { free(s_meshes[i].exp); s_meshes[i].exp = NULL; }   /* source verts changed: cached expansion is stale */
+    s_meshes[i].noretain = 1;   /* rewritten in place: never resident in the linear heap */
+    c3d_exp_drop(&s_meshes[i]); /* source verts changed: cached expansion is stale */
     { float mn[3] = { 1e30f, 1e30f, 1e30f }, mx[3] = { -1e30f, -1e30f, -1e30f };
       for (int j = 0; j < nv; j++) {
           const float p[3] = { (float)v[j].x, (float)v[j].y, (float)v[j].z };
@@ -1375,7 +1732,7 @@ void tgfx_mesh_release(TGfxMesh m) {
     if (--s_meshes[i].refs > 0) return;
     if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
     if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-    if (s_meshes[i].exp) free(s_meshes[i].exp);
+    c3d_exp_drop(&s_meshes[i]);
     s_meshes[i].verts = NULL; s_meshes[i].idx = NULL; s_meshes[i].exp = NULL;
     s_meshes[i].used = 0; s_meshes[i].hash = 0; s_meshes[i].refs = 0;
 }
@@ -2296,6 +2653,10 @@ void tgfx_mat_invalidate_depth(void) { s_st.dtest = -1; s_st.dzoff = -1.0f; }
  * is what keeps a `natcull 1/2` build from inheriting NONE while the shadow still says back-face. */
 void tgfx_mat_invalidate_cull(void) { s_st.cull = -1; }
 
+/* Alpha-test-only invalidation: the depth-clear quad writes C3D_AlphaTest(false) directly, so the shadow's
+ * aten must not still claim the previous plan's GREATER-0 test is live (the PICA alpha==0 quirk fix). */
+void tgfx_mat_invalidate_alpha(void) { s_st.aten = -1; }
+
 /* ★ 3DS-3c — THE STAGE CONSTANT IS A COMBINER OPERAND, NOT A PLACEHOLDER. PICA has ONE constant
  * register per TEV stage, and the N64 combiners Turok actually ships name TWO different ones in the
  * same cycle all the time — `(PRIM-ENV)*TEXEL0+ENV` is G_CC_ROB_SELFILLUM_PSEUDO, used by half the
@@ -2826,7 +3187,7 @@ static int   s_upl_bools = -1, s_upl_valid = 0;
 
 static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
-                              int uv_quant, int texgen_en, int light_en, int fog_en)
+                              int uv_quant, int texgen_en, int light_en, int fog_en, int eye3d)
 {
     C3D_FVec a[9];
     int i;
@@ -2861,7 +3222,7 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
       float f0 = g_cfg_nativefogwinv ? fs * fog_mul : 2.0f * fs * fog_mul;
       float f1 = g_cfg_nativefogwinv ? fs * fog_off : fs * (fog_mul + fog_off);
       int bools = (uv_quant ? 1 : 0) | (texgen_en ? 2 : 0) | (light_en ? 4 : 0)
-                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0);
+                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0);
       if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
           C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, f0, f1, 0.0f, 0.0f);
           s_upl_fogv[0] = f0; s_upl_fogv[1] = f1;
@@ -2874,6 +3235,8 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
       }
       if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16))
           C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false);
+      if (!s_upl_valid || (bools & 32) != (s_upl_bools & 32))
+          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye3d, eye3d ? true : false);
       s_upl_bools = bools; }
     /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
      * function is the ONLY place the native program's uniforms are written: the probe path and the world
@@ -2885,6 +3248,13 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
           s_shade = g_cfg_nativeshade ? 1 : 0;
       } }
     s_upl_valid = 1;
+}
+
+/* Set the per-eye clip-y delta the shader adds to 3-D draws: y += dz * z + dw * w. Zero for the left
+ * eye and for mono; the right eye's replay of the left eye's command list sets it once. */
+void tgfx_c3d_native_eye(float dz, float dw)
+{
+    if (s_nat_ready) C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye, 0.0f, 0.0f, dz, dw);
 }
 
 /* ★ 3DS-3c REMOVED the direct-draw entry that used to live here (`c3d_native_draw_mesh`, which swapped
@@ -2979,6 +3349,10 @@ int  tgfx_native_seam_supported(uint32_t seam)
  * material this file retained for the frame (`c3d_native_stage_mat`), 0 = a probe with no material.
  * Declared HERE, above its first use, because the world record path below is what fills it. */
 extern int gfx_citro3d_native_queue(const float *v, int nverts, const float *mp,
+                                   uint32_t color, uint32_t flags, const void *tex, float us, float vs,
+                                   int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
+/* VBO-RETAIN: same, but the span is already resident at vertex index `first` of the linear heap. */
+extern int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const float *mp,
                                    uint32_t color, uint32_t flags, const void *tex, float us, float vs,
                                    int vpX, int vpY, int vpW, int vpH, const int *sc, int matIdx);
 /* ★ 3DS-6 (iter 161) — what the Fast3D arm decided for ITS OWN draws this frame (port/fast3d/
@@ -3113,7 +3487,15 @@ typedef struct {
     int   lk_valid;       /* the reflect-map axes were live at record */
     float lk[2][3];
 } C3dLitSet;
-typedef struct { C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; int ref_chain; uint64_t hash; } C3dNatMat;
+/* hash/ref_chain lead the struct so a probe that only needs the prefilter touches the entry's first cache
+ * line. item 3 (MATREG-LOOKUP): `hash` is the 32-bit word hash (tgfx_matreg.h), not the old FNV-64. */
+typedef struct { uint32_t hash; int ref_chain; C3dMatPlan plan; TGfxMaterial mat; C3dUvDbg uv; C3dLitSet lit; } C3dNatMat;
+#include "tgfx_matreg.h"
+/* item 3: per-frame open-addressing index over s_nat_mats (slot = (hash>>16)<<16 | (idx+1), 0 = empty).
+ * Sized 2x the registry capacity (power of two) so the load stays <= 0.5; NULL = fall back to the scan. */
+static uint32_t *s_matreg_tab;
+static unsigned  s_matreg_mask;       /* table size - 1 */
+static int       s_matreg_last = -1;  /* registry index the previous draw resolved to */
 /* The registry grows geometrically instead of dropping draws at a fixed cap.
  * The old static 256-entry cap silently omitted every draw whose frozen state
  * was the 257th distinct one in a frame (the temple logs' 'NO PLAN matcount=256'
@@ -3213,14 +3595,20 @@ extern int turokGfxRenderFrame(void);
 /* Frame-scoped texture owner: staged draws adopt their textures under this token so a
  * texture named by a queued draw cannot be freed between staging and execution (the
  * owner flush runs at the end of native replay, before the queued cmds execute in
- * end_frame). Released here — after this frame's cmds have executed — so the pending
- * flush decrements the refs a frame later at the earliest. */
+ * end_frame). The token is released by this reset (it runs in
+ * end_frame, after this frame's cmds executed) and the release is only QUEUED; the refs drop at the
+ * next owner flush, the end of the following frame's replay, whose staged draws have re-adopted
+ * what they still use. */
 static const char s_frame_tex_owner_token;
 #define C3D_FRAME_TEX_OWNER ((const void *) &s_frame_tex_owner_token)
 
 void tgfx_c3d_native_frame_reset(void)
 {
+    HWI_COUNT(mats, s_nat_mat_count);       /* read before the clear below */
+    HWI_COUNT(behind, s_near_skip);
     tgfx_owner_release(C3D_FRAME_TEX_OWNER);
+    c3d_texpool_frame();
+    c3d_ret_reclaim();
     /* ★ 3DS-6 (iter 150) — THE CENSUS IS NOW A FRAME CENSUS, AND IT DESCRIBES THE CAPTURED FRAME.
      *
      * Two defects, both measured on the shipped instrument rather than guessed:
@@ -3263,10 +3651,18 @@ void tgfx_c3d_native_frame_reset(void)
           s_rej_reported = s_nat_mat_rejects;
       } }
     s_own_frames++;
-    c3d_census_patch_reset();
-    /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
-    c3d_census_frame_clear();
+    /* The census grids (~30 KB of s_pat/s_own*) and s_cen/s_shd are written ONLY under
+     * `g_cfg_debug && !g_cfg_nocensus` (c3d_census_draw/_shade/_patch/_owner call sites) and read only by
+     * the report under the same gate, so clearing them when no census can run is dead work. */
+    { extern int g_cfg_debug, g_cfg_nocensus;
+      if (g_cfg_debug && !g_cfg_nocensus) {
+          c3d_census_patch_reset();
+          /* the per-frame half of the census now shares the frame boundary with the per-frame counters below */
+          c3d_census_frame_clear();
+      } }
     s_nat_mat_count = 0; s_wrap_nr = 0; s_cull_nr = 0; s_mip_nr = 0;
+    if (s_matreg_tab) memset(s_matreg_tab, 0, (size_t) (s_matreg_mask + 1) * sizeof(uint32_t));
+    s_matreg_last = -1;
     s_nat_cut = s_nat_zc = s_nat_mask = s_nat_atoff = 0;
     s_near_skip = 0; s_near_strad = 0;
     /* iter 157: the instrument's own clock/caps share the frame boundary with everything above, so the
@@ -3280,6 +3676,53 @@ void tgfx_c3d_native_frame_reset(void)
     /* iter 161: the Fast3D arm's own fog tally is zeroed here too, so `natfogc` and `natfogref` always
      * describe one frame (both are read by the report at the top of this function). */
     gfx_citro3d_fog_population_reset();
+}
+
+/* ---- item 3 (MATREG-LOOKUP): confirm / fallback scan / table maintenance ---- */
+_Static_assert((sizeof(C3dMatPlan) & 3) == 0 && (sizeof(TGfxMaterial) & 3) == 0 && (sizeof(C3dLitSet) & 3) == 0,
+               "matreg hash walks 32-bit words");
+static int c3d_matreg_slot = -1;   /* empty slot the probe ended on (valid only until the next insert/grow) */
+static int c3d_matreg_confirm(const C3dNatMat *o, const C3dNatMat *c)
+{
+    return o->hash == c->hash && o->ref_chain == c->ref_chain
+        && memcmp(&o->plan, &c->plan, sizeof c->plan) == 0
+        && memcmp(&o->mat, &c->mat, sizeof c->mat) == 0
+        && memcmp(&o->lit, &c->lit, sizeof c->lit) == 0;
+}
+/* Linear first-match scan; used only when the lookup table could not be allocated. */
+static int c3d_matreg_scan_fallback(const C3dNatMat *c)
+{
+    int i;
+    for (i = 0; i < s_nat_mat_count; i++)
+        if (c3d_matreg_confirm(&s_nat_mats[i], c)) return i;
+    return -1;
+}
+static void c3d_matreg_insert(int idx, uint32_t hash, int slot)
+{
+    if (!s_matreg_tab) return;
+    if (slot < 0) {
+        slot = (int) (hash & s_matreg_mask);
+        while (s_matreg_tab[slot]) slot = (int) (((unsigned) slot + 1) & s_matreg_mask);
+    }
+    s_matreg_tab[slot] = (hash & 0xFFFF0000u) | (uint32_t) (idx + 1);
+}
+/* A slot keeps (idx+1) in its low 16 bits: the table can index at most 0xFFFE entries. */
+#define C3D_MATREG_TAB_MAX 0xFFFE
+_Static_assert(MAX_NAT_MATS_HARD <= C3D_MATREG_TAB_MAX, "registry ceiling fits the lookup table's 16-bit index");
+/* Size the table to >= 2x the registry capacity and re-index the live entries. A capacity the 16-bit
+ * index cannot hold drops the table, so lookups fall back to the linear scan. */
+static void c3d_matreg_rebuild(int cap)
+{
+    unsigned sz = 16;
+    uint32_t *nt;
+    int i;
+    if (cap > C3D_MATREG_TAB_MAX) { free(s_matreg_tab); s_matreg_tab = NULL; return; }   /* scan fallback */
+    while (sz < (unsigned) cap * 2u) sz <<= 1;
+    nt = (uint32_t *) realloc(s_matreg_tab, (size_t) sz * sizeof(uint32_t));
+    if (!nt) { free(s_matreg_tab); s_matreg_tab = NULL; return; }   /* scan fallback */
+    s_matreg_tab = nt; s_matreg_mask = sz - 1;
+    memset(nt, 0, (size_t) sz * sizeof(uint32_t));
+    for (i = 0; i < s_nat_mat_count; i++) c3d_matreg_insert(i, s_nat_mats[i].hash, -1);
 }
 
 /* Build + retain the plan for a queued native draw. Returns a 1-based index (0 = not stageable), which
@@ -3402,24 +3845,36 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
          * sharing stays exact - a hash difference only ever costs a missed share
          * (a wasted registry slot), never a wrong one. */
         {
-            const unsigned char *hp;
-            uint64_t hh = 1469598103934665603ull;
-            int hb;
-            hp = (const unsigned char *) &cand.plan;
-            for (hb = 0; hb < (int) sizeof cand.plan; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hp = (const unsigned char *) &cand.mat;
-            for (hb = 0; hb < (int) sizeof cand.mat; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hp = (const unsigned char *) &cand.lit;
-            for (hb = 0; hb < (int) sizeof cand.lit; hb++) { hh ^= hp[hb]; hh *= 1099511628211ull; }
-            hh ^= (uint64_t) (cand.ref_chain + 1);
-            cand.hash = hh;
+            /* item 3: 32-bit word hash, one 32-bit multiply per word (R1/R11: no 64-bit mul, no byte loop).
+             * Prefilter only; the memcmp confirms below decide. */
+            uint32_t hh = MATREG_SEED;
+            hh = matreg_hash_words(hh, &cand.plan, sizeof cand.plan);
+            hh = matreg_hash_words(hh, &cand.mat, sizeof cand.mat);
+            hh = matreg_hash_words(hh, &cand.lit, sizeof cand.lit);
+            cand.hash = matreg_finish(hh, (uint32_t) cand.ref_chain);
         }
-        for (i = 0; i < s_nat_mat_count; i++) {
-            const C3dNatMat *o = &s_nat_mats[i];
-            if (o->hash == cand.hash && o->ref_chain == cand.ref_chain
-                && memcmp(&o->plan, &cand.plan, sizeof cand.plan) == 0
-                && memcmp(&o->mat, &cand.mat, sizeof cand.mat) == 0
-                && memcmp(&o->lit, &cand.lit, sizeof cand.lit) == 0) { hit = i; break; }
+        {
+            unsigned slot = 0, tag = cand.hash >> 16;
+            int found_empty = 0;
+            /* 1. the entry the previous draw resolved to */
+            if (s_matreg_last >= 0 && s_matreg_last < s_nat_mat_count
+                && c3d_matreg_confirm(&s_nat_mats[s_matreg_last], &cand))
+                hit = s_matreg_last;
+            /* 2. the table */
+            else if (s_matreg_tab) {
+                slot = cand.hash & s_matreg_mask;
+                for (;;) {
+                    uint32_t sv = s_matreg_tab[slot];
+                    if (!sv) { found_empty = 1; break; }
+                    if ((sv >> 16) == tag) {
+                        int ci = (int) (sv & 0xFFFFu) - 1;
+                        if (c3d_matreg_confirm(&s_nat_mats[ci], &cand)) { hit = ci; break; }
+                    }
+                    slot = (slot + 1) & s_matreg_mask;
+                }
+            } else
+                hit = c3d_matreg_scan_fallback(&cand);
+            c3d_matreg_slot = found_empty ? (int) slot : -1;
         }
         if (hit >= 0) {
             e = &s_nat_mats[hit];
@@ -3432,6 +3887,8 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
                 nm = (C3dNatMat *) realloc(s_nat_mats, (size_t) nc * sizeof(C3dNatMat));
                 if (!nm) { s_nat_mat_rejects++; return 0; }
                 s_nat_mats = nm; s_nat_mat_cap = nc;
+                c3d_matreg_rebuild(nc);
+                c3d_matreg_slot = -1;
                 { static int s_growlog; if (s_growlog++ < 8) { char lb[128];
                     snprintf(lb, sizeof lb, "[tgfx3ds] natmat registry grew to %d entries", nc);
                     plat3dsBootLog(lb); } }
@@ -3439,7 +3896,10 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
             e = &s_nat_mats[s_nat_mat_count];
             *e = cand;
             s_nat_mat_count++;
+            c3d_matreg_insert(s_nat_mat_count - 1, cand.hash, c3d_matreg_slot);
+            hit = s_nat_mat_count - 1;
         }
+        s_matreg_last = hit;
         if (p.fog == 2) s_nfog_pd++; else if (p.fog == 1) s_nfog_pv++; else s_nfog_off++;
         /* Hold this draw's textures until after the queued cmds execute (see
          * C3D_FRAME_TEX_OWNER): without it, a texture whose creating owner is evicted
@@ -3449,17 +3909,22 @@ static int c3d_native_stage_mat(const TGfxMaterial *m, const float *v, int n, co
          * would let an arbitrary positive integer (historically, uninitialized
          * tex1 bytes) retain an unrelated texture in the owner ledger. tex1 is
          * additionally inert unless TGFX_MF_TEX1 survived canonicalization. */
+        /* The same test stamps the texture's last use: a texture a queued draw names is never evicted. */
         if (m->tex > TGFX_NULL) {
             int ti = (int) m->tex - 1;
-            if (ti >= 0 && ti < s_ntex && s_textures[ti].used
-                && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex))
-                s_textures[ti].refs++;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+                s_textures[ti].last_use = s_texpool_frame;
+                if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex))
+                    s_textures[ti].refs++;
+            }
         }
         if ((m->key.flags & TGFX_MF_TEX1) && m->tex1 > TGFX_NULL) {
             int ti = (int) m->tex1 - 1;
-            if (ti >= 0 && ti < s_ntex && s_textures[ti].used
-                && tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1))
-                s_textures[ti].refs++;
+            if (ti >= 0 && ti < s_ntex && s_textures[ti].used) {
+                s_textures[ti].last_use = s_texpool_frame;
+                if (tgfx_owner_adopt_as(C3D_FRAME_TEX_OWNER, TGFX_RES_TEX, (uint32_t) m->tex1))
+                    s_textures[ti].refs++;
+            }
         }
     }
     /* 3DS-6 (iter 160): the alpha-cutoff population, by class (see s_nat_cut). */
@@ -3581,6 +4046,21 @@ void tgfx_c3d_program_bind_native(void)
 void tgfx_c3d_program_note_compat(void) { s_prog_native = 0; }
 int tgfx_c3d_program_is_native(void) { return s_prog_native; }
 
+/* Make the next native draws re-send everything they read: material state, every uniform block and
+ * the program. The stereo replay records the left eye's command list once and submits it again for
+ * the right eye, so that list must not depend on GPU state written before it. The caller selects the
+ * compatibility program next, which leaves a program switch pending whichever program draws first.
+ * Returns 0 when the native program is not ready. */
+int tgfx_c3d_native_list_begin(void)
+{
+    if (!s_nat_ready) return 0;
+    tgfx_mat_invalidate();
+    s_upl_valid = 0;
+    C3D_BindProgram(&s_nat_prog);
+    s_prog_native = 1;
+    return 1;
+}
+
 int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
     C3D_Mtx mvp, mono;
@@ -3602,6 +4082,7 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
         const void *needtex = NULL; float nus = 1.0f, nvs = 1.0f;
         if (!tgfx_c3d_tex_gpu(nm->mat.tex, &needtex, &nus, &nvs) || !needtex) {
             s_nd2d = 0;
+            s_texpool_untex++;
             return 0;
         }
     }
@@ -3903,7 +4384,7 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, nm->plan.fog_mul, nm->plan.fog_off,
-                      uv_quant, texgen_en, light_en, fog_en);
+                      uv_quant, texgen_en, light_en, fog_en, !s_nd2d);
     s_nd2d = 0;   /* 3DS-7c: the flag is per DRAW — never let the next replayed draw inherit it */
     return 1;
 }
@@ -5089,32 +5570,23 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
         case TGFX_NEAR_STRADDLE: s_near_strad++; break;
         default: break;
     }
-    /* The expansion is a pure function of the mesh (object-space raw values; the
-     * vertex shader does transform/lighting/fog per draw), so it is built ONCE per
-     * mesh and cached. Correctness rests on invalidation at the only points the
-     * source can change: tgfx_mesh_update_verts (morph destinations rewrite the
-     * retained verts through that API, and it frees this cache), tgfx_mesh_release
-     * (frees it with the mesh), and slot reuse (create memsets the record). The
-     * retained verts copy is backend-private, so no other writer exists. If the
-     * allocation fails, the old shared-scratch expansion below produces the same
-     * bytes for this draw - the cache is an optimisation, never a correctness
-     * dependency. Measured: staging 258 -> 234 ms (temple frame #94 A/B). */
+    /* The expansion is a pure function of the mesh (object-space raw values; the vertex shader does
+     * transform/lighting/fog per draw), so a static mesh keeps it resident in the linear heap and is
+     * drawn from there. Invalidation happens at the only points the source can change:
+     * tgfx_mesh_update_verts (morph destinations rewrite the retained verts through that API),
+     * tgfx_mesh_release, and slot reuse (create memsets the record). A mesh without a resident span
+     * is expanded into the shared scratch below, which produces the same bytes for this draw. */
     const float *exp = me->exp;
-    if (!exp) {
-        float *ne = (float *) malloc((size_t) ni * 10 * sizeof(float));
+    if (!exp && !me->noretain) {
+        C3dMesh *mw = (C3dMesh *) me;
+        float *ne = c3d_exp_alloc_lin(mw, ni);
         if (ne) {
-            for (k = 0; k < ni; k++) {
-                const TGfxVtxN64 *v = &me->verts[me->idx[k]];
-                float *d = &ne[k * 10];
-                d[0] = (float) v->x; d[1] = (float) v->y; d[2] = (float) v->z; d[3] = 1.0f;
-                d[4] = (float) v->s; d[5] = (float) v->t;
-                d[6] = (float) v->cn.rgba[0]; d[7] = (float) v->cn.rgba[1];
-                d[8] = (float) v->cn.rgba[2]; d[9] = (float) v->cn.rgba[3];
-            }
-            ((C3dMesh *) me)->exp = ne;
-            exp = ne;
+            c3d_expand(ne, me, ni);
+            GSPGPU_FlushDataCache(ne, (size_t) ni * 40);
+            mw->exp = ne; exp = ne;
         }
     }
+    if (exp) ((C3dMesh *) me)->exp_use = s_texpool_frame;
     if (!exp) {
         if (ni > s_exp_cap) {
             float *ne = (float *) realloc(s_exp, (size_t) ni * 10 * sizeof(float));
@@ -5142,7 +5614,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                    mp[8],mp[9],mp[10],mp[11], mp[12],mp[13],mp[14],mp[15]);
           plat3dsBootLog(lb); s_mplog++;
       } }
+    HWI_ZONE_BEGIN(mat);
     mi = c3d_native_stage_mat(mat, exp, ni, mp);
+    HWI_ZONE_END(mat);
     /* ★ 3DS-6 (iter 141): the shade census — see c3d_census_shade's block comment for why the residual's
      * shape (a mix to a constant, ceiling 124 vs 146) makes the SHADE INPUT the thing to count, not the
      * shading formula (that was checked term-for-term in iter 138 and is faithful). */
@@ -5358,8 +5832,15 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                        sc ? s_sc[0] : 0, sc ? s_sc[1] : 0, sc ? s_sc[2] : 0, sc ? s_sc[3] : 0);
               plat3dsBootLog(lb); s_vplog++;
           } }
-        if (!gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
-                                      vpx, vpy, vpw, vph, sc, mi)) {
+        int queued;
+        if (me->exp_raw && exp == me->exp) {
+            queued = gfx_citro3d_native_queue_retained(me->exp_first, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                                       vpx, vpy, vpw, vph, sc, mi);
+        } else {
+            queued = gfx_citro3d_native_queue(exp, ni, mp, 0xFFFFFFFFu, TGFX3DS_NATF_WORLD, NULL, 1.0f, 1.0f,
+                                              vpx, vpy, vpw, vph, sc, mi);
+        }
+        if (!queued) {
             if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native mesh: QUEUE REJECTED (cmd/vbo budget)");
         } else {
             static int s_ok;
@@ -5435,7 +5916,7 @@ void tgfx_c3d_apply_native_uv(const float *mp, float us, float vs, const void *t
     c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
     tgfx_c3d_program_bind_native();
     c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
-                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0);
+                      (const float (*)[4]) lights, 0.0f, 0.0f, 0, 0, 0, 0, 1);
 }
 
 /* ==================== 3DS-5(a): STEREO / REPLAY SELFTEST ====================
@@ -6160,7 +6641,9 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     /* Same request as the world path, same reason: the per-draw fog factor (plan mode 2) is a function
      * of THIS draw's vertices and mp, so the plan is staged after the expansion. */
     s_cen_frame_draw++;          /* keep the frame's draw ordinal unique across both transports */
+    HWI_ZONE_BEGIN(mat);
     mi = c3d_native_stage_mat(mat, s_exp, nv, mp);
+    HWI_ZONE_END(mat);
     if (!mi) {
         { extern int g_cfg_debug; static int s_nm;
           if (g_cfg_debug && s_nm < 4) {
@@ -6182,6 +6665,7 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
         return;
     }
+    HWI_COUNT(dyn, 1);
     { extern int g_cfg_debug; static int s_ok;
       if (g_cfg_debug && s_ok < 8) {
           char lb[160];

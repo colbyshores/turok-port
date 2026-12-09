@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "turok_hwinstr.h"
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
@@ -407,6 +408,68 @@ static int own_push(const void *owner, uint32_t handle, int kind)
     return 1;
 }
 
+/* OWNER-O1: open-addressed (linear probe) set of ledger indices keyed on (owner, kind, handle).
+ * Stores ledger index + 1 (0 = empty). Entries are only ever added at the tail (sref_push) or the
+ * whole ledger is compacted (tgfx_owner_release), which rebuilds the set, so no tombstones. The
+ * table doubles whenever the ledger reaches half its size (starts 2048 x uint16 = 4 KB). It used
+ * to be fixed at 2048 and ABANDON itself past 1024 entries, after which every adopt was a linear
+ * scan of the whole ledger: 2000-5000 entries in a real session, ~0.3 ms per draw late on the
+ * 3DS. It now stops only at OIDX_MAX (uint16 index limit), far past any measured ledger. */
+#define OIDX_MIN 2048                      /* power of two (R11: mask, not %) */
+#define OIDX_MAX 65536
+static unsigned short s_oidx_min[OIDX_MIN];
+static unsigned short *s_oidx = s_oidx_min;
+static unsigned s_oidx_n = OIDX_MIN;
+static int s_oidx_ok = 1;
+static unsigned oidx_slot(const void *owner, uint32_t handle, int kind)
+{
+    unsigned x = (unsigned)(size_t) owner >> 3;
+    x ^= handle * 0x9E3779B1u;
+    x ^= (unsigned) kind * 0x85EBCA6Bu;
+    x ^= x >> 15;
+    x *= 0x2C1B3C6Du;
+    x ^= x >> 13;
+    return x & (s_oidx_n - 1);
+}
+static void oidx_ins(int idx)
+{
+    unsigned h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
+    while (s_oidx[h]) h = (h + 1) & (s_oidx_n - 1);
+    s_oidx[h] = (unsigned short)(idx + 1);
+}
+static void oidx_add(int idx)
+{
+    if (!s_oidx_ok) return;
+    if ((unsigned) idx >= s_oidx_n / 2) {
+        unsigned nn = s_oidx_n * 2;
+        unsigned short *t = nn <= OIDX_MAX ? (unsigned short *) calloc(nn, sizeof *t) : NULL;
+        int i;
+        if (!t) { s_oidx_ok = 0; return; }
+        if (s_oidx != s_oidx_min) free(s_oidx);
+        s_oidx = t; s_oidx_n = nn;
+        for (i = 0; i < idx; i++) oidx_ins(i);
+    }
+    oidx_ins(idx);
+}
+static int oidx_has(const void *owner, uint32_t handle, int kind)
+{
+    unsigned h = oidx_slot(owner, handle, kind);
+    unsigned e;
+    while ((e = s_oidx[h]) != 0) {
+        const TGfxOwnerRef *r = &s_ownrefs[e - 1];
+        if (r->owner == owner && r->handle == handle && r->kind == (uint16_t) kind) return 1;
+        h = (h + 1) & (s_oidx_n - 1);
+    }
+    return 0;
+}
+static void oidx_rebuild(void)
+{
+    int i;
+    memset(s_oidx, 0, s_oidx_n * sizeof *s_oidx);
+    s_oidx_ok = 1;
+    for (i = 0; i < s_nown && s_oidx_ok; i++) oidx_add(i);
+}
+
 static int sref_push(const void *owner, uint32_t handle, int kind)
 {
     TGfxOwnerRef *a;
@@ -420,6 +483,7 @@ static int sref_push(const void *owner, uint32_t handle, int kind)
     s_ownrefs[s_nown].handle = handle;
     s_ownrefs[s_nown].kind   = (uint16_t) kind;
     s_nown++;
+    oidx_add(s_nown - 1);
     return 1;
 }
 
@@ -433,11 +497,18 @@ int tgfx_owner_adopt(int kind, uint32_t handle)
 {
     int i;
     if (handle == TGFX_NULL || s_cur_owner == NULL) return 0;
-    for (i = 0; i < s_nown; i++)
-        if (s_ownrefs[i].owner == s_cur_owner &&
-            s_ownrefs[i].handle == handle &&
-            s_ownrefs[i].kind == (uint16_t) kind)
-            return 0;
+    {
+        int found;
+        if (s_oidx_ok) {
+            found = oidx_has(s_cur_owner, handle, kind);
+        } else {
+            found = 0;
+            for (i = 0; i < s_nown; i++)
+                if (s_ownrefs[i].owner == s_cur_owner && s_ownrefs[i].handle == handle &&
+                    s_ownrefs[i].kind == (uint16_t) kind) { found = 1; break; }
+        }
+        if (found) return 0;
+    }
     /* On a ledger allocation failure report 1 (leak) rather than 0 (an unbalanced decrement
      * that could destroy an object another owner still references). */
     sref_push(s_cur_owner, handle, kind);
@@ -475,6 +546,7 @@ void tgfx_owner_release(const void *owner)
         }
     }
     s_nown = kept;
+    if (n) oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
     if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
     if (s_reslog > 0)
         fprintf(stderr, "[reslog] release #%d owner %p dropped: %d native resource(s) -> pending %d (ledger %d)\n",
@@ -1361,6 +1433,9 @@ static unsigned s_idxlog_frame;
  * able to name the frame; without it every readback in the run would have to be logged. */
 unsigned tgfx_native_frame_no(void) { return s_idxlog_frame; }
 
+/* Residency class request for the next tgfx_tex_create (turok_gfx.h). */
+int g_tgfx_tex_evictable;
+
 void tgfx_native_end_frame(void)
 {
     if (s_nearlog > 0 && s_nearcount.total) {
@@ -1445,16 +1520,10 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      turok_native_capture_state(&s_native_draws[s_native_count], st);
-      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+    HWI_ZONE_BEGIN(capture);
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
+    HWI_ZONE_END(capture);
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT STAGE (DL-BUILD) TIME, NOT AT REPLAY
      * TIME: the native modelview stack's top is this draw's modelview while the draw is being
      * staged, and replay only restores the captured values in stream order. */
@@ -1490,16 +1559,10 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      turok_native_capture_state(&s_native_draws[s_native_count], st);
-      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+    HWI_ZONE_BEGIN(capture);
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
+    HWI_ZONE_END(capture);
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1705,24 +1768,13 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         /* Resolve the pool address HERE, at consumption: the pool may have been
          * reallocated any number of times since this record was staged. */
         const TGfxVtxDyn *dv = &s_dynpool[s_native_draws[idx - 1].dyn_off];
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-          unsigned long long t0 = plat3dsTick();
-          tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
-                            &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
-          plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+        HWI_ZONE_BEGIN(stage);
         tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
                           &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
-#endif
+        HWI_ZONE_END(stage);
         return;
     }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+    HWI_ZONE_BEGIN(stage);
     tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
-#endif
+    HWI_ZONE_END(stage);
 }

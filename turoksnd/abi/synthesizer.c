@@ -40,6 +40,31 @@ extern u32 client_num, client_cnt, client_max, client_min;
 
 static s32 __nextSampleTime(ALSynth *drvr, ALPlayer **client);
 
+#ifdef TUROK_VOICES
+s32 __alVoiceFrameBase;
+#endif
+
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+/* Host diagnostics (TUROK_VOICESTATS, port/src/turok_voicestats.c): count the physical voices in
+ * use this frame. Voices freed during the frame are still on the lame list until collected. */
+extern int  turokVoiceStatsEnabled(void);
+extern void turokVoiceStatsFrame(int allocated, int playing);
+
+static void __voiceCensus(ALSynth *drvr)
+{
+    const ALLink *l;
+    int allocated = 0, playing = 0;
+
+    for (l = drvr->pAllocList.next; l; l = l->next) {
+        allocated++;
+        if (((const PVoice *)l)->envmixer.motion == AL_PLAYING) playing++;
+    }
+    for (l = drvr->pLameList.next; l; l = l->next)
+        allocated++;
+    turokVoiceStatsFrame(allocated, playing);
+}
+#endif
+
 /***********************************************************************
  * Synthesis driver public interfaces
  ***********************************************************************/
@@ -56,6 +81,13 @@ void alSynNew(ALSynth *drvr, ALSynConfig *c)
     ALParam     *params;
     ALParam     *paramPtr;
     
+#ifdef TUROK_VOICES
+    /* voice mode: physical voice i is voice-interface slot i (envmixer.vidx below), and the backends hold
+     * TUROK_VOICE_MAX of them (voice_soft.c, voice_3ds.c); the game asks for MAX_VOICES*2, which
+     * src/PR/tengine/audio.c asserts fits */
+    if (c->maxPVoices > TUROK_VOICE_MAX)
+        c->maxPVoices = TUROK_VOICE_MAX;
+#endif
     drvr->head            = NULL;
     drvr->numPVoices      = c->maxPVoices;
     drvr->curSamples      = 0;
@@ -121,6 +153,9 @@ void alSynNew(ALSynth *drvr, ALSynConfig *c)
         alEnvmixerParam(&pv->envmixer, AL_FILTER_SET_SOURCE, &pv->resampler);
 
         alAuxBusParam(drvr->auxBus, AL_FILTER_ADD_SOURCE, &pv->envmixer);
+#ifdef TUROK_VOICES
+        pv->envmixer.vidx = i;
+#endif
         
         pv->channelKnob   = (ALFilter *)&pv->envmixer;
     }
@@ -193,6 +228,10 @@ Acmd *alAudioFrame(Acmd *cmdList, s32 *cmdLen, s16 *outBuf, s32 outLen)
     PROFILE_AUD(client_num, client_cnt, client_max, client_min);
 #endif
 
+#ifdef TUROK_VOICES
+    __alVoiceFrameBase = drvr->curSamples;
+#endif
+
     /*
      * Now build the command list in small chunks
      */
@@ -216,6 +255,16 @@ Acmd *alAudioFrame(Acmd *cmdList, s32 *cmdLen, s16 *outBuf, s32 outLen)
                 
     }
     *cmdLen = (s32) (cmdlEnd - cmdList);
+
+#ifdef TUROK_VOICES
+    if (AL_VOICE_MODE())
+        __voiceFrameEnd(drvr);
+#endif
+
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+    if (turokVoiceStatsEnabled())
+        __voiceCensus(drvr);
+#endif
 
     _collectPVoices(drvr); /* collect free physical voices */
     

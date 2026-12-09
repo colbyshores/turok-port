@@ -448,8 +448,14 @@ void turokAudioManagerBuild(TurokAudioJob *job)
 	UpdateWorldSound();
 }
 
+/* AUDIO-HW voice backend (port/include/turok_voice.h; not included here: it pulls in <string.h>) */
+extern int g_turokVoiceActive;
+extern void turokVoiceFrame(int nSamples);
+
 void turokAudioManagerMix(const TurokAudioJob *job)
 {
+	if (g_turokVoiceActive)
+		turokVoiceFrame(job->nSamples);		/* the voices' dry and effects buses, which the list loads */
 	if (job->nCmds > 0)
 		turokAudioMixer((Acmd *) job->list, job->nCmds, job->out, job->nSamples);
 	audioSetNextBuffer(job->out, job->nSamples << 2);   /* stereo s16: bytes = samples * 4 */

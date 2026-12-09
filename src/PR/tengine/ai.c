@@ -9,6 +9,9 @@
 #endif
 
 #include "ai.h"
+#ifdef PLATFORM_PORT
+#include "turok_env.h"   /* turokEnv() debug switches */
+#endif
 #include "aistand.h"
 #include "romstruc.h"
 #include "tengine.h"
@@ -1869,17 +1872,17 @@ void AI_Advance(CGameObjectInstance *pMe)
 	pPlayer = CEngineApp__GetPlayer(GetApp());
 
 #ifdef PLATFORM_PORT
-	/* TUROK_KILLALL: kill every active enemy from frame 100 (repro the regenerate/respawn loop). */
-	{ extern char *getenv(const char*); extern int atoi(const char*); extern DWORD game_frame_number; static int ka=-2; static int kn=0;
-	  if(ka==-2){const char*e=getenv("TUROK_KILLALL");ka=(e&&atoi(e))?1:0;}
+	/* TUROK_KILLALL (switches read through the turok_env.h table, read once): kill every active enemy from frame 100 (repro the regenerate/respawn loop). */
+	{ extern int atoi(const char*); extern DWORD game_frame_number; static int ka=-2; static int kn=0;
+	  if(ka==-2){const char*e=turokEnv(TENV_KILLALL);ka=(e&&atoi(e))?1:0;}
 	  if(ka && pMe!=pPlayer && game_frame_number>=130 && game_frame_number<=160 && AI_GetDyn(pMe)->m_Health>0){
-	    if(getenv("TUROK_REGENLOG") && kn<30){ kn++; extern int fprintf(void*,const char*,...); extern void *stderr;
+	    if(turokEnv(TENV_REGENLOG) && kn<30){ kn++; extern int fprintf(void*,const char*,...); extern void *stderr;
 	      fprintf(stderr,"[KILL] frame=%u type=%d regen=%d hp=%d\n",(unsigned)game_frame_number,
 	        (int)CGameObjectInstance__TypeFlag(pMe),(int)AI_GetDyn(pMe)->m_Regenerate,(int)AI_GetDyn(pMe)->m_Health); }
 	    AI_GetDyn(pMe)->m_Health=0; } }
 	/* TUROK_REGENSTATE: trace a regenerated enemy's combat state over time (does it fight or stay passive?). */
-	{ extern char *getenv(const char*); extern DWORD game_frame_number; static int rsn=0;
-	  if(getenv("TUROK_REGENSTATE") && (AI_GetDyn(pMe)->m_dwStatusFlags & AI_REGENERATE)
+	{ extern DWORD game_frame_number; static int rsn=0;
+	  if(turokEnv(TENV_REGENSTATE) && (AI_GetDyn(pMe)->m_dwStatusFlags & AI_REGENERATE)
 	     && (game_frame_number%15)==0 && rsn<300){ rsn++; extern int fprintf(void*,const char*,...); extern void *stderr;
 	    fprintf(stderr,"[REGENST] f=%u type=%d agit=%d hp=%d vis=%d gone=%d sf=0x%x sf2=0x%x appear=%.1f itimer=%.2f t1=%.2f\n",
 	      (unsigned)game_frame_number,(int)CGameObjectInstance__TypeFlag(pMe),(int)AI_GetDyn(pMe)->m_Agitation,

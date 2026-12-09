@@ -212,6 +212,7 @@ int  audioThreadActive(void) { return s_active; }
 /* Deliver a signal to the audio thread (used by the watchdog to backtrace it on a freeze: when the
  * main thread is stuck on audioSynthLock, the audio thread is the one holding it + looping). */
 #include <signal.h>
+#include "turok_env.h"
 void audioThreadSignal(int sig) { if (s_active) pthread_kill(s_thr, sig); }
 
 /* The single seam later stages swap. S1: a 440Hz tone / silence -> audioSetNextBuffer.
@@ -287,12 +288,29 @@ static void *audioThreadMain(void *arg)
     return NULL;
 }
 
+/* TUROK_AUDIO_LOCKSTEP=n (headless A/B captures): no audio thread; the game thread makes n synth
+ * frames (1 or unset n: 2, i.e. 736 samples ~ one 30 Hz tick) after each presented frame, so a capture depends
+ * only on the game's own (deterministic) timeline, never on thread scheduling or the wall clock. */
+static int s_lockstep = 0;
+
+void audioLockstepFrame(void)
+{
+    int i;
+    for (i = 0; i < s_lockstep; i++) { audio_synth_frame(); audioEndFrame(); }
+}
+
 void audioThreadStart(void)
 {
     const char *e;
     pthread_mutexattr_t attr;
 
     if (s_active) return;
+    e = turokEnv(TENV_AUDIO_LOCKSTEP);
+    if (e && atoi(e) != 0) {
+        s_lockstep = atoi(e) > 1 ? atoi(e) : 2;
+        fprintf(stderr, "[audio] lockstep: %d synth frames per presented frame, no audio thread\n", s_lockstep);
+        return;
+    }
     e = getenv("TUROK_AUDIO_THREAD");   if (e && atoi(e) == 0) { fprintf(stderr, "[audio] thread disabled (TUROK_AUDIO_THREAD=0)\n"); return; }
     e = getenv("TUROK_AUDIO_TESTTONE"); s_testtone = (e && atoi(e)) ? 1 : 0;
     e = getenv("TUROK_AUDIO_QUEUE");    if (e && atoi(e) > 0) s_queue_limit = atoi(e);

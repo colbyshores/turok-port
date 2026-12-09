@@ -191,6 +191,74 @@ on PC.
   precedent.
 - **Ordering:** this lands with texture-series M3 (the lookup seam) and M4 (512×512 dims), after R0.
 
+### 4.2 Texture residency architecture (3DS; decided 2026-12-08)
+
+**Why.** On the Old 3DS appliance a 15-minute intro→attract loop exhausted the linear heap: every texture
+is uploaded as RGBA8 padded to POT (4–8× the N64 4/8/16-bit source), and a GPU texture lived as long as
+its owning cart-cache entry (3DS pool 4 MB vs the N64's 1.45 MB). Uploads failed, draws without a texture
+were skipped (world and enemies vanished), and failed decodes were retried every frame. Not a leak: host
+ownership is balanced. The 512² HD pack multiplies the pressure, so residency is designed once, for both.
+
+**Memory map.**
+
+| Region | Holds | Notes |
+|---|---|---|
+| VRAM (6 MB) | Render targets only: top L/R colour + depth, R3 shadow map, R4 water target | `C3D_RenderTargetCreateFromTex` needs VRAM; MDK measured no gain from VRAM textures while CPU-bound. No textures here. |
+| Linear heap (FCRAM, GPU-visible) | Fixed: command buffers, streaming VBO. Budgeted: retained meshes (≤ 2 MB, c1b371e), **texture pool** (the rest minus a 2 MB safety reserve) | The PICA reads FCRAM directly; the limit is how much FCRAM the linear heap gets. |
+| Main heap / .bss | Game pool (4 MB), audio, malloc | Reclaim the ≈ 5.4 MB of `.bss` that only serves deleted routes (pristine Q2), so it moves to the linear heap. |
+
+Grow the app region: ship the CIA with the extended-memory flag (≈ 80 MB on Old 3DS instead of ≈ 64 MB).
+The netload 3dsx keeps working with whatever the stub's memory mode gives; the texture budget is computed
+at boot from `linearSpaceFree()`, never hard-coded.
+
+**One residency manager for every GPU texture.** Each entry records:
+
+| Field | Meaning |
+|---|---|
+| key | `turokNativeTexKey` / content hash (shared by original and HD) |
+| source | `ORIG`: rehydrated through the texture loader (it re-supplies texels on every use); `HD`: pack offset per mip |
+| class | `evictable` (world textures) or `pinned` (HUD ring, fonts, shadow, render-target textures, self-test) |
+| format, resident mip range, bytes | bytes are priced at the uploaded format, chain included (+33 %) |
+| last use | render frame of the last staged draw (one store per draw) |
+
+Rules:
+1. **Admission by budget.** An upload happens only if it fits the pool. Otherwise evict least-recently-used
+   evictable textures (never one stamped this frame or last frame: GPU in flight under SYNCDRAW) until it fits.
+2. **Eviction frees only the GPU image.** The slot, handle, owner refs and key stay; the next use re-uploads.
+3. **The original is the floor.** A draw is never skipped for lack of a texture: if the HD copy is not
+   resident, the original is used; an evicted original is rehydrated synchronously (decode + upload, small).
+   A counter of untextured draws must stay 0 in every soak.
+4. **HD residency is per mip.** The pack stores each chain smallest-first, so a partial read is already a
+   valid, lower-resolution texture. Under pressure, drop the top mip of least-recently-used HD textures
+   before evicting anything whole (512² ETC1 + chain ≈ 171 KB; ETC1A4 ≈ 341 KB; one mip down ≈ ¼ of that).
+5. **Replace, never add (§4.1).** When an HD texture is resident at its full chain, the original's GPU image
+   is freed; its slot stays as the fallback.
+6. **Page-in through the shared asset worker (perf item 11 stage C).** The worker reads pack bytes from SD
+   into linear staging (ETC1 is pre-tiled, so upload is `C3D_TexInit` + `memcpy`); publication happens on the
+   main thread at the frame boundary, like cart blocks.
+7. **Formats.** Originals move to R1 16-bit (RGB565 / RGBA5551 / RGBA4 / LA) — half the bytes, after an
+   owner look-test. HD stays ETC1 / ETC1A4 with gaussian mips and the non-square cap at 16.
+8. **PC mirrors the model** with BC7/KTX2: the same entry fields, a VRAM budget instead of the linear pool,
+   and the Original/1K/2K/4K option implemented as a mip-skip at upload.
+
+**Proof and gates.**
+- Stress mode: evict every evictable texture not used in the current frame, every frame. Output must be
+  identical to normal (rehydration is exact).
+- Soak gate before any owner build: 15-minute intro→attract loop from a cold boot, no input, plus 10 minutes
+  of scripted gameplay at a heavy warp. Free linear heap returns to the same level each attract cycle (no
+  drift), zero failed uploads, zero untextured draws, texture-load time flat across cycles.
+- A compact `[memw]` line every 600 frames (free linear, live/GPU textures, retained KB, OOM, evictions).
+
+**Phasing.**
+
+| Step | Content | Status |
+|---|---|---|
+| T0 | LRU eviction of GPU images + rehydration + stress identity + `[memw]` (perf item 35) | in progress |
+| T1 | Fold eviction, pins, byte accounting and the retained-mesh budget into one residency module | next |
+| T2 | R1 16-bit originals | after owner look-test |
+| T3 | Memory map: `.bss` reclaim (pristine Q2, pulled earlier), CIA extended-memory flag | after T1 |
+| T4 | HD pack: smallest-first mip storage, worker page-in, per-mip residency, replace-not-add; PC BC7 path | after 60 fps (§0) |
+
 ## 5. R3: sun shadow map (MDK single-pass recipe)
 
 MDK's sun shadow is the reference: vault `30-architecture/patterns/pica200-shadow-texture-folded-into-the-lit-draw.md`,

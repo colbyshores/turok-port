@@ -29,6 +29,7 @@
 #include "cammodes.h"
 #include "bossflgs.h"
 #include "persist.h"
+#include "turok_hwinstr.h"
 
 extern	int	WeaponOrder[] ;
 extern	int	RequestorMode ;
@@ -1857,7 +1858,9 @@ void CEngineApp__DrawGAME(CEngineApp *pThis)
 				goto skip_hud;
 		}
 #endif
+		HWI_ZONE_BEGIN(hud);
 		COnScreen__Draw(&pThis->m_OnScreen, &pThis->m_pDLP);
+		HWI_ZONE_END(hud);
 #ifdef PLATFORM_PORT
 	skip_hud: ;
 #endif
@@ -4551,14 +4554,9 @@ void CEngineApp__Main(CEngineApp *pThis)
 						if (nDisplayLists)
 						{
 							nDisplayLists--;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-							{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimAdd(unsigned long long);
-							  unsigned long long t0 = plat3dsTick();
-							  CEngineApp__UpdateGAME(pThis) ;
-							  plat3dsHwSimAdd(plat3dsTick() - t0); }
-#else
+							HWI_ZONE_BEGIN(sim);
 							CEngineApp__UpdateGAME(pThis) ;
-#endif
+							HWI_ZONE_END(sim);
 							CEngineApp__UpdateFade(pThis) ;
 						}
 						break;
@@ -4674,14 +4672,9 @@ void CEngineApp__Main(CEngineApp *pThis)
 						rmonPrintf("%x: RCP task complete\n", pFrameData);
 #endif
 						//nDisplayLists++;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-						{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimBAdd(unsigned long long);
-						  unsigned long long t0 = plat3dsTick();
-						  CEngineApp__UpdateGAME(pThis) ;
-						  plat3dsHwSimBAdd(plat3dsTick() - t0); }
-#else
+						HWI_ZONE_BEGIN(simB);
 						CEngineApp__UpdateGAME(pThis) ;
-#endif
+						HWI_ZONE_END(simB);
 						CEngineApp__UpdateFade(pThis) ;
 
 						if (pThis->m_Mode == MODE_GALLERY)
@@ -4992,9 +4985,7 @@ void CEngineApp__NewLife(CEngineApp *pThis)
 
 void CEngineApp__UpdateGAME(CEngineApp *pThis)
 {
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	{ extern void plat3dsHwMarkUpdate(void); plat3dsHwMarkUpdate(); }
-#endif
+	HWI_MARK(update, 0);
 #ifdef PLATFORM_PORT
 	/* render-interpolation state: the player's true pos+yaw at the last two logic ticks. The render draws
 	 * the player (and thus the camera that follows it + the 1st-person weapon) at lerp(prev,cur,alpha) so
@@ -5018,18 +5009,11 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * player's collision. (The Collision3 entry guard still covers the same-frame window before this.) */
 	{ CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
 	  if (_pl && PORT_REGION_BAD(_pl->ah.ih.m_pCurrentRegion)) {
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimRegAdd(unsigned long long);
-	      unsigned long long t0 = plat3dsTick();
-	      TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
-	      _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
-	      TUROK_TRACE("A: per-frame re-acquire done");
-	      plat3dsHwSimRegAdd(plat3dsTick() - t0); }
-#else
+	    HWI_ZONE_BEGIN(simR);
 	    TUROK_TRACE("A: per-frame re-acquire (region bad) -> NearestRegion");
 	    _pl->ah.ih.m_pCurrentRegion = CScene__NearestRegion(&pThis->m_Scene, &_pl->ah.ih.m_vPos);
 	    TUROK_TRACE("A: per-frame re-acquire done");
-#endif
+	    HWI_ZONE_END(simR);
 	  } }
 #endif
 
@@ -5152,7 +5136,8 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * Render at TUROK_FPS but advance the LOGIC only at TUROK_TICK_FPS (default 30): on render-only
 	 * frames the frame-pump clears g_turok_logic_tick and we freeze the step so the frame just
 	 * re-presents the same state. (port/src/os_shim.c owns the timing.) */
-	{ extern int g_turok_logic_tick; extern int g_turok_tex_anim_frame; if (!g_turok_logic_tick) frame_increment = 0.0; else { g_turok_anim_step = frame_increment; g_turok_tex_anim_frame++; } }
+	{ extern int g_turok_logic_tick; extern int g_turok_tex_anim_frame; extern unsigned long g_turok_step_fields;
+	  if (!g_turok_logic_tick) frame_increment = 0.0; else { g_turok_anim_step = frame_increment; g_turok_tex_anim_frame++; g_turok_step_fields += nNextFields; } }
 #endif
 
 	// Process player controller values
@@ -5164,22 +5149,12 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 
 	// Update turok
 	if ((pThis->m_bPause==FALSE) && (pThis->m_Warp == WARP_NOT_WARPING) && (pThis->m_Death == DEATH_NOT_DIEING) &&(pThis->m_bTraining ==FALSE))
-	#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimTurokAdd(unsigned long long);
-	  unsigned long long t0 = plat3dsTick();
-	  CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
-	  plat3dsHwSimTurokAdd(plat3dsTick() - t0);
-	  { extern void plat3dsBootLog(const char *);
-	    CGameObjectInstance *_pl = CEngineApp__GetPlayer(pThis);
-	    if (_pl && (game_frame_number % 120) == 0) { char cb[192];
-	      snprintf(cb, sizeof cb, "[campos] f=%d ppos=(%.1f,%.1f,%.1f) cam=(%.1f,%.1f,%.1f) mode=%d rotY=%.3f",
-		(int)game_frame_number, _pl->ah.ih.m_vPos.x, _pl->ah.ih.m_vPos.y, _pl->ah.ih.m_vPos.z,
-		pThis->m_Camera.m_vPos.x, pThis->m_Camera.m_vPos.y, pThis->m_Camera.m_vPos.z,
-		(int)pThis->m_Camera.m_Mode, (double)_pl->m_RotY);
-	      plat3dsBootLog(cb); } } }
-#else
-	CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
-#endif
+	{
+		HWI_ZONE_BEGIN(simT);
+		CTMove__UpdateTurokInstance(pCTMove, pThis, pCTControl);
+		HWI_ZONE_END(simT);
+		HWI_MARK(campos, pThis);
+	}
 
 #ifdef PLATFORM_PORT
 	/* PC/3DS mouse-look (HELD, not spring): the SDL2/hid backend feeds per-frame look deltas in radians
@@ -5336,17 +5311,10 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	}
 #endif
 
-	/* 3DS harness: simC (camera: follow + collision update). */
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimCamAdd(unsigned long long);
-	  unsigned long long t0 = plat3dsTick();
-	  CEngineApp__SetCameraToTurok(pThis);
-	  CCamera__Update(&pThis->m_Camera) ;
-	  plat3dsHwSimCamAdd(plat3dsTick() - t0); }
-#else
+	HWI_ZONE_BEGIN(simC);
 	CEngineApp__SetCameraToTurok(pThis);
 	CCamera__Update(&pThis->m_Camera) ;
-#endif
+	HWI_ZONE_END(simC);
 #ifdef PLATFORM_PORT
 	/* PORT (death fall-through fix, corrected): the death/resurrect cinematic respawns the player but leaves
 	 * m_pCurrentRegion pointing at a VALID-but-WRONG region — one whose pointer passes PORT_REGION_BAD yet
@@ -5382,20 +5350,12 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	CEngineApp__UpdateCameraAttributes(pThis);
 
 
-	// Start tasks (harness simG: NOTE scSendCommand runs turokGfxRun synchronously,
-	// so this nests replay+end; true pre-render logic = simB - replay - end)
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimGfxAdd(unsigned long long);
-	  unsigned long long t0 = plat3dsTick();
-	  pFrameData = CEngineApp__CreateGraphicsTask(pThis);
-	  pFrameData->m_nPredictFields = nNextFields;
-	  CEngineApp__SendGraphicsTask(pThis, pFrameData);
-	  plat3dsHwSimGfxAdd(plat3dsTick() - t0); }
-#else
+	// Start tasks (the simG zone nests replay+end: SendGraphicsTask renders synchronously)
+	HWI_ZONE_BEGIN(simG);
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;
 	CEngineApp__SendGraphicsTask(pThis, pFrameData);
-#endif
+	HWI_ZONE_END(simG);
 
 #ifdef PLATFORM_PORT
 	/* restore the player's exact logic pos/yaw/pitch + head offsets + ground quat after the interpolated render */
@@ -5415,14 +5375,11 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * N64/3DS 30Hz (the 3DS locks fps=tick=30, which is exactly why it's clean). Hold the synthLock across the
 	 * alCSP* / event-queue mutations vs the audio thread. On render-only frames (FPS>TICK) skip entirely. */
 	{ extern void audioSynthLock(void); extern void audioSynthUnlock(void); extern void DoSeqFades(void); extern int g_turok_logic_tick;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	  if (g_turok_logic_tick) { extern unsigned long long plat3dsTick(void); extern void plat3dsHwSimMusAdd(unsigned long long);
-	    unsigned long long t0 = plat3dsTick();
+	  if (g_turok_logic_tick) {
+	    HWI_ZONE_BEGIN(simM);
 	    audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock();
-	    plat3dsHwSimMusAdd(plat3dsTick() - t0); } }
-#else
-	  if (g_turok_logic_tick) { audioSynthLock(); UpdateSeq(); DoSeqFades(); audioSynthUnlock(); } }
-#endif
+	    HWI_ZONE_END(simM);
+	  } }
 #else
 	UpdateSeq();
 #endif
@@ -5487,6 +5444,9 @@ void CEngineApp__PrepareFrame(CEngineApp *pThis, int nMinimumFields)
 
 
 	nNextFields = CALC_FRAMERATE(nMinimumFields);
+#ifdef PLATFORM_PORT
+	{ extern unsigned long g_turok_step_fields; g_turok_step_fields += nNextFields; }   /* realstep: the step taken (os_shim.c) */
+#endif
 
 //	frame_increment = nNextFields/(float) FRAME_RATE;
 	frame_increment = REFRESHES_TO_FRAME_INC(nNextFields, refresh_rate);

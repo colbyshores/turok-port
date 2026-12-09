@@ -75,8 +75,14 @@
 *.idb
 *.pdb
 *.lnk
+# every out-of-tree build directory, anchored so turoksnd/abi/buildss/ stays tracked
+/build/
+/build-*/
+/build_*/
 build_port/
 build_3ds/
+# gprof output
+gmon.out
 /turok
 /turok_crash.log
 
@@ -97,6 +103,11 @@ src/PR/tengine/dis.tx
 src/PR/tengine/temp
 src/PR/tengine/temp.txt
 src/PR/tengine/tengine
+
+# --- runtime files the game writes next to the binary ---
+/turok.cfg
+/turok.dev.cfg
+/turok.pak
 
 # --- Editor / OS noise ---
 .DS_Store
@@ -132,3 +143,6 @@ docs/gbi-free/statetrace/
 # --- hardware authorisation gate (owner-created; see tools/hw_guard.sh) ---
 # ONLY Cole creates run-data/HARDWARE_ALLOWED. Never commit it; it is a local gate.
 run-data/
+
+# --- Voice pack (built from the owner's ROM by tools/build_voicepack.sh) ---
+/voicepack/

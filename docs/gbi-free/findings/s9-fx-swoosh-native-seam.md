@@ -74,7 +74,7 @@ unfogged, two-sided — the GBI form clears `G_LIGHTING|G_CULL_BACK|G_TEXTURE_GE
   coverage (that path paints a fixed colour per *mesh* id, and staged dynamic draws have no mesh id —
   `tgfx_dyn_draw` in `port/src/tgfx_gl.c:1825` bypasses `draw_mesh_mvp` entirely). A flat-colour tint on the
   staged vertices is the cheapest way to answer "did this seam draw pixels, and which ones".
-- Evidence for §2/§3 of `GBI_FREE_SPEC.md`: "S8/S9 ride the S2 marker" now has a second, structurally harder
+- Evidence for §2/§3 of `docs/GBI_FREE_SPEC.md`: "S8/S9 ride the S2 marker" now has a second, structurally harder
   instance. The marker transport's cost is not the vertex count; it is that the marker is only valid while
   exactly one CPU-side matrix governs the draw.
 

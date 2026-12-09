@@ -33,6 +33,7 @@ _Static_assert((int) TGFX_RM_PASS_CLD_SURF_2D == G_RM_PASS__G_RM_CLD_SURF2,
 #endif
 
 #include "debug.h"
+#include "turok_hwinstr.h"
 
 /* Todo 9 (GBI-free): matrix/pop emits. DL=1 keeps the GBI word (the walk feeds the
  * native stack); DL=0 feeds the native stack directly at build time and each staged
@@ -1084,18 +1085,12 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 
 
 	dlistRemain = GLIST_LEN - (((DWORD)*ppDLP) - ((DWORD)CEngineApp__GetFrameData(GetApp())->m_pDisplayList))/sizeof(Gfx);
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-	extern unsigned long long plat3dsTick(void); extern void plat3dsHwDrawPartAdd(unsigned long long);
-	unsigned long long t0dp = plat3dsTick();
-#define HWDP_DONE plat3dsHwDrawPartAdd(plat3dsTick() - t0dp)
-#else
-#define HWDP_DONE do {} while (0)
-#endif
+	HWI_ZONE_BEGIN(drawp);
 	if (dlistRemain < DISPLAY_LIST_RESERVE_FRONTEND)
-		{ HWDP_DONE; return; }
+		{ HWI_ZONE_END(drawp); return; }
 
 	if (nPart < 0)
-		{ HWDP_DONE; return; }
+		{ HWI_ZONE_END(drawp); return; }
 
 	CIndexedSet__ConstructFromRawData(&isGeometry,
 												 CCacheEntry__GetData(pThis->m_pceGeometry),
@@ -1136,14 +1131,9 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 				pbSection = CIndexedSet__GetBlock(&isPart, cSection);
 				CIndexedSet__ConstructFromRawData(&isSection, pbSection, FALSE);
 
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-				{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwDrawSectAdd(unsigned long long);
-				  unsigned long long t0 = plat3dsTick();
-				  CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
-				  plat3dsHwDrawSectAdd(plat3dsTick() - t0); }
-#else
+				HWI_ZONE_BEGIN(draws);
 				CGeometry__DrawSection(pThis, ppDLP, &isSection, pCache, Inter, Better, nFrame);
-#endif
+				HWI_ZONE_END(draws);
 
 				CIndexedSet__Destruct(&isSection);
 			}
@@ -1158,8 +1148,7 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 
 	CIndexedSet__Destruct(&isGeometry);
 	CIndexedSet__Destruct(&isNodes);
-	HWDP_DONE;
-#undef HWDP_DONE
+	HWI_ZONE_END(drawp);
 }
 
 void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
@@ -1209,16 +1198,10 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	if (pGameSect->m_TextureLoader.m_rpTextureSet)
 	{
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-		{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexReqAdd(unsigned long long);
-		  unsigned long long t0 = plat3dsTick();
-		  if (!CTextureLoader__RequestTextureSet(&pGameSect->m_TextureLoader, pCache, "Geometry Texture"))
-			{ plat3dsHwTexReqAdd(plat3dsTick() - t0); return; }
-		  plat3dsHwTexReqAdd(plat3dsTick() - t0); }
-#else
+		HWI_ZONE_BEGIN(texr);
 		if (!CTextureLoader__RequestTextureSet(&pGameSect->m_TextureLoader, pCache, "Geometry Texture"))
-			return;
-#endif
+			{ HWI_ZONE_END(texr); return; }
+		HWI_ZONE_END(texr);
 
 		CTextureLoader__GetTextureInfo(&pGameSect->m_TextureLoader, &textureInfo);
 
@@ -1231,18 +1214,29 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			 * looked frozen/shimmering. Guard a 0 m_PlaybackSpeed (would divide by zero). */
 			extern int g_turok_tex_anim_frame;
 			int _ps = textureInfo.m_pFormat->m_PlaybackSpeed;
-			if (_ps < 1) _ps = 1;
-			nFrame = g_turok_tex_anim_frame / _ps;
+			if (_ps <= 1)	/* 0 is clamped to 1, and x/1 == x: skip the ARM11 software divide */
+				nFrame = g_turok_tex_anim_frame;
+			else
+				nFrame = g_turok_tex_anim_frame / _ps;
 		}
 #else
 			nFrame = game_frame_number/textureInfo.m_pFormat->m_PlaybackSpeed;
 #endif
 
+#ifdef PLATFORM_PORT
+		/* x % 1 == 0 for any x: skip the ARM11 software divide for single-bitmap/palette textures. */
+		nBitmap = (textureInfo.m_nBitmaps == 1) ? 0 : nFrame % textureInfo.m_nBitmaps;
+		if (textureInfo.m_nPalettes)
+			nPalette = (textureInfo.m_nPalettes == 1) ? 0 : nFrame % textureInfo.m_nPalettes;
+		else
+			nPalette = 0;
+#else
 		nBitmap = nFrame % textureInfo.m_nBitmaps;
 		if (textureInfo.m_nPalettes)
 			nPalette = nFrame % textureInfo.m_nPalettes;
 		else
 			nPalette = 0;
+#endif
 
 		if (pGameSect->m_dwMatFlags & MATERIAL_REFLECT_MAP)
 		{
@@ -1275,22 +1269,13 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 		/* Identity-decode + RNC-inflate split (exp/game-split): which half of the
 		 * texture path owns the DrawSection bucket. */
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-		{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexDecAdd(unsigned long long);
-		  unsigned long long t0 = plat3dsTick();
-		  CTextureLoader__LoadTexture(&pGameSect->m_TextureLoader, ppDLP,
-											 nBitmap, nPalette,
-											 multU, multV,
-											 tileU, tileV,
-											 G_TX_NOLOD);
-		  plat3dsHwTexDecAdd(plat3dsTick() - t0); }
-#else
+		HWI_ZONE_BEGIN(texd);
 		CTextureLoader__LoadTexture(&pGameSect->m_TextureLoader, ppDLP,
 											 nBitmap, nPalette,
 											 multU, multV,
 											 tileU, tileV,
 											 G_TX_NOLOD);
-#endif
+		HWI_ZONE_END(texd);
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
 		{
 			turokEmitTexLod(*ppDLP, G_TL_LOD);

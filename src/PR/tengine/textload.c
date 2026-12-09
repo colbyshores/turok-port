@@ -9,6 +9,7 @@
 #include "dlists.h"
 
 #include "debug.h"
+#include "turok_hwinstr.h"
 
 #include "tgfx_texbake.h"    /* Phase 5b: the decoded-texture bake lookup (no-op when inactive) */
 
@@ -344,43 +345,71 @@ static void turokNativeBakeDump(const char *pDir,
 	        nNumBitmaps, nNumPalettes);
 }
 
-/* Identity decode cache (exp/game-split step 2): the ROM content behind
- * (textureSet, bitmap, palette) is static — animation cycles bitmap INDICES,
- * never mutates bytes in place (the palette R/B version-swap runs once inside
- * Decompress, before the first decode). So the RGBA this function produces is
- * a pure function of its inputs, and re-decoding it ~200x/frame is pure waste.
- * The cache is keyed by ROM identity (survives cart-cache evict+reload, since
- * the bytes are the same); a miss re-decodes and stores. Eviction only costs
- * a re-decode — never correctness. 256-entry ring (~2-4MB live; the full
- * population does not need to fit). Byte-identical output by construction. */
+/* Identity cache: the ROM content behind (textureSet, bitmap, palette) is static (animation cycles
+ * bitmap INDICES and never mutates bytes in place; the palette R/B version-swap runs once inside
+ * Decompress, before the first decode), so the decode and its content hash are a pure function of
+ * that identity. The cache maps the identity to the content hash. A known identity whose image the
+ * backend still holds needs no decode: the hash alone names the texture. Anything else decodes.
+ * The entries hold no texels: the backend's image is the only copy. Cached texel blocks of mixed
+ * size, replaced in ring order, split the allocator's free space into holes smaller than a 64x64
+ * decode, after which every decode buffer and every registry growth fails.
+ * MEASURED 2026-12-08, emulator with the Old 3DS heap split (10 MB malloc heap): 4.9 MB free, largest block 15 KB.
+ * A ring: a full cache forgets its oldest identity, which costs one decode on its next use. */
 #define TUROK_TXIDC_N 256
-typedef struct { const void *set; int bmp, pal, w, h, fmt; BYTE *rgba; unsigned nbytes; uint64_t hash; } TurokTxidcEntry;
+typedef struct { const void *set; int bmp, pal, w, h, fmt; uint64_t hash; int used; } TurokTxidcEntry;
 static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
 static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls, s_texCalls;
+/* TXIDC-O1: open-hashed index over s_txidc. 512 buckets x uint16 head + 256 x uint16 next =
+ * 1.5 KB static. Entries are linked while (and only while) they are used. The chain walk keeps
+ * the minimum matching index (chains are ~0.5 long). */
+#define TUROK_TXIDC_B 512                 /* power of two (R11: mask, not %) */
+static unsigned short s_txidc_head[TUROK_TXIDC_B];   /* 1-based entry index, 0 = empty */
+static unsigned short s_txidc_nx[TUROK_TXIDC_N];     /* 1-based next in chain */
+static unsigned turokTxidcBucket(const void *set, int bmp, int pal, int w, int h, int fmt)
+{
+    unsigned x = (unsigned)(size_t)set >> 3;
+    x ^= (unsigned)bmp * 0x9E3779B1u;
+    x ^= (unsigned)pal * 0x85EBCA6Bu;
+    x ^= (unsigned)(w * 61 + h) * 0xC2B2AE35u;
+    x ^= (unsigned)fmt * 0x27D4EB2Fu;
+    x ^= x >> 15;
+    return x & (TUROK_TXIDC_B - 1);
+}
+static void turokTxidcUnlink(unsigned i)
+{
+    unsigned short *pp = &s_txidc_head[turokTxidcBucket(s_txidc[i].set, s_txidc[i].bmp,
+        s_txidc[i].pal, s_txidc[i].w, s_txidc[i].h, s_txidc[i].fmt)];
+    while (*pp) {
+        if (*pp - 1 == (int)i) { *pp = s_txidc_nx[i]; break; }
+        pp = &s_txidc_nx[*pp - 1];
+    }
+    s_txidc_nx[i] = 0;
+}
 static TurokTxidcEntry *turokTxidcLookup(const void *set, int bmp, int pal, int w, int h, int fmt)
 {
-    unsigned i;
-    for (i = 0; i < TUROK_TXIDC_N; i++)
-        if (s_txidc[i].rgba && s_txidc[i].set == set && s_txidc[i].bmp == bmp &&
-            s_txidc[i].pal == pal && s_txidc[i].w == w && s_txidc[i].h == h &&
-            s_txidc[i].fmt == fmt)
-            return &s_txidc[i];
-    return 0;
+    TurokTxidcEntry *best = 0;
+    unsigned s = s_txidc_head[turokTxidcBucket(set, bmp, pal, w, h, fmt)];
+    while (s) {
+        TurokTxidcEntry *e = &s_txidc[s - 1];
+        if (e->set == set && e->bmp == bmp && e->pal == pal && e->w == w && e->h == h &&
+            e->fmt == fmt && (!best || e < best))
+            best = e;
+        s = s_txidc_nx[s - 1];
+    }
+    return best;
 }
-static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, const BYTE *rgba, unsigned nbytes, uint64_t hash)
+static void turokTxidcStore(const void *set, int bmp, int pal, int w, int h, int fmt, uint64_t hash)
 {
     unsigned i = s_txidc_next % TUROK_TXIDC_N;
     s_txidc_next++;
-    if (s_txidc[i].rgba) free(s_txidc[i].rgba);
-    s_txidc[i].rgba = 0;
+    if (s_txidc[i].used) turokTxidcUnlink(i);
     s_txidc[i].set = set; s_txidc[i].bmp = bmp; s_txidc[i].pal = pal;
     s_txidc[i].w = w; s_txidc[i].h = h; s_txidc[i].fmt = fmt; s_txidc[i].hash = hash;
-    s_txidc[i].rgba = (BYTE *)malloc(nbytes ? nbytes : 1);
-    if (!s_txidc[i].rgba) return;
-    { unsigned k; for (k = 0; k < nbytes; k++) s_txidc[i].rgba[k] = rgba[k]; }
-    s_txidc[i].nbytes = nbytes;
+    s_txidc[i].used = 1;
+    { unsigned short *hd = &s_txidc_head[turokTxidcBucket(set, bmp, pal, w, h, fmt)];
+      s_txidc_nx[i] = *hd; *hd = (unsigned short)(i + 1); }
 }
 
 static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, int nPalette, const void *setId)
@@ -396,6 +425,7 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 	static int			s_swzwant = -1;	/* Phase 5b: the pre-swizzled bake's own one-shot probe */
 	unsigned long long	bakeKey;
 	uint64_t				hash;
+	BOOL					known = FALSE;	/* the identity cache already maps this texture to its hash */
 
 	g_turok_native_tex = TGFX_NULL;
 
@@ -428,10 +458,10 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		return;
 	}
 
-	/* Identity fast path: the ROM content behind this key never changes, so a
-	 * hit hands the cached decode straight to create — no malloc, no memcpy,
-	 * no re-hash. Byte-identical to decoding (verified by the PC golden
-	 * ablation: 16/16 scenes identical). */
+	/* Identity fast path: a known identity whose image the backend holds is named by its hash
+	 * alone, with no decode and no texels. A known identity without a resident image (released
+	 * with its owner, evicted, or never uploaded) takes the decode below, which supplies the
+	 * texels for the upload. */
 	{ TurokTxidcEntry *e = NULL;
 	  s_txidc_calls++;
 #ifdef PLATFORM_3DS
@@ -447,14 +477,28 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 #ifndef TUROK_HW_TXIDC_OFF
 	  e = turokTxidcLookup(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format);
 #endif
-	  if (e && e->nbytes == (unsigned)(n * 4)) {
-	      s_txidc_hit++;
-	      g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, e->rgba, e->hash);
+	  if (e) {
+	      TGfxTex live = tgfx_tex_lookup(e->hash);
+	      known = TRUE;
+	      if (live != TGFX_NULL && tgfx_tex_alive(live)) {
+	          s_txidc_hit++;
+	          g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
+	          g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, NULL, e->hash);
+	          CIndexedSet__Destruct(&isPalettes);
+	          CIndexedSet__Destruct(&isBitmaps);
+	          return;
+	      }
+	  }
+	  s_txidc_miss++;
+#ifdef PLATFORM_3DS
+	  if (e && tgfx_tex_retry_throttled(e->hash))
+	  {
+	      g_turok_native_tex = TGFX_NULL;	/* the create would fail inside its throttle window: skip the decode */
 	      CIndexedSet__Destruct(&isPalettes);
 	      CIndexedSet__Destruct(&isBitmaps);
 	      return;
 	  }
-	  s_txidc_miss++;
+#endif
 	}
 	rgba = (BYTE*) malloc((size_t) n * 4);
 	if (!rgba)
@@ -627,12 +671,14 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 		for (i = 0; i < n * 4; i++) { hash ^= rgba[i]; hash *= 1099511628211ULL; }
 	}
 
-	/* Store the fresh decode for identity hits (bake or C path — same bytes). */
-	turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, rgba, (unsigned)(n * 4), hash);
+	/* Record the identity's hash for later hits (bake or C path: same bytes, same hash). */
+	if (!known)
+		turokTxidcStore(setId, nBitmap, nPalette, w, h, (int)pFormat->m_Format, hash);
 
 	/* The pre-swizzled key is armed only for the duration of this create (the upload consumes it,
 	 * and it is cleared here too so a later create can never inherit a stale key). */
 	g_tgfx_pending_bake_key = s_swzwant ? (unsigned long long) bakeKey : 0ULL;
+	g_tgfx_tex_evictable = 1;	/* CTextureLoader__LoadTexture re-creates on every use */
 	g_turok_native_tex = tgfx_tex_create(w, h, TGFX_TF_RGBA32, rgba, hash);
 	g_tgfx_pending_bake_key = 0;
 
@@ -648,6 +694,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 											unsigned int TileFlagsU, unsigned int TileFlagsV,
 											unsigned int Shift)
 {
+	HWI_ZONE_BEGIN(ltex);
 	{ extern unsigned s_texCalls; s_texCalls++; }
 	CIndexedSet				isTextureSet,
 								isBitmaps,
@@ -718,71 +765,15 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		currentTileFlagsV = TileFlagsV;
 
 #ifdef PLATFORM_PORT
-		/* ★ 3DS-6 (iter 171) — THE ENGINE-SIDE TEXTURE-CHANGE EVENT CENSUS, and it lives HERE
-		 * because this block is the one thing BOTH arms run. The two arm-specific censuses
-		 * (`[gbitx]` at the reference upload, `[nattx]` at the native create) count different
-		 * populations BY CONSTRUCTION — the reference uploads at DRAW time through its own
-		 * source-address cache, the native path creates at this event — so their counts cannot
-		 * be compared (findings/3ds6-the-uploaded-texel-bytes-and-the-pica-lane-are-identical.md
-		 * §4 read a 36-vs-28 distinct-content gap off them). This line fires on the ENGINE's
-		 * decision (`loadBitmap || loadPalette`), which is arm-independent: if the two arms walk
-		 * the same sections in the same order, the token sequence and the running hash are
-		 * identical, and any divergence is located by its index. `tok` hashes the identity a
-		 * comparison needs — format, dims, bitmap/palette INDEX and the first 4 bytes of each
-		 * block (NOT the texture-set POINTER: cart addresses differ between arms) — and `h` is
-		 * the cumulative FNV so one mismatched token shifts every later line.
-		 * Volume is bounded (every event for i<64, then every 8th): boot.log is opened/closed
-		 * per line on the 3DS, so an unbounded per-event log would change the very timing the
-		 * capture depends on. TUROK_TRACE is a no-op off-3DS and gated on `debug 1` there.
-	 * Gated on nocensus==0 (exp/game-split): the attribution work is banked in the
-	 * vault; per-event snprintf+log has no place in a pace run.
-	 * ★ HARNESS-ONLY: this census writes a boot.log line (SD fflush) per texture switch;
-	 * measured on the appliance temple cinematic it cost ~500ms/frame of the ~1500ms
-	 * present (texd 500-770ms -> 10-13ms with it muted). A dev instrument has no place
-	 * in a release build's inner texture path, whatever the cfg says. */
-#ifdef TUROK_HW_HARNESS
-		{ extern int g_cfg_nocensus; if (!g_cfg_nocensus) {
-			static unsigned int	s_ev_n, s_ev_h = 2166136261u;
-			unsigned int		tok, w1 = 0;
-			int				i2;
-
-			tok = (unsigned int) pFormat->m_Format
-				^ ((unsigned int) pFormat->m_WidthShift << 8)
-				^ ((unsigned int) pFormat->m_HeightShift << 12)
-				^ ((unsigned int) nBitmap << 16)
-				^ ((unsigned int) nPalette << 20)
-				^ ((unsigned int) loadBitmap << 24)
-				^ ((unsigned int) loadPalette << 25);
-			for (i2 = 0; i2 < 4; i2++) w1 = (w1 << 8) | ((const unsigned char *) pBitmap)[i2];
-			tok = (tok * 16777619u) ^ w1;
-			if (nPalettes)
-				for (i2 = 0; i2 < 4; i2++) tok = (tok * 16777619u) ^ ((const unsigned char *) pPalette)[i2];
-			s_ev_h = (s_ev_h ^ tok) * 16777619u;
-			if (s_ev_n < 64 || (s_ev_n & 7u) == 0)
-			{
-				char line[112];
-				snprintf(line, sizeof line, "[gbitex] i=%u tok=%08x h=%08x bmp=%d pal=%d",
-						s_ev_n, tok, s_ev_h, nBitmap, nPalette);
-				TUROK_TRACE(line);
-			}
-			s_ev_n++;
-		} }
-#endif /* TUROK_HW_HARNESS */
-
 		/* GBI-free S2: the engine's own cache just decided the bitmap/palette changed —
 		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
 		 * PD-revision 4: the texture is owned by the texture-set cache entry, so it is
 		 * released when that block leaves the cart cache (not leaked for the session). */
 		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
 			tgfx_owner_begin(pThis->m_pceTextureSet);
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-			{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexDecodeAdd(unsigned long long);
-			  unsigned long long t0 = plat3dsTick();
-			  turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
-			  plat3dsHwTexDecodeAdd(plat3dsTick() - t0); }
-#else
+			HWI_ZONE_BEGIN(texdec);
 			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
-#endif
+			HWI_ZONE_END(texdec);
 			tgfx_owner_end();
 		}
 #endif
@@ -817,4 +808,5 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 	CIndexedSet__Destruct(&isBitmaps);
 	CIndexedSet__Destruct(&isPalettes);
 	CIndexedSet__Destruct(&isTextureSet);
+	HWI_ZONE_END(ltex);
 }

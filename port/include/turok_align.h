@@ -27,15 +27,34 @@
 
 #ifdef PLATFORM_PORT   /* ===== PC + 3DS: ARM-safe GCC-builtin accessors ===== */
 
-/* Bulk copy out of a possibly-misaligned buffer. `noinline` is CRITICAL: without it GCC at
- * -O2 sees the constant size at the call site and fuses the copy into `ldm/stm`, which faults
- * on a non-4-aligned source — defeating the entire purpose. One call per copy, load-time only. */
+/* Bulk copy out of a possibly-misaligned buffer. The runtime-size path is `noinline`: without it
+ * GCC fuses the copy into `ldm/stm`, which faults on a non-4-aligned source. */
 __attribute__((noinline))
-static void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
+static void turok_memcpy_unaligned_rt(void *dst, const void *src, unsigned long n)
 {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
     while (n--) *d++ = *s++;
+}
+
+/* Constant-size path: __builtin_memcpy through void* parameters, so the source keeps no type
+ * alignment. On ARMv6K GCC then emits single `ldr` loads (marked "unaligned") and stores into the
+ * caller's aligned local, never an `ldm` from the source. The destination must be naturally
+ * aligned; most call sites copy into a local. Not all do: scene.c (m_WarpPoint from the byte-parsed
+ * warpPoints[]), geometry.c (two m_cMorph stores whose DESTINATION is the byte-parsed geometry-info block,
+ * so the store itself may be misaligned) and wallcoll.c (m_vPt[] from caller pointers) copy to/from real
+ * buffers. Every call relies on GCC emitting single ldr/str (never ldm/ldrd/vldr/vldm/vld1) on the
+ * byte-parsed side of a constant-size memcpy through void*, and those three also on the store side;
+ * tools/check_unaligned_stores.sh lists every call site (by file and function), objdumps each one and
+ * fails if that changes.
+ * Unoptimised builds fall back to the byte loop. */
+static __inline__ __attribute__((always_inline))
+void turok_memcpy_unaligned(void *dst, const void *src, unsigned long n)
+{
+    if (__builtin_constant_p(n))
+        __builtin_memcpy(dst, src, n);
+    else
+        turok_memcpy_unaligned_rt(dst, src, n);
 }
 
 /* Scalar reads: integer load (unaligned-tolerant on ARMv6K) into an aligned local, returned
