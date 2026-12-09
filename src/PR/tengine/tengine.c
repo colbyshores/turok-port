@@ -1202,6 +1202,11 @@ void CEngineApp__BuildDispList(CEngineApp *pThis)
 			break ;
 	}
 
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the pause, options and training menus read the controller, which is processed on logic
+	 * ticks only; on a render-only frame its single-press edges are the tick's and would fire again. */
+	if (g_turok_logic_tick)
+#endif
 	if ((pThis->m_Mode == MODE_GAME) && (!CCamera__InCinemaMode(&pThis->m_Camera)))
 		CEngineApp__UpdatePause(pThis);
 
@@ -4728,6 +4733,9 @@ void CEngineApp__Main(CEngineApp *pThis)
 #endif
 						CEngineApp__UpdateFade(pThis) ;
 
+#ifdef PLATFORM_PORT
+						if (s_turok_frame_is_tick)   /* SIMGATE: gallery input and motion once per logic step (after the task, so the built frame's flag) */
+#endif
 						if (pThis->m_Mode == MODE_GALLERY)
 							CEngineApp__UpdateGallery(pThis);
 
