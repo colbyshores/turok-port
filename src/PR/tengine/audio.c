@@ -1881,6 +1881,48 @@ void DoSeqFades()
 
 
 
+#ifdef PLATFORM_PORT
+/* SEQ-PRELOAD (perf item 12). Private per-level copies of the decompressed tune blocks (<= SEQUENCE_BUFFER_SIZE
+ * each). See CScene__PreloadMusic (scene.c). */
+extern void *malloc(size_t); extern void free(void *);
+static struct { u8 *data; int size; } SeqPre[256];
+static int SeqPreLevel = -1;
+static void *SeqPreKey = NULL;
+
+static void SeqPreReceived(void *pId, CCacheEntry **ppceTarget)
+{
+	int id = (int)(size_t) pId;
+	int size = (*ppceTarget)->m_DataLength;
+	if (id < 0 || id > 255 || SeqPre[id].data || size > SEQUENCE_BUFFER_SIZE) return;
+	SeqPre[id].data = (u8 *) malloc(size);
+	if (SeqPre[id].data) { memcpy(SeqPre[id].data, CCacheEntry__GetData(*ppceTarget), size); SeqPre[id].size = size; }
+}
+
+static void SeqPreloadLevel(void)
+{
+	extern void CScene__PreloadMusic(CScene *pThis, pfnCACHENOTIFY pfnStore);
+	void *key; int i;
+	if (!GetApp()->m_Scene.m_pceCollision) return;
+	key = CCacheEntry__GetData(GetApp()->m_Scene.m_pceCollision);
+	if (SeqPreLevel == GetApp()->m_Scene.m_nLevel && SeqPreKey == key) return;
+	SeqPreLevel = GetApp()->m_Scene.m_nLevel; SeqPreKey = key;
+	for (i = 0; i < 256; i++) { if (SeqPre[i].data) free(SeqPre[i].data); SeqPre[i].data = NULL; SeqPre[i].size = 0; }
+	CScene__PreloadMusic(&GetApp()->m_Scene, (pfnCACHENOTIFY) SeqPreReceived);
+}
+
+static int SeqPreHit(int nTune)
+{
+	if (nTune < 0 || nTune > 255 || !SeqPre[nTune].data) return 0;
+	/* stale-level guard: slots belong to the collision block they were built from */
+	if (!GetApp()->m_Scene.m_pceCollision || SeqPreKey != CCacheEntry__GetData(GetApp()->m_Scene.m_pceCollision)
+	    || SeqPreLevel != GetApp()->m_Scene.m_nLevel) return 0;
+	memcpy(SeqBuffer, SeqPre[nTune].data, SeqPre[nTune].size);
+	{ extern void turokCSeqHeaderSwap(u8 *ptr); turokCSeqHeaderSwap((u8 *)SeqBuffer); }
+	SeqStateAction |= SEQ_LOAD_DONE;
+	return 1;
+}
+#endif
+
 /*****************************************************************************
 *	Function Title: BOOL LoadSeq(int nTune)
 ******************************************************************************
@@ -1915,6 +1957,12 @@ BOOL LoadSeq(int nTune)
 		return FALSE;
 #endif
 
+#ifdef PLATFORM_PORT
+	/* SEQ-PRELOAD hit: the tune was decompressed at level start; same bytes into SeqBuffer, same
+	 * SeqReceived effects (swap + LOAD_DONE), same tick. */
+	if (SeqPreHit(nTune))
+		return TRUE;
+#endif
 	return CScene__RequestBinaryBlock(&GetApp()->m_Scene,
 												 nTune,
 												 &pceSequence,
@@ -1996,6 +2044,9 @@ void UpdateSeq()
 			TRACE("Attempt Load Sequence %d\n",nRequestedSeq);
 			if (LoadSeq(nRequestedSeq))		// We attempt to load the sequence again
 			{
+#ifdef PLATFORM_PORT
+				SeqPreloadLevel();	/* SEQ-PRELOAD: level's other tunes -> private slots, off the crossing frame */
+#endif
 				SeqStateFlags = SEQSTATE_PLAY;	// If that passes (i.e., it just finished loading) play it
 			}
 			else
