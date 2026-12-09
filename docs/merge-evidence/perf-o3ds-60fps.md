@@ -906,9 +906,33 @@ dump headers and CSV column line, `done tick=`) is byte-identical in v4; `[hwpha
 
 ### 8.0 Appliance soak of the final tip at the 3DS default pacing (coordinator)
 
-> PLACEHOLDER (coordinator): Old-3DS appliance soak of 34820b6 at the 3DS default `fps 30` / `tick 0`
-> (realstep on): intro -> attract, plus warp 2252 fakeinput 5 deaths -- harness overlay, durations, SOAK
-> verdicts, stall / WATCHDOG count, `[memw]` lines (texOOM, regFail), resets.
+**Old 3DS appliance soak of the final tip at the 3DS default pacing (2026-12-09).**
+
+**Setup:**
+- Build: `a0e5f62` (code identical to `34820b6`) with `harness_overlay_v4.diff`.
+- Settings: `fps 30` / `tick 0`, realstep on (3DS default), stereo on.
+
+**Intro→attract (warp -1, fakeinput 0), 900 s: `VERDICT: SOAK_OK`.**
+- Resets: 24.
+- WATCHDOG stalls: 0.
+- `frame_increment` on sampled presents: `50` 1039, `75` 300, `100` 54, other 7.
+- Every sampled present is a logic tick (`lt=1`, 1400 of 1400), as expected at tick 0.
+- `[memw]` (first and last lines in the RAM log; the v4 harness log fills at about frame 10k):
+  - `f=598 linFreeKB=19753 liveTex=200 texOOM=0 untex=0 liveMesh=282 regFail=0 mainBigKB=5715`
+  - `f=9598 linFreeKB=11939 liveTex=1000 texOOM=0 untex=0 liveMesh=1664 regFail=0 mainBigKB=4277`
+
+**Warp 2252, fakeinput 5 (forward + fire, deaths and respawns), 300 s: `VERDICT: SOAK_OK`.**
+- Resets: 20.
+- WATCHDOG stalls: 0.
+- `frame_increment`: `50` 567, `75` 31, `100` 96, `125` 43, `150` 12, `175` 1, `200` 12.
+- Logic ticks: `lt=1` on all 762 sampled presents.
+- `[memw] f=4798 linFreeKB=17793 liveTex=343 texOOM=0 untex=0 liveMesh=592 regFail=0 mainBigKB=4230`
+
+**Pre-existing defects found on later branches (outside this range):**
+- **Session memory creep:** levels' resources were never released at the level reset. Fixed on perf/phase2 by T1 residency.
+- **Frame-pacer elapsed time held in a 32-bit `long`:** it wraps at 2.147 s, which made reloads sleep up to about 4.3 s. Fixed on branch fix/reload-stall (f50f340); hardware confirmation pending.
+
+Both predate this merge (the pacer wrap is on master already) and neither is introduced by it.
 
 Captures and the first soak (2026-12-08/09, earlier builds as named):
 
