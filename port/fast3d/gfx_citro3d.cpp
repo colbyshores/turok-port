@@ -3719,7 +3719,7 @@ static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float
     if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; } // never fog the flat blit
     C3D_SetViewport(0, 0, vpW, vpH);   // eye = TOP_W×TOP_H; the verbatim scene capture = the full 256×512 tex
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-    C3D_DrawArrays(GPU_TRIANGLES, base, 6);
+    C3D_DrawArrays(GPU_TRIANGLES, sVboFirst + base, 6);
     /* This blit programmed TEV/depth/blend/alpha directly; the lens draw and the next Fast3D draw must
      * re-apply both shadows, or they inherit the blit's REPLACE(TEXTURE0) chain and depth-off state. */
     cmdStateInvalidate();
