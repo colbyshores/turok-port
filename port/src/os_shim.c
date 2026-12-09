@@ -353,7 +353,11 @@ void osViSwapBuffer(void *frameBuf)
             if (g_turok_logic_tick && g_dettick_n) turok_statehash_emit(g_dettick_n);  /* state after the tick just run */
             k = (int)(g_dettick_n % (unsigned)div);
             g_turok_logic_tick_next = (k == 0);
-            g_dettick_alpha = (float)k / (float)div;
+            /* TUROK_TICK_ALPHA0=a (default 0): every frame's alpha is offset by a, so logic ticks are drawn
+             * with alpha a, as under real pacing where the present lags the tick. */
+            { static float a0 = -1.0f; if (a0 < 0.0f) { const char *e = getenv("TUROK_TICK_ALPHA0"); a0 = e ? (float)atof(e) : 0.0f; }
+              g_dettick_alpha = a0 + (float)k / (float)div;
+              if (g_dettick_alpha > 1.0f) g_dettick_alpha = 1.0f; }
             g_tick_interval_ns = 1;       /* nonzero: callers treat the tick gate as armed */
             g_dettick_n++;
         } else
