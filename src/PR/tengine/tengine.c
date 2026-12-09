@@ -3234,6 +3234,9 @@ void CEngineApp__InitGraphics(CEngineApp *pThis)
 /* SIMGATE: the logic-tick flag of the frame CEngineApp__SendGraphicsTask is sending. The present inside
  * scSendCommand already sets g_turok_logic_tick for the NEXT frame, so AdvanceFrameData reads this. */
 static int s_turok_frame_is_tick = 1;
+/* SIMGATE: frame_number and even_odd as they would be with one present per logic step (equal to them
+ * at fps == tick). The title starts the attract demo on a frame_number/even_odd phase. */
+static DWORD s_turok_logic_frame_number = 0, s_turok_logic_even_odd = 0;
 #endif
 
 void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
@@ -3246,6 +3249,9 @@ void CEngineApp__AdvanceFrameData(CEngineApp *pThis)
 	if (s_turok_frame_is_tick)
 #endif
 	game_frame_number++;
+#ifdef PLATFORM_PORT
+	if (s_turok_frame_is_tick) { s_turok_logic_frame_number++; s_turok_logic_even_odd ^= 1; }
+#endif
 	ToggleEvenOdd();
 
 	pThis->m_pCurrentFrameData = &pThis->m_FrameData[frame_number % 3];
@@ -4918,7 +4924,13 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 #endif
 
 	// Setup sync var
+#ifdef PLATFORM_PORT
+	/* SIMGATE: take the phase in logic steps, so the demo starts on the same tick at any fps. Counting
+	 * presents, a tick could never land on the phase at fps 60 / tick 30 and the demo never started. */
+	Sync = (pThis->m_FadeStatus == FADE_NULL) && ((s_turok_logic_frame_number % 3) == 0) && (s_turok_logic_even_odd == 0) ;
+#else
 	Sync = (pThis->m_FadeStatus == FADE_NULL) && ((frame_number % 3) == 0) && (even_odd == 0) ;
+#endif
 
 	// Request latest controller information
 	if ((validcontrollers) && (!cntrlReadInProg))
@@ -4948,6 +4960,9 @@ void CEngineApp__UpdateTITLE(CEngineApp *pThis)
 
 		InitializeRandomSeed() ;
 		frame_number = 0 ;
+#ifdef PLATFORM_PORT
+		s_turok_logic_frame_number = 0 ;
+#endif
 		game_frame_number = 0 ;
 
 
