@@ -179,6 +179,44 @@ replace a cheap copy (item 18). Prefer deleting work to adding indirection.
 16.7 ms audio frame with underruns, on the base build too. The cause is libaudio splitting voices
 at every parameter update. Item 32 (hardware voices) is required before 60 fps becomes the default.
 
+## 0.6 Real-play benchmark set
+
+The scripted warp-2000 walk (40–70 draws) hid what real play shows (120–370 draws per frame, and a heap
+shredded by a level change after idling in the attract demo). This section is the replacement set.
+
+### fakeinput 11 — front-end, attract demo, new game, patrol
+
+One deterministic script for the path a player takes. Every phase advances on the controller-poll count
+(one per game frame) and on engine state (`turok_qa_main_mode`, `tengine.c`), never on wall-clock time:
+
+1. Boot with no input through legal, intros and the title (MODE_TITLE).
+2. Idle in the title until the attract demo has started and ended (the demo is a MODE_GAME level with
+   the attract flag set; the engine then returns through legal and intros to the title again). Falls
+   back to pressing START after 12,000 polls if no demo ever starts.
+3. Pulse START (3 polls down, 37 up) until the title is left; the engine loads the intro level (warp
+   32100, the jungle start) through MODE_RESETLEVEL, which is the level change the heap bug needed.
+4. Stand still 240 polls once MODE_GAME is reached, then run the mode-7 patrol (forward plus a
+   ±40 sweep turn, 240-poll period).
+
+Measured on host (fps 0, tick 0): title at poll 522, attract demo polls 928–1418, START at poll 2101,
+MODE_GAME at poll 2180, patrol from poll 2420. With `TUROK_TICK_DIV=3` a poll is one logic tick, so
+presents are about 3 per poll; with `TICK_DIV` unset about 2.3. Pick the capture or run length in
+presents accordingly.
+
+Invocations:
+
+```sh
+# host (headless EGL build), deterministic timedemo
+TUROK_FAKEINPUT=11 TUROK_FPS=0 TUROK_TICK_FPS=0 TUROK_MAX_FRAMES=9020 $TUROK_OUT/turok
+# 3DS / Mandarine: turok.cfg (harness builds bake TUROK_HW_FAKEINPUT)
+fakeinput 11
+```
+
+Do not set `warp`: a warp skips the front-end, which is the point. The same script must not be run with
+`forcemap`. Proof on host (`TUROK_TICK_DIV=3 TUROK_STATEHASH=1`, `TUROK_PAK` a fresh file, 9,020
+presents): two runs give 2,997 `[statehash]` lines, byte-identical, and a byte-identical capture at
+present 9000 (level 1, `gf=407`).
+
 ## 1. The 30 items, ranked
 
 Order = expected Old-3DS CPU ms removed from the frames that miss (heavy views and spikes) plus

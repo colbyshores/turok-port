@@ -5574,3 +5574,16 @@ void CEngineApp__ResetBossVars(CEngineApp *pThis)
 	// includes the boss bar (must be called after above !!!)
 	COnScreen__Reset(&pThis->m_OnScreen);
 }
+
+#ifdef PLATFORM_PORT
+/* QA input script hook (port/src/input.c, fakeinput 11): the engine's main mode, how long it has been
+ * in it (frames) and whether an attract demo is playing/recording. Read-only. */
+int turok_qa_main_mode(int *pModeFrames, int *pAttract)
+{
+	CEngineApp	*pApp = GetApp();
+
+	*pModeFrames = (int) pApp->m_ModeTime;
+	*pAttract = CAttractDemo__Active() ? 1 : 0;
+	return (int) pApp->m_Mode;
+}
+#endif
