@@ -735,10 +735,25 @@ TUROK_OUT=/tmp/kilo/out_final tools/build_port.sh`; literal stdout.
 
 ### Gameplay soak of the final tip (coordinator)
 
-> PLACEHOLDER (coordinator): Old-3DS appliance soak of 50d56d0 at `fps 60` / `tick 30` -- warp 2252
-> fakeinput 5 (forward + fire, death/respawn), plus the enemy-regeneration scenario: warp 5000 fakeinput 5
-> (see below) -- build sha, harness overlay, durations, SOAK verdicts, stall / WATCHDOG count, `[memw]`
-> lines (texOOM, regFail), resets, regeneration observed.
+**Old 3DS appliance gameplay soak of the final tip (2026-12-09).**
+
+**Setup:**
+- Build: `2e7e051` (code identical to `50d56d0`) with `harness_overlay_v4.diff`.
+- Settings: fps 60 / tick 30, realstep on (3DS default), stereo on, `audio_voices` 0 (branch default).
+
+**Warp 2252, fakeinput 5 (forward + fire), 300 s: `VERDICT: SOAK_OK`.**
+- Resets: 21 (`reset block done`), with 26 `RESETLEVEL` lines; these are player death/respawn reloads.
+- WATCHDOG stalls: 1, a level reload.
+- `[memw] f=7798 linFreeKB=17908 liveTex=338 gpuTex=338 texKB=2693 retKB=1323 texOOM=0 evicted=0 evOOM=0 untex=0 liveMesh=591 regFail=0 mainUsedKB=3402 mainBigKB=4222`
+- `frame_increment` on sampled presents: `finc=50` 560, `75` 35, `100` 96, `125` 44, `150` 14, `175` 5, `200` 9, `0` 446 (render-only frames). The sub-20 fps stretches step 1.0–2.0, as the realstep design intends.
+
+**Warp 5000, fakeinput 5, 180 s (the enemy-regeneration scenario): `VERDICT: SOAK_OK`.**
+- Resets: 8, with 10 `RESETLEVEL` lines.
+- WATCHDOG stalls: 1, a level reload.
+- `[memw] f=2998 linFreeKB=19312 liveTex=192 texOOM=0 untex=0 liveMesh=579 regFail=0 mainBigKB=4387`
+- Regeneration observed: **not directly**. On the host this scenario regenerates a type-1 enemy at about 41–46 s. Its log switches are env vars, which the 3DS lacks, and the appliance's scripted input diverges after the first death, so the event is not confirmed on hardware. What hardware does show: the run completed with no stall, no hang and no abort through 3 minutes of combat and 8 resets at sub-30 fps.
+
+Logs are in `/tmp/turok_hw_o3p2252/logs/` and `/tmp/turok_hw_o3p5000/logs/` (operator machine).
 
 Enemy-regeneration scenario, found on the host (`TUROK_REGENLOG=1 TUROK_REGENSTATE=1`, which are host-only
 env switches, `TUROK_FPS=60 TUROK_TICK_FPS=30`, 50d56d0): of warps 1000 2000 2252 3000 4008 5000 6000 7999
