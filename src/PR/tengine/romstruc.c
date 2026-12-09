@@ -4661,6 +4661,30 @@ void CGameObjectInstance__WentOutOfAnimBounds(CGameObjectInstance *pThis)
 	pThis->m_asCurrent.m_pceAnim = NULL;
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: TRUE when CGameObjectInstance__SendAnimEvents would fire an event this frame (same test). */
+BOOL CGameObjectInstance__AnimEventDue(CGameObjectInstance *pThis, CIndexedSet *pisAnim)
+{
+	void				*pbEvents;
+	CUnindexedSet	usEvents;
+	CROMEventEntry	*events;
+	int				cEvent, nEvents;
+	BOOL				due = FALSE;
+
+	pbEvents = CIndexedSet__GetBlock(pisAnim, CART_ANIM_usEvents);
+	CUnindexedSet__ConstructFromRawData(&usEvents, pbEvents, FALSE);
+
+	events = (CROMEventEntry*) CUnindexedSet__GetBasePtr(&usEvents);
+	nEvents = CUnindexedSet__GetBlockCount(&usEvents);
+
+	for (cEvent=0; (cEvent<nEvents) && !due; cEvent++)
+		due = (     (pThis->m_asCurrent.m_cFrame >= events[cEvent].m_nFrame)
+				  &&	(pThis->m_asCurrent.m_cFrame < (events[cEvent].m_nFrame + frame_increment)) );
+
+	return due;
+}
+#endif
+
 void CGameObjectInstance__SendAnimEvents(CGameObjectInstance *pThis,
 													  CIndexedSet *pisAnim,
 													  CMtxF mfOrient)
@@ -8754,6 +8778,9 @@ void turok_statehash_emit(unsigned present)
 #else
 #define TUROK_STATEHASH_INST(p) ((void)0)
 #endif
+#ifdef PLATFORM_PORT
+BOOL CGameObjectInstance__AnimEventDue(CGameObjectInstance *pThis, CIndexedSet *pisAnim);
+#endif
 void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										 CCacheEntry *pceTextureSetsIndex)
 {
@@ -9015,6 +9042,27 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 #ifdef PLATFORM_PORT
 					if (_ipDP) { pThis->ah.ih.m_vPos = _ipSP; pThis->m_RotY = _ipSR; }
 					if (!g_turok_logic_tick) pThis->m_BoundsRect = _ipSB;
+
+					/* SIMGATE: on a logic tick drawn with an interpolation alpha, mfOrient is the interpolated
+					 * pose's, but anim events are simulation (projectiles, damage, sounds are placed with it).
+					 * When an event is due this tick, build the logic pose's matrix for them (and keep its
+					 * bounds); the drawn orientation matrix stays the interpolated one. Events are rare, so
+					 * this costs nothing on most ticks. */
+					if (sendEvents && _ipDP && g_turok_logic_tick
+						 && CGameObjectInstance__AnimEventDue(pThis, &isCurrentAnim))
+					{
+						CMtxF		mfLive;
+						CVector3	vLiveCorners[8];
+						Mtx			mDrawn = CGameObjectInstance__GetOrientationMatrix(pThis);
+						float		fi = frame_increment;
+
+						frame_increment = 0.0;		/* the melt already advanced in the call above */
+						CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vLiveCorners, mfLive);
+						frame_increment = fi;
+						CGameObjectInstance__GetOrientationMatrix(pThis) = mDrawn;
+						CGameObjectInstance__SendAnimEvents(pThis, &isCurrentAnim, mfLive);
+					}
+					else
 #endif
 
 					if (sendEvents)
