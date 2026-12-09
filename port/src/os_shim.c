@@ -395,8 +395,10 @@ void osViSwapBuffer(void *frameBuf)
      * runs in the port (sched.c:207), so n_fields stayed 0, CALC_FRAMERATE always returned its floor
      * of 2, and every logic step was a fixed 1/30 s: at 20 fps the whole game ran at 2/3 speed (the
      * Old-3DS "slow motion"). Restore it: on every present that advances the logic, record the real
-     * fields elapsed since the previous logic step. CALC_FRAMERATE's drop-the-largest-of-four keeps a
-     * single long frame (a level load) from producing one huge step, exactly as on the N64.
+     * fields elapsed since the previous logic step. A gap above the 8-field cap (a level load) is treated
+     * as a discontinuity, not a slow frame: it records the engine's normal minimum step (2) and
+     * carries nothing, the N64's drop-the-outlier behaviour (CALC_FRAMERATE discarded the largest of
+     * four counts). Gaps under the cap are tracked exactly, with the sub-field remainder carried.
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
     {
         static int s_realstep = -2;
@@ -426,9 +428,9 @@ void osViSwapBuffer(void *frameBuf)
                 el += s_carry;
                 f = el / per;
                 if (f < 1) f = 1;
-                /* Cap one step at 8 fields (7.5 Hz): a load hitch must not become one huge step,
-                 * and time past the cap is dropped, not replayed as a burst. */
-                if (f > 8) { f = 8; el = 8 * per; }
+                /* Above 8 fields (7.5 Hz) the gap is a load hitch, not a slow frame: step the normal
+                 * minimum (2) and drop the time (carry 0) instead of advancing the game 8 fields. */
+                if (f > 8) { f = 2; el = 2 * per; }
                 s_carry = el - f * per;
                 if (s_carry < -per) s_carry = -per;
                 /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
