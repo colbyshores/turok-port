@@ -1,0 +1,156 @@
+# Merge evidence: perf/o3ds-60fps (82cfbdd) into master (d22efb3)
+
+Closes the "Evidence missing" gaps of the merge-review gate
+(`reverse-pr-merge-master-20261208-221517.log`). All output below was produced on 2026-12-08 on the
+host (GCC host build, devkitARM 15.2.0 for the 3DS side). The 3DS device was not contacted. Output is
+trimmed to the verdict lines. Two fix commits (tgfx_tex_create NULL texels, turok_align comment +
+check script) sit on top of 82cfbdd; the head used for the golden/audio runs is noted per section.
+
+## 1a. Host golden captures, d22efb3 vs 82cfbdd
+
+Both built with `GFX=egl tools/build_port.sh` (unique `TUROK_OUT`, ROM and cartdata symlinked), captured with
+`tools/golden_capture.sh --no-build --bin <turok> --out <dir>` (16 scenes), compared with `cmp`.
+
+```
+fx6000 fxglare fxtocolor fxtotrans map particles pause pflame sun tint title
+w0-nohud w0 w2000 w6000 w8000   -> 16/16 IDENTICAL (cmp, byte for byte)
+```
+
+No scene differs, so no `ppm_ab` numbers are needed. The same 16/16 holds for the final head
+(bc571eb, after the `tgfx_tex_create` fix), so that fix does not change host output.
+Caveat: these goldens use `TUROK_TICK_FPS=0`, i.e. no render-only frames and no realstep; see 1f.
+
+## 1b. `CONFIGS="3ds host" tools/verify_identical.sh` on the cleanup commits
+
+Each commit X was checked out in a scratch worktree and compared with X^ (the script compares BASE_REF
+with the working tree), using this branch's copy of the script so the flags are the same.
+
+```
+=== b0e5b05 (base b0e5b05^)  gl/NN_*.inc split
+IDENTICAL  3ds (218 objects + linked binary)
+IDENTICAL  host (218 objects + linked binary)
+=== 1393dcf (base 1393dcf^)  comment pass part 1
+IDENTICAL  3ds (218 objects + linked binary)
+IDENTICAL  host (218 objects + linked binary)
+=== 6c80bad (base 6c80bad^)  comment pass part 2
+IDENTICAL  3ds (218 objects + linked binary)
+IDENTICAL  host (218 objects + linked binary)
+```
+
+## 1c. Census gates (3DS ELF built with `make -f Makefile.3ds BUILD=/tmp/b3ds_ev all`)
+
+```
+tools/pristine_census.sh   -> TOTAL 617 files ... ; WITHIN BUDGET
+tools/gbi_census.sh        -> CLEAN: no game TU emits a GBI command in the native build
+NM=/opt/devkitpro/devkitARM/bin/arm-none-eabi-nm tools/check_no_fast3d.sh /tmp/b3ds_ev/turok.elf
+                           -> check_no_fast3d: PASS - no rasteriser linked; residue matches the 12-function contract
+```
+
+## 1d. `tools/test_matreg.c`
+
+Built per its header comment: `cc -O1 -I port/src tools/test_matreg.c -o /tmp/test_matreg`.
+
+```
+draws=800000 mismatches=0 max_registry=1391      (exit 0)
+```
+
+## 1e. Audio heap headroom (temporary instrumentation, not committed)
+
+A one-line `dprintf` of `hp.cur - hp.base` against `AUDIO_HEAP_SIZE` after `turokVoiceSetup`, at the end of
+`initAudio`, host `GFX=egl` build, 60 frames. `audio_voices 1` used a real voice pack built with
+`tools/build_voicepack.sh` from the retail ROM (the pack loaded: "243 samples (1388 KB)").
+
+| tree | audio_voices | used | AUDIO_HEAP_SIZE | headroom |
+|---|---|---|---|---|
+| d22efb3 | 0 | 281776 | 299008 | 17232 |
+| d22efb3 | 1 (no such mode on base; same value) | 281776 | 299008 | 17232 |
+| 82cfbdd | 0 | 282928 | 299008 | 16080 |
+| 82cfbdd | 1 (pack loaded) | 282928 | 299008 | 16080 |
+
+The range costs 1152 bytes of heap (the `ALEnvMixer` growth, matching the reviewer's ~1.1 KB estimate).
+Headroom on 82cfbdd is 16080 bytes, above the ~8 KB threshold, so `AUDIO_HEAP_SIZE` is NOT changed.
+The voice-mode setup allocates nothing from the libaudio heap. This is the host figure; the heap layout is
+the same code on the 3DS, but the number was not measured there.
+Not done: a base-versus-head audio WAV comparison (`tools/audio_ab.sh`), since `TUROK_AUDIO_LOCKSTEP` is
+not on base.
+
+## 1f. dettick / statehash determinism
+
+`tools/dettick_ab.sh` exists only inside the range, so base vs head is impossible. Head-vs-head (the same
+binary twice, as the tool documents) proves the mode is deterministic:
+
+```
+tools/dettick_ab.sh /tmp/ev_out_head2/turok /tmp/ev_out_head2/turok     (head = bc571eb)
+dettick: warp 0: hash=SAME(300 lines) frame=SAME
+dettick: warp 2000: hash=SAME(300 lines) frame=SAME
+dettick: warp 6000: hash=SAME(300 lines) frame=SAME
+dettick: IDENTICAL
+```
+
+Note the tool forces realstep off on the host (`DETTICK_ON()`), so it says nothing about realstep.
+
+## 2. Small fixes (separate commits)
+
+- `2840147` GL `tgfx_tex_create`: `if (!texels) return TGFX_NULL;` after the dedup block; contract documented
+  at the prototype in `port/include/turok_gfx.h`. Host goldens re-captured: 16/16 identical to d22efb3.
+- `bc571eb` `port/include/turok_align.h` comment corrected (scene.c:516, geometry.c:2863/2935,
+  wallcoll.c:30-31 touch byte-parsed buffers) and `tools/check_unaligned_stores.sh` added. It recompiles
+  those TUs with the exact Makefile.3ds command plus `-g`, disassembles with `--inlines`, and fails on
+  ldm/stm/ldrd/strd/vldr/vstr/vldm/vstm/vld1/vst1 at those lines (or if a site yields no instructions).
+  The matcher was checked to flag an `ldmia` sample line.
+
+```
+$ tools/check_unaligned_stores.sh /tmp/b3ds_ev
+ok    src/PR/tengine/geometry.c:2863: 2 insns, mem ops: 1 str
+ok    src/PR/tengine/geometry.c:2935: 3 insns, mem ops: 1 str
+ok    src/PR/tengine/scene.c:516: 15 insns, mem ops: 5 ldr 5 str
+ok    src/PR/tengine/wallcoll.c:30: 3 insns, mem ops: 3 str
+ok    src/PR/tengine/wallcoll.c:31: 6 insns, mem ops: 3 ldr 3 str
+check_unaligned_stores: PASS
+```
+
+This is objdump output (not hand-decoding) for one compiler configuration (GCC 15.2.0, `-O2`). The
+script is not wired into another gate; run it after any toolchain bump.
+
+## Still open (not closable here)
+
+- No Old-3DS hardware captures (texture residency, VBO retention, right-eye command-list replay, both
+  eyes and the 3D slider); the device was off limits. The `.pica` vs `tgfx_native_shbin.h` match was not checked.
+- No base-vs-head audio capture.
+- No combined-branch frame check beyond the host goldens (which are 3DS-neutral by construction).
+
+## Owner decisions pending (nothing changed)
+
+### Realstep (`port/src/os_shim.c`, `osViSwapBuffer`, commits 1594a35 f43c70f 3bbb27e)
+
+Current: on the 3DS realstep is on by default; each logic step writes the measured field count f (1-8,
+above 8 treated as a hitch -> 2) into all four of `n_fields n_l_fields n_ll_fields n_lll_fields`. Then
+`CALC_FRAMERATE` (`tengine.c:3862`) = `max(min, (sum + 2 - max4) / 3)` returns exactly f. Effect: game
+time tracks wall time down to the cap (the commit measured 63 % game speed at ~12 fps with the original
+smoothing), but an isolated 3-8 field frame gives a step of f (frame_increment up to 2.0, four times
+normal) instead of being discarded, and every step is exact and uneven. That is where exact-equality and
+one-shot timers (regeneration, respawn, warp) have broken before.
+
+Reviewer's alternative: write only `n_fields = f` and shift the history first, as `sched.c:617-620` did on
+the N64 (`n_lll=n_ll; n_ll=n_l; n_l=n_fields; n_fields=f`). Steady state at 2 fields: an isolated slow frame f
+gives `(f+2+2+2+2-f)/3 = 2` (integer), so the outlier is dropped, the step stays normal, and the lost time
+is not made up (game runs slow during isolated hitches). Sustained slowness converges after ~2 frames
+(f,f,2,2 -> `(f+6)/3`; f=6 gives 4, not 6) and only fully tracks when slow for four frames in a row, so
+it under-steps at a steady ~12 fps, which is the 63 % speed the current code was written to fix.
+Options: keep (document as a deliberate deviation, ask for an Old-3DS soak < 20 fps covering respawn,
+warp, enemy regeneration, plus a host test feeding a scripted field sequence such as 2,2,6,2,8,2), or
+switch to history-shift (N64-faithful, slower under sustained load), or clamp per-step f (e.g. <= 4) as a
+middle road. No code was touched.
+
+### Harness call sites in master engine source
+
+`port/include/turok_hwinstr.h` plus `HWI_*` calls in `cart.c`, `textload.c`, `onscrn.c`, `scene.c`,
+`romstruc.c`, `os_shim.c`, `tgfx_c3d.c` and `gfx_citro3d.cpp`. The macros are empty unless
+`PLATFORM_3DS` and `TUROK_HW_HARNESS`; master passes no harness `-D` and `release` refuses it, so
+runtime effect is none.
+- Option A: accept as a documented exception to CLAUDE.md section 9b (the header and the call sites live
+  on master, the definitions/harness stay on `hw-soak`).
+- Option B: revert the call sites and the wrapper-and-rename blocks (cart.c, textload.c, onscrn.c, scene.c,
+  romstruc.c; the header) on this branch and carry them only on `hw-soak` (rebased onto master), which
+  shrinks the engine-source diff and keeps `hw-soak` deletable in one step, at the cost of a larger
+  `hw-soak` patch to maintain. Object-identity (verify_identical) should be rerun after either.
