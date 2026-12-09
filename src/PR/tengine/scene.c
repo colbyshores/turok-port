@@ -2,7 +2,7 @@
 
 #include "cppu64.h"
 #include "scene.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 #include "cartdir.h"
 #include "tengine.h"
 #include "mattable.h"
@@ -519,7 +519,8 @@ void CScene__WarpPointsReceived(CScene *pThis, CCacheEntry **ppceTarget)
 			 * (the instance decode's ORDERBYTES on the CVector3 aggregate is a NO-OP, so it must be native
 			 * already) and m_nLevel (used directly to select the level). Leave m_nRegion & m_RotY big-endian
 			 * — the instance decode ORDERBYTES'es them, and cinecam ORDERBYTES'es m_nRegion. This is the
-			 * BinaryRange branch only; the Crash/Return/Cinema warps are native and untouched. */
+			 * BinaryRange branch only; the Return and Cinema warps are stored in this same layout by their
+			 * writers (CEngineApp__DoWarp, CCamera__FadeToCinema). */
 			pThis->m_WarpPoint.m_vPos.x = ORDERBYTES(pThis->m_WarpPoint.m_vPos.x);
 			pThis->m_WarpPoint.m_vPos.y = ORDERBYTES(pThis->m_WarpPoint.m_vPos.y);
 			pThis->m_WarpPoint.m_vPos.z = ORDERBYTES(pThis->m_WarpPoint.m_vPos.z);
@@ -2786,7 +2787,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 		}
 
 
+		HWI_ZONE_BEGIN(env);
 		CScene__DrawEnvironment(pThis, ppDLP);
+		HWI_ZONE_END(env);
 #ifdef PLATFORM_PORT
 		/* SIMGATE: static-instance events fire on logic ticks only. With frame_increment 0 the
 		 * constant-rate flag is false, but the every-frame events still fired on render-only frames. */
@@ -3685,9 +3688,6 @@ int SortCompare(const void *pA, const void *pB)
 }
 
 #define MAX_SORT 2048
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#define CScene__DrawEnvironment CScene__DrawEnvironment_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
-#endif
 void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
 {
 	CUnindexedSet			usStaticInstances,
@@ -3897,15 +3897,6 @@ void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
 
 	CIndexedSet__Destruct(&isGridSections);
 }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#undef CScene__DrawEnvironment
-void CScene__DrawEnvironment(CScene *pThis, Gfx **ppDLP)
-{
-	HWI_BEGIN(_hw_w)
-	CScene__DrawEnvironment_hwinner(pThis, ppDLP);
-	HWI_END(HWB_ENV, _hw_w);
-}
-#endif
 
 void CScene__DrawTransparentInstances(CScene *pThis, Gfx **ppDLP)
 {

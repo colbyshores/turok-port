@@ -22,7 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "turok_hwinstr.h"   /* INSTR: harness-only brackets (HWB_CAP) */
+#include "turok_hwinstr.h"
 #include "turok_env.h"
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
@@ -378,6 +378,7 @@ static int tgfx_nearclip_selftest(void)
 typedef struct { const void *owner; uint32_t handle; uint16_t kind; } TGfxOwnerRef;
 
 static TGfxOwnerRef *s_ownrefs;  static int s_nown, s_capown;
+static int s_ndead;               /* tombstoned ledger entries (owner == NULL) below s_nown */
 static TGfxOwnerRef *s_pending;  static int s_npending, s_cappending;
 static const void   *s_cur_owner;
 
@@ -438,7 +439,7 @@ static void oidx_add(int idx)
         if (!t) { s_oidx_ok = 0; return; }
         if (s_oidx != s_oidx_min) free(s_oidx);
         s_oidx = t; s_oidx_n = nn;
-        for (i = 0; i < idx; i++) oidx_ins(i);
+        for (i = 0; i < idx; i++) if (s_ownrefs[i].owner) oidx_ins(i);   /* tombstones are not members */
     }
     oidx_ins(idx);
 }
@@ -453,12 +454,36 @@ static int oidx_has(const void *owner, uint32_t handle, int kind)
     }
     return 0;
 }
+/* Remove ledger entry `idx` from the set (it must be present). Linear-probe backward-shift deletion:
+ * every later entry of the probe cluster that may no longer be reachable past the hole is moved into
+ * it, so the table stays tombstone-free and lookups see exactly the remaining set. Must run while
+ * s_ownrefs[idx] still holds its key. */
+static void oidx_del(int idx)
+{
+    const unsigned mask = s_oidx_n - 1;
+    unsigned h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
+    unsigned j, k;
+    while (s_oidx[h] != (unsigned short)(idx + 1)) {
+        if (s_oidx[h] == 0) return;      /* not indexed: nothing to remove */
+        h = (h + 1) & mask;
+    }
+    s_oidx[h] = 0;
+    for (j = (h + 1) & mask; s_oidx[j] != 0; j = (j + 1) & mask) {
+        const TGfxOwnerRef *r = &s_ownrefs[s_oidx[j] - 1];
+        k = oidx_slot(r->owner, r->handle, r->kind);
+        /* the entry at j stays iff its home k lies cyclically in (h, j] */
+        if (h <= j ? (h < k && k <= j) : (h < k || k <= j)) continue;
+        s_oidx[h] = s_oidx[j];
+        s_oidx[j] = 0;
+        h = j;
+    }
+}
 static void oidx_rebuild(void)
 {
     int i;
     memset(s_oidx, 0, s_oidx_n * sizeof *s_oidx);
     s_oidx_ok = 1;
-    for (i = 0; i < s_nown && s_oidx_ok; i++) oidx_add(i);
+    for (i = 0; i < s_nown && s_oidx_ok; i++) if (s_ownrefs[i].owner) oidx_add(i);
 }
 
 static int sref_push(const void *owner, uint32_t handle, int kind)
@@ -516,20 +541,44 @@ int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
     return first;
 }
 
+/* BURST-FIX: a release TOMBSTONES the owner's entries (owner = NULL) and unlinks each from the set
+ * in place, instead of compacting the ledger and rebuilding the whole set on every call. The rebuild
+ * was O(ledger) hashing per release - the ledger reaches 4000+ entries in a session - and two paths
+ * release every frame: the 3DS frame-hold owner (tgfx_c3d_native_frame_reset), and the HUD's 96-slot
+ * texture registry, which recycles a slot (and releases its owner) on every miss. A HUD element
+ * whose tint/alpha changes per frame (the weapon-select barrel: the selected icon's pulse and the
+ * spin/fade alphas, onscrn.c DrawWeaponSelectItem) misses on every block of every icon, ~15
+ * releases per frame for the 1-3 s it is on screen: the Old-3DS "slowdown when enemies die" bursts
+ * (HUD 40-90 ms per frame, growing with the ledger over the session).
+ * Observable behaviour is unchanged: the live entries keep their relative order (tombstones are
+ * skipped), so the pending-release queue is filled in exactly the order the compacting version
+ * used, and the set answers adopt() exactly as before. Tombstones are trimmed off the tail at once
+ * and compacted away (one rebuild) only when they outnumber the live entries, so the rebuild cost
+ * is amortised over at least as many releases as there are live entries. */
 void tgfx_owner_release(const void *owner)
 {
-    int i, kept = 0, n = 0;
+    int i, kept, n = 0;
     if (owner == NULL || s_nown == 0) return;
     for (i = 0; i < s_nown; i++) {
         if (s_ownrefs[i].owner == owner) {
             own_push(owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+            if (s_oidx_ok) oidx_del(i);
+            s_ownrefs[i].owner = NULL;
             n++;
-        } else {
-            s_ownrefs[kept++] = s_ownrefs[i];
         }
     }
-    s_nown = kept;
-    if (n) oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
+    if (!n) return;
+    s_ndead += n;
+    /* tail tombstones are not in the set: dropping them shifts no index */
+    while (s_nown > 0 && s_ownrefs[s_nown - 1].owner == NULL) { s_nown--; s_ndead--; }
+    if (s_ndead > 64 && s_ndead > s_nown - s_ndead) {
+        for (i = 0, kept = 0; i < s_nown; i++)
+            if (s_ownrefs[i].owner != NULL) s_ownrefs[kept++] = s_ownrefs[i];
+        s_nown = kept;
+        s_ndead = 0;
+        oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
+    }
+    /* With the set abandoned (OIDX_MAX) adopt() scans the ledger, where a tombstone never matches. */
 }
 
 /* Drain the queued releases. Runs at END of frame, after every stereo eye has replayed the
@@ -1573,17 +1622,10 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     s_native_draws[s_native_count].ndyn = 0;
     s_native_draws[s_native_count].prim = TGFX_PRIM_TRIS;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      turok_native_capture_state(&s_native_draws[s_native_count], st);
-      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0);
-      HWF_END(HWB_CAP, t0); }
-#else
+    HWI_ZONE_BEGIN(capture);
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
+    HWI_ZONE_END(capture);
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT STAGE (DL-BUILD) TIME, NOT AT REPLAY
      * TIME: the native modelview stack's top is this draw's modelview while the draw is being
      * staged, and replay only restores the captured values in stream order. */
@@ -1619,17 +1661,10 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
     s_native_draws[s_native_count].ndyn = nv;
     s_native_draws[s_native_count].prim = prim;
     s_native_draws[s_native_count].kind = TGFX_STAGE_DRAW;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      turok_native_capture_state(&s_native_draws[s_native_count], st);
-      turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0);
-      HWF_END(HWB_CAP, t0); }
-#else
+    HWI_ZONE_BEGIN(capture);
     turok_native_capture_state(&s_native_draws[s_native_count], st);
     turok_native_mtx_get_mp(s_native_draws[s_native_count].mp);
-#endif
+    HWI_ZONE_END(capture);
     s_dynn += nv;
     idx = ++s_native_count;     /* 1-based so 0 can mean "no draw" */
     return idx;
@@ -1797,24 +1832,13 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         /* Resolve the pool address HERE, at consumption: the pool may have been
          * reallocated any number of times since this record was staged. */
         const TGfxVtxDyn *dv = &s_dynpool[s_native_draws[idx - 1].dyn_off];
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-          unsigned long long t0 = plat3dsTick();
-          tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
-                            &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
-          plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+        HWI_ZONE_BEGIN(stage);
         tgfx_draw_dyn_mvp(dv, s_native_draws[idx - 1].ndyn,
                           &s_native_draws[idx - 1].mat, mp, s_native_draws[idx - 1].prim);
-#endif
+        HWI_ZONE_END(stage);
         return;
     }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern unsigned long long plat3dsTick(void); extern void plat3dsHwStageAdd(unsigned long long);
-      unsigned long long t0 = plat3dsTick();
-      tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
-      plat3dsHwStageAdd(plat3dsTick() - t0); }
-#else
+    HWI_ZONE_BEGIN(stage);
     tgfx_draw_mesh_mvp(s_native_draws[idx - 1].mesh, &s_native_draws[idx - 1].mat, mp);
-#endif
+    HWI_ZONE_END(stage);
 }

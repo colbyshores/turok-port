@@ -96,15 +96,17 @@ typedef struct {
     int16_t            hist1, hist2;    /* decoder context to start it with */
 } TurokVoicePart;
 
+/* Frames holding `samples` samples, computed in 64 bits so no count wraps it (any uint32 count fits the
+ * result: at most 306783379). turokVoicePackOpen proves every part of an opened pack lies inside it. */
 static inline uint32_t turokVoiceFrames(uint32_t samples)
 {
-    return (samples + TUROK_VOICE_FRAME_SAMPLES - 1) / TUROK_VOICE_FRAME_SAMPLES;
+    return (uint32_t)(((uint64_t)samples + TUROK_VOICE_FRAME_SAMPLES - 1) / TUROK_VOICE_FRAME_SAMPLES);
 }
 
 /* Does this sample loop (as the pack's part layout sees it)? */
 static inline int turokVoiceSampleLoops(const TurokVoiceSample *s)
 {
-    return s->loopCount != 0 && s->loopEnd > s->loopStart + 16u && s->loopEnd <= s->nsamples;
+    return s->loopCount != 0 && s->loopEnd > s->loopStart && s->loopEnd - s->loopStart > 16u && s->loopEnd <= s->nsamples;
 }
 
 /* Kind and range of part `i` of `s` (i < s->nparts). */
@@ -134,13 +136,32 @@ static inline int turokVoiceKeyCompare(const TurokVoiceSample *a, uint32_t bank,
     return 0;
 }
 
+/* The sample count part `i` of `s` must have, from its loop alone (the layout above). */
+static inline uint32_t turokVoicePartExpected(const TurokVoiceSample *s, uint32_t i)
+{
+    TurokVoicePartKind kind;
+    uint32_t first;
+    turokVoicePartLayout(s, i, &kind, &first);
+    switch (kind) {
+    case TUROK_PART_INTRO: return s->loopStart;
+    case TUROK_PART_LOOP:  return s->loopEnd - s->loopStart;
+    case TUROK_PART_TAIL:  return s->nsamples - s->loopEnd;
+    default:               return s->nsamples;
+    }
+}
+
 /* Check the file and set up `pack` (which borrows `image`). Returns 0, or a negative error:
  * -1 header, -2 index bounds, -3 an entry out of order or duplicated, -4 an entry's parts or data
- * do not match its loop. A malformed pack should not be used at all. */
+ * do not match its loop. A malformed pack should not be used at all.
+ * Everything a reader later trusts is proved here, in 64-bit arithmetic so no field can wrap a check:
+ * each part's count is the one its loop gives (so it is non-zero and within nsamples), the parts'
+ * frames add up to exactly dataBytes, and every sample's data lies inside the file, after the index,
+ * in index order without overlapping the previous sample's. */
 static inline int turokVoicePackOpen(TurokVoicePack *pack, const void *image, size_t size)
 {
     const uint8_t *b = (const uint8_t *)image;
     uint32_t h[6], i, p;
+    uint64_t end, total = 0;
 
     if (size < TUROK_VOICEPACK_HEADER || ((uintptr_t)image & 3u) || memcmp(b, TUROK_VOICEPACK_MAGIC, 8)) return -1;
     memcpy(h, b + 8, sizeof h);
@@ -149,16 +170,24 @@ static inline int turokVoicePackOpen(TurokVoicePack *pack, const void *image, si
     if (h[3] != TUROK_VOICEPACK_HEADER + TUROK_VOICEPACK_ENTRY * h[1] || h[3] > size) return -2;
     pack->image = b; pack->size = size; pack->count = h[1];
     pack->index = (const TurokVoiceSample *)(b + h[2]);
+    end = h[3];                                     /* where the previous sample's data ended */
     for (i = 0; i < pack->count; i++) {
         const TurokVoiceSample *s = &pack->index[i];
-        uint32_t bytes = 0;
+        uint64_t bytes = 0;
         if (i && turokVoiceKeyCompare(&pack->index[i - 1], s->bank, s->tblOffset, s->nsamples,
                                       s->loopStart, s->loopEnd, s->loopCount) >= 0) return -3;
         if (s->nparts != turokVoicePartCount(s)) return -4;
-        for (p = 0; p < s->nparts; p++) bytes += turokVoiceFrames(s->part[p].count) * TUROK_VOICE_FRAME_BYTES;
-        if (bytes != s->dataBytes || s->dataOffset < h[3] || s->dataOffset > size || s->dataBytes > size - s->dataOffset)
-            return -4;
+        for (p = 0; p < s->nparts; p++) {
+            const uint32_t n = s->part[p].count;
+            if (n == 0 || n > s->nsamples || n != turokVoicePartExpected(s, p)) return -4;
+            bytes += (uint64_t)turokVoiceFrames(n) * TUROK_VOICE_FRAME_BYTES;
+        }
+        if (bytes != s->dataBytes || s->dataOffset < end || (uint64_t)s->dataOffset + bytes > size) return -4;
+        end = (uint64_t)s->dataOffset + bytes;
+        if (end > 0xFFFFFFFFu) return -4;           /* turokVoicePackPart sums part offsets in uint32 */
+        total += s->nsamples;
     }
+    if (total != h[4]) return -4;
     return 0;
 }
 

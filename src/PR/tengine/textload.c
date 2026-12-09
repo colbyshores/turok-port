@@ -9,7 +9,7 @@
 #include "dlists.h"
 
 #include "debug.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 
 
 // global variables
@@ -623,15 +623,13 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 }
 #endif /* PLATFORM_PORT */
 
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#define CTextureLoader__LoadTexture CTextureLoader__LoadTexture_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
-#endif
 void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 											int nBitmap, int nPalette,
 											int MultU, int MultV,
 											unsigned int TileFlagsU, unsigned int TileFlagsV,
 											unsigned int Shift)
 {
+	HWI_ZONE_BEGIN(ltex);
 	{ extern unsigned s_texCalls; s_texCalls++; }
 	CIndexedSet				isTextureSet,
 								isBitmaps,
@@ -708,14 +706,9 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * released when that block leaves the cart cache (not leaked for the session). */
 		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
 			tgfx_owner_begin(pThis->m_pceTextureSet);
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-			{ extern unsigned long long plat3dsTick(void); extern void plat3dsHwTexDecodeAdd(unsigned long long);
-			  unsigned long long t0 = plat3dsTick();
-			  turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
-			  plat3dsHwTexDecodeAdd(plat3dsTick() - t0); }
-#else
+			HWI_ZONE_BEGIN(texdec);
 			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
-#endif
+			HWI_ZONE_END(texdec);
 			tgfx_owner_end();
 		}
 #endif
@@ -750,17 +743,5 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 	CIndexedSet__Destruct(&isBitmaps);
 	CIndexedSet__Destruct(&isPalettes);
 	CIndexedSet__Destruct(&isTextureSet);
+	HWI_ZONE_END(ltex);
 }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#undef CTextureLoader__LoadTexture
-void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
-											int nBitmap, int nPalette,
-											int MultU, int MultV,
-											unsigned int TileFlagsU, unsigned int TileFlagsV,
-											unsigned int Shift)
-{
-	HWI_BEGIN(_hw_w)
-	CTextureLoader__LoadTexture_hwinner(pThis, ppDLP, nBitmap, nPalette, MultU, MultV, TileFlagsU, TileFlagsV, Shift);
-	HWI_END(HWB_LTEX, _hw_w);
-}
-#endif

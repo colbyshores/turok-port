@@ -4,7 +4,7 @@
 #include "stdafx.h"
 
 #include "romstruc.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 #include "cart.h"
 #include "rommodel.h"
 #include "scaling.h"
@@ -4944,15 +4944,15 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			s_sgViewAlignSwapped = TRUE;
 		}
 #endif
+		HWI_ZONE_BEGIN(ai);
 #ifdef PLATFORM_PORT
 		/* SIMGATE: the player's AI (weapons, RNG) and its animation/movement advance on logic ticks
 		 * only. On render-only frames m_vPos holds the interpolated position here, so an Advance would
 		 * also re-derive region/ground state from a position the logic never had. */
 		if (g_turok_logic_tick)
 #endif
-		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
-		HWI_END(HWB_AI, _hw_ai); }
+		HWI_ZONE_END(ai);
 
 		if (pThis->m_asCurrent.m_pceAnim)
 		{
@@ -4960,12 +4960,12 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 
 			// This function in "cinecam.cpp"
 			frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
+			HWI_ZONE_BEGIN(adv);
 #ifdef PLATFORM_PORT
 			if (g_turok_logic_tick)   /* SIMGATE: see above */
 #endif
-			{ HWI_BEGIN(_hw_adv)
 			CGameObjectInstance__Advance(pThis);
-			HWI_END(HWB_ADV, _hw_adv); }
+			HWI_ZONE_END(adv);
 
 #ifdef PLATFORM_PORT
 			CGameObjectInstance__RestoreDrawViewAlign();
@@ -8907,12 +8907,12 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 	{
 		ASSERT(pThis != CEngineApp__GetPlayer(GetApp()));
 		prevFrameIncrement = frame_increment;
+		HWI_ZONE_BEGIN(ai);
 #ifdef PLATFORM_PORT
 		if (g_turok_logic_tick)   /* SIMGATE: AI (timers, regeneration, RNG) runs on logic ticks only */
 #endif
-		{ HWI_BEGIN(_hw_ai)
 		CGameObjectInstance__DoAI(pThis);
-		HWI_END(HWB_AI, _hw_ai); }
+		HWI_ZONE_END(ai);
 		frame_increment = prevFrameIncrement;
 
 #ifdef PLATFORM_PORT
@@ -8974,15 +8974,15 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 				{
 					sendEvents = TRUE;
 
+					HWI_ZONE_BEGIN(ai);
 #ifdef PLATFORM_PORT
 					/* SIMGATE: AI runs on logic ticks only. With frame_increment 0 it still drew RNG and
 					 * moved AI state on render-only frames; the anim events below fire in the window
 					 * [m_cFrame, m_cFrame + frame_increment), which is empty on those frames. */
 					if (g_turok_logic_tick)
 #endif
-					{ HWI_BEGIN(_hw_ai)
 					CGameObjectInstance__DoAI(pThis);
-					HWI_END(HWB_AI, _hw_ai); }
+					HWI_ZONE_END(ai);
 
 					if (pThis->ah.ih.m_pEA->m_dwTypeFlags & AI_TYPE_SLOWENEMY)
 						frame_increment *= 0.5;
@@ -8996,9 +8996,11 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					if (g_turok_logic_tick)
 #endif
 					if (pThis->m_asCurrent.m_pceAnim)
-					{ HWI_BEGIN(_hw_adv)
+					{
+						HWI_ZONE_BEGIN(adv);
 						CGameObjectInstance__Advance(pThis);
-					  HWI_END(HWB_ADV, _hw_adv); }
+						HWI_ZONE_END(adv);
+					}
 				}
 			}
 

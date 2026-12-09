@@ -1734,16 +1734,26 @@ void CCamera__FadeToCinema(CCamera *pThis, INT32 CinemaFlag)
 {
 	CEngineApp				*pEngine = GetApp() ;
 	CGameObjectInstance	*pTurok = CEngineApp__GetPlayer(GetApp()) ;
+	WORD						nRegion ;
 
 	// Cause reset level to goto cinema warp
 	pEngine->m_UseCinemaWarp = TRUE ;
 	pEngine->m_CinemaFlags |= CinemaFlag ;
 
 	// Save warp position
+	/* PORT: the spawn that consumes this (CScene__WarpPointsReceived CINEMA_WARP_ID branch ->
+	 * CScene__DecompressInstances -> CGameObjectInstance__TakeFromROMObjectInstance) reads a warp
+	 * point with the CART convention: m_vPos + m_nLevel in host order, m_RotY + m_nRegion BIG-ENDIAN
+	 * (it ORDERBYTES'es both back). Stored in host order, the region index came back byte-swapped
+	 * (0x0198 -> 0x9801 of 5770 regions at warp 2000), so every death / key cinematic respawned the
+	 * player on a region pointer far outside the collision block, and facing a garbage angle. Encode
+	 * the two fields big-endian, as CEngineApp__DoWarp does for m_ReturnWarp. ORDERBYTES is the
+	 * identity on the N64. */
 	pEngine->m_CinemaWarp.m_vPos = pTurok->ah.ih.m_vPos ;
-	pEngine->m_CinemaWarp.m_RotY = pTurok->m_RotY ;
+	pEngine->m_CinemaWarp.m_RotY = ORDERBYTES(pTurok->m_RotY) ;
 	pEngine->m_CinemaWarp.m_nLevel = pEngine->m_Scene.m_nLevel ;
-	pEngine->m_CinemaWarp.m_nRegion = CScene__GetRegionIndex(&pEngine->m_Scene, pTurok->ah.ih.m_pCurrentRegion) ;
+	nRegion = (WORD) CScene__GetRegionIndex(&pEngine->m_Scene, pTurok->ah.ih.m_pCurrentRegion) ;
+	pEngine->m_CinemaWarp.m_nRegion = ORDERBYTES(nRegion) ;
 
 #ifdef PLATFORM_PORT
 	/* PORT: flag a FALL/WATER death so BOTH the death respawn AND the following RESURRECT respawn reroute to

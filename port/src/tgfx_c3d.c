@@ -58,7 +58,7 @@ extern void plat3dsBootLog(const char *msg);
 /* The native (retained-mesh) PICA vertex shader, embedded by picasso+bin2s from
  * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
 #include "tgfx_native_shbin.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets; empty macros otherwise */
+#include "turok_hwinstr.h"
 
 /* The plan pool slot a draw source used last (see the plan pool): valid while `gen` is the pool's. */
 typedef struct { uint32_t gen; uint16_t plan; } C3dPlanMemo;
@@ -3116,6 +3116,7 @@ _Static_assert(sizeof(C3dPlanKey) == 28, "C3dPlanKey is compared and hashed as 7
 typedef struct { C3dPlanKey key; C3dMatPlan plan; } C3dPlanSlot;
 #include "tgfx_matreg.h"
 #define C3D_PLAN_MAX  512         /* pool ceiling (power of two); a draw that needs slot 513 is rejected */
+_Static_assert(C3D_PLAN_MAX < 0xFFFF, "a pool slot index (+1) fits s_plan_tab, C3dPlanMemo.plan and C3dNatMat.plan_i (uint16_t)");
 #define C3D_PLAN_TRIM 256         /* a pool above this is emptied at the frame boundary */
 static C3dPlanSlot *s_plans;
 static int          s_nplans, s_capplans;
@@ -3263,8 +3264,8 @@ static void c3d_tex_hold(TGfxTex h)
 
 void tgfx_c3d_native_frame_reset(void)
 {
-    HWI_CNT(HWC_MATS, s_nat_mat_count);     /* INSTR: distinct materials this frame, read before the clear below */
-    HWI_CNT(HWC_BEHIND, s_near_skip);       /* INSTR: meshes dropped wholly behind the eye */
+    HWI_COUNT(mats, s_nat_mat_count);       /* read before the clear below */
+    HWI_COUNT(behind, s_near_skip);
     tgfx_owner_release(C3D_FRAME_TEX_OWNER);
     s_tex_hold++;
     c3d_texpool_frame();
@@ -3745,9 +3746,9 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp)
                    mp[8],mp[9],mp[10],mp[11], mp[12],mp[13],mp[14],mp[15]);
           plat3dsBootLog(lb); s_mplog++;
       } }
-    { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(&((C3dMesh *) me)->pm, mat, exp, TGFX3DS_VF_MESH, ni, mp);
-      HWF_END(HWB_MAT, _hw_m); }
+    HWI_ZONE_BEGIN(mat);
+    mi = c3d_native_stage_mat(&((C3dMesh *) me)->pm, mat, exp, TGFX3DS_VF_MESH, ni, mp);
+    HWI_ZONE_END(mat);
     if (!mi) {
         extern int g_cfg_debug;
         if (g_cfg_debug && s_noplan_log < 8) {
@@ -4123,9 +4124,9 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     /* Same request as the world path, same reason: the per-draw fog factor (plan mode 2) is a function
      * of this draw's vertices and mp. */
     s_frame_draw++;          /* keep the frame's draw ordinal unique across both transports */
-    { HWF_BEGIN(_hw_m)
-      mi = c3d_native_stage_mat(&s_dyn_pm, mat, v, TGFX3DS_VF_DYN, nv, mp);
-      HWF_END(HWB_MAT, _hw_m); }
+    HWI_ZONE_BEGIN(mat);
+    mi = c3d_native_stage_mat(&s_dyn_pm, mat, v, TGFX3DS_VF_DYN, nv, mp);
+    HWI_ZONE_END(mat);
     if (!mi) {
         { extern int g_cfg_debug; static int s_nm;
           if (g_cfg_debug && s_nm < 4) {
@@ -4147,7 +4148,7 @@ static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
         if (!s_exp_bad++) plat3dsBootLog("[tgfx3ds] native dyn: QUEUE REJECTED (cmd/vbo budget)");
         return;
     }
-    HWI_CNT(HWC_DYN, 1);                    /* INSTR: a dynamic draw reached the queue */
+    HWI_COUNT(dyn, 1);
     { extern int g_cfg_debug; static int s_ok;
       if (g_cfg_debug && s_ok < 8) {
           char lb[160];

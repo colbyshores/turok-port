@@ -143,14 +143,7 @@ s32 inputReadController(s32 idx, void *npad)
      * to new game then patrol (fake11). Any other value drifts forward and turns. */
     {
         static int fake = -1;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-        /* Harness only: re-read every poll. The first controller poll can precede
-         * the cfg load that applies the baked TUROK_HW_FAKEINPUT override, and a
-         * latched 0 would silence the instrument for the whole soak. Retail 3DS
-         * builds take the latch branch below, exactly as before this instrument
-         * existed - a late cfg edit does not change input mid-session. */
-        { extern int g_cfg_fakeinput; fake = g_cfg_fakeinput; }
-#elif defined(PLATFORM_3DS)
+#if defined(PLATFORM_3DS)
         if (fake < 0) {
             extern int g_cfg_fakeinput;   /* 3DS has no getenv: cfg twin (config.c) */
             fake = g_cfg_fakeinput;

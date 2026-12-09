@@ -19,6 +19,7 @@
 #include "gfx_api.h"         /* GfxInitSettings + gfx_init/gfx_run/... */
 #include "turok_env.h"
 #include "turok_gfx.h"       /* GBI-free HAL: tgfx_native_init (the TUROK_NATIVE lever) */
+#include "turok_hwinstr.h"
 #if defined(PLATFORM_3DS)
 #include "gfx_3ds.h"         /* libctru window manager (top/bottom screens, aptMainLoop) */
 #include "gfx_citro3d.h"     /* PICA200 Citro3D renderer */
@@ -122,9 +123,7 @@ static int s_cap_render = -2;          /* TUROK_CAPTURE_FRAME = which RENDER fra
 void turokGfxEndFrame(void)
 {
     if (!s_inited) return;
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-    { extern void plat3dsHwMarkEnd(void); plat3dsHwMarkEnd(); }  /* P0.2: end-frame entry */
-#endif
+    HWI_MARK(end, 0);
     if (s_frame_open) { gfx_end_frame(); s_frame_open = 0; }   /* buffer now holds this render frame */
     /* GBI-free S2 / PD-revision-2: rewind the per-frame native-draw staging list AFTER the
      * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7. Doing
@@ -146,15 +145,7 @@ void turokGfxEndFrame(void)
         if (s_cap_3ds == -2) s_cap_3ds = g_cfg_capture_frame;
         if (!s_cap_3ds_done && s_cap_3ds >= 0 && s_frame_no == s_cap_3ds) {
             extern int plat3dsCaptureTopFB(const char *path);
-            /* Harness builds write the capture with a `.log` suffix (MDK `hwcap.bmp.log`
-             * precedent): the ATM :8080 file service answers `403` for `frame_capture.ppm`
-             * (cycle H) while `.log`/`.txt` names serve fine, and the host runner pulls
-             * the capture over the same HTTP path as boot.log. Bytes are PPM either way. */
-#ifdef TUROK_HW_HARNESS
-            int rc = plat3dsCaptureTopFB("sdmc:/3ds/turok/frame_capture.ppm.log");
-#else
             int rc = plat3dsCaptureTopFB("sdmc:/3ds/turok/frame_capture.ppm");
-#endif
             fprintf(stderr, "[gfx] frame-locked capture at RENDER frame %d (rc=%d)\n", s_frame_no, rc);
             s_cap_3ds_done = 1;
         }

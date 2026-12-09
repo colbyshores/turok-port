@@ -41,7 +41,8 @@ what goes is section 5; the rules in short:
 - History lives in the vault. If a reader needs it, end the comment with
   `(vault: turok/findings/<note-name>)`.
 - Style: `/* */` in C, `//` allowed in `.cpp`. Lines are 110 columns or fewer.
-- Pins (`@vfp-exempt`, the `HWI_*` / `HWF_*` `// INSTR:` tags) are never removed or reworded.
+- Pins (`@vfp-exempt`) are never removed or reworded. Harness markers (`HWI_ZONE_BEGIN/END`,
+  `HWI_COUNT`, `HWI_MARK`) stand one per line with no other harness code (`tools/check_hwi_sites.sh`).
 
 ## 3. Configuration and switches
 
@@ -49,8 +50,9 @@ what goes is section 5; the rules in short:
   `turok.dev.cfg`, which the game reads and never writes.
 - `getenv` is PC-only and rare: one table read once at start (`port/src/turok_env.c`). No `getenv` in
   `src/PR/tengine/`, none on 3DS.
-- Harness and profiling hooks do not live in the main code path. The `turok_hwinstr.h` call-site macros
-  are the one exception: they compile to nothing without `TUROK_HW_HARNESS`. Any other diagnostic is
+- Harness and profiling hooks do not live in the main code path. The `turok_hwinstr.h` markers are the
+  one exception: they generate no code outside a harness build, and `TUROK_HW_HARNESS` appears in no
+  source file but that header (`tools/check_hwi_sites.sh`). Any other diagnostic is
   compiled out or gated by a developer key and sits in a `*_diag.inc` or `90_selftest.inc` slice.
 - A build flag that can change codegen for verification only (`VERIFY_CFLAGS`) is refused by every
   release path, like `TUROK_HW_HARNESS`.
@@ -81,7 +83,7 @@ what goes is section 5; the rules in short:
    `MEASURED 2026-12-08, Old 3DS: 32 native draws send 520 bytes lazy vs 16,640 eager.`
 7. If the history is what stops someone from repeating a mistake, end with
    `(vault: turok/findings/<note>)`.
-8. `@vfp-exempt` pins and the `HWI_*` / `HWF_*` `// INSTR:` tags are never removed or reworded.
+8. `@vfp-exempt` pins are never removed or reworded.
 9. A function-header comment is 12 lines or fewer. Longer explanations belong in the vault note it
    links.
 

@@ -11,7 +11,7 @@
 #endif
 
 #include "debug.h"
-#include "turok_hwinstr.h"   /* INSTR: harness-only sub-bucket brackets (empty macros otherwise) */
+#include "turok_hwinstr.h"
 
 #ifdef WIN32
 
@@ -1265,10 +1265,10 @@ BOOL CCacheEntry__DoDecompress(CCacheEntry *pThis, BOOL AllocTop)
 		pBytes = CCacheEntry__DoAllocDataForReplacement(pThis, allocSize, AllocTop);
 		if (pBytes)
 		{
-			{ HWI_BEGIN(_hw_u)                       /* INSTR: the pure RNC unpack, separate from the rest of the block */
+			HWI_ZONE_BEGIN(unpack);
 			ret = CMP_DecompressData(pCompressedData, pBytes);
-			HWI_BLK_UNPACK(allocSize, _hw_u);
-			HWI_END(HWB_UNPACK, _hw_u); }
+			HWI_ZONE_END(unpack);
+			HWI_COUNT(unpackbytes, allocSize);
 			ASSERT(ret);
 		}
 
@@ -1741,6 +1741,18 @@ void CCartCache__RequestBlock(CCartCache *pThis,
    {
       // ??
       //pCacheEntry->ResetAge();
+#ifdef PLATFORM_PORT
+		/* PORT: a hit hands the entry to the caller, so it has to count as used this frame. Left
+		 * at its old age it can still be the cache tail, and the caller's NEXT request, on a miss,
+		 * discards it and reuses the very same CCacheEntry for the new block: the first pointer now
+		 * names the second block. CGameObjectInstance__Draw asks for anims index, object index and
+		 * object info back to back and only then resets their ages, so an instance coming back into
+		 * view got an "anims index" that was its own object info, and the animation was requested
+		 * from that index (Old 3DS crash_dump_00000042). The N64 rarely discarded on those three
+		 * small requests because its 1448 KB pool filled long before the 512 entries did; with the
+		 * port's larger pool the entry table is what runs out, and then every miss discards. */
+		CCartCache__ResetAge(pThis, pCacheEntry);
+#endif
 
       *ppceTarget = pCacheEntry;
       if (pfnBlockReceived)
@@ -1782,9 +1794,6 @@ void BrokenUpDMA(void *pRAM, ROMAddress *rpROM, DWORD Length)
 #endif
 // */
 
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#define CCartCache__BlockReceived CCartCache__BlockReceived_hwinner   /* INSTR: the real body keeps its name via this rename; wrapper below */
-#endif
 void CCartCache__BlockReceived(CCartCache *pThis,
 										 ROMAddress *rpRequestedAddress, DWORD rLength, void *pData)
 {
@@ -1801,6 +1810,8 @@ void CCartCache__BlockReceived(CCartCache *pThis,
 
 	CCacheEntry **ppceTarget;
 
+	HWI_ZONE_BEGIN(blk);
+	HWI_COUNT(blkrlen, rLength);
 	pCacheEntry = CCartCache__AllocCacheEntry(pThis);
    if (pCacheEntry)
    {
@@ -1855,7 +1866,7 @@ void CCartCache__BlockReceived(CCartCache *pThis,
             pNotifyPtr        = pNotify->m_pNotifyPtr;
             pfnDecompress     = pNotify->m_pfnDecompress;
             pfnBlockReceived	= pNotify->m_pfnBlockReceived;
-            HWI_BLK_DESC(pCacheEntry->m_szDescription);   /* INSTR: classify the block (geometry/anim/texture/raw) */
+            HWI_MARK(blkdesc, pCacheEntry->m_szDescription);
 
             pDeleteEntry = pNotify;
 
@@ -1874,18 +1885,20 @@ void CCartCache__BlockReceived(CCartCache *pThis,
             {
                if ((!decompressed) && pfnDecompress)
 					{
-						{ HWI_BEGIN(_hw_d)
+						HWI_ZONE_BEGIN(blkdec);
 						pfnDecompress(pNotifyPtr, ppceTarget);
-						HWI_BLK_PHASE(0, _hw_d); }
+						HWI_ZONE_END(blkdec);
 						decompressed = TRUE;
 					}
 
 					if (pCacheEntry->m_pData)
 					{
 						if (pfnBlockReceived)
-						{ HWI_BEGIN(_hw_r)
+						{
+							HWI_ZONE_BEGIN(blkrecv);
 							pfnBlockReceived(pNotifyPtr, ppceTarget);
-						  HWI_BLK_PHASE(1, _hw_r); }
+							HWI_ZONE_END(blkrecv);
+						}
 					}
 					else
 					{
@@ -1926,17 +1939,8 @@ void CCartCache__BlockReceived(CCartCache *pThis,
 			}
 		}
 	}
+	HWI_ZONE_END(blk);
 }
-#if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
-#undef CCartCache__BlockReceived
-void CCartCache__BlockReceived(CCartCache *pThis,
-										 ROMAddress *rpRequestedAddress, DWORD rLength, void *pData)
-{
-	HWI_BLK_OPEN(rLength);
-	CCartCache__BlockReceived_hwinner(pThis, rpRequestedAddress, rLength, pData);
-	HWI_BLK_CLOSE();   /* adds HWB_BLK (outermost only) and HWC_BLKN */
-}
-#endif
 
 /*
 void CCartCache__AgeEntries(CCartCache *pThis)

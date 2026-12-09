@@ -1,0 +1,192 @@
+/* Host test for the voice-pack validator: port/include/turok_voicepack.h (turokVoicePackOpen), the
+ * only gate between a voices.pak file and the CPU decoder (voice_soft.c) / the 3DS DSP (voice_3ds.c),
+ * which read part.count samples from part.frames without further checks.
+ * Run: tools/test_voicepack.sh [voices.pak]   (exit 0 = pass).
+ *
+ * 1. A well-formed synthetic pack (whole, intro+loop, loop+tail samples) opens, and so does the real
+ *    pack when one is given.
+ * 2. Crafted malformed packs are rejected with the documented code: a part count that wraps the
+ *    frame computation, zero data bytes, data past the end of the file (also through uint32 wrap),
+ *    overlapping data, a truncated header or index or data, part counts that disagree with the loop.
+ * 3. For every pack that opens, every part handed to a voice lies inside the file after the index, and
+ *    holds enough frames for its count (what the decoders rely on).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "turok_voicepack.h"
+
+_Static_assert(sizeof(TurokVoiceSample) == TUROK_VOICEPACK_ENTRY, "index entry is 96 bytes");
+
+#define MAXS 4
+static uint32_t s_buf[(TUROK_VOICEPACK_HEADER + MAXS * TUROK_VOICEPACK_ENTRY + 8192) / 4];
+static int s_fail;
+
+typedef struct { uint32_t count; TurokVoiceSample s[MAXS]; uint32_t hdr[6]; size_t size; } Pack;
+
+/* A sample with the part counts its loop gives, and data bytes to match. */
+static TurokVoiceSample mk(uint32_t tbl, uint32_t n, uint32_t ls, uint32_t le, uint32_t lc)
+{
+    TurokVoiceSample s;
+    uint32_t p;
+    memset(&s, 0, sizeof s);
+    s.bank = 1; s.tblOffset = tbl; s.nsamples = n; s.loopStart = ls; s.loopEnd = le; s.loopCount = lc;
+    /* the layout of the header comment, written out independently of the header's own helpers */
+    if (lc == 0 || le <= ls || le - ls <= 16 || le > n) { s.part[s.nparts++].count = n; }
+    else {
+        if (ls) s.part[s.nparts++].count = ls;
+        s.part[s.nparts++].count = le - ls;
+        if (lc != TUROK_VOICE_FOREVER && n > le) s.part[s.nparts++].count = n - le;
+    }
+    for (p = 0; p < s.nparts; p++) s.dataBytes += (s.part[p].count + 13) / 14 * TUROK_VOICE_FRAME_BYTES;
+    return s;
+}
+
+/* The well-formed base pack; tests mutate a copy, then build() lays it out as the tool does. */
+static Pack base(void)
+{
+    Pack k;
+    uint32_t i, pos;
+    memset(&k, 0, sizeof k);
+    k.count = 3;
+    k.s[0] = mk(0x100, 100, 0, 0, 0);                       /* WHOLE */
+    k.s[1] = mk(0x200, 200, 50, 180, TUROK_VOICE_FOREVER);  /* INTRO + LOOP */
+    k.s[2] = mk(0x300, 300, 0, 200, 2);                     /* LOOP + TAIL */
+    pos = TUROK_VOICEPACK_HEADER + TUROK_VOICEPACK_ENTRY * k.count;
+    k.hdr[0] = TUROK_VOICEPACK_VERSION; k.hdr[1] = k.count; k.hdr[2] = TUROK_VOICEPACK_HEADER; k.hdr[3] = pos;
+    for (i = 0; i < k.count; i++) { k.s[i].dataOffset = pos; pos += k.s[i].dataBytes; k.hdr[4] += k.s[i].nsamples; }
+    k.size = pos;
+    return k;
+}
+
+static const uint8_t *build(const Pack *k)
+{
+    uint8_t *b = (uint8_t *)s_buf;
+    memset(s_buf, 0xA5, sizeof s_buf);
+    memcpy(b, TUROK_VOICEPACK_MAGIC, 8);
+    memcpy(b + 8, k->hdr, sizeof k->hdr);
+    memcpy(b + TUROK_VOICEPACK_HEADER, k->s, (size_t)k->count * TUROK_VOICEPACK_ENTRY);
+    return b;
+}
+
+/* Every part of every sample of an opened pack is inside the file, after the index, with enough frames. */
+static int parts_inside(const TurokVoicePack *pk)
+{
+    uint32_t i, p;
+    const uint8_t *lo = pk->image + TUROK_VOICEPACK_HEADER + (size_t)TUROK_VOICEPACK_ENTRY * pk->count;
+    for (i = 0; i < pk->count; i++) {
+        const TurokVoiceSample *s = &pk->index[i];
+        for (p = 0; p < s->nparts; p++) {
+            const TurokVoicePart part = turokVoicePackPart(pk, s, p);
+            if (part.frames < lo || part.frames + part.frameBytes > pk->image + pk->size
+                || (uint64_t)part.frameBytes / TUROK_VOICE_FRAME_BYTES * TUROK_VOICE_FRAME_SAMPLES < part.count
+                || part.count == 0 || part.count > s->nsamples) {
+                printf("      sample %u part %u: frames +%ld, %u bytes, count %u: outside the pack\n", i, p,
+                       (long)(part.frames - pk->image), part.frameBytes, part.count);
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void expect(const char *name, const Pack *k, int want)
+{
+    TurokVoicePack pk;
+    const uint8_t *img = build(k);
+    const int rc = turokVoicePackOpen(&pk, img, k->size);
+    const int ok = rc == want && (rc != 0 || parts_inside(&pk));
+    printf("%-4s %-46s rc=%d (want %d)\n", ok ? "ok" : "FAIL", name, rc, want);
+    if (!ok) s_fail++;
+}
+
+static void real_pack(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    long n;
+    void *img;
+    TurokVoicePack pk;
+    int rc;
+    if (!f) { printf("FAIL real pack %s: cannot open\n", path); s_fail++; return; }
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    img = malloc((size_t)n);                    /* malloc: aligned for the 4-byte image requirement */
+    if (!img || fread(img, 1, (size_t)n, f) != (size_t)n) { printf("FAIL real pack %s: cannot read\n", path); s_fail++; fclose(f); free(img); return; }
+    fclose(f);
+    rc = turokVoicePackOpen(&pk, img, (size_t)n);
+    if (rc == 0 && parts_inside(&pk)) printf("ok   real pack %s: %u samples, %ld bytes, rc=0\n", path, pk.count, n);
+    else { printf("FAIL real pack %s: rc=%d\n", path, rc); s_fail++; }
+    /* the same file cut short anywhere in its data must not open */
+    if (rc == 0) {
+        rc = turokVoicePackOpen(&pk, img, (size_t)n - 1);
+        printf("%-4s real pack minus its last byte                    rc=%d (want -4)\n", rc == -4 ? "ok" : "FAIL", rc);
+        if (rc != -4) s_fail++;
+    }
+    free(img);
+}
+
+int main(int argc, char **argv)
+{
+    Pack k;
+
+    k = base(); expect("well-formed synthetic pack", &k, 0);
+
+    /* the reviewer's case: (count + 13) / 14 wrapped to 0 frames, so dataBytes 0 matched */
+    k = base(); k.s[0].nsamples = 0xFFFFFFF3u; k.s[0].part[0].count = 0xFFFFFFF3u; k.s[0].dataBytes = 0;
+    k.hdr[4] = k.s[0].nsamples + k.s[1].nsamples + k.s[2].nsamples; k.s[0].tblOffset = 0x100;
+    expect("wrap: count 0xFFFFFFF3, dataBytes 0", &k, -4);
+    k = base(); k.s[0].part[0].count = 0xFFFFFFFFu; k.s[0].dataBytes = 0;
+    expect("wrap: part count 0xFFFFFFFF > nsamples", &k, -4);
+    k = base(); k.s[0].part[0].count = 98;                  /* same 8 frames, fewer samples than the wave */
+    expect("part count disagrees with nsamples", &k, -4);
+    k = base(); k.s[1].part[1].count = 131;                 /* loop part one longer than loopEnd - loopStart */
+    expect("loop part count disagrees with loop", &k, -4);
+    k = base(); k.s[1].nparts = 1;
+    expect("nparts disagrees with loop", &k, -4);
+
+    k = base(); k.s[0].nsamples = 0; k.s[0].part[0].count = 0; k.s[0].dataBytes = 0;
+    k.hdr[4] -= 100; k.s[1].dataOffset -= 64; k.s[2].dataOffset -= 64; k.size -= 64;
+    expect("zero bytes: empty sample", &k, -4);
+    k = base(); k.s[0].dataBytes = 0;
+    expect("zero bytes: 100 samples, dataBytes 0", &k, -4);
+
+    k = base(); k.s[2].dataOffset = (uint32_t)k.size;
+    expect("offset past end: at the end of the file", &k, -4);
+    k = base(); k.s[2].dataOffset += 8;
+    expect("offset past end: last sample overruns by 8", &k, -4);
+    k = base(); k.s[2].dataOffset = 0xFFFFFFF8u;            /* offset + bytes wraps uint32 to a small value */
+    expect("offset past end: offset + bytes wraps uint32", &k, -4);
+    k = base(); k.s[0].dataOffset = TUROK_VOICEPACK_HEADER;
+    expect("offset inside the index", &k, -4);
+
+    k = base(); k.s[1].dataOffset = k.s[0].dataOffset;
+    expect("overlapping: two samples share data", &k, -4);
+    k = base(); k.s[2].dataOffset -= 8;
+    expect("overlapping: by one frame", &k, -4);
+
+    k = base(); k.size = TUROK_VOICEPACK_HEADER - 1;
+    expect("truncated header (31 bytes)", &k, -1);
+    k = base(); k.size = TUROK_VOICEPACK_HEADER + TUROK_VOICEPACK_ENTRY * 2;
+    expect("truncated index", &k, -2);
+    k = base(); k.size -= 1;
+    expect("truncated data (one byte short)", &k, -4);
+    k = base(); k.hdr[0] = 2;
+    expect("wrong version", &k, -1);
+    k = base(); k.hdr[3] += 8;
+    expect("header dataOffset not after the index", &k, -2);
+    k = base(); k.hdr[4] += 1;
+    expect("header totalSamples mismatch", &k, -4);
+
+    k = base(); { TurokVoiceSample t = k.s[0]; k.s[0] = k.s[1]; k.s[1] = t; }
+    expect("index out of order", &k, -3);
+
+    /* a loop start near UINT32_MAX must not wrap the "loop longer than 16 samples" test */
+    k = base(); k.s[0].loopStart = 0xFFFFFFF8u; k.s[0].loopEnd = 10; k.s[0].loopCount = 1;
+    expect("loopStart + 16 wraps: still a whole sample", &k, 0);
+
+    if (argc > 1) real_pack(argv[1]);
+    else printf("(no real pack given: tools/test_voicepack.sh <voices.pak> also checks one)\n");
+
+    if (s_fail) { printf("test_voicepack: FAIL (%d)\n", s_fail); return 1; }
+    printf("test_voicepack: PASS\n");
+    return 0;
+}
