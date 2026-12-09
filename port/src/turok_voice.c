@@ -24,6 +24,7 @@ extern void  linearFree(void *p);
 #else
 #include <unistd.h>
 #include <limits.h>
+#include "turok_env.h"
 #define VLOG(...) (fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))
 #endif
 
@@ -44,7 +45,7 @@ static void  packFree(void *p) { linearFree(p); }
 /* The pack file: TUROK_VOICEPACK, else voices.pak beside the executable. */
 static int packPath(char *out, size_t cap)
 {
-    const char *e = getenv("TUROK_VOICEPACK");
+    const char *e = turokEnv(TENV_VOICEPACK);
     char exe[PATH_MAX];
     ssize_t n;
     char *slash;

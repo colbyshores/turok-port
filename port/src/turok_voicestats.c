@@ -20,6 +20,7 @@
 #include <string.h>
 #include <pthread.h>
 #include "turok_audiodiag.h"
+#include "turok_env.h"
 
 #define DSP_VOICES      24      /* the 3DS DSP's channel count */
 #define MAX_TRACKED     64      /* histogram range (the synth allows 32 physical voices) */
@@ -41,7 +42,7 @@ static void report(void);
 int turokVoiceStatsEnabled(void)
 {
     if (s_state < 0) {
-        const char *e = getenv("TUROK_VOICESTATS");
+        const char *e = turokEnv(TENV_VOICESTATS);
         s_state = (e && atoi(e)) ? 1 : 0;
         if (s_state) atexit(report);
     }

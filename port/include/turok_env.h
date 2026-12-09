@@ -23,6 +23,11 @@ typedef enum TurokEnvId {
     TENV_REGENLOG,              /* TUROK_REGENLOG: log the TUROK_KILLALL kills */
     TENV_REGENSTATE,            /* TUROK_REGENSTATE: trace a regenerated enemy's combat state */
     TENV_FORCERUN,              /* TUROK_FORCERUN: force the run/walk overlay on */
+    TENV_AUDIO_LOCKSTEP,        /* TUROK_AUDIO_LOCKSTEP: PC: N synth frames per presented frame, no audio thread */
+    TENV_VOICESTATS,            /* TUROK_VOICESTATS: report voice-engine statistics at exit */
+    TENV_VOICE_SOFT,            /* TUROK_VOICE_SOFT: test hook, "auxonly" or "drymute" (soft voice engine) */
+    TENV_VOICEPACK,             /* TUROK_VOICEPACK: path of the voice pack (PC; 3DS uses romfs/sdmc) */
+    TENV_WAVEDUMP,              /* TUROK_WAVEDUMP: directory to dump decoded voice waves into */
     TENV_COUNT
 } TurokEnvId;
 

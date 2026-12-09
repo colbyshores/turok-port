@@ -271,6 +271,7 @@ int softVoiceRendered(void) { return s_rendered; }
 
 #ifndef PLATFORM_3DS
 #include <stdio.h>
+#include "turok_env.h"
 
 static void printStats(void)
 {
@@ -283,7 +284,7 @@ int turokVoiceInit(const TurokVoicePack *pack, int outputRate)
 {
     /* test hooks: TUROK_VOICE_SOFT=auxonly plays only what the 3DS CPU plays (the reverb, no dry signal);
      * =drymute renders every voice but drops the dry signal. The two must sound identical. */
-    const char *e = getenv("TUROK_VOICE_SOFT");
+    const char *e = turokEnv(TENV_VOICE_SOFT);
     SoftVoiceMode mode = SOFT_FULL;
 
     if (e && !strcmp(e, "auxonly")) mode = SOFT_AUX_ONLY;

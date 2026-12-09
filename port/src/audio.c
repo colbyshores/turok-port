@@ -212,6 +212,7 @@ int  audioThreadActive(void) { return s_active; }
 /* Deliver a signal to the audio thread (used by the watchdog to backtrace it on a freeze: when the
  * main thread is stuck on audioSynthLock, the audio thread is the one holding it + looping). */
 #include <signal.h>
+#include "turok_env.h"
 void audioThreadSignal(int sig) { if (s_active) pthread_kill(s_thr, sig); }
 
 /* The single seam later stages swap. S1: a 440Hz tone / silence -> audioSetNextBuffer.
@@ -304,7 +305,7 @@ void audioThreadStart(void)
     pthread_mutexattr_t attr;
 
     if (s_active) return;
-    e = getenv("TUROK_AUDIO_LOCKSTEP");
+    e = turokEnv(TENV_AUDIO_LOCKSTEP);
     if (e && atoi(e) != 0) {
         s_lockstep = atoi(e) > 1 ? atoi(e) : 2;
         fprintf(stderr, "[audio] lockstep: %d synth frames per presented frame, no audio thread\n", s_lockstep);

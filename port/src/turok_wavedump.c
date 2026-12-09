@@ -28,6 +28,7 @@
 #include <PR/ultratypes.h>
 #include <PR/libaudio.h>
 #include "turok_audiodiag.h"
+#include "turok_env.h"
 
 extern int turokAmixerDecodeVadpcm(int order, int npredictors, const int16_t *book,
                                    const uint8_t *frames, int nframes, int16_t *pcm);
@@ -106,7 +107,7 @@ static int loopContextMatches(const ALADPCMloop *lp, const int16_t *pcm)
 
 void turokWaveDumpIfRequested(void)
 {
-    const char *dir = getenv("TUROK_WAVEDUMP");
+    const char *dir = turokEnv(TENV_WAVEDUMP);
     char path[1024];
     FILE *tsv;
     int i, bank, adpcm = 0, raw = 0, bad = 0, loopCtxBad = 0;
