@@ -3705,12 +3705,17 @@ static void c3d_matreg_insert(int idx, uint32_t hash, int slot)
     }
     s_matreg_tab[slot] = (hash & 0xFFFF0000u) | (uint32_t) (idx + 1);
 }
-/* Size the table to >= 2x the registry capacity and re-index the live entries. */
+/* A slot keeps (idx+1) in its low 16 bits: the table can index at most 0xFFFE entries. */
+#define C3D_MATREG_TAB_MAX 0xFFFE
+_Static_assert(MAX_NAT_MATS_HARD <= C3D_MATREG_TAB_MAX, "registry ceiling fits the lookup table's 16-bit index");
+/* Size the table to >= 2x the registry capacity and re-index the live entries. A capacity the 16-bit
+ * index cannot hold drops the table, so lookups fall back to the linear scan. */
 static void c3d_matreg_rebuild(int cap)
 {
     unsigned sz = 16;
     uint32_t *nt;
     int i;
+    if (cap > C3D_MATREG_TAB_MAX) { free(s_matreg_tab); s_matreg_tab = NULL; return; }   /* scan fallback */
     while (sz < (unsigned) cap * 2u) sz <<= 1;
     nt = (uint32_t *) realloc(s_matreg_tab, (size_t) sz * sizeof(uint32_t));
     if (!nt) { free(s_matreg_tab); s_matreg_tab = NULL; return; }   /* scan fallback */
