@@ -79,12 +79,8 @@ int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opco
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
 int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
 int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever `debug 1`); implies `debug 1` so the results reach boot.log. Dev key `selftest`. */
-int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
-                                         (bbox/owner/shade walks, binding census) while keeping the
-                                         lifecycle boot.log. The census already banked its findings;
-                                         this is the pace instrument for the soak (the census costs
-                                         ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
-                                         turok.cfg key: `nocensus 1`. */
+int   g_cfg_nocensus     = 0;        /* RETAINED NO-OP: the 3DS-6 census this muted is deleted. The variable and the `nocensus`
+                                         key stay because the hardware-harness overlay assigns the variable; nothing reads it. */
 #ifdef PLATFORM_3DS
 int   g_cfg_c3ddiet = 7;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
                                         (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (the default: same command words as stock,

@@ -274,40 +274,6 @@ typedef struct {
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
-// ★ 3DS-6 (iter 161) — THE REFERENCE'S OWN FOG-CHANNEL POPULATION, counted at RECORD time.
-//
-// The native planner picks the fog factor's channel with a rule of its own
-// (`c3d_plan_alpha_consumed` + `c3d_sel_rgb_uses_shade_alpha` + `c3d_sel_alpha_uses_shade`,
-// port/src/tgfx_c3d.c:1366-1380,1619-1622), and prints its result as `natfogc pervertex=/perdraw=`.
-// Nothing has ever printed what THIS arm decides for the same draws, so "the two gates agree" was an
-// assumption, not a measurement — and a gate that disagrees is a per-draw divergence whose signature is
-// exactly a flat fog factor where the reference interpolates a gradient (or the reverse: a shade alpha
-// overwritten by a fog factor on a translucent draw). The counters below are the arm's own decision,
-// incremented where `cmd->perDrawFog`/`perVertexFog` are set, so one boot reads both populations side
-// by side.
-static int sRefFogPd, sRefFogPv, sRefFogHw, sRefFogEn, sRefFogN;
-/* ★ 3DS-6 (iter 172) — WHICH draws, not just how many. The split printed by `natfogref` says the two arms'
- * gates disagree at `warp 2000` f=300 (reference: 12 per-vertex + 3 per-draw of 23 cmds; native: 32
- * per-vertex of 32 draws), and a COUNT cannot name which predicate differs. One capped line per fogged
- * draw carries the decision's own inputs — the reference's `alphaUsed` (useAlpha | texture_edge |
- * alpha_threshold) and `alphaUsesShade` — beside the combiner id, so the disagreement is located rather
- * than inferred. Reset with the population, so line `#k` always belongs to the frame the PPM captured. */
-static int sRefFogLog;
-static int sGbDrawLog;  // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
-extern "C" void gfx_citro3d_fog_population(int *pd, int *pv, int *hw, int *en, int *n)
-{
-    if (pd) *pd = sRefFogPd; if (pv) *pv = sRefFogPv;
-    if (hw) *hw = sRefFogHw; if (en) *en = sRefFogEn; if (n) *n = sRefFogN;
-}
-/* Zeroed from the SAME place the native arm's own per-frame counters are zeroed
- * (`tgfx_c3d_native_frame_reset`, which reads both before clearing them), so the two populations in the
- * `natfogc`/`natfogref` pair always describe one frame. */
-extern "C" void gfx_citro3d_fog_population_reset(void)
-{
-    sRefFogPd = sRefFogPv = sRefFogHw = sRefFogEn = sRefFogN = 0;
-    sRefFogLog = 0;
-}
-
 // ---------------------------------------------------------------------------
 // ★ GBI-free 3DS-3b — the native draw QUEUE.
 // ---------------------------------------------------------------------------
@@ -1607,7 +1573,6 @@ static void gfx_citro3d_start_frame(void) {
     sVboIdx = 0;
     sCmdCount = 0;
     sNatDrawCount = 0;
-    sGbDrawLog = 0;   // 3DS-6 (iter 184): per-frame cap for the reference-side [gbdraw] binding census
     tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
     sVboOverflow = false;
     memset(sFbCopiedInStream, 0, sizeof(sFbCopiedInStream)); // cheap; unconditional so toggling effects OFF
