@@ -114,6 +114,25 @@ static inline int turokVoiceSampleLoops(const TurokVoiceSample *s)
     return s->loopCount != 0 && s->loopEnd > s->loopStart && s->loopEnd - s->loopStart > 16u && s->loopEnd <= s->nsamples;
 }
 
+/* How many times the LOOP part plays: 0 = endlessly (loopCount 0xFFFFFFFF), else 1 + loopCount (the N64
+ * ADPCM loop plays the loop once and then wraps loopCount times; voice_soft.c's loopsLeft = loopCount is the
+ * same count); 1 for a sample that does not loop. */
+static inline uint32_t turokVoiceLoopPasses(const TurokVoiceSample *s)
+{
+    if (!turokVoiceSampleLoops(s)) return 1;
+    return s->loopCount == TUROK_VOICE_FOREVER ? 0 : s->loopCount + 1u;
+}
+
+/* The wave buffers a voice with `maxBufs` buffers queues for its LOOP part (voice_3ds.c): one looping buffer
+ * for an endless loop, else one per pass, leaving a buffer for each other part (intro, tail); a loop with
+ * more passes than fit plays the passes that fit. */
+static inline uint32_t turokVoiceLoopBuffers(const TurokVoiceSample *s, uint32_t maxBufs)
+{
+    const uint32_t passes = turokVoiceLoopPasses(s), room = maxBufs - (s->nparts - 1u);
+    if (passes == 0) return 1;
+    return passes < room ? passes : room;
+}
+
 /* Kind and range of part `i` of `s` (i < s->nparts). */
 static inline void turokVoicePartLayout(const TurokVoiceSample *s, uint32_t i,
                                         TurokVoicePartKind *kind, uint32_t *first)

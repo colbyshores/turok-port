@@ -256,6 +256,29 @@ int main(int argc, char **argv)
         if (!ok) s_fail++;
     }
 
+    /* finite loops: the N64 plays the loop part 1 + loopCount times (voice_soft.c: loopsLeft = loopCount);
+     * the 3DS queues one buffer per pass, bounded by its 8 buffers with room left for the other parts */
+    {
+        static const struct { uint32_t n, ls, le, lc, passes, bufs; } L[] = {
+            { 100, 0, 0, 0, 1, 1 },                        /* no loop */
+            { 300, 0, 200, TUROK_VOICE_FOREVER, 0, 1 },     /* endless: one looping buffer */
+            { 300, 0, 200, 1, 2, 2 },                      /* loop + tail, 1 wrap: 2 passes */
+            { 300, 50, 200, 3, 4, 4 },                     /* intro + loop + tail */
+            { 300, 0, 200, 100, 101, 7 },                  /* loop + tail: 8 buffers - 1 for the tail */
+            { 300, 50, 200, 100, 101, 6 },                 /* intro + loop + tail: 8 - 2 */
+            { 200, 0, 200, 0xFFFFFFFEu, 0xFFFFFFFFu, 8 },  /* the largest finite count, loop only */
+        };
+        unsigned j;
+        for (j = 0; j < sizeof L / sizeof L[0]; j++) {
+            TurokVoiceSample t = mk(0x400, L[j].n, L[j].ls, L[j].le, L[j].lc);
+            const uint32_t passes = turokVoiceLoopPasses(&t), bufs = turokVoiceLoopBuffers(&t, 8);
+            const int ok = passes == L[j].passes && bufs == L[j].bufs && bufs + t.nparts - 1 <= 8;
+            printf("%-4s loop passes: n=%u loop [%u,%u) count %u -> passes %u, 3DS buffers %u (%u parts)\n",
+                   ok ? "ok" : "FAIL", L[j].n, L[j].ls, L[j].le, L[j].lc, passes, bufs, t.nparts);
+            if (!ok) s_fail++;
+        }
+    }
+
     if (argc > 1) real_pack(argv[1]);
     else printf("(no real pack given: tools/test_voicepack.sh <voices.pak> also checks one)\n");
 

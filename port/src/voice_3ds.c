@@ -103,7 +103,8 @@ static void release(int c)
 }
 
 /* Configure channel `c` for the voice's sample and queue its parts: intro, the loop part as a looping buffer
- * (or repeated loopCount times), then the tail of a finite loop. Each part starts from its stored decoder context. */
+ * (or one buffer per pass of a finite loop: 1 + loopCount, turokVoiceLoopBuffers), then the tail of a finite
+ * loop. Each part starts from its stored decoder context. */
 static void play(int c, Voice *v)
 {
     Chan *k = &s_chan[c];
@@ -127,7 +128,7 @@ static void play(int c, Voice *v)
     for (p = 0; p < s->nparts; p++) {
         const TurokVoicePart part = turokVoicePackPart(s_pack, s, p);
         /* a loop that is not endless repeats as separate buffers; the pack has none, but the format allows them */
-        reps = part.kind == TUROK_PART_LOOP && !forever ? (s->loopCount < 4 ? s->loopCount : 4) : 1;
+        reps = part.kind == TUROK_PART_LOOP ? turokVoiceLoopBuffers(s, MAX_BUFS) : 1;
         while (reps-- && n < MAX_BUFS) {
             ndspWaveBuf *wb = &k->wb[n];
             ndspAdpcmData *cx = &k->ctx[n];
