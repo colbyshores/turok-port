@@ -2779,6 +2779,9 @@ void CScene__Draw(CScene *pThis, Gfx **ppDLP)
 			CScene__DrawSelf(pThis, ppDLP, &usInstances);
 		}
 
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: particles move, spawn, expire and draw RNG on logic ticks only */
+#endif
 		CParticleSystem__Advance(&pThis->m_ParticleSystem);
 
 		CPickupMonitor__Update(&pThis->m_PickupMonitor) ;
