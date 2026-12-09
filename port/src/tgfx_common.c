@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "turok_hwinstr.h"   /* INSTR: harness-only brackets (HWB_CAP) */
+#include "turok_env.h"
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
@@ -1438,6 +1439,20 @@ int g_tgfx_tex_evictable;
 
 void tgfx_native_end_frame(void)
 {
+#if !defined(PLATFORM_3DS)
+    {   /* TUROK_DRAWSTATS: the load of the frame just replayed: staged draws, dynamic draws and their
+         * vertices (the world meshes' own vertex counts are not tracked here). */
+        static int s_ds = -1;
+        if (s_ds < 0) s_ds = turokEnv(TENV_DRAWSTATS) ? 1 : 0;
+        if (s_ds && s_native_count) {
+            uint32_t i, ndyn = 0;
+            for (i = 0; i < s_native_count; i++)
+                if (s_native_draws[i].kind == TGFX_STAGE_DRAW && s_native_draws[i].ndyn > 0) ndyn++;
+            fprintf(stderr, "[drawstats] f=%u draws=%u dyn=%u dynverts=%d\n",
+                    s_idxlog_frame, s_native_count, ndyn, s_dynn);
+        }
+    }
+#endif
     if (s_nearlog > 0 && s_nearcount.total) {
         static int s_frames = 0;
         if ((s_frames++ % 30) == 0)

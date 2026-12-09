@@ -86,6 +86,43 @@ void inputSetState(u16 button, s8 stick_x, s8 stick_y)
 }
 
 /* Shim -> here: fill controller `idx`'s OSContPad (passed opaquely) with the current input. */
+#if defined(PLATFORM_PORT)
+/* fakeinput 11 -- real-play entry path: boot -> title -> idle until the attract demo has played and
+ * finished -> START -> new game -> settle -> the mode-7 patrol walk. Every phase advances on the
+ * controller-poll count (one per game frame) and on engine state, never on wall-clock time, so a
+ * timedemo run (fps 0, tick 0) repeats frame for frame. Idle caps bound a demo that never starts. */
+extern int turok_qa_main_mode(int *pModeFrames, int *pAttract);
+enum { QA_MODE_GAME = 4, QA_MODE_TITLE = 3 };   /* tengine.h MainModes: GAME = TITLE + 1 */
+#define QA_IDLE_CAP       12000   /* polls to wait for the attract demo before pressing START anyway */
+#define QA_TITLE_SETTLE   120     /* frames in MODE_TITLE before START counts (the menu must exist) */
+#define QA_GAME_SETTLE    240     /* polls of standing still after the level reaches MODE_GAME */
+static void fake11(OSContPad *pad)
+{
+    static unsigned n, phase, pressed, game, walk;
+    static int demo_seen;
+    int mf, attract, mode = turok_qa_main_mode(&mf, &attract);
+
+    n++;
+    if (attract) demo_seen = 1;
+    if (phase == 0 && mode == QA_MODE_TITLE && !attract && mf >= QA_TITLE_SETTLE &&
+        (demo_seen || n >= QA_IDLE_CAP))
+        phase = 1;
+    if (phase == 1) {                              /* START: 3 polls down, 37 up, until the title is left */
+        if (mode == QA_MODE_TITLE) { if ((pressed++ % 40) < 3) pad->button = 0x1000; }
+        else if (mode == QA_MODE_GAME) { phase = 2; game = 0; }
+        return;
+    }
+    if (phase == 2) {
+        if (mode != QA_MODE_GAME) { phase = 1; return; }     /* back to the title: attract again */
+        if (++game > QA_GAME_SETTLE) {
+            walk++;
+            pad->button  = 0x0008;
+            pad->stick_x = (signed char)((walk % 240) < 120 ? 40 : -40);
+        }
+    }
+}
+#endif
+
 s32 inputReadController(s32 idx, void *npad)
 {
     OSContPad *pad = (OSContPad *)npad;
@@ -98,7 +135,8 @@ s32 inputReadController(s32 idx, void *npad)
 
     /* Synthetic input for headless testing: TUROK_FAKEINPUT drifts the player forward
      * (=1), forward+turn (=2), or patrols (=7) so the movement/collision path can be
-     * validated without a window. */
+     * validated without a window. 3 fwd, 5 fwd+fire, 6 fire, 8/10 map, 9 pause, 11 front-end
+     * to new game then patrol (fake11). Any other value drifts forward and turns. */
     {
         static int fake = -1;
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)
@@ -118,6 +156,7 @@ s32 inputReadController(s32 idx, void *npad)
             const char *e = getenv("TUROK_FAKEINPUT"); fake = e ? atoi(e) : 0;
         }
 #endif
+        if (fake == 11) { fake11(pad); return 0; }                     /* ATTRACT-THEN-NEW-GAME, then the patrol walk */
         if (fake == 3) { pad->button = 0x0008; return 0; }            /* forward (C-up) */
         if (fake == 5) { pad->button = 0x0008 | 0x2000; return 0; }   /* forward + fire (Z trigger) */
         if (fake == 6) { pad->button = 0x2000; return 0; }            /* fire only */
