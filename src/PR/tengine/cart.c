@@ -1300,6 +1300,11 @@ void CCartCache__Construct(CCartCache *pThis)
 
 	TRACE0("CCartCache construction\r\n");
 
+#ifdef PLATFORM_PORT
+   /* A level reset constructs the cache over the previous scene's entries without emptying it; release
+    * the native resources those entries own (tgfx_owner_release_span). */
+   tgfx_owner_release_span(&pThis->m_CacheEntries[0], &pThis->m_CacheEntries[CARTCACHE_CACHEENTRY_COUNT]);
+#endif
    pThis->m_DiscardAge = 2;
    pThis->m_pNotifyHead = pThis->m_pNotifyTail = NULL;
    pThis->m_pCacheHead = pThis->m_pCacheTail = NULL;
@@ -1741,6 +1746,18 @@ void CCartCache__RequestBlock(CCartCache *pThis,
    {
       // ??
       //pCacheEntry->ResetAge();
+#ifdef PLATFORM_PORT
+		/* PORT: a hit hands the entry to the caller, so it has to count as used this frame. Left
+		 * at its old age it can still be the cache tail, and the caller's NEXT request, on a miss,
+		 * discards it and reuses the very same CCacheEntry for the new block: the first pointer now
+		 * names the second block. CGameObjectInstance__Draw asks for anims index, object index and
+		 * object info back to back and only then resets their ages, so an instance coming back into
+		 * view got an "anims index" that was its own object info, and the animation was requested
+		 * from that index (Old 3DS crash_dump_00000042). The N64 rarely discarded on those three
+		 * small requests because its 1448 KB pool filled long before the 512 entries did; with the
+		 * port's larger pool the entry table is what runs out, and then every miss discards. */
+		CCartCache__ResetAge(pThis, pCacheEntry);
+#endif
 
       *ppceTarget = pCacheEntry;
       if (pfnBlockReceived)

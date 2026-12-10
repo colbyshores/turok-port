@@ -58,6 +58,10 @@ ROM="${ROM:-$ROOT/baserom.us.v12.z64}"
 [ -f "$ROM" ] || { echo "golden: ROM not found: $ROM (set ROM=...)" >&2; exit 1; }
 CARTDATA="$ROOT/src/PR/cartdata.dat"
 [ -f "$CARTDATA" ] || { echo "golden: cartdata.dat not found" >&2; exit 1; }
+# The settings the committed goldens were captured with (drawdist 3 is the one that changes the image).
+# Pinned so the result does not depend on whatever turok.cfg sits in the repo root; the game only reads it.
+export TUROK_CFG="${TUROK_CFG:-$ROOT/docs/gbi-free/golden/capture.cfg}"
+[ -f "$TUROK_CFG" ] || { echo "golden: capture config not found: $TUROK_CFG" >&2; exit 1; }
 
 if [ -z "$BIN" ]; then
   BIN="$TUROK_OUT/turok"
@@ -159,7 +163,7 @@ echo "" >> "$MAN"
 echo "> Deterministic PC headless-GL references (Fast3D renderer) for renderer-parity checks." >> "$MAN"
 echo "> Regenerate with \`tools/golden_capture.sh\` (TICK=0/FPS=0 => no real-time interpolation)." >> "$MAN"
 echo "" >> "$MAN"
-echo "resolution: ${W}x${H}   ROM: $(basename "$ROM")" >> "$MAN"
+echo "resolution: ${W}x${H}   ROM: $(basename "$ROM")   config: $(basename "$TUROK_CFG")" >> "$MAN"
 echo "" >> "$MAN"
 echo "| scene | file | capture frame | env | pixel-sha256 |" >> "$MAN"
 echo "|---|---|---|---|---|" >> "$MAN"

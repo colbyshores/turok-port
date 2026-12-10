@@ -179,6 +179,96 @@ replace a cheap copy (item 18). Prefer deleting work to adding indirection.
 16.7 ms audio frame with underruns, on the base build too. The cause is libaudio splitting voices
 at every parameter update. Item 32 (hardware voices) is required before 60 fps becomes the default.
 
+## 0.6 Real-play benchmark set
+
+The scripted warp-2000 walk (40–70 draws) hid what real play shows (120–370 draws per frame, and a heap
+shredded by a level change after idling in the attract demo). This section is the replacement set.
+
+### fakeinput 11 — front-end, attract demo, new game, patrol
+
+One deterministic script for the path a player takes. Every phase advances on the controller-poll count
+(one per game frame) and on engine state (`turok_qa_main_mode`, `tengine.c`), never on wall-clock time:
+
+1. Boot with no input through legal, intros and the title (MODE_TITLE).
+2. Idle in the title until the attract demo has started and ended (the demo is a MODE_GAME level with
+   the attract flag set; the engine then returns through legal and intros to the title again). Falls
+   back to pressing START after 12,000 polls if no demo ever starts.
+3. Pulse START (3 polls down, 37 up) until the title is left; the engine loads the intro level (warp
+   32100, the jungle start) through MODE_RESETLEVEL, which is the level change the heap bug needed.
+4. Stand still 240 polls once MODE_GAME is reached, then run the mode-7 patrol (forward plus a
+   ±40 sweep turn, 240-poll period).
+
+Measured on host (fps 0, tick 0): title at poll 522, attract demo polls 928–1418, START at poll 2101,
+MODE_GAME at poll 2180, patrol from poll 2420. With `TUROK_TICK_DIV=3` a poll is one logic tick, so
+presents are about 3 per poll; with `TICK_DIV` unset about 2.3. Pick the capture or run length in
+presents accordingly.
+
+Invocations:
+
+```sh
+# host (headless EGL build), deterministic timedemo
+TUROK_FAKEINPUT=11 TUROK_FPS=0 TUROK_TICK_FPS=0 TUROK_MAX_FRAMES=9020 $TUROK_OUT/turok
+# 3DS / Mandarine: turok.cfg (harness builds bake TUROK_HW_FAKEINPUT)
+fakeinput 11
+```
+
+Do not set `warp`: a warp skips the front-end, which is the point. The same script must not be run with
+`forcemap`. Proof on host (`TUROK_TICK_DIV=3 TUROK_STATEHASH=1`, `TUROK_PAK` a fresh file, 9,020
+presents): two runs give 2,997 `[statehash]` lines, byte-identical, and a byte-identical capture at
+present 9000 (level 1, `gf=407`).
+
+### Heavy warps (host draw census)
+
+`TUROK_DRAWSTATS=1` prints `[drawstats] f= draws= dyn= dynverts=` for every replayed frame (host only;
+`draws` is the staged draw count including HUD, `dyn` the dynamic draws, `dynverts` their vertices; the
+static meshes' own vertex counts are not tracked on the host). `tools/drawstats_sweep.sh` summarizes a
+warp list. Measured with the GFX=egl build, fakeinput 7, fps 0, tick 0, 1,200 presents, first 100
+dropped. Every run is deterministic: two runs give identical per-frame lines. The warp table has 203
+distinct ids (levels 0–49); a 500-frame sweep of all of them put the heaviest in-level ids at 200–235
+mean draws. The 1000-step entry points are light (0: 34, 1000: 76, 2000: 40, 3000: 88, 4000: 56,
+5000: 53, 6000: 113, 7000: 62, 8000: 32; 9000 is the same scene as 6000), which is why the warp-2000
+benchmark never reached real-play load.
+
+| Warp | Level | draws mean | p50 | p95 | max | dyn draws mean | dyn verts mean / max | Role |
+|---|---|---|---|---|---|---|---|---|
+| 2000 | 1 | 36 | 30 | 77 | 89 | 9 | 48 / 158 | old baseline, continuity only |
+| 6000 | 4 | 108 | 103 | 116 | 185 | 16 | 63 / 264 | moderate |
+| **7999** | 5 | 196 | 144 | 367 | 491 | 46 | 281 / 780 | spiky: crosses from light to 490 draws |
+| **2252** | 9 | 205 | 210 | 239 | 334 | 78 | 404 / 786 | sustained 200+, dynamic-heavy |
+| **4008** | 13 | 149 | 145 | 273 | 403 | 6 | 24 / 42 | static-heavy, almost no dynamic draws |
+| 3903 | 11 | 184 | 100 | 363 | 459 | 37 | 218 / 768 | alternate to 7999 |
+
+The benchmark set is **7999, 2252 and 4008**: together they cover the spiky, the sustained dynamic-heavy
+and the static-heavy cases, with p95 of 239–367 draws (the owner's 120–370 range). Warp 3903 is the
+alternate if 7999 fails to load on a build. Other ids above 200 mean draws in the sweep: 8492, 7463,
+7466, 5505, 751. The levels are indices into the cart's level table, not the in-game level numbers.
+Ids 32003/32004/32400 (intro, legal, credits) and 10000 (training) also draw a lot but are not play.
+
+Coordinator invocations (timedemo, one scenario per run, harness build):
+
+```sh
+# hw_measure-style environment
+WARP=7999 FAKE=7 FPS=0 TICK=0 TUROK_HW_REALSTEP=0   # likewise WARP=2252 and WARP=4008
+# equivalent turok.cfg keys
+warp 7999
+fakeinput 7
+fps 0
+tick 0
+realstep 0
+# entry-path scenario: no warp
+FAKE=11 FPS=0 TICK=0 TUROK_HW_REALSTEP=0            # cfg: fakeinput 11, warp -1
+```
+
+Compare arms on paired presents with identical draw and vertex counts (section 0.5). A frame budget claim
+needs all three warps plus the fakeinput-11 run; the first three are poll-for-poll repeatable, the
+fakeinput-11 run is repeatable from the title on.
+
+Host command to reproduce the table:
+
+```sh
+TUROK_BIN=$TUROK_OUT/turok FRAMES=1200 tools/drawstats_sweep.sh 2000 6000 7999 2252 4008 3903
+```
+
 ## 1. The 30 items, ranked
 
 Order = expected Old-3DS CPU ms removed from the frames that miss (heavy views and spikes) plus
@@ -626,7 +716,7 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
 
 ### 12. SEQ-PRELOAD — move music-sequence decompression off the region-crossing frame
 
-- **Why:** `docs/gbi-free/findings/combat-frame-protocol.md` Addendum 2 measured `simM` p95 = 111 ms
+- **Why:** vault note `10-projects/turok/findings/combat-frame-protocol.md` Addendum 2 measured `simM` p95 = 111 ms
   as the player crosses region boundaries: a one-time-per-tune decompress landing mid-gameplay. It
   already has a harness bucket (`plat3dsHwSimMusAdd`, `tengine.c:5419-5424`).
 - **Files:** the sequence load path reached from `UpdateSeq` (`src/PR/tengine/tengine.c:5424`) and
@@ -774,7 +864,7 @@ outlier). Its measurement runs in wave 0 and its audit in wave 1, so the long po
 
 - **Why:** the 3DS arm drops a mesh wholly behind the eye in `tgfx_draw_mesh_mvp`
   (`tgfx_c3d.c:5087`), after the record was captured, lights published and the replay setters run.
-  `findings/pd-revision-3-native-near-clip.md` measured 35 of 126 draws fully behind at warp 6000
+  vault `10-projects/turok/findings/pd-revision-3-native-near-clip.md` measured 35 of 126 draws fully behind at warp 6000
   (0 at warp 2000).
 - **Files:** `port/src/tgfx_common.c` only (`turok_native_stage_impl` :1437–:1460).
 - **Change:** after `turok_native_mtx_get_mp`, call `tgfx_mesh_near_state(m, mp)`; on
@@ -1160,3 +1250,786 @@ it is built.
 - **Replacing the content hashes themselves** (`on16_hash`, texture/mesh content keys): they are
   shared keys (texture registry, baked-asset lookups). Items 8 and 14 avoid computing them; they do
   not change them.
+
+---
+
+# Phase 2 plan (real-play data, 2026-12-08)
+
+Branch `perf/phase2-plan` (= `perf/o3ds-60fps` + `perf/realplay-bench`). Written by the Phase 2 planner from
+the coordinator's appliance runs at warps 7999 / 2252 / 4008 (Old 3DS, stereo on, item 33 active, timedemo
+fps 0 tick 0 realstep 0 fakeinput 7, harness RAM ring, ~1020 frames each;
+`/tmp/turok_hw_bf_{7999,2252,4008}/logs/hw_ring.csv.log`) and from host attribution done for this plan.
+Rules §0.3 and gates §0.4 apply unchanged. New item ids start at 36 (34 and 35 are the `ltex` and `texlru`
+branches). Everything marked *model* or *est.* is not a device measurement.
+
+## P2.0 Summary
+
+- **The frame is a per-draw problem in three places.** CPU work (tot − fbw) is 60 / 51 / 36 ms at 248 / 251 /
+  134 draws: 243 / 204 / 266 µs per draw. Of that the scene walk is 109 / 70 / 125 µs per draw, replay-phase
+  staging 65, the eye submit 60–65.
+- **`env` is not sky, weather or texture regeneration. It is the static world**: 75–88 % of
+  `CScene__DrawEnvironment` is `CGameStaticInstance__Draw` (host: 32–62 instances per frame, 1.5–2.5 sections
+  each). It is also the whole "unattributed" scene-walk time: the INSTR2 `S_*` brackets do not cover the
+  `CScene__DrawEnvironment` call (unattributed 13.7 / 5.0 / 10.4 ms against `env` 13.4 / 4.7 / 10.2).
+- **Nothing in the walk is one hot loop.** A section costs ≈ 3.6k host instructions and ≈ 82 simulated L1
+  misses, about 60 of them instruction-cache misses: the per-section call chain is larger than a 16 KB L1I, so
+  every section re-faults its own code. That is the lesson of ledger items 17/18/21 seen from the other
+  side: the fix is to not run the chain, not to tune a function in it.
+- **Draws are tiny.** 21.9k / 8.6k / 5.4k vertices per frame over 248 / 251 / 134 draws; on the host 52–79 %
+  of draws have ≤ 48 vertices and 33–62 % have ≤ 12.
+- **Phase 2 as ranked below is a 30 fps plan for the heavy scenes and a 60 fps plan for views up to about
+  100–110 draws.** Modelled result: 60 → ~29 ms (7999), 51 → ~26 ms (2252), 36 → ~18 ms (4008). 60 fps at 250
+  draws needs 67 µs per draw all-in; Phase 2 reaches about 115. What could close the rest is in §P2.6.
+- **The GPU is co-critical at 60 fps in stereo**: 15.8 / 11.6 / 13.3 ms mean, p95 24.6 / 15.2 / 20.2. It is
+  not attributed between vertex work and fill. Item 42 measures that before any GPU item is built.
+
+## P2.1 Cost model
+
+### P2.1.1 Where the device frame goes (coordinator's table, per frame, ms)
+
+| | 7999 (L5) | 2252 (L9) | 4008 (L13) | per draw (µs) |
+|---|---|---|---|---|
+| draws (dynamic) | 247.6 (51) | 250.8 (84) | 133.7 (6) | |
+| tot / CPU (tot − fbw) | 68.4 / 60.2 | 59.4 / 51.1 | 44.3 / 35.6 | 243 / 204 / 266 |
+| **Scene walk `g_dl`** | 27.1 | 17.6 | 16.7 | 109 / 70 / 125 |
+| — `env` (static world) | 13.4 | 4.7 | 10.2 | ≈ 100 per static section (est.) |
+| — `s_inst` (actors, simple pool, events) | 5.1 | 9.0 | 4.9 | |
+| — `s_self` + `s_fx` + `s_setup` | 8.1 | 2.0 | 1.15 | |
+| — inside all of the above: `ltex` / `cap` | 3.5 / 4.4 | 2.4 / 3.7 | 2.4 / 2.6 | 14 / 18 |
+| **Replay-phase staging** (stage − cap) | 13.2 | 13.2 | 7.1 | 53 |
+| — `mat` (`c3d_native_stage_mat`) | 9.7 | 9.4 | 5.1 | 39 |
+| — `vbo` + rest of `tgfx_draw_mesh_mvp` | 3.5 | 3.8 | 2.0 | 14 |
+| Replay phase outside the stage bracket (ring: replay − fbw − (stage − cap)) | 3.1 | 2.9 | 1.4 | 11–13 |
+| **Eye submit `eyeL`** | 14.9 | 15.9 | 8.7 | 60–65 |
+| — citro3d setters: `a_tex` + `a_tev` + `a_state` + `a_unif` | 4.4 | 4.6 | 2.5 | 18 |
+| — `dcall` (`C3D_DrawArrays`, which runs citro3d's dirty-state flush) | 5.1 | 5.6 | 3.0 | 21–22 |
+| — `a_rest` (own code in the apply) | 3.6 | 3.7 | 1.9 | 14.5 |
+| — rest of `replayRange` | 1.7 | 1.8 | 1.1 | 7–8 |
+| gpu | 15.8 | 11.6 | 13.3 | |
+
+Two cautions on these numbers:
+- **FINE brackets are not free.** Every `HWF_`/`HWX_` pair is two `svcGetSystemTick` calls, and a FINE build
+  takes about 20 tick reads per draw (cap, ltex, texdec, stage, mat, vbo, apply and its four sub-buckets,
+  dcall). `a_rest` in particular contains the eight tick reads of the four apply sub-buckets. Item 36
+  calibrates the tick cost and adds a non-FINE total for every arm; until then sub-bucket sums are upper
+  bounds.
+- The coordinator's table and the plain ring means differ by up to 4 ms in `game`/`tot` at 7999 (ring mean
+  72.4 / 32.3). The table is used here.
+
+### P2.1.2 Host attribution: method
+
+- Binary: `TUROK_OUT=/tmp/tbx_p2plan GFX=egl tools/build_port.sh release` (i386, `-O1 -g`), this branch.
+- Profile: `valgrind --tool=callgrind --cache-sim=yes --I1=16384,4,32 --D1=16384,4,32 --LL=2097152,8,32`
+  (valgrind 3.22) under the §0.6 timedemo environment (fakeinput 7, fps 0, tick 0). The simulated L1 has the
+  ARM11's size and shape; the instruction stream is x86, so miss counts are an indication, not ARM counts.
+- Window: one run stops at present 258 (level load plus settle); a second run is dumped with
+  `callgrind_control -d` at presents ~610 / ~585 / ~462 and the first is subtracted (334 / 314 / 183 scene
+  frames). A later incremental dump (106–170 further frames) gave the same per-call costs.
+- Conversion, used for shares only: **2.0 cycles per host instruction + 95 cycles per simulated L1 miss**, at
+  268 MHz. After scaling by the draw-count ratio it reproduces the device `s_all` at 0.94× / 1.24× / 0.99×.
+  A two-parameter least-squares fit over the buckets was tried and is not usable (it returns a negative miss
+  cost), because **the host walk and the device walk are different frames**: the device walk is clocked by
+  synthesized retraces (§0.5) and the best frame alignment still differs by 29–51 draws per frame. So
+  per-call costs transfer and per-bucket totals do not. Per bucket the model is off by up to 2×, and `env`
+  specifically is under-predicted at 7999 and 4008 (0.58× and 0.49×; 0.90× at 2252). Candidates for that
+  device-only excess, none verified: more static instances inside the 5:3 cull volume, VFP compare cost in
+  the cull and sort loops, TLB and D-cache behaviour of the cart-cache blocks the walk hops between. Item 36
+  measures it.
+- Draw census: a temporary host instrument printed one line per staged record (owner class, mesh, index
+  count, material key, texture, prim/env, hashes of MP / lights / state) for 1,700 presents per warp. It is
+  not committed; the patch and the analysis scripts are in `/tmp/turok_p2plan/`.
+
+### P2.1.3 Host attribution: results
+
+**Per call (stable across the three scenes and both windows):**
+
+| Function | host instr | simulated L1 misses (I / D) | model µs |
+|---|---|---|---|
+| `CGeometry__DrawSection` (every mesh section, static or actor) | 3.2–3.8k | 80–86 (≈ 60 / 21) | 55–58 |
+| `CGameStaticInstance__Draw` (1.5–2.5 sections) | 6.9–10.5k | 121–207 | 96–151 |
+| `CParticle__Draw` | 3.6k | 85 | 57 |
+| `CTextureLoader__LoadTexture` | 0.97k | 17 | 13 |
+| `turok_native_publish_lights` (once per staged draw) | 0.44k | 16 | 9 |
+
+**Inside `CGeometry__DrawSection`** (share of model cost, the three scenes): `tgfx_native_stage_state` 38–39 %
+(of which the light capture and publish 56 %, `turok_nmtx_mul` for the MP 33 %, the 312-byte record 11 %),
+`CTextureLoader__LoadTexture` 27–30 %, the function's own decision tree 11 %, `turokMaterialFromSection`
+8–9 %, `CTextureLoader__RequestTextureSet` 3–5 %, `CTextureLoader__GetTextureInfo` 4 %, `turokRecordPrimColor`
+2.5 %. No decode and no decompression: `CCartCache__BlockReceived` runs 0.6 times per frame and
+`LoadTexture` resolves through the identity cache.
+
+**Inside `CScene__DrawEnvironment`**: `CGameStaticInstance__Draw` 88 % / 84 % / 75 %;
+`CGameSimpleInstance__Draw` 0 / 3 / 16 %; `CViewVolume__IsOverlappingBounds` 6 / 6 / 4 % (113 / 55 / 86 tests
+per frame); own loop and sorts 3–4 %. Inside `CGameStaticInstance__Draw`: `CGeometry__DrawPart` 80–85 %,
+`CGeometry__RequestBlock` 2–5 %, the matrix load 7–9 %.
+
+**Inside `CScene__Draw`** (7999): `env` 30 %, `CScene__DrawInstances` 22 %, `CParticleSystem__Draw` 18 %,
+`CScene__DrawSelf` 16 %, `CParticleSystem__Advance` 6 %, the collision list 2.5 %.
+
+**Draw census (host, the ring's present window, means per frame):**
+
+| | 7999 | 2252 | 4008 |
+|---|---|---|---|
+| staged draws | 197 | 208 | 104 |
+| static world / actors / simple / dynamic | 91 / 58 / 0 / 48 | 38 / 89 / 0 / 82 | 66 / 22 / 10 / 6 |
+| static: instances (distinct MP) | 61 | 24 | 37 |
+| static: distinct materials without / with the light set | 18 / 45 | 23 / 25 | 22 / 35 |
+| static: runs of equal material in draw order | 68 | 31 | 55 |
+| static: vertices | 8,900 | 3,400 | 2,290 |
+| actors: draws / distinct MP / distinct material + lights | 58 / 41 / 50 | 89 / 47 / 79 | 22 / 13 / 20 |
+| dynamic: draws / runs if prim and env may differ inside a batch / runs if env must match | 48 / 4.5 / 47 | 82 / 63 / 72 | 6 / 5.7 / 5.7 |
+| draws with ≤ 12 vertices / ≤ 48 | 66 / 102 | 130 / 163 | 50 / 82 |
+
+Readings:
+- The device draws about 25 % more than the host in the same present window (248 / 251 / 134). The device
+  has no per-class counter; item 36 adds one. Scaling the host shares gives about 120 / 50 / 100 static
+  sections.
+- **Static draws are 46 % / 18 % / 63 % of the frame.** At 2252 the frame is actors (93 draws over 48 node
+  matrices, constant) and dynamic draws.
+- **Dynamic draws at 7999 are particles** (`TGFX_CC_PSEUDOCOLOR_PRIMALPHA`, 6 vertices, 44 per frame, up to
+  127): each has its own matrix, its own prim colour and its own env colour. **At 2252 they are HUD blocks**
+  (`TGFX_CC_MULTIBIT_ALPHA_PASS2`, 4 vertices, 51 per frame over about 25 textures, plus 10 `MODULATERGBA`
+  quads).
+- The 3DS material registry keys on the light set, and the light set is per instance even for unlit
+  sections (the static kinds `(12, 9, 0x5)` and `(13, 9, 0x1005)` carry no `TGFX_MF_LIGHTING`): 18 materials
+  become 45 entries at 7999.
+- `c3d_ref_chain` (the per-draw vertex scan in `mat`) was checked as a suspect and cleared: it scans in
+  17–40 % of mesh draws and stops after 4.6–5.2 vertices on average.
+
+### P2.1.4 What the model cannot see
+
+`tgfx_c3d.c` and `gfx_citro3d.cpp` do not build on the host, so the 125 µs per draw of the 3DS backend is
+attributed only as far as the device buckets go. The inside of `mat` (39 µs: canonicalize, `c3d_plan_build`
+with its 552-byte clear, the per-draw fog sample, the 808-byte candidate, the 736-byte hash, the 736-byte
+confirm, the 808-byte insert, the owner adopt) is one number. Item 9 cached the plan and skipped the
+candidate for repeats and bought nothing, so the plan build is not the bulk; which part is, is not known.
+Item 36 splits it.
+
+## P2.2 The ideas on the table, evaluated
+
+| Idea | Verdict | Why |
+|---|---|---|
+| Static batching (merge opaque static geometry per region and material) | **Parked, not in Phase 2** | The upper bound is draws − materials = 73 / 15 / 44 static draws. After items 37–39 a static draw costs ≈ 50 µs, so the ceiling is 3.6 / 0.75 / 2.2 ms. It needs world-space vertices: every instance has its own matrix (61 / 24 / 37 per frame), so memory is per instance, not per mesh, against a 2 MB retained budget; it gives up per-instance culling while the GPU is at budget; and PICA shader registers are 24-bit floats with a 16-bit mantissa, so world-space positions lose the exactness the s16 model-space positions have (needs a precision study before anything else). Item 38 removes the same per-draw game cost without touching a vertex. |
+| Sort opaque draws by material | **Rejected** | It saves state re-sends only (68 → 18 runs at 7999), ≈ 0.2 ms after item 37, and it breaks the engine's front-to-back order and any coplanar or decal pair. |
+| Prebuilt per-draw command blocks, called by a PICA jump | **Pre-encoded words yes (item 37), jump no** | `GPUREG_CMDBUF_SIZE0/1`, `ADDR0/1`, `JUMP0/1` (0x238–0x23D) are in libctru's `registers.h`, and Citra's `command_processor.cpp` implements the trigger (a jump replaces the current list; a return is a second jump through the other channel), so Mandarine could test it. But a block may not contain state: per-draw identical state writes are the PICA alpha quirk's trigger and state dedup is its fix. A state-free block is the ≈ 22 words of the draw itself, and a call is ≥ 5 register writes plus 8-byte alignment plus a patched return size. Copying 22 words inline is cheaper. What does pay is not running citro3d's per-draw state machine: item 37. |
+| `env` attribution | **Done (§P2.1.3)** | The static world walk. Item 38. |
+| Unattributed scene walk | **Done** | It is `env`. |
+| 12 SEQ-PRELOAD | Keep, spike item | Not in a timedemo mean. Needed for the soak and for real play. Brief unchanged. |
+| 15 SIMGATE | Keep, mode-specific | Zero in the timedemo (tick 0). In fps 60 + tick 30 it applies to render-only frames; at 4008 `DoAI` + `Advance` are 28 % of the actor draw on the host. DETTICK-GATE required. After item 38. |
+| 16 PACE | Coordinator run | `pace` = 0 in these runs (fps 0). Step 1 is still a config-only A/B in fps 60 mode. |
+| 19 EARLY-BEHIND | Drop | `nbehind` is 5.8 / 0.08 / 0.16 per frame: ≤ 0.35 ms at 7999, nothing elsewhere. |
+| 20 DYN-DIRECT | Superseded | `vbo` is 0.9 / 1.0 / 0.4 ms in total; item 39 removes the second copy together with the queue. |
+| 24 MORPH-INPLACE | Park | No morph population is measured in the three scenes. Item 36 adds the counter; revisit above 5 per frame. |
+| 25 FOGALPHA-LEAN | Fold into 39 | Per-draw fog belongs to the alpha-test kinds `(13, 6, 0x14xx)`: 7 / 22 / 1.4 draws per frame, ≤ 0.4 ms. |
+| 30 PARTBATCH | **Refuted as a merge; replaced by item 43** | A PICA draw has one interpolated vertex colour. Pseudocolour needs prim and env, and both differ per particle (47 runs for 48 draws when env must match). Particles get cheap draws (37, 39) and a leaner game path (43), not merged draws. |
+| 11 stage C asset worker | Keep, spike item, after Phase 2 | `blk` is 1.0 ms mean at 7999 and ≈ 0 elsewhere. It removes hitches and the HD pack needs it; it does not move these means. |
+| GPU: overdraw, sky, fog, formats, depth-clear quad | **Measure first: item 42** | No GPU bucket separates vertex work from fill. |
+
+## P2.3 Ranked items
+
+Savings are CPU ms per frame at 7999 / 2252 / 4008, standalone unless noted, from the device buckets times
+the host shares. §P2.5 removes the overlaps.
+
+| # | Item | Saving (est.) | Risk | Proof | Size | Deps |
+|---|---|---|---|---|---|---|
+| 0 | **36 INSTR3 + STAGEHASH** — split `mat`, the apply rest and `env`; per-class draw counters; tick-cost calibration; a host hash of the staged records | none (instrument) | none | n/a | sonnet | — |
+| 1 | **38 WORLD-RETAIN** — a static instance replays its own staged records instead of re-walking its geometry | 8–10 / 3–3.6 / 6–7.8 | medium (engine state trackers); exact | STAGEHASH identical on host + per-instance assert mode; IDENTITY-GATE | sonnet + review | 36 (STAGEHASH) |
+| 2 | **37 DIRECT-CMD** — native draws write GPU command words themselves; citro3d's per-draw setters and `C3D_DrawArrays` are not called | 6.5–7.5 / 7–8 / 3.5–4.2 | medium-high (register level, hardware only) | command-list identity old vs new (emulator and device) + device AE 0 | fable | 36 |
+| 3 | **39 STAGE-FUSE** — emit at stage time; delete the registry, `NatDraw`/`DrawCmd` for native draws and the second pass | 8–11 / 8–11 / 4–6 (the range depends on item 36's split of `mat`) | high (core of the backend) | command-list identity again; device AE 0 mono + stereo; soak | fable | 37, 36 |
+| 4 | **41 SECTION-FAST** — per shared section keep the built material; skip texture info / request / load and the material build while its inputs repeat | 2.5–3.5 / 2.5–3.5 / 1–1.5 (non-static sections, i.e. after 38) | medium; exact | STAGEHASH + assert mode | sonnet + review | 38 (same proof tools, same file region) |
+| 5 | **40 CAP-ONCE** — publish lights and build the MP once per matrix load, not once per section | 1.3–1.5 / 0.8–1.2 / 0.8–0.9 (about a third of `cap`) | low; exact by construction | STAGEHASH | sonnet | 36 |
+| 6 | **43 PART-LEAN** — particle runs skip the repeated texture and state work | 1–1.8 / 0.3 / 0 | low-medium; exact | STAGEHASH | sonnet | 36 |
+| 7 | **45 LIT-CANON** — zero the light set in the registry key for unlit materials | 0.3–0.6 / 0.1 / 0.2–0.4 (moot once 39 lands) | low; exact | old==new assert; device AE 0 | sonnet (small) | — |
+| 8 | **42 GPU-ATTR**, then one GPU item | GPU ms, unknown until measured | none for the measurement | n/a | sonnet + coordinator | — |
+| 9 | 15 SIMGATE · 12 SEQ-PRELOAD · 11C | mode- and spike-specific (§P2.2) | as in their briefs | as in their briefs | sonnet | 38 for 15 |
+| 10 | **44 HUD-COMPOSE** — one texture and one quad per HUD graphic instead of one per TMEM block | 1.5–4 in HUD-heavy frames (2252: 51 block quads) | visual change at block seams under bilinear filtering: **owner decision**, not exact | new golden; owner look | sonnet | owner |
+
+Not in the list, with reasons: static batching, material sorting and command jumps (§P2.2); skinned actor
+draws (§P2.6).
+
+### P2.3.1 Parallelism (file ownership)
+
+| Track | Items, in order | Files | Can start tonight |
+|---|---|---|---|
+| A — game side, host-provable | 36 (STAGEHASH half) → 40 → 38 → 41 → 43 | `port/src/tgfx_common.c`, `port/include/turok_gfx.h`, new `port/src/tgfx_retain.c`, `src/PR/tengine/romstruc.c`/`.h`, `geometry.c`, `textload.c`, `particle.c`; the handle-generation accessors in `port/src/gl/04_resources.inc` and in the mesh/texture tables of `tgfx_c3d.c` only | 36 STAGEHASH + 40 as one sonnet. 38 as a second, in its own worktree, rebased on the first before its proof runs. |
+| B — 3DS backend | 36 (INSTR3 half) → 37 → 39 (45 only if 39 slips) | `port/src/tgfx_c3d.c` from `c3d_plan_build` down, `port/fast3d/gfx_citro3d.cpp` (`replayRange`, `end_frame`), `port/include/turok_hwinstr.h`, the harness overlay patch | 36 INSTR3 as one sonnet. 37 step 0 (list dump + diff tool: `end_frame` in `gfx_citro3d.cpp` and `tools/` only) as a second. |
+| C — coordinator | 42 runs, non-FINE totals, a slider-down run, 16 PACE step 1 | none (42's probe key lands in 37 step 0's commit) | yes, after 37 step 0 for 42; the rest now |
+| D — independent | 12 SEQ-PRELOAD | `tengine.c` sequence path | yes |
+
+Tracks A and B meet in one file, `tgfx_c3d.c`, in disjoint regions. 37 and 39 are sequential by design. Four
+implementers can run tonight without a file conflict: A1 (STAGEHASH + 40), A2 (38), B1 (INSTR3), B2 (37
+step 0). If the fan-out should be two, take A1 and B1: every other item waits on one of them.
+
+## P2.4 Gates added for Phase 2
+
+- **STAGEHASH-GATE** (host; items 38, 40, 41, 43). `TUROK_STAGEHASH=1` prints one line per replayed frame: a
+  hash over every staged `TGfxNativeDraw` and the dynamic vertex pool (field list in item 36). Both backends
+  consume nothing else from the game, so an identical line stream is identical input to the renderer. Run
+  base and change at warps 7999, 2252, 4008, 2000 and 6000 (1,700 presents, fakeinput 7) and fakeinput 11
+  (9,020 presents, a fresh `TUROK_PAK`), with `TUROK_FPS=0 TUROK_TICK_FPS=0` and again with
+  `TUROK_TICK_DIV=3`. Zero differing lines. IDENTITY-GATE still runs: it covers the capture scenes these
+  walks do not reach.
+- **CMDLIST-GATE** (3DS; items 37, 39). The left-eye command list between its two `C3D_FrameSplit`s is
+  written to SD at `capture_frame` (harness or `debug 1` only). `tools/pica_cmd_diff.py` compares old and new:
+  byte-identical words is a pass; otherwise it interprets both lists into a register file and requires, at
+  every `GPUREG_DRAWARRAYS` trigger, an equal register state **and** an equal set of registers written since
+  the previous trigger. The second condition keeps the redundant-write pattern, and with it the behaviour
+  of the alpha quirk, unchanged. The emulator runs the same ARM code that produces the words, so a Mandarine
+  dump is valid evidence for them; one device dump is still taken.
+- **P2-APPLIANCE** (coordinator; every item). Paired timedemo at 7999, 2252 and 4008 (§0.6 invocations,
+  ≥ 1,020 frames, base and change built the same day), each arm built twice: FINE for buckets, non-FINE for
+  `tot` / `game` / `replay` / `end`. Compare paired presents with identical `ndraws` and `nverts`. Standing
+  captures (fakeinput 0, `capture_frame 600`) at 7999, 2252, 4008, 2000 and 6000, slider up and slider down:
+  AE 0 against base unless the item's brief states a bound. Soak before merge: 15 minutes intro → attract
+  (fakeinput 11, no warp) plus 10 minutes at 7999: `[memw]` free linear returns to the same level every
+  attract cycle, zero failed uploads, zero untextured draws, and the item's own counters flat.
+
+## P2.5 Expected outcome (model; replaces §3 for the heavy scenes)
+
+| CPU ms per frame (tot − fbw) | 7999 | 2252 | 4008 |
+|---|---|---|---|
+| today | 60.2 | 51.1 | 35.6 |
+| 38 WORLD-RETAIN | −9 | −3.3 | −6.9 |
+| 37 DIRECT-CMD | −7 | −7.5 | −3.8 |
+| 39 STAGE-FUSE | −10 | −9.5 | −5 |
+| 41 SECTION-FAST (non-static sections) | −2.8 | −3 | −1.2 |
+| 40 CAP-ONCE (what is left of it after 38) | −1 | −1.2 | −0.5 |
+| 43 PART-LEAN | −1.8 | −0.6 | −0.3 |
+| **after Phase 2** | **≈ 29** | **≈ 26** | **≈ 18** |
+| per draw | 115 µs | 104 µs | 134 µs |
+
+- 30 fps needs the CPU under about 30 ms with the GPU done inside the same two vblanks: reached at 2252 and
+  4008, marginal at 7999 on the mean (and 7999's p95 is 367 draws).
+- 60 fps needs the CPU under about 15 ms: reached for views up to about 100–110 draws (the warp 6000 class),
+  not for these three.
+- Every figure is a model until item 36 and the first paired runs replace it. The two largest uncertainties
+  are the inside of `mat` (item 39's range) and the device-only excess in `env` (item 38's range).
+
+## P2.6 After Phase 2 (not planned in detail)
+
+- **Skinned actor draws.** 2252 holds 93 actor draws over 48 node matrices. One draw per actor and material
+  with a matrix palette in the vertex shader would remove about 70 draws there. It changes the vertex format
+  and the shader on both backends and is not exact in rounding: a Phase 3 design item.
+- **Particle instancing.** Particles cannot merge under the fixed-function combiner (§P2.2). A geometry
+  shader or point-sprite transport is the only route to fewer particle draws.
+- **GPU items**, chosen by item 42.
+- **Slider down.** Mono halves the fill and removes the list resubmission. Measure it as the 60 fps mode for
+  heavy scenes.
+
+## P2.7 Item briefs
+
+### 36. INSTR3 + STAGEHASH — instruments (do first)
+
+**INSTR3** (3DS harness only: `PLATFORM_3DS && TUROK_HW_HARNESS`; sub-buckets need `TUROK_HW_FINE`):
+- **Files:** `port/include/turok_hwinstr.h` (extend the `HWX_`/`HWY_` enums), `port/src/tgfx_c3d.c`
+  (`c3d_native_stage_mat`, `tgfx_draw_mesh_mvp`, `tgfx_mesh_update_verts`), `src/PR/tengine/scene.c`
+  (`CScene__DrawEnvironment`, the body under the `_hwinner` rename), `port/src/tgfx_common.c`
+  (`turok_native_stage_impl`, `turok_native_stage_dyn_impl`, `tgfx_native_replay`). The ring columns are a
+  patch file for the harness overlay (`plat3dsHwAccX` / `plat3dsHwCntX`), not committed here.
+- **Buckets (`HWX_`):** `M_PLAN` (canonicalize + `c3d_plan_build`), `M_FOGA` (`c3d_nat_fog_alpha`), `M_KEY`
+  (candidate fill + `matreg_hash_words`), `M_FIND` (probe + `c3d_matreg_confirm`), `M_INS` (grow + insert),
+  `M_ADOPT` (the two `tgfx_owner_adopt_as` blocks); `R_SET` (the eight setters at the top of
+  `tgfx_native_replay`), `R_NEAR` (`tgfx_mesh_near_state`); `E_CULL` (`CScene__GetGridSections`, the `qsort`s
+  and the bounds loop of `env`), `E_STAT` (the `CGameStaticInstance__Draw` calls), `E_SIMP` (the
+  `CGameSimpleInstance__Draw` calls).
+- **Counters (`HWY_`):** staged draws by `g_tgfx_stage_owner` class (static / actor / simple) and dynamic;
+  static instances drawn; registry inserts; plans with `fog == 2`; morph re-expansions.
+- **Tick calibration:** at boot, time 1,024 back-to-back `plat3dsTick()` pairs and log the mean
+  (`[hwcal] tick_pair_ns=`). The analysis reports every sub-bucket raw and with `pairs × that` subtracted.
+- **Acceptance:** the touched objects of a non-harness build are byte-identical to base (the macros vanish);
+  in a FINE run at 7999 the `M_*` buckets sum to `mat` within 10 %.
+
+**STAGEHASH** (host and 3DS, env-gated, off by default):
+- **Files:** `port/src/tgfx_common.c` (`tgfx_native_end_frame`, before the list is rewound, beside the
+  `TUROK_DRAWSTATS` block), `port/include/turok_env.h` and `port/src/turok_env.c` (`TENV_STAGEHASH`).
+- **What:** 64-bit FNV-1a over, for each of the `s_native_count` records in order: `mesh`; the material
+  field by field (`key`, `tex`, `tex1` only when `TGFX_MF_TEX1` is set, `prim`, `env`, `prim_lod`, the four
+  floats) — never the struct's bytes, because producers leave padding and an unused `tex1` unset;
+  `dyn_off`, `ndyn`, `prim`, `kind`; `mp`; every `st_*` field; `lit_n`, `la_en`, `lit_coeff`, `lit_col`,
+  `la_coeff`; then the first `s_dynn` entries of `s_dynpool`. Print
+  `[stagehash] f=<s_idxlog_frame> n=<count> h=<16 hex>`.
+- **Acceptance:** two runs of one binary give identical streams at the five warps and under fakeinput 11.
+
+**Size:** sonnet; two commits. **Appliance:** one FINE run per warp; the coordinator finalizes item 39's
+contents from `M_*` and item 38's range from `E_*`.
+
+### 38. WORLD-RETAIN — a static instance replays its staged records
+
+- **Why:** `env` is 13.4 / 4.7 / 10.2 ms, and 75–88 % of it re-derives, for every visible static instance,
+  records that equal last frame's except for the MP: cart requests, texture info / request / load, the
+  material build, light publish, state capture (§P2.1.3). The inputs are the instance's static data plus a
+  short list of engine state.
+- **Idea:** capture the records the existing path stages for an instance. On later frames, when the inputs
+  are unchanged, append those records again with a fresh MP, fresh lights and fresh frame state, and do
+  not call `CGeometry__DrawPart`. The retained bytes are the slow path's own output: there is no second
+  implementation of the material logic.
+- **Files and symbols:**
+  - `src/PR/tengine/romstruc.h`: `CGameStaticInstance` gets `DWORD m_tgfxRetain;` under `PLATFORM_PORT`
+    (slot index + 1, 0 = none). It is a runtime struct sized by `sizeof` and built by
+    `CGameStaticInstance__TakeFrom*`, like `CGameSection::m_tgfxMesh`. Zero the field in both `TakeFrom*`.
+  - `src/PR/tengine/romstruc.c`, `CGameStaticInstance__Draw`, under `PLATFORM_PORT`: after the
+    pickup-cinema early return, `if (tgfx_retain_replay(pThis, pCache)) return;`; then
+    `tgfx_retain_capture_begin(pThis)` before the object-index request and `tgfx_retain_capture_end(pThis)`
+    at every exit. Nothing else in the function changes.
+  - new `port/src/tgfx_retain.c`, declared in `port/include/turok_gfx.h` (both `tools/build_port.sh` and
+    `Makefile.3ds` glob `port/src/*.c`, so no build-file edit).
+  - `port/src/tgfx_common.c`: move `TGfxNativeDraw` to a private header `port/src/tgfx_native_draw.h`; add
+    `tgfx_native_staged_count()`, `tgfx_native_staged_at(i)` and
+    `tgfx_native_stage_copy(const TGfxNativeDraw *tmpl, const TGfxDrawState *st)`, which appends a record
+    from the template and then fills state, lights and MP through the same calls
+    `turok_native_stage_impl` makes (`turok_native_capture_state`, `turok_native_mtx_get_mp`).
+  - Handle generations, both backends (`port/src/gl/04_resources.inc`; the mesh and texture tables of
+    `port/src/tgfx_c3d.c`): `uint16_t tgfx_mesh_gen(TGfxMesh)`, `uint16_t tgfx_tex_gen(TGfxTex)` (a per-slot
+    counter incremented where the slot is released) and `int tgfx_tex_resident(TGfxTex)` (1 on GL; "GPU
+    image present" on 3DS — roadmap §4.2 rule 2: an eviction keeps the handle and frees the image).
+- **Data structures (`tgfx_retain.c`):**
+  ```c
+  typedef struct {              /* what the slow path read besides the instance and the camera        */
+      uint8_t  inter, better;   /* the two BOOLs CGameStaticInstance__Draw passes to DrawPart          */
+      uint8_t  fx_mode, draw_intersect, lit_override, app_mode;
+      uint8_t  fx_color[4];
+      uint32_t cfg_gen;         /* bumped when a cfg value the material path reads is changed          */
+  } TGfxRetKey;
+  typedef struct {
+      TGfxNativeDraw tmpl;      /* as staged; state, lights and mp are rewritten on replay             */
+      uint32_t rm_word;         /* resolved render-mode word (tgfx_drawstate_apply_rendermode input)   */
+      uint16_t mesh_gen, tex_gen, tex1_gen;
+      uint8_t  gf;
+  } TGfxRetSect;
+  typedef struct {              /* engine trackers after the instance's last section (step 5)          */
+      uint32_t rm_cur, rm_staged, geom_mode, combine_cur;
+      uint8_t  ac_thresh, prim[5], env[4];
+  } TGfxRetExit;
+  typedef struct {
+      const void  *owner;       /* the instance; the slot is dead unless owner->m_tgfxRetain == index+1 */
+      TGfxRetKey   key;
+      CCacheEntry *touch[2 + TGFX_RET_MAX_SECT];        /* object index, geometry, each texture set    */
+      ROMAddress  *touch_addr[2 + TGFX_RET_MAX_SECT];
+      uint32_t     last_frame;
+      uint8_t      nsect, ntouch, volatile_;            /* volatile_: never replay                      */
+      TGfxRetExit  exit;        /* tracker state the slow path leaves behind (step 5)                  */
+      TGfxRetSect  sect[TGFX_RET_MAX_SECT];             /* 4; an instance with more is volatile        */
+  } TGfxRetSlot;
+  ```
+  A fixed pool of 256 slots (≈ 1.4 KB each, ≈ 370 KB of main heap, allocated at first use and logged). When
+  the pool is full, reuse the slot with the oldest `last_frame`. Nothing is keyed or hashed: the instance
+  holds its slot index and the slot's `owner` back-pointer says whether it is still that instance's.
+- **Capture** (`capture_begin` notes the staged count; `capture_end` runs as the slow path returns):
+  1. If the instance staged 1–4 records and all are mesh draws, fill a slot: copy the records; store `key`,
+     the handle generations, each section's resolved render-mode word and `gf`; store the cache entries the
+     slow path used (`pThis->m_pceObjectIndex`, `CGeometry__GetCacheEntry(&pThis->m_Geometry)`, each
+     section's `m_TextureLoader.m_pceTextureSet`) with their `m_rpAddress`; store the exit tracker state.
+  2. Mark the slot `volatile_` when any section is animated (`m_nBitmaps > 1` or `m_nPalettes > 1`), has
+     `TGFX_MF_TEXGEN` (the look-at axes are camera state), when the instance staged a dynamic record, or
+     when it staged a different record count than its previous capture.
+- **Replay** (`tgfx_retain_replay`; returning 0 falls through to the unchanged slow path):
+  1. Slot checks, all direct loads: index valid, `owner == pThis`, not volatile, `key` equal to the current
+     values (`memcmp`).
+  2. Each `touch[i]`: `m_Allocated == CACHEENTRY_ALLOCATED && m_rpAddress == touch_addr[i]`, then
+     `CCartCache__ResetAge`. The slow path's `CCartCache__RequestBlock` and `CCacheEntry__GetData` reset the
+     age; without it the blocks are evicted while still drawn. Set `pThis->m_pceObjectIndex = touch[0]` as
+     the slow path would. Any failure → return 0.
+  3. Each section: `tgfx_mesh_gen` and `tgfx_tex_gen` equal, `tgfx_tex_resident` true. Any failure →
+     return 0: the slow path rehydrates an evicted texture, a replay cannot.
+  4. Run the state-carrying lines of the slow path as they are: the `TUROK_MATRIX(ppDLP,
+     &pThis->m_mOrientation, …)` line, the `tgfx_load_n64mtx` line under `TGFX_SEAM_S3`, and
+     `g_tgfx_stage_owner = 0`. Then for each section build the state as `CGeometry__DrawSection` does
+     (`ds = *tgfx_drawstate_get_frame(); tgfx_drawstate_apply_rendermode(&ds, rm_word); ds.gf = gf;`), call
+     `tgfx_native_stage_copy(&sect[i].tmpl, &ds)` and the stage tally (`turokStageTally` is static in
+     `geometry.c`: reach it through the tracker accessor of step 5). Lights are published by the
+     copy's `turok_native_capture_state`, exactly as on the slow path, so the light cache and its dirty
+     flag end in the same state.
+  5. Restore the trackers the slow path would have left: the render-mode funnel
+     (`CGeometry__SetRenderMode`'s current mode and `s_native_staged_rm`), the geometry-mode mirror,
+     `s_dl_ac_thresh`, the recorded prim and env colours, the combine-mode tracker; and clear
+     `rp_current_textureset` in `textload.c` so the next slow draw loads its texture instead of trusting
+     the "current texture" statics. They are statics of `geometry.c` and `textload.c`: add one
+     `PLATFORM_PORT` accessor pair per file (`turokGeomTrackersGet/Set(TGfxRetExit *)`,
+     `turokTexLoadForget()`), nothing more.
+- **The input list is the proof obligation.** Read `CGameStaticInstance__Draw`, `CGeometry__DrawPart` and
+  `CGeometry__DrawSection` (geometry.c :1067–:1760) and list every global they read. Known so far: `Inter`
+  and `Better` (functions of `GetApp()->m_Mode` and `m_bPause`), `pThis->ih.m_pEA->m_nModel` and `m_nTexture`
+  (static), `fx_mode`, `fx_color`, `draw_intersect_geometry`, the lighting override
+  (`MODE_GAME` with `CTurokMovement.SpiritualTime > 0` or `CHEATFLAG_DISCO`), `g_turok_tex_anim_frame`
+  (animated sections only → volatile), the frame draw state (re-derived, not cached), lights and modelview
+  (re-published, not cached), `g_cfg_*` values read by the material path. Anything else found goes into
+  `TGfxRetKey` or makes the slot volatile.
+- **Proof:**
+  1. Assert mode `TUROK_RETAIN_CHECK=1` (host env; on 3DS a parsed-not-saved cfg key that is removed in the
+     follow-up commit): on a replay hit also run the slow path, compare its records with the replayed ones
+     field by field (STAGEHASH's field list) and the tracker state after both, then drop the duplicate
+     records. Log the first 8 mismatches and a counter line every 4,096 checks. Required: 0 mismatches over
+     the STAGEHASH-GATE run set; print the hit rate (expect above 90 % of static instances after the first
+     second of a level).
+  2. STAGEHASH-GATE with the feature on: stream identical to base. This also proves the draws that follow
+     each replayed instance, which the assert mode cannot.
+  3. IDENTITY-GATE max_delta 0; `tools/check_no_fast3d.sh`; `tools/gbi_census.sh`.
+  4. 3DS: 3DS-GATE; the texture stress mode (roadmap §4.2: evict every texture not used this frame) still
+     shows zero untextured draws — it forces step 3's fallback on every frame.
+- **Appliance (P2-APPLIANCE):** `env` and `g_dl` fall by the amounts in §P2.3; `ltex` and `cap` fall with
+  them; `ndraws`, `nverts`, `stage` and `eyeL` unchanged; standing captures AE 0. Soak: slot-pool high-water
+  and replay hit rate in the `[memw]` line, flat across attract cycles.
+- **Rules:** game-source edits behind `PLATFORM_PORT`; P5 (cart blocks stay resident through the age reset;
+  loading behaviour unchanged); no new float compare in the hot path (the key compare is `memcmp`).
+- **Deps:** 36 (STAGEHASH). **Size:** sonnet, with the coordinator reviewing the input list and step 5
+  before the appliance run. **Follow-up, separate commit:** simple instances (`CGameSimpleInstance__Draw`,
+  16 % of `env` at 4008) with the same slot type.
+
+**Implemented (branch `perf/p2-a2-worldretain`), deviations from the brief.** The code is one block in `geometry.c`
+(it needs the file's statics, so no `tgfx_retain.c` and no tracker accessor pairs) plus three hooks in
+`CGameStaticInstance__Draw`. The slot stores mesh + material (not whole `TGfxNativeDraw`); replay calls the
+unchanged `tgfx_native_stage_state`. Handle identity is the content hash (`tgfx_mesh_hash`, `tgfx_tex_hash`), not a
+generation counter, and residency is `tgfx_tex_alive` (which on the 3DS already stamps last use). Geometry mode is
+restored as the six bits DrawSection writes, which the last section fully determines. Animated textures are volatile only
+when `nFrame < 0` (the animation clock); an instance with `m_nTexture >= 0` is static. Look-at sections and more than
+four sections are volatile. Check mode: `TUROK_RETAIN_CHECK=1` (host) runs the slow path after every replay and compares
+the STAGEHASH field hash and the trackers; `=2` prints counters only.
+
+### 37. DIRECT-CMD — native draws bypass citro3d's per-draw state machine
+
+- **Why:** per native draw the apply calls `C3D_TexBind` / `C3D_TexSetWrap` / `C3D_TexSetFilter`,
+  `C3D_SetTexEnv` and friends, the blend / depth / cull / alpha setters, `C3D_FVUnifSet` /
+  `C3D_FVUnifMtx4x4`, and then `C3D_DrawArrays`, whose context update re-derives what changed by scanning
+  its dirty flags (texture units, six TEV stages, the float-uniform registers). Measured: 18 µs in the
+  setters and 21–22 µs in `dcall` per draw, 9.5 / 10.2 / 5.5 ms per frame. The backend already knows what
+  changed: it dedups before it calls (`c3d_mat_apply`, `s_bind0_*`, `c3d_native_upload`).
+- **Change:** for native draws only, write the GPU command words directly (`GPUCMD_AddWrite`,
+  `GPUCMD_AddIncrementalWrites`, `GPUCMD_AddMaskedWrite`) at the points where the code calls citro3d today,
+  under the same dedup conditions. Compatibility-program draws (depth-clear quad, framebuffer blit, bottom
+  screen, probes) stay on citro3d. **Every register sequence is taken from the citro3d source of the
+  installed library version, not from memory and not from this brief.**
+- **Step 0 (own commit; can start now): the instrument.**
+  - `port/fast3d/gfx_citro3d.cpp`, `gfx_citro3d_end_frame`: where item 33 reads the list bounds
+    (`GPUCMD_GetBuffer` around the `C3D_FrameSplit` calls; `sEyeList`, `eyeWords`), when the render frame
+    equals `g_cfg_capture_frame` and `g_cfg_debug` is set, write the left-eye list words to
+    `sdmc:/3ds/turok/cmdlist_<frame>.bin`.
+  - `tools/pica_cmd_diff.py`: parse PICA command lists (parameter word first, then the header word:
+    register id in the low bits, byte mask 16–19, extra-parameter count 20–27, consecutive-write bit 31;
+    commands padded to 8 bytes — take the layout from libctru's `GPUCMD_HEADER` and `GPUCMD_Add`), print a
+    per-draw table
+    (registers written since the last `GPUREG_DRAWARRAYS`, vertex offset and count) and compare two dumps
+    as CMDLIST-GATE describes.
+  - Acceptance: two dumps of one build at the same standing frame are byte-identical.
+  - In the same commit: item 42's `gpuprobe` key.
+- **Step 1: the draw.** Replace the native `C3D_DrawArrays(GPU_TRIANGLES, first, count)` calls in
+  `replayRange` (the `curNat` branch) with a local `natDrawArrays(first, count)` that calls
+  `C3Di_UpdateContext()` (already declared in this file for item 33) and then writes the register writes
+  `C3D_DrawArrays` writes (`source/drawArrays.c`). `C3D_DrawArrays` also sets an internal "draw used"
+  context flag: find what reads it, and if anything does, keep the first native draw of each list on
+  `C3D_DrawArrays`. CMDLIST-GATE must be byte-identical. This step buys nothing; it proves the encoder and
+  the gate.
+- **Step 2: uniforms.** In `c3d_native_upload` (`tgfx_c3d.c`) replace the `C3D_FVUnif*` and
+  `C3D_BoolUnifSet` calls with direct writes of the float-uniform config/data registers and the bool
+  register, mirroring `C3D_UpdateUniforms`. citro3d's shadow must not go stale for the compatibility draws:
+  when a native run ends (`bindCompatProgram` in `replayRange`), mark the ranges the native program wrote
+  dirty through the public `C3D_FVUnifDirty` arrays and re-set the bools. CMDLIST-GATE: equal register
+  state and written-set per draw.
+- **Step 3: TEV, texture units, fixed state.** In `c3d_mat_apply` and the texture-bind block of
+  `tgfx_c3d_apply_native_draw`, replace the citro3d setters with the register writes citro3d's context
+  update emits for them (`GPUREG_TEXENV*`, `GPUREG_TEXUNIT0_*` / `TEXUNIT1_*`, `GPUREG_TEXUNIT_CONFIG`, the
+  blend, depth / colour-mask, depth-map, cull and alpha-test registers). Encode the TEV block once per
+  registry entry, when the entry is created, and copy the words in the apply. When a native run ends, tell
+  citro3d what it no longer knows: `C3D_DirtyTexEnv` for the six stages, the texture binding
+  (`tgfx_c3d_texbind_invalidate` already covers the native side), and the fixed state
+  (`cmdStateInvalidate`). After this step `natDrawArrays` skips `C3Di_UpdateContext` for a native draw that
+  follows a native draw with no citro3d call in between.
+- **What must not change:** which registers are written before each draw. Redundant state writes are the
+  PICA alpha quirk's trigger and the dedup in this tree is its fix; CMDLIST-GATE's written-set condition is
+  the guard. Item 33's list contract also stands: at the list start every native shadow is dropped
+  (`tgfx_c3d_native_list_begin`), so the first draws re-send everything they read.
+- **Code size:** this adds an encoder to two hot functions. Keep it table-driven (register id, word
+  pointer, count), not one call per register, and report `arm-none-eabi-size` of `tgfx_c3d.o` and
+  `gfx_citro3d.o` before and after. Ledger items 17 and 21 lost on exactly this.
+- **Proof:** CMDLIST-GATE at standing frames of warps 2000, 6000, 7999, 2252 and 4008, mono and stereo, in
+  Mandarine and once on the device; device standing captures AE 0 for mono, left eye and right eye; torch
+  and billboard scenes looked at on the console (quirk watch); 3DS-GATE.
+- **Appliance:** `a_tex`, `a_tev`, `a_state`, `a_unif` and `dcall` fall (expected: the five together from
+  ≈ 39 to ≈ 8 µs per draw); `gpu` unchanged; `n_tev`, `n_state`, `n_tbind`, `n_unif` unchanged — they count
+  writes, and the writes must not move.
+- **Rules:** P2 (one owner of Citro3D state: the hand-off between the native encoder and citro3d is made
+  explicit at run boundaries), P3 (what is flushed, and when, does not change), P6.
+- **Deps:** 36 for the tick calibration. **Size:** fable. Each step is its own commit with its own
+  CMDLIST-GATE result; stop at the first step that fails the gate on hardware.
+
+### 40. CAP-ONCE — publish lights and build the MP once per matrix load
+
+- **Why:** `tgfx_native_stage_state` is 38–39 % of a section, and almost nine tenths of that is the light
+  publish (`turok_native_capture_lights` → `turok_native_publish_lights`: 0.44k instructions and 16 I-cache
+  misses for every staged draw) and `turok_native_mtx_get_mp` (a 4×4 multiply for every staged draw).
+  Sections of one instance share the modelview, the projection and the lights, so every call after the
+  first recomputes what the first produced.
+- **File:** `port/src/tgfx_common.c` only.
+- **Change:**
+  1. `static int s_nat_pub_valid;`, set at the end of `turok_native_publish_lights` and cleared wherever an
+     input of the publish changes: every site that sets `s_nat_mtx_dirty`, `turok_native_walk_light`,
+     `turok_native_walk_num_lights`, `turok_native_walk_lookat`, `turok_native_lit_cache_cleared`, and
+     `tgfx_native_end_frame` (the replay overwrites the backend's published lights, so no frame starts
+     valid). `turok_native_publish_lights` returns at once when it is set: `s_nat_pub_*` already hold what
+     it would write and the backend setters would receive the same values.
+  2. `static float s_nat_mp[16]; static int s_nat_mp_valid;`, cleared by every write to `s_nmtx_stack`,
+     `s_nmtx_depth` or `s_nmtx_proj`; `turok_native_mtx_get_mp` copies the cached product when valid.
+  Find the invalidation sites by grepping every assignment to those statics, not by function name.
+- **Exactness:** the skipped work is a pure function of inputs that did not change, and its outputs are
+  still stored. No float is computed differently.
+- **Proof:** STAGEHASH-GATE identical to base; IDENTITY-GATE max_delta 0. For the proof runs only, a
+  self-check `TUROK_CAPONCE_CHECK=1`: on a skipped publish or MP, recompute into locals and `memcmp` with
+  the cached values; 0 mismatches; remove it in the follow-up commit.
+- **Appliance:** `cap` falls by about a third and `game` with it; everything else unchanged.
+- **Deps:** 36 (STAGEHASH). **Size:** sonnet. Lands before 38 is rebased (same file, different functions).
+
+### 39. STAGE-FUSE — emit at stage time (outline; finalized from items 36 and 37)
+
+- **Why:** a native draw is handled twice on the 3DS. The replay phase builds a frame-wide registry entry
+  (808 bytes: plan, material, UV record, light set), hashes and compares 736 bytes of it and queues a
+  `NatDraw` + `DrawCmd`; the end phase walks the queue and applies the entry. The split existed so that each
+  eye could replay the queue. Since item 33 the right eye resubmits the left eye's command list, so on the
+  normal path the queue is read once. 65 µs per draw sit in the first pass.
+- **Change:** on the stereo-list and mono paths, run the staged-record loop (`tgfx_native_replay_all`) from
+  inside the eye pass of `gfx_citro3d_end_frame`, and let `tgfx_draw_mesh_mvp` / `c3d_dyn_submit` build the
+  plan on the stack and hand it to item 37's encoder, which dedups against the last emitted state field by
+  field (TEV signature, texture binding, fixed state, uniform blocks) as the apply does today. No registry
+  insert, no hash, no confirm, no `NatDraw`. The per-draw fallback paths (lens / indirect,
+  `nativedrawprobe`, a split inside the left range) keep the existing queue; they are cold.
+- **Folded in:** 25 (keep 32 fog sample positions in the `C3dMesh` instead of reading the retained span),
+  26 (the eight setters become reads of the record), 45 (no key, so no light set in one), 20 (dynamic
+  vertices are expanded once, straight into the stream).
+- **Proof:** CMDLIST-GATE against the post-37 build; device AE 0 mono and stereo; each fallback path
+  exercised once (a lens scene, slider down, a forced split) with AE 0; soak.
+- **Deps:** 37 merged; 36's `M_*` data. **Size:** fable. Not started before 37's step 3 has an appliance
+  result.
+
+### 39 finalized — records without a registry, plans from a pool (branch `perf/p2-39-stagefuse`, 2026-12-09)
+
+Built from INSTR3 on the device (Old 3DS, stereo, eye replay on; warps 7999 / 2252 / 4008 at about 250 / 250 /
+140 draws). `mat` is 40–41 µs per draw: `m_plan` 12.3, `m_key` 15.1, `m_find` 5–6.6, `m_ins` 3.4–4.9, `m_adopt`
+3.9–4.2, `m_tail` 1.6, `m_foga` 1.3. The registry inserts 160–185 entries per frame (`n_ins`): it deduplicates
+almost nothing, and items 38 and 41 do not change that because their replays still end in
+`tgfx_native_stage_state`.
+
+**What changed from the outline.** The registry, the plan rebuild and the per-draw ledger call are gone. The
+two passes stay two loops: the outline's "emit at stage time" is not built, on the cost model's own terms.
+
+- **Why the passes are not fused.** Text sizes in the base ELF: the stage loop is `tgfx_native_replay` 1.8 KB +
+  setters 0.8 + `tgfx_mesh_near_state` 0.3 + the hot part of `tgfx_draw_mesh_mvp` (15.0 KB with its census
+  blocks) + `c3d_native_stage_mat` 4.2 + `c3d_plan_build` / `c3d_plan_stage` 3.8 + ledger 0.7 + queue 0.8; the
+  apply loop is `replayRange` 2.7 + `tgfx_c3d_apply_native_draw` 3.7 + `c3d_mat_apply` 1.4 +
+  `c3d_native_upload` 1.4 + `c3d_native_mvp` 0.3 + citro3d's context update, uniform update and draw 2.2 +
+  setters. Each loop alone is of the order of the 16 KB L1I; one fused loop is both, per draw, with L2 off.
+  That is the configuration ledger items 17 and 21 lost on. What fusing would save is the data that crosses
+  the passes, and that is removed directly instead: the per-draw record is 232 bytes, down from 808, and a draw
+  of an unlit material writes about 60 of them.
+- **Step 1, no registry** (`5e3bf34`). `c3d_native_stage_mat` writes the canonical material and the light set
+  straight into the draw's own record. No candidate, no hash, no table, no confirm. Exact because the apply
+  shadows GPU state by value (`c3d_mat_apply`, `c3d_native_upload`): equal records emit equal commands whether
+  or not they are one record. `c3d_ref_chain` runs only for the census line that prints it.
+- **Step 2, plan pool** (`73cb823`). A plan is a pure function of `C3dPlanKey` (28 bytes: material key, fog
+  mode, 2-cycle and depth state, and fog colour / slope / offset when fogged). Plans live in a pool that
+  persists across frames. No draw looks one up: `C3dMesh.pm` remembers the pool slot of the mesh's previous
+  draw, the dynamic transport remembers its own, and a draw whose key equals that slot's key uses it (one
+  28-byte compare). Only a draw whose key changed asks the pool (`c3d_plan_intern`, a 7-word hash and probe),
+  and only a new key builds. The per-draw fog factor of fog mode 2 moved from the plan to the record. The
+  light set is written only for lit or texgen materials, the only ones the apply reads it for (item 45's
+  effect). The pool is emptied at the frame boundary when it holds more than 256 plans or when a planner cfg
+  lever changed; the ceiling is 512 (297 KB), and a draw that needs slot 513 is rejected and counted, like the
+  registry's ceiling was.
+- **Step 3, hold once** (`488afbf`). A texture the frame owner already holds is stamped with the hold
+  generation; a second draw of it in the same frame skips `tgfx_owner_adopt_as`, which would have found the
+  ledger record and changed nothing.
+- **Step 4, census tallies** (`10075e8`). The per-draw tallies that only the census report reads run under
+  `debug 1` only.
+- **Not built, with reasons.** 20 DYN-DIRECT: `vbo` is ≤ 1 ms in total and the copy is a fraction of it. 25
+  FOGALPHA-LEAN: `m_foga` is 1.3 µs per draw averaged, 7 / 22 / 1.4 fog-mode-2 draws per frame. 26: the eight
+  setters stay; `tgfx_native_set_lights` could become lazy for unlit draws, but that holds a pointer into the
+  staged record past the call, and item 26 measured nothing. All three can be revisited from a FINE run on
+  this branch.
+
+**Proof.** CMDLIST-GATE gained a second file: `cmddata_<N>.log`, per draw the hashes of the vertex bytes and
+of each bound texture image (`be8e637`; `tools/pica_cmd_diff.py data`), because the list names both by address.
+All runs are Mandarine, base `be8e637` (= `perf/p2-41-sectionfast` + the instruments), timedemo settings
+(fps 0, tick 0, realstep 0), `debug 1`, `nocensus 1`.
+- Standing frame 120 (fakeinput 0) at warps 2000 / 7999 / 2252 / 4008 (40 / 175 / 55 / 281 draws), after every
+  step: `diff` IDENTICAL (byte-identical lists), `data` IDENTICAL, `frame_capture.ppm` byte-identical.
+- `FUSECHECK=1` proof build (in the tree up to `a43513c`, removed by the commit after it; every draw also
+  builds its plan the old way and compares 552 bytes; every skipped adopt is still made and must return 0):
+  fakeinput 7 × 1,700 presents at 2000 / 7999 / 2252 / 4008 / 6000 and
+  fakeinput 11 × 9,020 presents. Plans: 2.35 M draws, 0 mismatches; 3.6 % of draws asked the pool; 1,671
+  plans were built in all (31 / 53 / 71 / 1,227 / 51 / 238), 4008 being the one scene whose fog slope moves.
+  Holds: 1.93 M skipped adopts, 0 mismatches.
+- Pool limits forced (`FUSECHECK_POOL="512 16"`): the pool is emptied up to 186 times before frame 120 and the
+  four standing frames are still IDENTICAL in `diff`, `data` and pixels; the 4008 walk empties it 762 times
+  with 0 mismatches. `FUSECHECK_POOL="32 16"`: 60 draws rejected and counted at 2252, no fault.
+- Controls: the key without fog slope and offset gives 236,434 mismatches of 303,104 at 4008; the hold
+  generation never advanced gives 26,966 of 143,360 at 7999; `data` of frame 120 against frame 121 at 7999 is
+  DIFFERENT (1 of 175 draws).
+- Census on (`nocensus 0`) at 2000 and 4008: `diff`, `data` and pixels IDENTICAL as well. The census lines
+  themselves change: its "material" index is a draw ordinal now, so its ≤ 64 limits cover the first 64 draws.
+- Host: the only files touched are 3DS-only (`tgfx_c3d.c` is one `#if defined(PLATFORM_3DS)` block,
+  `gfx_citro3d.cpp`, `Makefile.3ds`); the loadable sections of the `GFX=egl` release binary are byte-identical
+  to base, STAGEHASH is IDENTICAL at the five warps × 1,700 frames, the 16 golden captures are byte-identical
+  between the two binaries, and the ubsan build runs 600 frames at 7999 with no report.
+- Size: `tgfx_c3d.c.o` `.text` 75,359 → 75,629 (base → tip); per step 73,743 / 75,291 / 75,455 / 75,629.
+  `turok.elf` `.text` 961,744 → 962,000. `c3d_native_stage_mat` 4,216 → 2,352 bytes, and `c3d_plan_build` +
+  `c3d_plan_stage` (3.8 KB) run only for a new key.
+
+**Expected on the appliance (model, from the INSTR3 split).** `mat` 40–41 → about 6–10 µs per draw: `m_plan` 12.3 → ≈ 2.5 (material copy, key build, one compare; 3.6 %
+of draws add a hash and probe), `m_key` 15.1 → ≈ 1–2 (the light set for lit draws only), `m_find` → 0,
+`m_ins` → ≈ 0.2, `m_adopt` ≈ 4 → ≈ 1.4 (the first draw of each texture still pays), `m_tail` → 0 with the
+census muted, `m_foga` unchanged. That is 30–35 µs per draw: **−7.5 to −9 ms at 7999 and 2252, −4 to −5 ms
+at 4008** in `stage`. `eyeL` should not rise: the apply reads a 232-byte record and a pooled plan where it
+read an 808-byte entry. The `mats` ring column now counts material records (one per queued draw); with the
+INSTR3 companion branch `n_ins` counts plans built, which is ≈ 0 in a steady view.
+
+**The standing capture is one frame loose.** `plat3dsCaptureTopFB` waits one VBlank and reads
+`gfxGetFramebuffer`, while citro3d swaps when the GPU queue finishes: the PPM holds frame N or frame N−1
+depending on how long the frame took. Seen at warp 4008, where the viewmodel animates: a faster build's
+`capture_frame 120` was byte-identical to the base build's `capture_frame 121`, with identical command lists
+and identical vertex and texture bytes for frame 120. Compare captures of builds of different speed at N and
+N+1, or trust CMDLIST-GATE's `diff` + `data`, which read the frame's own GPU input.
+
+### 41, 43, 45, 42, 44 — short briefs
+
+- **41 SECTION-FAST** (`src/PR/tengine/geometry.c` `CGeometry__DrawSection`; `romstruc.h` `CGameSection`):
+  per shared section keep the last built `TGfxMaterial`, its texture handle and generation and the resolved
+  render-mode word, with the inputs they were built from (`Inter`, `Better`, the bitmap and palette index,
+  `fx_mode`, `fx_color`, the lighting override, the cart entry of the texture set). On a match skip
+  `CTextureLoader__GetTextureInfo` / `RequestTextureSet` / `LoadTexture`, `turokMaterialFromSection` and the
+  prim/env records; reset the texture set's age; restore the trackers as in 38 step 5; stage. It covers
+  actor sections and every static instance that 38 marks volatile. Proof and assert mode as 38.
+  **Implemented (branch `perf/p2-41-sectionfast`), deviations.** `CGeometry__DrawSection` is now a wrapper over the unchanged
+  body (`CGeometry__DrawSectionSlow`), in `geometry.c` next to WORLD-RETAIN, sharing its tracker restore and
+  `turokRetainSect` (now takes plain flags instead of the texture info). The slot lives in a 512-entry pool addressed by
+  `CGameSection.m_tgfxFast` (index + 1, owner back-pointer, same scheme as 38). Key = cheat bits (QUACKMODE, DISCO), game
+  mode and spirit time, Inter, Better, draw_transparent / draw_intersect, `s_dl_ac_thresh` on entry, and the texture frame
+  only for multi-bitmap/palette sets. Two kinds: a staged section, and one the slow path skips after loading its texture
+  (transparent pass): the second replays only the age reset and colour/combine trackers. `fx_mode != NONE` always takes the
+  slow path. Check mode `TUROK_SECT_CHECK=1` (host only, compiled out of the 3DS build) replays, hashes records and trackers,
+  rewinds, runs the slow path and compares; `=2` prints the hit-rate counters.
+
+- **43 PART-LEAN** (`src/PR/tengine/particle.c`, `CParticle__Draw` :2622–:3040): consecutive particles of one
+  texture frame repeat `GetTextureInfo`, `RequestTextureSet`, `LoadTexture` and the draw-state derivation.
+  Keep the previous particle's results while the texture loader, the frame index and the render-mode
+  decision are equal; only prim/env, the matrix and the six vertices are per particle. STAGEHASH-GATE.
+- **45 LIT-CANON** (`port/src/tgfx_c3d.c`, the candidate fill in `c3d_native_stage_mat`): leave
+  `cand.lit.n`, `amb`, `dir` and `col` zero unless `TGFX_MF_LIGHTING`, and `lk` / `lk_valid` zero unless
+  `TGFX_MF_TEXGEN`. The apply reads the light set only under those flags, so the output is unchanged and
+  unlit sections of different instances share an entry (45 → 18 entries for the static world at 7999).
+  Old==new assert on the uniform blocks uploaded; device AE 0. Build it only if 39 slips.
+- **42 GPU-ATTR** (coordinator runs; a probe in `replayRange`, harness only, parsed-not-saved key
+  `gpuprobe`): `1` = scissor every native draw to one pixel (vertex and command cost only), `2` = bind one
+  8×8 texture for every native draw (texture-fetch cost), `0` = off. Runs: each value at 7999, 2252 and
+  4008, slider up and slider down, reading `gpu`. Decision rule: vertex share above half → the 16-byte
+  vertex format (parked in §4 as GPU-only; it now has a GPU reason) and a look at the native vertex
+  shader's per-vertex branches; fill share above half → `C3D_EarlyDepthTest` for opaque, non-alpha-test
+  draws as a hardware-only experiment (the engine already submits static instances front to back), then
+  roadmap R1 16-bit originals for texture bandwidth. No GPU item is built before this.
+- **44 HUD-COMPOSE** (`src/PR/tengine/onscrn.c`, `COnScreen__Draw16BitGraphic` and the block staging near
+  :3590–:3650): compose a HUD graphic's blocks into one texture at first use and stage one quad. Under
+  bilinear filtering the block seams change (each block clamps at its own edges today), so it needs the
+  owner's look and a new golden. Until then HUD quads get items 37 and 39 like every other draw.
+
+### 47. VTX-LEAN — native vertices in their source types, a shorter vertex program (branch `perf/p2-47-vtxlean`, 2026-12-09)
+
+**Why.** Item 42's split on the Old 3DS (stereo, warp 7999, ~215 draws): gpu 14.3 ms per frame, 9.3 ms
+with fill removed (1×1 scissor), 8.2 ms with the right eye skipped. The frame is bound by per-vertex and
+per-command work, paid once per eye. Two inputs to that work were avoidable: every native vertex was
+fetched as ten floats (40 bytes), and the vertex program executed 47 instructions for a world-section
+vertex and 67 for a lit one, a third of them bookkeeping. Everything below is exact: the shader receives
+and produces the same floats.
+
+**Step 1, vertex formats** (`port/fast3d/gfx_citro3d.cpp`, `port/src/tgfx_c3d.c`).
+
+| Format | Bytes | Attributes (v0, v1, v2) | Used by |
+|---|---|---|---|
+| `TGFX3DS_VF_MESH` = `TGfxVtxN64` | 16 | `GPU_SHORT`×4 (x, y, z, `flag` = 1 as w), `GPU_SHORT`×2, `GPU_UNSIGNED_BYTE`×4 | retained spans; the de-index scratch of morph and refused meshes |
+| `TGFX3DS_VF_DYN` = `TGfxVtxDyn` | 24 | `GPU_FLOAT`×3 (w defaults to 1), `GPU_FLOAT`×2, `GPU_UNSIGNED_BYTE`×4 | dynamic draws, queued straight from the caller |
+| compatibility | 40 | `GPU_FLOAT`×4, ×2, ×4 | the depth-clear quad and the framebuffer blit |
+
+- The stride is not one constant, and that is deliberate: a dynamic vertex is a true float (clip-space
+  HUD quads, world-space particles) that s16 cannot carry. One buffer record still serves every draw
+  (base = linear heap base, `first = offset / stride`, never a private per-mesh record). The formats
+  differ in two registers, `GPUREG_ATTRIBBUFFERS_FORMAT_LOW` (0x201) and `GPUREG_ATTRIBBUFFER0_CONFIG2`
+  (0x205); `vtxFormat` writes both when the next draw's format differs: 3 to 5 times per frame at the
+  gate scenes, 4 command words each. citro3d's own attribute and buffer records are edited in place
+  with the writes, so its re-sends (program switch, frame start, APT restore) carry the current format.
+- The eye list re-sends both registers at its first draw, so the right eye's resubmission does not depend
+  on the format the left eye ended in. The CMDLIST dump decodes vertices from the list's own writes of
+  0x201 / 0x205, which is the proof that every draw's format is set inside the list.
+- The streaming buffer is byte-addressed, starts on a multiple of 240 from the heap base (so each stride
+  indexes it exactly) and is sized for 64K vertices of the widest native format: 2,560 KB → 1,536 KB of
+  linear heap, with at least the vertex capacity it had. Emulator, `[memw]` linFreeKB at frame 598,
+  base → tip: warp 2252 46,642 → 48,469; 7999 49,371 → 50,730; 4008 48,941 → 50,300.
+- CPU: `c3d_expand` is a 16-byte copy per vertex (17 instructions, no VFP) instead of ten int→float
+  conversions; `c3d_dyn_submit` has no expansion; the queue copies 16 or 24 bytes per vertex, not 40.
+- Memory: a retained mesh costs 16 bytes per vertex instead of 40 (plus 40 per mesh before), so the
+  2,048 KB VBO-RETAIN budget holds 2.5 times the vertices. Emulator, `[memw]` retKB at frame 598:
+  warp 2252 1,313 → 518; 7999 548 → 217; 4008 546 → 216.
+
+**Step 2, vertex program** (`port/fast3d/shaders/tgfx_native.v.pica`; `c3d_native_upload`).
+
+| Instructions executed per vertex | before | after |
+|---|---|---|
+| unlit, quantised uv, fog, 3-D (a world section) | 47 | 35 |
+| lit by one light, quantised uv, fog, 3-D | 67 | 46 |
+| lit by one light, reflect map, fog, 3-D | 66 | 52 |
+| 2-D, plain uv, no fog (HUD) | 28 | 21 |
+
+- Two-component texcoord operations instead of one per component; no zero-fill of the texcoord
+  register (the outputs map only u and v).
+- Each bool tested once per path (the shade block runs before the texcoord block instead of being split
+  around it), and no padding `nop`s: picasso pads a block that ends where its enclosing block ends, and
+  three such `nop`s ran per vertex.
+- The fog block's behind-the-eye substitution is a compare and a conditional move instead of five
+  arithmetic instructions. Identical for every finite ratio; where the arithmetic form met inf × 0 the
+  PICA yields 0, hence −1 as well.
+- Bool `light_more`: lights 1..3 run only when a second directional light is present. The game sets one
+  light plus ambient everywhere (`gSPSetLights1`), and an absent light adds exactly +0.
+- Left in: the dev levers `shade_white` (`nativeshade`) and `fogwinv` (`nativefogwinv`) cost one `ifu`
+  each on every vertex. Retiring the two keys would take the world-section path to 33.
+
+**Gates.**
+- `tools/pica_cmd_diff.py`: the `data` file hashes the ten floats per vertex the shader receives, decoded
+  from the buffer by the dumped registers; `data --ignore-first` and
+  `diff --ignore-addr --ignore-reg 0x201,0x22A` compare two builds with different vertex formats.
+  Positive control: on the float format the decoded hash equals the old raw-byte hash (473 draws).
+  Negative control: one flipped texcoord bit per 48-vertex mesh is reported (13 of 175 draws) while the
+  capture stays identical.
+- `tools/pica_vsh_equiv.py OLD.shbin NEW.shbin`: interprets both programs on the same random vertices,
+  matrices, light sets and every combination of the shared bools; every mapped output component must be
+  bit-identical. `count` prints the table above. Controls: `selftest`; a clamp in place of the fog select
+  is reported.
+- Emulator (Mandarine, CMDDUMP=1, fps 0 tick 0 realstep 0), 14 scenes: warps 2000 / 7999 / 2252 / 4008 at
+  `capture_frame` 120 and 600 standing, 6000 f600, 7999 / 2252 / 4008 under fakeinput 7, 7999 / 2252 with
+  `nocensus 1`. Captures byte-identical to base 14/14, lists EQUIVALENT and data IDENTICAL 14/14, at every
+  step. The item was built on `cc9acfc` and rebased onto `24a047c`: every step was proven on the first,
+  and step 0, step 1 and the tip again on the second.
+- Those scenes draw retained meshes, up to 130 dynamic draws (6000) and the compatibility quad, but no
+  streamed mesh. The streamed mesh path (morph destinations, meshes refused a span) is proven by test
+  builds of base, step 1 and the tip with `C3D_RET_BUDGET_KB 0`, which stream every mesh (292 draws /
+  26,763 vertices / 419 KB at 2252): captures byte-identical (and identical to the retained captures),
+  lists EQUIVALENT, data IDENTICAL at 2000 / 7999 / 2252 / 4008.
+- Stereo (Mandarine side-by-side, slider up, ordinary builds, so the right eye is the resubmitted list):
+  the frame-locked left-eye capture and a frame-locked right-eye capture (a test build that reads
+  `GFX_RIGHT`) are byte-identical to base at 4008 / 7999 / 2252; left and right differ from each other.
+- Host: `tools/verify_identical.sh` IDENTICAL (no host file changes code).
+
+**Expected, not measured.** Per eye the vertex and command share is about 4.6 ms for ~22k vertices and
+~215 draws. If all of it were shader steps, the instruction counts above (−26 % unlit, −31 % lit, 41 % of
+the draws lit at 7999) would remove about 2.6 ms of the 9.3; the command stream (≈ 112 words per draw) and
+the vertex fetch share that time in unknown proportion, so the estimate is 1 to 2.5 ms of gpu per stereo
+frame from step 2 and 0 to 0.5 ms from step 1 (60 % fewer bytes fetched per mesh vertex). CPU: `stage`
+falls by the expansion work of streamed meshes and dynamic draws; `apply` is unchanged.
+
+**Appliance A/B** (coordinator): three builds from the same day, base, the step 1 commit and the tip.
+Paired timedemo at 7999 / 2252 / 4008 (fakeinput 7, ≥ 1,020 frames), compare `gpu` and cpu
+(`stage`, `vbo`, `apply`, `end`) on presents with identical `ndraws` / `nverts`; repeat the `gpu` read
+under `gpuprobe 1` (item 42's 1×1 scissor arm), which isolates the vertex and command share from fill.
+Standing captures (fakeinput 0, `capture_frame 600`) at 7999, 2252, 4008, 2000 and 6000, slider up and
+down: AE 0. One device CMDLIST dump per warp against the emulator's. `[memw]` linear free rises by about
+1 MB plus the retained saving.
+
+**Follow-up worth an item.** The de-indexed meshes carry each vertex 2.2 times (ni / nv over the first
+draws of the three warps). With `flag` = 1 written at create, a mesh's retained `verts` are already
+`TGFX3DS_VF_MESH`, so `GPUREG_DRAWELEMENTS` over the mesh's own index list would need no expansion at all
+(16 bytes per vertex plus 2 per index) and, if the PICA's post-vertex cache serves repeated indices, would
+run the program on under half the vertices. Hardware-only question; the `data` gate would decode through
+the index list.

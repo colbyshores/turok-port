@@ -23,6 +23,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "turok_hwinstr.h"
+#include "turok_env.h"
+#include "tgfx_resid.h"
+#if !defined(PLATFORM_3DS)
+#include <malloc.h>
+#endif
 /* ★ NOTE: <math.h> is deliberately NOT included. The game tree force-includes its own math
  * declarations and several TUs in this port have been bitten by an IMPLICITLY DECLARED float fn
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
@@ -143,10 +148,10 @@ void tgfx_native_init(void)
 
     /* PD-revision 3: the near-clip self-test. Runs before anything else so a broken clipper is
      * caught without a GPU, a capture or a device ("every probe falsifiable"). */
-    if (getenv("TUROK_NATIVE_CLIPTEST"))
+    if (turokEnvHasWord(TENV_SELFTEST, "clip"))
         tgfx_nearclip_selftest();
     /* S4: the frame-clear band decomposition, same rule. */
-    if (getenv("TUROK_NATIVE_FRAMETEST"))
+    if (turokEnvHasWord(TENV_SELFTEST, "frame"))
         tgfx_frameclear_selftest();
 
     /* Env var wins (automation sets it per run); otherwise the turok.cfg key, which is the
@@ -239,7 +244,7 @@ int tgfx_clip_fan_indices(int np, int idx[6])
     return 6;
 }
 
-/* ---- self-test (TUROK_NATIVE_CLIPTEST=1): falsifiable, no GPU needed ----
+/* ---- self-test (TUROK_SELFTEST=clip): falsifiable, no GPU needed ----
  * The four properties the C3D clip depends on:
  *   (1) a fully-in-front triangle comes back UNTOUCHED (the fast path must be free);
  *   (2) every returned vertex is on or in front of the plane (the PICA precondition);
@@ -368,15 +373,6 @@ static int tgfx_nearclip_selftest(void)
     return fails;
 }
 
-/* ---- straddle census (TUROK_NATIVE_NEARLOG=1) ----
- * Answers the question the C3D design turns on, on real data: how often does a whole SECTION
- * mesh straddle the eye plane? (PD measured 33 of 64 rooms in one Villa sweep —
- * 44_kill_the_gbi_log.md §44.97 — and those were the rooms that lost geometry. If Turok's world
- * sections essentially never straddle, a per-mesh `near_state` fast path is enough and no CPU
- * clip pass is needed; if they do, the C3D draw must clip or fall back to Fast3D per mesh.)
- * AABB-based, so it OVER-estimates: a draw counted here may have no straddling triangle. */
-static struct { unsigned in, straddle, behind, total; } s_nearcount;
-static int s_nearlog = -1;
 
 /* ============================ PD-revision 4: resource ownership ============================
  * The ledger behind turok_gfx.h's owner API: every mesh/texture create records (owner, kind,
@@ -386,9 +382,10 @@ static int s_nearlog = -1;
 typedef struct { const void *owner; uint32_t handle; uint16_t kind; } TGfxOwnerRef;
 
 static TGfxOwnerRef *s_ownrefs;  static int s_nown, s_capown;
+static int s_ndead;               /* tombstoned ledger entries (owner == NULL) below s_nown */
 static TGfxOwnerRef *s_pending;  static int s_npending, s_cappending;
 static const void   *s_cur_owner;
-static int           s_reslog = -1;
+static int           s_level_pending;   /* a level reset's releases are queued: the boundary is the next flush */
 
 static int own_push(const void *owner, uint32_t handle, int kind)
 {
@@ -447,7 +444,7 @@ static void oidx_add(int idx)
         if (!t) { s_oidx_ok = 0; return; }
         if (s_oidx != s_oidx_min) free(s_oidx);
         s_oidx = t; s_oidx_n = nn;
-        for (i = 0; i < idx; i++) oidx_ins(i);
+        for (i = 0; i < idx; i++) if (s_ownrefs[i].owner) oidx_ins(i);   /* tombstones are not members */
     }
     oidx_ins(idx);
 }
@@ -462,12 +459,36 @@ static int oidx_has(const void *owner, uint32_t handle, int kind)
     }
     return 0;
 }
+/* Remove ledger entry `idx` from the set (it must be present). Linear-probe backward-shift deletion:
+ * every later entry of the probe cluster that may no longer be reachable past the hole is moved into
+ * it, so the table stays tombstone-free and lookups see exactly the remaining set. Must run while
+ * s_ownrefs[idx] still holds its key. */
+static void oidx_del(int idx)
+{
+    const unsigned mask = s_oidx_n - 1;
+    unsigned h = oidx_slot(s_ownrefs[idx].owner, s_ownrefs[idx].handle, s_ownrefs[idx].kind);
+    unsigned j, k;
+    while (s_oidx[h] != (unsigned short)(idx + 1)) {
+        if (s_oidx[h] == 0) return;      /* not indexed: nothing to remove */
+        h = (h + 1) & mask;
+    }
+    s_oidx[h] = 0;
+    for (j = (h + 1) & mask; s_oidx[j] != 0; j = (j + 1) & mask) {
+        const TGfxOwnerRef *r = &s_ownrefs[s_oidx[j] - 1];
+        k = oidx_slot(r->owner, r->handle, r->kind);
+        /* the entry at j stays iff its home k lies cyclically in (h, j] */
+        if (h <= j ? (h < k && k <= j) : (h < k || k <= j)) continue;
+        s_oidx[h] = s_oidx[j];
+        s_oidx[j] = 0;
+        h = j;
+    }
+}
 static void oidx_rebuild(void)
 {
     int i;
     memset(s_oidx, 0, s_oidx_n * sizeof *s_oidx);
     s_oidx_ok = 1;
-    for (i = 0; i < s_nown && s_oidx_ok; i++) oidx_add(i);
+    for (i = 0; i < s_nown && s_oidx_ok; i++) if (s_ownrefs[i].owner) oidx_add(i);
 }
 
 static int sref_push(const void *owner, uint32_t handle, int kind)
@@ -525,32 +546,91 @@ int tgfx_owner_adopt_as(const void *owner, int kind, uint32_t handle)
     return first;
 }
 
-void tgfx_owner_release(const void *owner)
+/* BURST-FIX: a release TOMBSTONES the owner's entries (owner = NULL) and unlinks each from the set
+ * in place, instead of compacting the ledger and rebuilding the whole set on every call. The rebuild
+ * was O(ledger) hashing per release - the ledger reaches 4000+ entries in a session - and two paths
+ * release every frame: the 3DS frame-hold owner (tgfx_c3d_native_frame_reset), and the HUD's 96-slot
+ * texture registry, which recycles a slot (and releases its owner) on every miss. A HUD element
+ * whose tint/alpha changes per frame (the weapon-select barrel: the selected icon's pulse and the
+ * spin/fade alphas, onscrn.c DrawWeaponSelectItem) misses on every block of every icon, ~15
+ * releases per frame for the 1-3 s it is on screen: the Old-3DS "slowdown when enemies die" bursts
+ * (HUD 40-90 ms per frame, growing with the ledger over the session).
+ * Observable behaviour is unchanged: the live entries keep their relative order (tombstones are
+ * skipped), so the pending-release queue is filled in exactly the order the compacting version
+ * used, and the set answers adopt() exactly as before. Tombstones are trimmed off the tail at once
+ * and compacted away (one rebuild) only when they outnumber the live entries, so the rebuild cost
+ * is amortised over at least as many releases as there are live entries. */
+/* One line per level reset: the residency peaks of the level being left (debug 1 on the 3DS, TUROK_MEMW
+ * on the host). */
+static void resid_level_log(void)
 {
-    int i, kept = 0, n = 0;
-    static int s_calls = 0;
-    s_calls++;
-    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
-    if (owner == NULL || s_nown == 0) {
-        if (s_reslog > 0 && (s_calls < 8 || (s_calls % 64) == 0))
-            fprintf(stderr, "[reslog] release #%d owner=%p ledger=%d (nothing to drop)\n",
-                    s_calls, owner, s_nown);
-        return;
-    }
+    TGfxResStats rs;
+    char b[200];
+#if defined(PLATFORM_3DS)
+    extern void plat3dsBootLog(const char *);
+#else
+    if (!turokEnv(TENV_MEMW)) return;
+#endif
+    tgfx_resid_stats(&rs);
+    snprintf(b, sizeof b, "[memlvl] n=%u texPkKB=%u meshPkKB=%u spanPkKB=%u liveTex=%d liveMesh=%d ledger=%d",
+             rs.levels, (unsigned) (rs.peak[TGFX_RK_TEX][TGFX_HEAP_GPU] >> 10),
+             (unsigned) (rs.peak[TGFX_RK_MESH][TGFX_HEAP_GPU] >> 10),
+             (unsigned) (rs.peak[TGFX_RK_SPAN][TGFX_HEAP_GPU] >> 10),
+             rs.live[TGFX_RK_TEX], rs.live[TGFX_RK_MESH], s_nown - s_ndead);
+#if defined(PLATFORM_3DS)
+    plat3dsBootLog(b);
+#else
+    fprintf(stderr, "%s\n", b);
+#endif
+}
+
+/* Release every owner whose address lies in [lo, hi). */
+static void owner_release_span(uintptr_t lo, uintptr_t hi)
+{
+    int i, kept, n = 0;
+    if (lo == 0 || s_nown == 0) return;
     for (i = 0; i < s_nown; i++) {
-        if (s_ownrefs[i].owner == owner) {
-            own_push(owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+        const uintptr_t o = (uintptr_t) s_ownrefs[i].owner;
+        if (o >= lo && o < hi) {
+            own_push(s_ownrefs[i].owner, s_ownrefs[i].handle, s_ownrefs[i].kind);
+            if (s_oidx_ok) oidx_del(i);
+            s_ownrefs[i].owner = NULL;
             n++;
-        } else {
-            s_ownrefs[kept++] = s_ownrefs[i];
         }
     }
-    s_nown = kept;
-    if (n) oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
-    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
-    if (s_reslog > 0)
-        fprintf(stderr, "[reslog] release #%d owner %p dropped: %d native resource(s) -> pending %d (ledger %d)\n",
-                s_calls, owner, n, s_npending, s_nown);
+    if (!n) return;
+    s_ndead += n;
+    /* tail tombstones are not in the set: dropping them shifts no index */
+    while (s_nown > 0 && s_ownrefs[s_nown - 1].owner == NULL) { s_nown--; s_ndead--; }
+    if (s_ndead > 64 && s_ndead > s_nown - s_ndead) {
+        for (i = 0, kept = 0; i < s_nown; i++)
+            if (s_ownrefs[i].owner != NULL) s_ownrefs[kept++] = s_ownrefs[i];
+        s_nown = kept;
+        s_ndead = 0;
+        oidx_rebuild();   /* OWNER-O1: indices shifted by the compaction */
+    }
+    /* With the set abandoned (OIDX_MAX) adopt() scans the ledger, where a tombstone never matches. */
+}
+void tgfx_owner_release(const void *owner)
+{
+    owner_release_span((uintptr_t) owner, (uintptr_t) owner + 1u);
+}
+/* The level reset constructs a new cart cache over the old one's entry table without emptying it (the
+ * N64 re-initialises its pool), so the previous scene's entries never reach tgfx_owner_release. The cache
+ * releases its whole entry table here instead; without it every level visited stays resident for the
+ * session. The frees are deferred to the end of the frame like any other owner release.
+ * (vault: turok/findings/level-reset-orphans-cart-owned-resources) */
+void tgfx_owner_release_span(const void *lo, const void *hi)
+{
+    if (!s_level_pending) resid_level_log();   /* one line per boundary, however many resets it spans */
+    owner_release_span((uintptr_t) lo, (uintptr_t) hi);
+    s_level_pending = 1;
+}
+
+void tgfx_owner_stats(int *live, int *cap)
+{
+    if (live) *live = s_nown - s_ndead;
+    if (cap) *cap = s_capown;
 }
 
 /* Drain the queued releases. Runs at END of frame, after every stereo eye has replayed the
@@ -563,17 +643,11 @@ static void tgfx_owner_flush(void)
         if (s_pending[i].kind == TGFX_RES_TEX) tgfx_tex_release((TGfxTex) s_pending[i].handle);
         else                                   tgfx_mesh_release((TGfxMesh) s_pending[i].handle);
     }
-    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
-    if (s_reslog > 0) {
-        int ml = 0, tl = 0;
-        tgfx_resource_stats(&ml, &tl);
-        fprintf(stderr, "[reslog] flushed %d handle(s); live meshes=%d textures=%d\n",
-                s_npending, ml, tl);
-    }
     s_npending = 0;
+    if (s_level_pending) { s_level_pending = 0; tgfx_resid_level(); }
 }
 
-/* ---- PD-revision 4 self-test (TUROK_NATIVE_OWNERTEST=1) ----
+/* ---- PD-revision 4 self-test (TUROK_SELFTEST=owner) ----
  * The ownership contract, made falsifiable without a capture:
  *   (1) a created resource is owned (adopt), and a SECOND owner of the same content-hash shares
  *       it (live count unchanged) rather than duplicating it;
@@ -631,7 +705,23 @@ int tgfx_owner_selftest(void)
     OWN_CHECK(m1 == m0 && t1 == t0, "re-adopt: after release %d mesh / %d tex left (want 0/0)",
               m1 - m0, t1 - t0);
 
-    fprintf(stderr, "[ownertest] 5 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
+    /* (4) a span release (the level reset) takes every owner inside the span and no other */
+    {   static char kSpan[3];
+        tgfx_owner_begin(&kSpan[0]); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash); tgfx_owner_end();
+        tgfx_owner_begin(&kSpan[2]); tgfx_mesh_create(vtx, 3, idx, 3, kMeshHash); tgfx_owner_end();
+        tgfx_owner_begin(&kOwnerB); tgfx_tex_create(1, 1, TGFX_TF_RGBA32, vtx, kTexHash ^ 1u); tgfx_owner_end();
+        tgfx_owner_release_span(&kSpan[0], &kSpan[3]);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(m1 == m0 && t1 - t0 == 1, "span: after the span release %d mesh / %d tex left (want 0/1)",
+                  m1 - m0, t1 - t0);
+        tgfx_owner_release(&kOwnerB);
+        tgfx_owner_flush();
+        tgfx_resource_stats(&m1, &t1);
+        OWN_CHECK(t1 == t0, "span: the owner outside the span left %d tex after its release", t1 - t0);
+    }
+
+    fprintf(stderr, "[ownertest] 7 checks, %d failure(s) -> %s\n", own_fail, own_fail ? "FAIL" : "PASS");
     return own_fail;
 }
 
@@ -639,6 +729,19 @@ int tgfx_owner_selftest(void)
  * flag, gfx_pc.cpp:1828-1834): the light coefficients are DERIVED from the modelview, so they must
  * be recomputed before the next draw. */
 static int    s_nat_mtx_dirty = 1;
+
+/* CAP-ONCE (item 40). s_nat_pub_valid: s_nat_pub_* already hold what turok_native_publish_lights
+ * would write and the backend already received those values; cleared by every write of an input
+ * of the publish. s_nat_mp_valid: s_nat_mp is modelview * projection of the current stack top;
+ * cleared by every write to the matrix stack, its depth or the projection. */
+static int    s_nat_pub_valid;
+static float  s_nat_mp[16];
+static int    s_nat_mp_valid;
+#if !defined(PLATFORM_3DS)
+static int    s_caponce_check = -1;      /* TUROK_CAPONCE_CHECK=1: self-check the skips */
+static unsigned s_caponce_bad;
+unsigned tgfx_native_frame_no(void);
+#endif
 
 /* ============================ the native path's own modelview stack ============================
  * The GBI-free replacement for the RSP's modelview stack. Until this existed the native path
@@ -772,12 +875,14 @@ void turok_native_walk_matrix(int flags, const float m[16])
 {
     if (flags & TUROK_G_MTX_PUSH) {
         if (s_nmtx_depth + 1 < TGFX_NATIVE_MTX_DEPTH) {
+            s_nat_mp_valid = 0;
             memcpy(s_nmtx_stack[s_nmtx_depth + 1], s_nmtx_stack[s_nmtx_depth], sizeof s_nmtx_stack[0]);
             s_nmtx_depth++;
         }
     }
     if (flags & TUROK_G_MTX_PROJECTION) {
         memcpy(s_nmtx_proj, m, sizeof s_nmtx_proj);
+        s_nat_mp_valid = 0;
         {   /* The interpreter's 2D-ortho classification (gfx_pc.cpp:1701): the perspective
              * column's L1 norm; the native C3D arm reads g_turok_proj_is_2d for its
              * pillarbox decision, and at DL=0 this walk is its only source. */
@@ -792,6 +897,8 @@ void turok_native_walk_matrix(int flags, const float m[16])
          * coefficients from a newer modelview than the interpreter's cached ones, and the two
          * would disagree on every draw after a projection op. */
     } else {
+        s_nat_mp_valid = 0;
+        s_nat_pub_valid = 0;
         if (flags & TUROK_G_MTX_LOAD) {
             memcpy(s_nmtx_stack[s_nmtx_depth], m, 16 * sizeof(float));
         } else {
@@ -807,7 +914,7 @@ void turok_native_walk_matrix(int flags, const float m[16])
 void turok_native_walk_pop(void)
 {
     /* The RSP floors a POP at the base (gfx_sp_pop_matrix refuses to pop the camera away). */
-    if (s_nmtx_depth > 0) s_nmtx_depth--;
+    if (s_nmtx_depth > 0) { s_nmtx_depth--; s_nat_mp_valid = 0; }
     /* ★ A POP DOES NOT INVALIDATE THE CACHED COEFFICIENTS. The interpreter's POP
      * (gfx_sp_pop_matrix) does NOT set `lights_changed` — so the coefficients it keeps cached
      * stay keyed to the modelview from BEFORE the pop. The native path must do the same: dirtying
@@ -823,7 +930,22 @@ int turok_native_mtx_depth(void) { return s_nmtx_depth; }
  * layout (so the bytes are identical to the interpreter's `rsp.MP_matrix`). */
 static void turok_native_mtx_get_mp(float out[16])
 {
-    turok_nmtx_mul(out, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+    if (s_nat_mp_valid) {
+#if !defined(PLATFORM_3DS)
+        if (s_caponce_check < 0) s_caponce_check = turokEnv(TENV_CAPONCE_CHECK) ? 1 : 0;
+        if (s_caponce_check) {
+            float chk[16];
+            turok_nmtx_mul(chk, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+            if (memcmp(chk, s_nat_mp, sizeof chk) && s_caponce_bad++ < 8)
+                fprintf(stderr, "[caponce] MP mismatch f=%u\n", tgfx_native_frame_no());
+        }
+#endif
+        memcpy(out, s_nat_mp, sizeof s_nat_mp);
+        return;
+    }
+    turok_nmtx_mul(s_nat_mp, s_nmtx_stack[s_nmtx_depth], s_nmtx_proj);
+    s_nat_mp_valid = 1;
+    memcpy(out, s_nat_mp, sizeof s_nat_mp);
 }
 
 /* ============================ the native path's own light set ============================
@@ -906,6 +1028,7 @@ static void turok_native_calculate_normal_dir(const uint8_t *light, float coeffs
 void turok_native_walk_num_lights(int n)
 {
     s_nat_num_lights = n;
+    s_nat_pub_valid = 0;
     /* The interpreter sets `lights_changed` on the NUMLIGHT word (gfx_pc.cpp:2779). */
     s_nat_mtx_dirty = 1;
 }
@@ -914,6 +1037,7 @@ void turok_native_walk_light(int index, const void *data)
 {
     if (index < 0 || index >= TUROK_NATIVE_MAX_LIGHTS) return;
     memcpy(s_nat_light[index], data, TUROK_N64_LIGHT_SZ);
+    s_nat_pub_valid = 0;
 }
 
 void turok_native_walk_lookat(int index, const void *data)
@@ -922,6 +1046,7 @@ void turok_native_walk_lookat(int index, const void *data)
     /* The interpreter copies the Light record's `l` member (gfx_pc.cpp:2757) — i.e. the Light_t
      * at the address, which is what the RSP reads. */
     memcpy(s_nat_lookat[index], data, TUROK_N64_LIGHT_SZ);
+    s_nat_pub_valid = 0;
     s_nat_lookat_enabled = (index == 0) ||
         (s_nat_lookat[1][8] || s_nat_lookat[1][9]);
     /* The interpreter sets `lights_changed` on the lookat MOVEMEM (gfx_pc.cpp:2759). */
@@ -945,6 +1070,26 @@ void turok_native_publish_lights(void)
     float    coeff[TUROK_NATIVE_MAX_LIGHTS][3];
     uint8_t  col[TUROK_NATIVE_MAX_LIGHTS][3];
     int      n = s_nat_num_lights, i, ndir;
+
+    if (s_nat_pub_valid) {
+#if !defined(PLATFORM_3DS)
+        if (s_caponce_check < 0) s_caponce_check = turokEnv(TENV_CAPONCE_CHECK) ? 1 : 0;
+        if (s_caponce_check) {   /* recompute through the full path and compare with the cache */
+            int   sn = s_nat_pub_n, sl = s_nat_pub_lookat_enabled;
+            float sc[TUROK_NATIVE_MAX_LIGHTS][3], sa[2][3];
+            uint8_t so[TUROK_NATIVE_MAX_LIGHTS][3];
+            memcpy(sc, s_nat_pub_coeff, sizeof sc); memcpy(so, s_nat_pub_col, sizeof so);
+            memcpy(sa, s_nat_pub_lookat, sizeof sa);
+            s_nat_pub_valid = 0;
+            turok_native_publish_lights();
+            if ((sn != s_nat_pub_n || sl != s_nat_pub_lookat_enabled ||
+                 memcmp(sc, s_nat_pub_coeff, sizeof sc) || memcmp(so, s_nat_pub_col, sizeof so) ||
+                 memcmp(sa, s_nat_pub_lookat, sizeof sa)) && s_caponce_bad++ < 8)
+                fprintf(stderr, "[caponce] publish mismatch f=%u\n", tgfx_native_frame_no());
+        }
+#endif
+        return;
+    }
 
     /* ★ THE COEFFICIENTS ARE CACHED, AND RECOMPUTED ONLY WHEN THE MODELVIEW (OR THE LIGHT SET)
      * CHANGED — the interpreter's own `lights_changed` semantics (gfx_pc.cpp:1828-1834: recompute
@@ -996,6 +1141,7 @@ void turok_native_publish_lights(void)
     } else {
         memset(s_nat_pub_lookat, 0, sizeof s_nat_pub_lookat);
     }
+    s_nat_pub_valid = 1;
 }
 
 /* ===================== todo 8: fog / combiner / depth / aspect =====================
@@ -1044,6 +1190,7 @@ void turok_native_walk_render_mode(uint32_t combined)
 void turok_native_lit_cache_cleared(void)
 {
     s_nat_mtx_dirty = 0;
+    s_nat_pub_valid = 0;
 }
 
 /* Has the native path published its own light/lookat state? When it has, the interpreter must
@@ -1276,27 +1423,12 @@ static TGfxVtxDyn   *s_dynpool; static int s_dynn, s_dyncap;
 
 static TGfxFrameClear s_fc;
 static int            s_fc_valid = 0;
-static int            s_fo_env = -1;
 
+/* The native path owns the frame clear exactly when the build compiled the interpreter's fill rects
+ * out (TUROK_GBI_DL=0), so ownership and the emit are one fact. */
 int tgfx_frame_owned(void)
 {
-    if (s_fo_env < 0) {
-        const char *e = getenv("TUROK_NATIVE_FRAMEOWN");
-        /* ★ DEFAULT = the compile-time DL gate, so ownership and the emit are ONE fact: a build that
-         * compiled the fill rects out (TUROK_GBI_DL=0) cannot believe Fast3D still clears the frame,
-         * and a build that kept them (default) keeps Fast3D as the sole clear. Stating it this way is
-         * what makes the executor reachable at all — before this it was dead code in both backends
-         * (docs/gbi-free/findings/p5-tengine-c-the-frame-clear-has-no-executor-and-three-emits-are-dead.md).
-         * TUROK_NATIVE_FRAMEOWN still overrides, for an instrument that needs the native clear while the
-         * rects are still in the DL (then BOTH run, and the rects win because they come later in the
-         * stream — use it only to debug the executor itself). */
-        s_fo_env = e ? (atoi(e) ? 1 : 0) : (TUROK_GBI_DL ? 0 : 1);
-        if (s_fo_env)
-            fprintf(stderr, "[tgfx] frame clear owned by the native path (TUROK_GBI_DL=%d%s); "
-                            "the interpreter still emits the same fill rects\n",
-                    TUROK_GBI_DL, e ? ", TUROK_NATIVE_FRAMEOWN override" : "");
-    }
-    return s_fo_env;
+    return TUROK_GBI_DL ? 0 : 1;
 }
 
 void tgfx_set_frame_clear(const TGfxFrameClear *c)
@@ -1304,16 +1436,6 @@ void tgfx_set_frame_clear(const TGfxFrameClear *c)
     if (!c) { s_fc_valid = 0; return; }
     s_fc = *c;
     s_fc_valid = 1;
-    {   static int s_log = -1;
-        if (s_log < 0) s_log = getenv("TUROK_NATIVE_FRAMELOG") ? 1 : 0;
-        if (s_log) {
-            static unsigned s_f = 0;
-            if ((s_f++ % 30) == 0)
-                fprintf(stderr, "[frameclear] f=%u fill=%04x depth=%d band=%d..%d owned=%d\n",
-                        s_f, (unsigned)c->fill5551, c->depth, c->lb_top, c->lb_bottom,
-                        tgfx_frame_owned());
-        }
-    }
 }
 
 int tgfx_frame_clear_read(TGfxFrameClear *out)
@@ -1361,7 +1483,7 @@ int tgfx_frame_clear_bands(const TGfxFrameClear *c, TGfxClearBand *out, int max)
 /* Falsifiable without a GPU, a capture or a device ("a probe that cannot fail is not evidence",
  * 30-architecture/patterns/a-probe-that-cannot-fail-is-not-evidence.md): the band list must
  * cover every row exactly once, in top-to-bottom order, with the fog colour on the visible band.
- * TUROK_NATIVE_FRAMETEST=1 */
+ * TUROK_SELFTEST=frame */
 int tgfx_frameclear_selftest(void)
 {
     static const struct { int top, bot, depth; int want_n; } cases[] = {
@@ -1411,58 +1533,136 @@ int tgfx_frameclear_selftest(void)
     return fails ? 1 : 0;
 }
 
-/* ★ Seam-correspondence instrument (TUROK_NATIVE_INDEXLOG=1). The S2 marker protocol is only
- * sound while the stage-list index carried by a tag and the position the record was staged at
- * stay in lock-step: every replay must arrive in strict 1..N order, exactly once. A violation
- * means one call site staged a record the interpreter never reaches, or reached one twice —
- * exactly the class that made S7 replay a SECTION's record where the shadow's tag sat
- * (findings/s7-shadow-seam-breaks-under-native-world.md). Reports the first violation per
- * frame together with the mesh handles on both sides of it.
- * (vault: 30-architecture/patterns/gbi-interpreter-native-gpu-migration-seams.md — Seam 1.) */
-static uint32_t s_rep_count;      /* replays observed this frame (cleared in end_frame)      */
-static uint32_t s_rep_bad_idx;    /* first out-of-order/invalid idx this frame (0 = none)     */
-static uint32_t s_rep_bad_exp;    /* the position that got the wrong idx                     */
-static uint32_t s_rep_bad_exp_mesh, s_rep_bad_got_mesh;
-static int      s_idxlog = -1;
-static unsigned s_idxlog_frame;
+
+static unsigned s_frame_no;
+#if !defined(PLATFORM_3DS)
+/* TUROK_MEMW=N: every N frames, the residency totals, the owner ledger and the malloc heap. */
+static void resid_memw_host(void)
+{
+    static int every = -1;
+    TGfxResStats rs;
+    if (every < 0) { const char *e = turokEnv(TENV_MEMW); every = e ? atoi(e) : 0; }
+    if (every <= 0 || (s_frame_no % (unsigned) every) != 0) return;
+    tgfx_resid_stats(&rs);
+    fprintf(stderr, "[memw] f=%u lvl=%u liveTex=%d texKB=%u texEvKB=%u liveMesh=%d meshKB=%u meshMainKB=%u "
+            "ledger=%d/%d residKB=%u mallocKB=%u\n",
+            s_frame_no, rs.levels, rs.live[TGFX_RK_TEX], (unsigned) (tgfx_resid_total(TGFX_RK_TEX, TGFX_HEAP_GPU) >> 10),
+            (unsigned) (rs.bytes[TGFX_RK_TEX][TGFX_RC_EVICTABLE][TGFX_HEAP_GPU] >> 10),
+            rs.live[TGFX_RK_MESH], (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_GPU) >> 10),
+            (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_MAIN) >> 10),
+            s_nown - s_ndead, s_capown, (unsigned) (rs.table_bytes >> 10), (unsigned) (mallinfo2().uordblks >> 10));
+}
+#endif
 
 /* ★ Frame ordinal for the PIXEL-WATCH probe (port/src/tgfx_gl.c pixwatch_draw). This is the
  * only place in the HAL that is guaranteed to run exactly once per replayed frame, so it is
- * where the frame number comes from: indexlog_frame already counts replays-completed frames and
+ * where the frame number comes from: s_frame_no counts replays-completed frames and
  * is monotonic from 0. A probe that wants "the draw that painted pixel p of frame N" has to be
  * able to name the frame; without it every readback in the run would have to be logged. */
-unsigned tgfx_native_frame_no(void) { return s_idxlog_frame; }
+unsigned tgfx_native_frame_no(void) { return s_frame_no; }
 
 /* Residency class request for the next tgfx_tex_create (turok_gfx.h). */
 int g_tgfx_tex_evictable;
 
+#if !defined(PLATFORM_3DS)
+/* TUROK_STAGEHASH: 64-bit FNV-1a over everything the backends consume from the game for one frame.
+ * Fields are hashed one by one, never as struct bytes (producers leave padding and an unused tex1). */
+static uint64_t sh_u(uint64_t h, uint64_t v, int nbytes)
+{
+    while (nbytes-- > 0) { h ^= (uint8_t) v; h *= 1099511628211ull; v >>= 8; }
+    return h;
+}
+static uint64_t sh_f(uint64_t h, float f)
+{
+    uint32_t u; memcpy(&u, &f, sizeof u);
+    return sh_u(h, u, 4);
+}
+static uint64_t stagehash_range(uint32_t from)
+{
+    uint64_t h = 14695981039346656037ull;
+    uint32_t i; int j, k;
+    for (i = from; i < s_native_count; i++) {
+        const TGfxNativeDraw *d = &s_native_draws[i];
+        h = sh_u(h, d->mesh, 4);
+        h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
+        h = sh_u(h, d->mat.key.flags, 4);
+        h = sh_u(h, d->mat.tex, 4);
+        if (d->mat.key.flags & TGFX_MF_TEX1) h = sh_u(h, d->mat.tex1, 4);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->mat.prim[j], 1);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->mat.env[j], 1);
+        h = sh_u(h, d->mat.prim_lod, 1);
+        h = sh_f(h, d->mat.tex_scale_s); h = sh_f(h, d->mat.tex_scale_t);
+        h = sh_f(h, d->mat.tex_q_s);     h = sh_f(h, d->mat.tex_q_t);
+        h = sh_u(h, (uint32_t) d->dyn_off, 4); h = sh_u(h, (uint32_t) d->ndyn, 4);
+        h = sh_u(h, (uint32_t) d->prim, 4);    h = sh_u(h, d->kind, 1);
+        for (j = 0; j < 16; j++) h = sh_f(h, d->mp[j]);
+        for (j = 0; j < 4; j++) h = sh_u(h, d->st_fog[j], 1);
+        h = sh_u(h, (uint16_t) d->st_fmul, 2); h = sh_u(h, (uint16_t) d->st_foff, 2);
+        h = sh_u(h, d->st_gf, 1); h = sh_u(h, d->st_df, 1); h = sh_u(h, d->st_cy2, 1);
+        h = sh_u(h, d->st_dt, 1); h = sh_u(h, d->st_du, 1); h = sh_u(h, d->st_dc, 1);
+        h = sh_u(h, d->st_dsp, 1); h = sh_u(h, d->st_zm, 1);
+        h = sh_f(h, d->st_ao); h = sh_f(h, d->st_asc); h = sh_f(h, d->st_arat);
+        h = sh_u(h, (uint32_t) d->st_afb, 4);
+        h = sh_u(h, (uint32_t) d->lit_n, 4); h = sh_u(h, (uint32_t) d->la_en, 4);
+        for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
+            for (k = 0; k < 3; k++) h = sh_f(h, d->lit_coeff[j][k]);
+        for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
+            for (k = 0; k < 3; k++) h = sh_u(h, d->lit_col[j][k], 1);
+        for (j = 0; j < 2; j++)
+            for (k = 0; k < 3; k++) h = sh_f(h, d->la_coeff[j][k]);
+    }
+    for (j = (from ? s_dynn : 0); j < s_dynn; j++) {
+        const TGfxVtxDyn *v = &s_dynpool[j];
+        h = sh_f(h, v->x); h = sh_f(h, v->y); h = sh_f(h, v->z);
+        h = sh_f(h, v->u); h = sh_f(h, v->v);
+        for (k = 0; k < 4; k++) h = sh_u(h, v->rgba[k], 1);
+    }
+    return h;
+}
+static uint64_t stagehash_frame(void) { return stagehash_range(0); }
+/* WORLD-RETAIN check mode: hash of the records staged since `from`; rewind drops them again. */
+uint64_t tgfx_native_stagehash_since(uint32_t from) { return stagehash_range(from); }
+void tgfx_native_staged_rewind(uint32_t n) { if (n < s_native_count) s_native_count = n; }
+#endif
+
+/* WORLD-RETAIN: read back a staged mesh draw (its mesh and material are all a replay needs). */
+uint32_t tgfx_native_staged_count(void) { return s_native_count; }
+uint32_t tgfx_native_geom_mode(void) { return s_nat_geom_mode; }
+int tgfx_native_staged_get(uint32_t idx1, TGfxMesh *m, TGfxMaterial *mat)
+{
+    const TGfxNativeDraw *d;
+    if (idx1 == 0 || idx1 > s_native_count) return 0;
+    d = &s_native_draws[idx1 - 1];
+    if (d->mesh == TGFX_NULL || d->kind != TGFX_STAGE_DRAW) return 0;
+    *m = d->mesh; *mat = d->mat;
+    return 1;
+}
+
 void tgfx_native_end_frame(void)
 {
-    if (s_nearlog > 0 && s_nearcount.total) {
-        static int s_frames = 0;
-        if ((s_frames++ % 30) == 0)
-            fprintf(stderr, "[nearlog] frame %d: draws=%u in=%u straddle=%u behind=%u\n",
-                s_frames, s_nearcount.total, s_nearcount.in, s_nearcount.straddle, s_nearcount.behind);
-        s_nearcount.in = s_nearcount.straddle = s_nearcount.behind = s_nearcount.total = 0;
+    s_nat_pub_valid = 0;   /* the replay overwrote the backend's published lights */
+#if !defined(PLATFORM_3DS)
+    {   /* TUROK_STAGEHASH: one line per replayed frame (docs/PERF_O3DS_60FPS_PLAN.md item 36). */
+        static int s_sh = -1;
+        if (s_sh < 0) s_sh = turokEnv(TENV_STAGEHASH) ? 1 : 0;
+        if (s_sh)
+            fprintf(stderr, "[stagehash] f=%u n=%u h=%016llx\n", s_frame_no, s_native_count,
+                    (unsigned long long) stagehash_frame());
     }
-    {   static int s_bl = -1;
-        if (s_bl < 0) s_bl = getenv("TUROK_NATIVE_BOXLOG") ? 1 : 0;
-        if (s_bl) { static int s_f = 0; if ((s_f++ % 20) == 0)
-            fprintf(stderr, "[natcount] frame %d staged=%u\n", s_f, s_native_count); }
+    {   /* TUROK_DRAWSTATS: the load of the frame just replayed: staged draws, dynamic draws and their
+         * vertices (the world meshes' own vertex counts are not tracked here). */
+        static int s_ds = -1;
+        if (s_ds < 0) s_ds = turokEnv(TENV_DRAWSTATS) ? 1 : 0;
+        if (s_ds && s_native_count) {
+            uint32_t i, ndyn = 0;
+            for (i = 0; i < s_native_count; i++)
+                if (s_native_draws[i].kind == TGFX_STAGE_DRAW && s_native_draws[i].ndyn > 0) ndyn++;
+            fprintf(stderr, "[drawstats] f=%u draws=%u dyn=%u dynverts=%d\n",
+                    s_frame_no, s_native_count, ndyn, s_dynn);
+        }
     }
-    if (s_idxlog > 0 && (s_rep_bad_idx || s_rep_count != s_native_count)) {
-        fprintf(stderr, "[idxlog] f=%u staged=%u replayed=%u%s%s",
-                s_idxlog_frame, s_native_count, s_rep_count,
-                s_rep_bad_idx ? " first_bad=" : "",
-                s_rep_bad_idx ? "" : " (count mismatch only)");
-        if (s_rep_bad_idx)
-            fprintf(stderr, "%u pos=%u got_mesh=%u want_mesh=%u",
-                    s_rep_bad_idx, s_rep_bad_exp, s_rep_bad_got_mesh, s_rep_bad_exp_mesh);
-        fprintf(stderr, "\n");
-    }
-    s_idxlog_frame++;
-    s_rep_count = 0; s_rep_bad_idx = 0; s_rep_bad_exp = 0;
-    s_rep_bad_exp_mesh = s_rep_bad_got_mesh = 0;
+#endif
+    s_frame_no++;
     s_native_count = 0;
     s_replay_watermark = 0;     /* DL=0 finale: the next frame's tasks replay from draw 1 */
     s_dynn = 0;                 /* the dynamic vertex pool rewinds with the staging list */
@@ -1473,18 +1673,9 @@ void tgfx_native_end_frame(void)
     /* PD-revision 4: the staged draws are gone, so handles whose owning cart block was evicted
      * during this frame's build phase can now be destroyed for real. */
     tgfx_owner_flush();
-
-    /* PD-revision 4 leak probe: a periodic ledger/live-resource line makes "is the table
-     * bounded?" a measurement instead of an assumption (absence of a drop is not zero drops). */
-    if (s_reslog < 0) s_reslog = getenv("TUROK_NATIVE_RESLOG") ? 1 : 0;
-    if (s_reslog > 0) {
-        static unsigned s_f = 0;
-        if ((s_f++ % 120) == 0) {
-            int ml = 0, tl = 0;
-            tgfx_resource_stats(&ml, &tl);
-            fprintf(stderr, "[reslog] f=%u ledger=%d live meshes=%d textures=%d\n", s_f, s_nown, ml, tl);
-        }
-    }
+#if !defined(PLATFORM_3DS)
+    resid_memw_host();
+#endif
 }
 
 /* Per-draw parity isolation (TUROK_NATIVE_ONLYMESH="185,195"): stage native draws ONLY for the
@@ -1498,7 +1689,7 @@ int tgfx_native_mesh_selected(TGfxMesh m)
     static char s_list[1024]; static int s_on = -1;
     char buf[1024], *p;
     if (s_on < 0) {
-        const char *v = getenv("TUROK_NATIVE_ONLYMESH");
+        const char *v = turokEnv(TENV_NATIVE_ONLYMESH);
         s_on = 0;
         if (v && *v) { snprintf(s_list, sizeof s_list, "%s", v); s_on = 1; }
     }
@@ -1630,7 +1821,7 @@ uint32_t tgfx_native_stage_tint_state(const uint8_t rgba[4], const TGfxDrawState
     return tgfx_native_stage_dyn_state(v, 4, &mat, TGFX_PRIM_QUADS_NDC, st);
 }
 
-/* TEMP diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
+/* Diagnostic: TUROK_NATIVE_RANGE=a,b draws ONLY staged records [a,b) so a bad draw can be
  * bisected out of a frame with plain captures (no rebuild per probe). */
 static int s_rng0 = -1, s_rng1 = 1 << 30;
 static void rng_parse(void)
@@ -1638,7 +1829,7 @@ static void rng_parse(void)
     static int done = 0;
     const char *v;
     if (done) return; done = 1;
-    v = getenv("TUROK_NATIVE_RANGE");
+    v = turokEnv(TENV_NATIVE_RANGE);
     if (v && *v) { int a = 0, b = 0; if (sscanf(v, "%d,%d", &a, &b) == 2) { s_rng0 = a; s_rng1 = b; } }
 }
 
@@ -1671,18 +1862,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         /* DL=0: the record's mp was captured at STAGE time from the build-fed stack. */
         mp = s_native_draws[idx - 1].mp;
     }
-    if (s_idxlog < 0) s_idxlog = getenv("TUROK_NATIVE_INDEXLOG") ? 1 : 0;
-    if (s_idxlog) {
-        s_rep_count++;
-        if (s_rep_bad_idx == 0 && idx != s_rep_count) {
-            s_rep_bad_idx = idx;
-            s_rep_bad_exp = s_rep_count;
-            s_rep_bad_exp_mesh = (s_rep_bad_exp >= 1 && s_rep_bad_exp <= s_native_count)
-                                 ? s_native_draws[s_rep_bad_exp - 1].mesh : 0xffffffffu;
-            s_rep_bad_got_mesh = (idx >= 1 && idx <= s_native_count)
-                                 ? s_native_draws[idx - 1].mesh : 0xffffffffu;
-        }
-    }
     if (idx == 0 || idx > s_native_count) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
@@ -1691,24 +1870,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * Suppress ALL GPU-side work here — state apply, texture bind/upload, VBO fill,
      * C3D draws — while staging, state records and the game sim keep running. */
     { extern int g_cfg_renderstub; if (g_cfg_renderstub) return; }
-    {
-        static int s_dbg = -1; static int s_n = 0;
-        if (s_dbg < 0) s_dbg = getenv("TUROK_NATIVE_DBG") ? 1 : 0;
-        if (s_dbg && s_n++ < 8)
-            fprintf(stderr, "[natdraw] idx=%u mp00=%.3f mp11=%.3f mp22=%.3f mp33=%.3f t=(%.1f,%.1f,%.1f)\n",
-                idx, mp[0], mp[5], mp[10], mp[15], mp[12], mp[13], mp[14]);
-    }
-    /* PD-revision 3: classify this draw against the eye plane in the SAME clip space the draw will
-     * submit (object AABB through the live MP). Cheap (8 corners) and conservative. */
-    if (s_nearlog < 0) s_nearlog = getenv("TUROK_NATIVE_NEARLOG") ? 1 : 0;
-    if (s_nearlog) {
-        switch (tgfx_mesh_near_state(s_native_draws[idx - 1].mesh, mp)) {
-            case TGFX_NEAR_IN:       s_nearcount.in++;       break;
-            case TGFX_NEAR_STRADDLE: s_nearcount.straddle++; break;
-            default:                 s_nearcount.behind++;   break;
-        }
-        s_nearcount.total++;
-    }
     /* ★ THE LIGHT STATE IS NOT PUBLISHED FROM THE RECORD. It is published by
      * `turok_native_publish_lights()` at the S2 marker, from the native path's own light records
      * and its own modelview — which is the RSP's timing, and the only timing that agrees with the
@@ -1752,16 +1913,8 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
     if (s_native_draws[idx - 1].kind == TGFX_STAGE_DEPTH_CLEAR) {
         /* The interpreter already `gfx_flush()`ed the queued Fast3D triangles before calling us,
          * and every earlier staged native draw has been submitted to the GPU, so the depth reset
-         * lands exactly where the display list put it.
-         * `TUROK_NATIVE_NODCLEAR=1` suppresses ONLY this executor — the control arm that proves the
-         * clear is load-bearing (it is the P5 analogue of TUROK_NATIVE_FRAMEOWN: without it, a
-         * cross-build pixel identity cannot be distinguished from "the op was never needed"). */
-        static int s_suppress = -1;
-        if (s_suppress < 0) {
-            s_suppress = getenv("TUROK_NATIVE_NODCLEAR") ? 1 : 0;
-            if (s_suppress) fprintf(stderr, "[tgfx] mid-frame depth clear SUPPRESSED (TUROK_NATIVE_NODCLEAR)\n");
-        }
-        if (!s_suppress) tgfx_clear_depth_apply();
+         * lands exactly where the display list put it. */
+        tgfx_clear_depth_apply();
         return;
     }
     if (s_native_draws[idx - 1].dyn_off >= 0) {

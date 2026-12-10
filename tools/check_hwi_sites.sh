@@ -14,7 +14,7 @@
 #       raising it is a reviewed decision, not a fix for a failing check.
 set -u
 cd "$(dirname "$0")/.."
-CEILING=96
+CEILING=98
 HDR=port/include/turok_hwinstr.h
 fail=0
 

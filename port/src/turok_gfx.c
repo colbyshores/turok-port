@@ -17,6 +17,7 @@
 #include <PR/mbi.h>          /* _SHIFTL (gbi.h's macros need it) */
 #include <PR/gbi.h>          /* Gfx */
 #include "gfx_api.h"         /* GfxInitSettings + gfx_init/gfx_run/... */
+#include "turok_env.h"
 #include "turok_gfx.h"       /* GBI-free HAL: tgfx_native_init (the TUROK_NATIVE lever) */
 #include "turok_hwinstr.h"
 #if defined(PLATFORM_3DS)
@@ -78,20 +79,6 @@ void turokGfxInit(int w, int h)
 #ifdef PLATFORM_3DS
     {   extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx] gfx_init: done"); }
 #endif
-    /* ★ REFERENCE-ARM MIP LEVER (TUROK_GBI_NOMIP=1, diagnostic only). The GBI/Fast3D arm honours a
-     * PER-DRAW texture-LOD enable bit (rdp.tex_lod = other_mode_h & G_TL_LOD, gfx_pc.cpp:3200) and
-     * only samples the mip chain when it is set; with MIPMAP_DISABLED the min filter collapses to
-     * GL_LINEAR (gfx_opengl.cpp:782-783). Turok emits G_TL_LOD ONLY for MM16RGBA sections
-     * (geometry.c:1103) and G_TL_TILE otherwise (geometry.c:1522), while the native material key has
-     * no LOD field — so forcing both arms mip-less (this + TUROK_NATIVE_MINFILTER_OFF=2) is the
-     * matched A/A that isolates the `map` residual to the mip path. Default off = shipped policy. */
-    {
-        const char *e = getenv("TUROK_GBI_NOMIP");
-        if (e && e[0] && e[0] != '0') {
-            gfx_set_mipmap_filter(MIPMAP_DISABLED);
-            fprintf(stderr, "[turok_gfx] GBI arm MIPMAP_DISABLED (TUROK_GBI_NOMIP)\n");
-        }
-    }
     /* render straight to the default (captured) framebuffer — no FBO indirection. The
      * game's framebuffer-effect draws (G_SETCIMAGE to cfb) otherwise land in an FBO that
      * isn't blitted to the OSMesa buffer, giving a black capture. */
@@ -107,8 +94,8 @@ void turokGfxInit(int w, int h)
      * Rendering is unchanged — both backends' tgfx_init only allocates programs/buffers. */
     tgfx_init();
     /* PD-revision 4: the resource-ownership contract self-test (needs the backend context, which
-     * gfx_init just created). Falsifiable with no capture and no device: TUROK_NATIVE_OWNERTEST=1. */
-    if (getenv("TUROK_NATIVE_OWNERTEST")) tgfx_owner_selftest();
+     * gfx_init just created). Falsifiable with no capture and no device: TUROK_SELFTEST=owner. */
+    if (turokEnvHasWord(TENV_SELFTEST, "owner")) tgfx_owner_selftest();
     gfx_start_frame();        /* open the first frame so the first gfx task has a frame */
     s_frame_open = 1;
     /* NOTE: the native-draw staging list starts empty (static zero) and is rewound in

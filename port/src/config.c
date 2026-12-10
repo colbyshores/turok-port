@@ -1,12 +1,13 @@
 /*
- * config.c — host settings persistence (the SHARED-layer role, plain name -> port_config.o).
+ * config.c -- settings persistence (the SHARED-layer role, plain name -> port_config.o).
  *
- * Loads/saves a plain `key value` text file (turok.cfg) so the player's control tuning — mouse sensitivity,
- * invert-Y, run/walk default, window size — survives across runs without environment variables. This is the
- * data layer the in-game options menu reads and writes; for now it's also editable by hand. Environment
- * variables still WIN at read time (so headless tests can override a saved config).
+ * Two plain `key value` text files:
+ *   turok.cfg      the player's settings and binds. The options menu rewrites it (turokConfigSave).
+ *   turok.dev.cfg  developer and diagnostic keys. Read after turok.cfg, never written, absent on a player's card.
+ * The key table (s_keys) classifies every key as PLAYER or DEV; only PLAYER rows are saved.
  *
- * Path: PC = $TUROK_CFG or ./turok.cfg ; 3DS = sdmc:/3ds/turok/turok.cfg.
+ * Path: PC = $TUROK_CFG or ./turok.cfg ; 3DS = sdmc:/3ds/turok/turok.cfg. The developer file is the same path with
+ * `.cfg` replaced by `.dev.cfg`.
  */
 #include <stdio.h>
 #include <string.h>
@@ -77,24 +78,22 @@ int   g_cfg_audio_voices = 0;        /* AUDIO-HW: 1 = the synthesizer drives voi
 int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opcode mix timing in the 3DS [audio] line. turok.cfg `audio_prof`. */
 int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
 int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
-int   g_cfg_nocensus     = 0;        /* 3DS census mute: 1 = skip the 3DS-6 per-draw census compute+logs
-                                         (bbox/owner/shade walks, binding census) while keeping the
-                                         lifecycle boot.log. The census already banked its findings;
-                                         this is the pace instrument for the soak (the census costs
-                                         ~1s/frame of ARM11 CPU on Old 3DS). 0 = OFF (default).
-                                         turok.cfg key: `nocensus 1`. */
-int   g_cfg_nativedrawprobe = 0;     /* 3DS GBI-free device probe: 1 = draw ONE known magenta triangle through the
-                                        native Citro3D program/BufInfo/AttrInfo path at the end of every frame;
-                                        2 = draw a full-screen TEXTURED quad instead (REPLACE(TEXTURE0) over an
-                                        8x8 quadrant image), which is the only observation that can confirm the
-                                        N64->PICA texture decode/tile/channel order on the GPU (3DS-4). This is
-                                        the only way to observe the native draw machinery on device before the
-                                        world path is wired into gfx_citro3d's command stream (3DS-3b). 0 = OFF
-                                        (default) — a normal frame is byte-identical. turok.cfg `nativedrawprobe`. */
-int   g_cfg_bake         = 0;        /* 3DS facade texture baking: 0 = OFF (default — Turok's organic art rarely needs the PICA tiled-UV bake, cf. sm64-port; no worker, no hitch), 1 = on (async worker) */
-int   g_cfg_bake_textures = 0;       /* Phase 5b: 1 = look decoded textures up in the offline bake (tools/bake_3ds.py --emit) instead of decoding them. Default 0: the 34.6 MiB RGBA8 population is an open flash-size decision, so this is a dev/host lever. turok.cfg `bake_textures`; $TUROK_BAKE_TEXTURES overrides, $TUROK_BAKE_TEXTEX names the file prefix. */
-int   g_cfg_bake_mesh     = 0;       /* Phase 5b: 1 = look section meshes up in the offline bake (tools/bake_3ds.py --emit-mesh) instead of transposing/swapping/indexing them. Default 0: the ~1.95 MiB deduped payload is the same open flash-size decision. turok.cfg `bake_mesh`; $TUROK_BAKE_MESH overrides, $TUROK_BAKE_MESHPFX names the file prefix. */
-int   g_cfg_bake_swz      = 0;       /* Phase 5b (wiring step 3): 1 = consume the PRE-SWIZZLED texture bake (tools/bake_3ds.py --emit-swz) — a hit is C3D_TexInit(fmt) + memcpy instead of decode->tile. Default 0: the 39 MiB RGBA8 / 17 MiB 16-bit payloads are the same open flash-size decision as the linear bake. turok.cfg `bake_swz`; $TUROK_BAKE_SWZ overrides, $TUROK_BAKE_SWZPFX names the file prefix. */
+int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever `debug 1`); implies `debug 1` so the results reach boot.log. Dev key `selftest`. */
+int   g_cfg_nocensus     = 0;        /* RETAINED NO-OP: the 3DS-6 census this muted is deleted. The variable and the `nocensus`
+                                         key stay because the hardware-harness overlay assigns the variable; nothing reads it. */
+#ifdef PLATFORM_3DS
+int   g_cfg_c3ddiet = 7;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
+                                        (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (the default: same command words as stock,
+                                        less CPU per draw); 0 = the stock citro3d draw path; +256 runs stock and diet for every draw and compares words
+                                        and state (263), +2048 adds the comparer's self-test (2311); 512 = per-section profile
+                                        of the stock path; 1024 = whole-call profile of stock, 1031 of the diet.
+                                        turok.cfg `c3ddiet`. */
+#endif
+#ifdef TUROK_CMDDUMP
+int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does not write it). CMDLIST-GATE: 1 = write the left-eye
+                                        GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
+                                        Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
+#endif
 int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the link-time linearAlloc/linearMemAlign/
                                         linearFree wrappers take the ONE heap lock (port/src/linheap_3ds.c). 0 = the control
                                         arm for the linstress A/B: wrappers present, lock skipped (PD's PD_GPUHEAP_WRAP=0).
@@ -151,9 +150,7 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
  * 3DS HW via turok.cfg `nearclip`: lower (2) if a wall still clips, higher (8) if distant z-fighting appears. */
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
-int   g_cfg_fogclamp     = 6;        /* 3DS: max combiner stages that still get the appended TEV fog stage. 6 = stock (fog on any draw with a free stage, can hit the 6-stage PICA ceiling). Lower (e.g. 4) clamps busy combiners back to the hardware FogLut so dense fogged levels (Lost City) can't run the GPU to the stage limit. turok.cfg `fogclamp`. */
 int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
-int   g_cfg_mpflip       = 0;        /* TEMPORARY gray-world A/B: 1 = compose MP as proj*modelview instead of modelview*proj. turok.cfg `mpflip`. */
 /* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
  * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
  * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
@@ -298,20 +295,6 @@ int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS
                                         all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
                                         the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
                                         plan (the control arm for "per-draw is wrong"). */
-int   g_cfg_nativepoint = 0;         /* turok.cfg `nativepoint <0|1>` — 3DS-6 (iter 181) THE PER-DRAW SAMPLER
-                                        FILTER, the one SAMPLING property the native arm is known not to mirror.
-                                        At create the native path stamps `C3D_TexSetFilter(GPU_LINEAR, GPU_LINEAR)`
-                                        on every texture (tgfx_c3d.c c3d_tex_upload) while the reference honours the
-                                        material's own `G_TF_POINT` bit per draw (gfx_citro3d.cpp:1809-1814,
-                                        `other_mode_h & (3<<G_MDSFT_TEXTFILT) != G_TF_POINT`). The lever
-                                        re-asserts the filter at the SAME per-draw bind site as the wrap pair and
-                                        the LOD ceiling — all three are properties of the shared (content-hash
-                                        keyed) C3D_Tex object, so a per-material value has to be re-applied before
-                                        every bind or it belongs to whichever draw ran last. Direction it tests
-                                        (iter 180 §4-5): native bilinear vs reference nearest makes the native arm
-                                        the SMOOTHER one, i.e. it ATTENUATES detail at the measured hp ratio 0.611
-                                        without moving the mean. 0 = shipped (create-time bilinear for every draw,
-                                        frame byte-identical); 1 = per-draw. */
 int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3DS-6 (iter 143) STAGE ABLATION.
                                         Neutralises the (n-1)-th TEV stage of every native plan to a pass-through
                                         (REPLACE(PREVIOUS) on both pipes — the same neutralisation the chain's tail
@@ -546,6 +529,101 @@ float turok_drawdist_max(void)
  * the grammar in one place (tgfx_common.c owns it for both the env var and this key). */
 const char *turokCfgNativeMask(void) { return g_cfg_native; }
 
+/* ---- the key table -------------------------------------------------------------------------------------------
+ * One row per `key value` setting. PLAYER rows are what turokConfigSave writes to turok.cfg. DEV rows are
+ * instruments and A/B levers: they are read from turok.dev.cfg (or, for one release, from an old turok.cfg), and
+ * never written. Binds (`bind_*`, `pad_*`) and the string keys (`native`, `forcetint`) are parsed separately. */
+enum { CK_BOOL, CK_INT, CK_CLAMP, CK_F2, CK_F4 };   /* CK_CLAMP: int clamped to [lo, hi]; CK_F2/F4: float, saved with 2/4 decimals */
+enum { CC_PLAYER, CC_DEV };
+enum { CP_PC = 1, CP_3DS = 2, CP_ALL = 3 };         /* which platform's turok.cfg carries a PLAYER row */
+
+typedef struct {
+    const char *name;
+    unsigned char type, cls, plat;
+    void *ptr;
+    int lo, hi;
+} CfgKey;
+
+static const CfgKey s_keys[] = {
+    /* player settings, in file order */
+    { "mouse_sensitivity", CK_F2,   CC_PLAYER, CP_PC,  &g_cfg_mouse_sens },
+    { "mouse_invert",      CK_BOOL, CC_PLAYER, CP_PC,  &g_cfg_mouse_invert },
+    { "walk_default",      CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_walk_default },
+    { "window_width",      CK_INT,  CC_PLAYER, CP_PC,  &g_cfg_win_w },
+    { "window_height",     CK_INT,  CC_PLAYER, CP_PC,  &g_cfg_win_h },
+    { "fullscreen",        CK_BOOL, CC_PLAYER, CP_PC,  &g_cfg_fullscreen },
+    { "gamepad",           CK_BOOL, CC_PLAYER, CP_PC,  &g_cfg_gamepad },
+    { "swap_sticks",       CK_BOOL, CC_PLAYER, CP_3DS, &g_cfg_swap_sticks },
+    { "recenter_look",     CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_recenter_look },
+    { "invert_look",       CK_BOOL, CC_PLAYER, CP_3DS, &g_cfg_invert_look },
+    { "music",             CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_music },
+    { "audio_voices",      CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_audio_voices },
+    { "stereo_strength",   CK_F4,   CC_PLAYER, CP_3DS, &g_cfg_stereo_strength },
+    { "stereo_swap",       CK_BOOL, CC_PLAYER, CP_3DS, &g_cfg_stereo_swap },
+    { "bottom_backlight",  CK_BOOL, CC_PLAYER, CP_3DS, &g_cfg_bottom_backlight },
+    { "fog",               CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_fog },
+    { "drawdist",          CK_F4,   CC_PLAYER, CP_ALL, &g_cfg_drawdist },
+    { "widescreen",        CK_BOOL, CC_PLAYER, CP_ALL, &g_cfg_widescreen },
+    { "nearclip",          CK_F4,   CC_PLAYER, CP_ALL, &g_cfg_nearclip },
+    /* run control and harness */
+    { "debug",             CK_BOOL, CC_DEV, 0, &g_cfg_debug },
+    { "warp",              CK_INT,  CC_DEV, 0, &g_cfg_warp },
+    { "fakeinput",         CK_INT,  CC_DEV, 0, &g_cfg_fakeinput },
+    { "capture_frame",     CK_INT,  CC_DEV, 0, &g_cfg_capture_frame },
+    { "forcemap",          CK_BOOL, CC_DEV, 0, &g_cfg_forcemap },
+    { "fps",               CK_INT,  CC_DEV, 0, &g_cfg_fps },
+    { "tick",              CK_INT,  CC_DEV, 0, &g_cfg_tick },
+    { "realstep",          CK_INT,  CC_DEV, 0, &g_cfg_realstep },
+    /* instruments */
+    { "renderstub",        CK_BOOL, CC_DEV, 0, &g_cfg_renderstub },
+    { "diagperf",          CK_BOOL, CC_DEV, 0, &g_cfg_diagperf },
+    { "memlog",            CK_BOOL, CC_DEV, 0, &g_cfg_memlog },
+    { "nocensus",          CK_BOOL, CC_DEV, 0, &g_cfg_nocensus },
+    { "selftest",          CK_BOOL, CC_DEV, 0, &g_cfg_selftest },
+    { "linstress",         CK_INT,  CC_DEV, 0, &g_cfg_linstress },
+    { "linlock",           CK_BOOL, CC_DEV, 0, &g_cfg_linlock },
+#ifdef PLATFORM_3DS
+    { "c3ddiet",           CK_INT,  CC_DEV, 0, &g_cfg_c3ddiet },
+#endif
+#ifdef TUROK_CMDDUMP
+    { "gpuprobe",          CK_BOOL, CC_DEV, 0, &g_cfg_gpuprobe },
+#endif
+    /* audio */
+    { "audio_3ds",         CK_BOOL, CC_DEV, 0, &g_cfg_audio_3ds },
+    { "synth_unlock_mix",  CK_BOOL, CC_DEV, 0, &g_cfg_synth_unlock_mix },
+    { "audio_prof",        CK_BOOL, CC_DEV, 0, &g_cfg_audio_prof },
+    { "audio_core1_pct",   CK_INT,  CC_DEV, 0, &g_cfg_audio_core1_pct },
+    { "amix_selftest",     CK_BOOL, CC_DEV, 0, &g_cfg_amix_selftest },
+    /* stereo tuning terms (the menu exposes stereo_strength only) */
+    { "stereo_z",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_z },
+    { "stereo_w",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_w },
+    /* native renderer levers */
+    { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
+    { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
+    { "nativefog",         CK_INT,  CC_DEV, 0, &g_cfg_nativefog },
+    { "nativefogpre",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogpre },
+    { "nativefogscale",    CK_CLAMP, CC_DEV, 0, &g_cfg_nativefogscale, 0, 200 },
+    { "nativefogwinv",     CK_BOOL, CC_DEV, 0, &g_cfg_nativefogwinv },
+    { "nativeuvbias",      CK_CLAMP, CC_DEV, 0, &g_cfg_nativeuvbias, -100, 100 },
+    { "nativestagepass",   CK_INT,  CC_DEV, 0, &g_cfg_nativestagepass },
+    { "nativeshade",       CK_BOOL, CC_DEV, 0, &g_cfg_nativeshade },
+    { "nativeshadeprev",   CK_BOOL, CC_DEV, 0, &g_cfg_nativeshadeprev },
+    { "nativeaprimshade",  CK_BOOL, CC_DEV, 0, &g_cfg_nativeaprimshade },
+    { "nativefogref",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogref },
+    { "natfog",            CK_CLAMP, CC_DEV, 0, &g_cfg_natfog, 0, 2 },
+};
+#define N_KEYS ((int)(sizeof s_keys / sizeof s_keys[0]))
+
+/* Keys whose levers are gone. An old card that still carries one is ignored, with one log line per key. */
+static const char *const s_retired[] = { "mpflip", "nativepoint", "bake", "fogclamp", "bake_textures", "bake_mesh", "bake_swz" };
+#define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
+
+#ifdef PLATFORM_3DS
+#define CP_HERE CP_3DS
+#else
+#define CP_HERE CP_PC
+#endif
+
 static const char *cfg_path(void)
 {
 #ifdef PLATFORM_3DS
@@ -556,13 +634,101 @@ static const char *cfg_path(void)
 #endif
 }
 
-/* Load settings from disk (silent no-op if the file is absent). Call once at startup, before gfx/input init. */
+/* The developer file sits beside the player file: `<name>.cfg` -> `<name>.dev.cfg` (turok.cfg -> turok.dev.cfg). */
+static const char *dev_cfg_path(void)
+{
+    static char path[272];
+    const char *p = cfg_path();
+    size_t n = strlen(p);
+    if (n > sizeof path - 8)
+        n = sizeof path - 8;
+    if (n >= 4 && !strcmp(p + n - 4, ".cfg"))
+        n -= 4;
+    memcpy(path, p, n);
+    strcpy(path + n, ".dev.cfg");
+    return path;
+}
+
+static void cfg_apply(const CfgKey *k, double val)
+{
+    int i = (int)val;
+    switch (k->type) {
+    case CK_BOOL:  *(int *)k->ptr = i ? 1 : 0; break;
+    case CK_INT:   *(int *)k->ptr = i; break;
+    case CK_CLAMP: *(int *)k->ptr = (i < k->lo) ? k->lo : ((i > k->hi) ? k->hi : i); break;
+    default:       *(float *)k->ptr = (float)val; break;
+    }
+}
+
+/* Parse one settings file. `is_dev` is 1 for turok.dev.cfg: a DEV key found in turok.cfg is still honoured, with one
+ * log line telling the player to move it. Unknown keys are ignored. */
+static void cfg_parse_file(const char *path, int is_dev)
+{
+    static unsigned char warned[N_KEYS], warned_retired[N_RETIRED];
+    FILE *f = fopen(path, "r");
+    char  line[160], key[64], sval[64];
+    double val;
+    int   i;
+
+    if (!f)
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
+            continue;
+        sval[0] = 0;
+        if (sscanf(line, "%63s %63s", key, sval) < 2)
+            continue;
+        /* Bind lines carry STRING values, so they are consumed before the numeric parse (which would skip them). */
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+        if (!strncmp(key, "bind_", 5)) { turokConfigParseBind(key, sval); continue; }
+#endif
+#ifdef PLATFORM_PORT
+        if (!strncmp(key, "pad_", 4))  { turokConfigParsePad(key, sval); continue; }
+#endif
+        if (!strcmp(key, "native")) {
+            strncpy(g_cfg_native, sval, sizeof g_cfg_native - 1);
+            g_cfg_native[sizeof g_cfg_native - 1] = 0;
+            continue;
+        }
+        if (!strcmp(key, "forcetint")) {              /* "r,g,b,a" */
+            int v[4] = { 0, 0, 0, 0 };
+            const char *q = sval;
+            for (i = 0; i < 4 && *q; i++) {
+                v[i] = atoi(q);
+                while (*q && *q != ',') q++;
+                if (*q == ',') q++;
+            }
+            for (i = 0; i < 4; i++)
+                g_cfg_forcetint_rgba[i] = (unsigned char) v[i];
+            g_cfg_forcetint = g_cfg_forcetint_rgba[3] ? 1 : 0;
+            continue;
+        }
+        for (i = 0; i < N_RETIRED; i++) {
+            if (!strcmp(key, s_retired[i])) {
+                if (!warned_retired[i])
+                    fprintf(stderr, "[config] retired key '%s' ignored\n", key);
+                warned_retired[i] = 1;
+                break;
+            }
+        }
+        if (i < N_RETIRED)
+            continue;
+        for (i = 0; i < N_KEYS && strcmp(key, s_keys[i].name); i++)
+            ;
+        if (i == N_KEYS || sscanf(line, "%*s %lf", &val) != 1)
+            continue;
+        if (s_keys[i].cls == CC_DEV && !is_dev && !warned[i]) {
+            warned[i] = 1;
+            fprintf(stderr, "[config] dev key '%s' in turok.cfg: move it to turok.dev.cfg\n", key);
+        }
+        cfg_apply(&s_keys[i], val);
+    }
+    fclose(f);
+}
+
+/* Load settings from disk (silent no-op if a file is absent). Call once at startup, before gfx/input init. */
 void turokConfigLoad(void)
 {
-    FILE  *f;
-    char   line[160], key[64];
-    double val;
-
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     turokBindsSetDefaults();          /* stock scheme first, so cfg `bind_*` lines override + an absent file = defaults */
 #endif
@@ -570,122 +736,10 @@ void turokConfigLoad(void)
     turokPadSetDefaults();            /* gamepad remap: stock scheme first, so cfg `pad_*` override + absent = defaults */
 #endif
 
-    f = fopen(cfg_path(), "r");
-    if (!f)
-        return;
-    while (fgets(line, sizeof(line), f)) {
-        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r')
-            continue;
-#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
-        /* input binds have STRING values (`bind_fire mouse1`), so handle them before the numeric parse
-         * (which would reject the token and skip the line). */
-        {   char bkey[64], bval[TUROK_BIND_TOKLEN];
-            if (sscanf(line, "%63s %23s", bkey, bval) == 2 && !strncmp(bkey, "bind_", 5)) {
-                turokConfigParseBind(bkey, bval);
-                continue;
-            }
-        }
-#endif
-#ifdef PLATFORM_PORT
-        /* gamepad button binds also have STRING values (`pad_fire zr`) — parse before the numeric parse. */
-        {   char pkey[64], pval[24];
-            if (sscanf(line, "%63s %23s", pkey, pval) == 2 && !strncmp(pkey, "pad_", 4)) {
-                turokConfigParsePad(pkey, pval);
-                continue;
-            }
-        }
-#endif
-        /* GBI-free native mask (`native s1,s2` / `native all`) — a STRING value, so it must be
-         * consumed BEFORE the numeric parse below (which would reject it) — same reason as bind_/pad_. */
-        {   char nkey[64], nval[64];
-            if (sscanf(line, "%63s %63s", nkey, nval) == 2 && !strcmp(nkey, "native")) {
-                strncpy(g_cfg_native, nval, sizeof g_cfg_native - 1);
-                g_cfg_native[sizeof g_cfg_native - 1] = 0;
-                continue;
-            }
-            /* 3DS-7e (S13) — the tint A/B lever also has a STRING value ("r,g,b,a"), so it is consumed
-             * here for the same reason as `native`: the numeric parse below would reject the line. */
-            if (!strcmp(nkey, "forcetint")) {
-                int i, v[4] = { 0, 0, 0, 0 };
-                const char *q = nval;
-                for (i = 0; i < 4 && *q; i++) {
-                    v[i] = atoi(q);
-                    while (*q && *q != ',') q++;
-                    if (*q == ',') q++;
-                }
-                g_cfg_forcetint_rgba[0] = (unsigned char) v[0];
-                g_cfg_forcetint_rgba[1] = (unsigned char) v[1];
-                g_cfg_forcetint_rgba[2] = (unsigned char) v[2];
-                g_cfg_forcetint_rgba[3] = (unsigned char) v[3];
-                g_cfg_forcetint = g_cfg_forcetint_rgba[3] ? 1 : 0;
-                continue;
-            }
-        }
-        if (sscanf(line, "%63s %lf", key, &val) != 2)
-            continue;
-        if      (!strcmp(key, "mouse_sensitivity")) g_cfg_mouse_sens   = (float)val;
-        else if (!strcmp(key, "mouse_invert"))      g_cfg_mouse_invert = (int)val ? 1 : 0;
-        else if (!strcmp(key, "walk_default"))      g_cfg_walk_default = (int)val ? 1 : 0;
-        else if (!strcmp(key, "window_width"))      g_cfg_win_w        = (int)val;
-        else if (!strcmp(key, "window_height"))     g_cfg_win_h        = (int)val;
-        else if (!strcmp(key, "audio_3ds"))         g_cfg_audio_3ds    = (int)val ? 1 : 0;
-        else if (!strcmp(key, "music"))             g_cfg_music        = (int)val ? 1 : 0;
-        else if (!strcmp(key, "warp"))              g_cfg_warp         = (int)val;
-        else if (!strcmp(key, "debug"))             g_cfg_debug        = (int)val ? 1 : 0;
-        else if (!strcmp(key, "capture_frame"))     g_cfg_capture_frame = (int)val;
-        else if (!strcmp(key, "fakeinput"))        g_cfg_fakeinput    = (int)val;
-        else if (!strcmp(key, "forcemap"))         g_cfg_forcemap     = (int)val ? 1 : 0;
-        else if (!strcmp(key, "fps"))               g_cfg_fps          = (int)val;
-        else if (!strcmp(key, "tick"))              g_cfg_tick         = (int)val;
-        else if (!strcmp(key, "realstep"))          g_cfg_realstep     = (int)val;
-        else if (!strcmp(key, "bake"))              g_cfg_bake         = (int)val ? 1 : 0;
-        else if (!strcmp(key, "bake_textures"))     g_cfg_bake_textures = (int)val ? 1 : 0;
-        else if (!strcmp(key, "bake_mesh"))         g_cfg_bake_mesh    = (int)val ? 1 : 0;
-        else if (!strcmp(key, "bake_swz"))          g_cfg_bake_swz     = (int)val ? 1 : 0;
-        else if (!strcmp(key, "renderstub"))        g_cfg_renderstub   = (int)val ? 1 : 0;
-        else if (!strcmp(key, "diagperf"))          g_cfg_diagperf     = (int)val ? 1 : 0;
-        else if (!strcmp(key, "synth_unlock_mix")) g_cfg_synth_unlock_mix = (int)val ? 1 : 0;
-        else if (!strcmp(key, "audio_voices"))     g_cfg_audio_voices = (int)val ? 1 : 0;
-        else if (!strcmp(key, "audio_prof"))       g_cfg_audio_prof   = (int)val ? 1 : 0;
-        else if (!strcmp(key, "audio_core1_pct"))  g_cfg_audio_core1_pct = (int)val;
-        else if (!strcmp(key, "amix_selftest"))    g_cfg_amix_selftest = (int)val ? 1 : 0;
-        else if (!strcmp(key, "nocensus"))          g_cfg_nocensus     = (int)val ? 1 : 0;
-        else if (!strcmp(key, "nativedrawprobe"))  g_cfg_nativedrawprobe = (int)val;   /* 0 off / 1 flat / 2 textured */
-        else if (!strcmp(key, "natcull"))          g_cfg_natcull      = (int)val;   /* 0 none / 1 back-ccw / 2 back-cw */
-        else if (!strcmp(key, "nativemip"))        g_cfg_nativemip    = (int)val ? 1 : 0;  /* 0 single level / 1 chain */
-        else if (!strcmp(key, "nativefog"))        g_cfg_nativefog    = (int)val;           /* -1 plan / 0 off / 1 per-vertex / 2 per-draw */
-        else if (!strcmp(key, "nativefogpre"))     g_cfg_nativefogpre = (int)val ? 1 : 0;   /* 0 ship / 1 fog on the TEXEL */
-        else if (!strcmp(key, "nativefogscale"))   { int s = (int)val; g_cfg_nativefogscale = (s < 0) ? 0 : ((s > 200) ? 200 : s); }
-        else if (!strcmp(key, "nativefogwinv"))    g_cfg_nativefogwinv = (int)val ? 1 : 0;  /* 0 ship / 1 reference behind-camera rule */
-        else if (!strcmp(key, "nativeuvbias"))     { int s = (int)val; g_cfg_nativeuvbias = (s < -100) ? -100 : ((s > 100) ? 100 : s); }
-        else if (!strcmp(key, "nativestagepass"))  g_cfg_nativestagepass = (int)val;         /* 0 off / 1..6 neutralise that TEV stage */
-        else if (!strcmp(key, "nativepoint"))     g_cfg_nativepoint    = (int)val ? 1 : 0;  /* iter 181: per-draw sampler filter */
-        else if (!strcmp(key, "nativeshade"))      g_cfg_nativeshade  = (int)val ? 1 : 0;   /* 0 computed shade / 1 force shade.rgb = 1 */
-        else if (!strcmp(key, "nativeshadeprev"))  g_cfg_nativeshadeprev  = (int)val ? 1 : 0; /* iter 169 */
-        else if (!strcmp(key, "nativeaprimshade")) g_cfg_nativeaprimshade = (int)val ? 1 : 0; /* iter 169 */
-        else if (!strcmp(key, "nativefogref"))    g_cfg_nativefogref    = (int)val ? 1 : 0; /* iter 173 */
-        else if (!strcmp(key, "linlock"))          g_cfg_linlock      = (int)val ? 1 : 0;
-        else if (!strcmp(key, "linstress"))        g_cfg_linstress    = (int)val;
-        else if (!strcmp(key, "stereo_z"))          g_cfg_stereo_z     = (float)val;
-        else if (!strcmp(key, "stereo_w"))          g_cfg_stereo_w     = (float)val;
-        else if (!strcmp(key, "stereo_strength"))   g_cfg_stereo_strength = (float)val;
-        else if (!strcmp(key, "stereo_swap"))       g_cfg_stereo_swap  = (int)val ? 1 : 0;
-        else if (!strcmp(key, "bottom_backlight"))  g_cfg_bottom_backlight = (int)val ? 1 : 0;
-        else if (!strcmp(key, "gamepad"))           g_cfg_gamepad      = (int)val ? 1 : 0;
-        else if (!strcmp(key, "fullscreen"))        g_cfg_fullscreen   = (int)val ? 1 : 0;
-        else if (!strcmp(key, "swap_sticks"))       g_cfg_swap_sticks  = (int)val ? 1 : 0;
-        else if (!strcmp(key, "recenter_look"))     g_cfg_recenter_look = (int)val ? 1 : 0;
-        else if (!strcmp(key, "invert_look"))       g_cfg_invert_look  = (int)val ? 1 : 0;
-        else if (!strcmp(key, "fog"))               g_cfg_fog          = (int)val ? 1 : 0;
-        else if (!strcmp(key, "drawdist"))          g_cfg_drawdist     = (float)val;
-        else if (!strcmp(key, "widescreen"))        g_cfg_widescreen   = (int)val ? 1 : 0;
-        else if (!strcmp(key, "nearclip"))          g_cfg_nearclip     = (float)val;
-        else if (!strcmp(key, "memlog"))            g_cfg_memlog       = (int)val ? 1 : 0;
-        else if (!strcmp(key, "fogclamp"))          g_cfg_fogclamp     = (int)val;
-        else if (!strcmp(key, "natfog"))            g_cfg_natfog       = (int)val;
-        else if (!strcmp(key, "mpflip"))            g_cfg_mpflip       = (int)val ? 1 : 0;
-    }
-    fclose(f);
+    cfg_parse_file(cfg_path(), 0);
+    cfg_parse_file(dev_cfg_path(), 1);
+    if (g_cfg_selftest)
+        g_cfg_debug = 1;                  /* the self-test results are boot.log lines */
 
     /* Clamp the draw distance to the platform ceiling (PC 3x; 3DS 1x). */
     { float mx = turok_drawdist_max();
@@ -695,12 +749,6 @@ void turokConfigLoad(void)
     /* Clamp the near clip to a sane range (0.5..16). 16 = stock; below ~0.5 risks close-up z precision. */
     if (g_cfg_nearclip > 16.0f) g_cfg_nearclip = 16.0f;
     if (g_cfg_nearclip < 0.5f)  g_cfg_nearclip = 0.5f;
-
-    /* Clamp the fog stage cap to 0..6. 0 = no TEV fog at all (all FogLut); 6 = stock. */
-    if (g_cfg_fogclamp > 6) g_cfg_fogclamp = 6;
-    if (g_cfg_fogclamp < 0) g_cfg_fogclamp = 0;
-    if (g_cfg_natfog < 0) g_cfg_natfog = 0;
-    if (g_cfg_natfog > 2) g_cfg_natfog = 2;
 
     g_turok_walk_mode = g_cfg_walk_default;   /* seed the run/walk toggle from the saved default */
     fprintf(stderr, "[config] loaded '%s' (sens=%.2f invert=%d walk=%d win=%dx%d)\n",
@@ -712,77 +760,26 @@ void turokConfigLoad(void)
 
 }
 
-/* Write the current settings back to disk (called by the options menu when a setting changes).
- * ★ Emits EVERY supported key — a partial rewrite (the old 5-key version) would DELETE the user's hand-edited
- * drawdist/widescreen/nearclip/fullscreen/etc. lines, since fopen("w") truncates the whole file. */
+/* Write the player's settings back to disk (called by the options menu when a setting changes). Only PLAYER rows
+ * for this platform and the bind tables are written; DEV keys live in turok.dev.cfg and are never touched. The whole
+ * file is rewritten, so every PLAYER key must be emitted. */
 void turokConfigSave(void)
 {
+    int i;
     FILE *f = fopen(cfg_path(), "w");
     if (!f) {
         fprintf(stderr, "[config] could not write '%s'\n", cfg_path());
         return;
     }
-    fprintf(f, "# Turok PC settings — edit by hand or via the in-game options menu\n");
-    fprintf(f, "mouse_sensitivity %.2f\n", g_cfg_mouse_sens);
-    fprintf(f, "mouse_invert %d\n",        g_cfg_mouse_invert);
-    fprintf(f, "walk_default %d\n",        g_cfg_walk_default);
-    fprintf(f, "window_width %d\n",        g_cfg_win_w);
-    fprintf(f, "window_height %d\n",       g_cfg_win_h);
-    fprintf(f, "fullscreen %d\n",          g_cfg_fullscreen);
-    fprintf(f, "swap_sticks %d\n",         g_cfg_swap_sticks);
-    fprintf(f, "recenter_look %d\n",       g_cfg_recenter_look);
-    fprintf(f, "invert_look %d\n",         g_cfg_invert_look);
-    fprintf(f, "audio_3ds %d\n",           g_cfg_audio_3ds);
-    fprintf(f, "music %d\n",               g_cfg_music);
-    fprintf(f, "warp %d\n",                g_cfg_warp);
-    fprintf(f, "debug %d\n",               g_cfg_debug);
-    fprintf(f, "capture_frame %d\n",      g_cfg_capture_frame);
-    fprintf(f, "fakeinput %d\n",          g_cfg_fakeinput);
-    fprintf(f, "forcemap %d\n",           g_cfg_forcemap);
-    fprintf(f, "fps %d\n",                 g_cfg_fps);
-    fprintf(f, "tick %d\n",                g_cfg_tick);
-    fprintf(f, "bake %d\n",                g_cfg_bake);
-    fprintf(f, "bake_textures %d\n",       g_cfg_bake_textures);
-    fprintf(f, "bake_mesh %d\n",           g_cfg_bake_mesh);
-    fprintf(f, "bake_swz %d\n",            g_cfg_bake_swz);
-    fprintf(f, "renderstub %d\n",          g_cfg_renderstub);
-    fprintf(f, "diagperf %d\n",            g_cfg_diagperf);
-    fprintf(f, "synth_unlock_mix %d\n",  g_cfg_synth_unlock_mix);
-    fprintf(f, "audio_voices %d\n",      g_cfg_audio_voices);
-    fprintf(f, "audio_prof %d\n",        g_cfg_audio_prof);
-    fprintf(f, "audio_core1_pct %d\n",   g_cfg_audio_core1_pct);
-    fprintf(f, "nocensus %d\n",            g_cfg_nocensus);
-    fprintf(f, "nativedrawprobe %d\n",     g_cfg_nativedrawprobe);
-    fprintf(f, "natcull %d\n",             g_cfg_natcull);
-    fprintf(f, "nativemip %d\n",           g_cfg_nativemip);
-    fprintf(f, "nativefog %d\n",           g_cfg_nativefog);
-    fprintf(f, "nativefogpre %d\n",        g_cfg_nativefogpre);
-    fprintf(f, "nativefogscale %d\n",      g_cfg_nativefogscale);
-    fprintf(f, "nativefogwinv %d\n",       g_cfg_nativefogwinv);
-    fprintf(f, "nativeuvbias %d\n",        g_cfg_nativeuvbias);
-    fprintf(f, "nativestagepass %d\n",     g_cfg_nativestagepass);
-    fprintf(f, "nativepoint %d\n",         g_cfg_nativepoint);
-    fprintf(f, "nativeshade %d\n",        g_cfg_nativeshade);
-    fprintf(f, "nativeshadeprev %d\n",    g_cfg_nativeshadeprev);
-    fprintf(f, "nativeaprimshade %d\n",   g_cfg_nativeaprimshade);
-    fprintf(f, "nativefogref %d\n",       g_cfg_nativefogref);
-    fprintf(f, "linlock %d\n",           g_cfg_linlock);
-    fprintf(f, "linstress %d\n",         g_cfg_linstress);
-    fprintf(f, "stereo_z %.4f\n",          g_cfg_stereo_z);
-    fprintf(f, "stereo_w %.4f\n",          g_cfg_stereo_w);
-    fprintf(f, "stereo_strength %.4f\n",   g_cfg_stereo_strength);
-    fprintf(f, "stereo_swap %d\n",         g_cfg_stereo_swap);
-    fprintf(f, "bottom_backlight %d\n",    g_cfg_bottom_backlight);
-    fprintf(f, "gamepad %d\n",             g_cfg_gamepad);
-    fprintf(f, "fog %d\n",                 g_cfg_fog);
-    fprintf(f, "drawdist %.4f\n",          g_cfg_drawdist);
-    fprintf(f, "widescreen %d\n",          g_cfg_widescreen);
-    fprintf(f, "nearclip %.4f\n",          g_cfg_nearclip);
-    fprintf(f, "memlog %d\n",              g_cfg_memlog);
-    fprintf(f, "fogclamp %d\n",            g_cfg_fogclamp);
-    fprintf(f, "natfog %d\n",              g_cfg_natfog);
-    fprintf(f, "mpflip %d\n",                g_cfg_mpflip);
-    fprintf(f, "native %s\n",              g_cfg_native);
+    fprintf(f, "# Turok settings. Edit by hand or in the options menu.\n");
+    for (i = 0; i < N_KEYS; i++) {
+        const CfgKey *k = &s_keys[i];
+        if (k->cls != CC_PLAYER || !(k->plat & CP_HERE))
+            continue;
+        if (k->type == CK_F2)       fprintf(f, "%s %.2f\n", k->name, *(float *)k->ptr);
+        else if (k->type == CK_F4)  fprintf(f, "%s %.4f\n", k->name, *(float *)k->ptr);
+        else                        fprintf(f, "%s %d\n",   k->name, *(int *)k->ptr);
+    }
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
     {   int i;
         fprintf(f, "# input bindings — key:<sdl name>, mouse1..5, wheelup/wheeldown, none\n");

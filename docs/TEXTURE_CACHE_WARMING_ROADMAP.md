@@ -70,8 +70,7 @@ decode+tile+`C3D_TexInit` again inside gameplay.
   index entries; grid sections (and therefore their texture sets) still
   stream in lazily around the camera. There is no single "level fully
   loaded" callback; the warm boundary must be created.
-* Bake (Phase 5b, already in-tree): `tools/bake_3ds.py` + `tgfx_bake_*`
-  (`bake_textures`, `bake_swz` cfg) keyed by an **input-identity** FNV
+* Bake (Phase 5b, RETIRED; was `tools/bake_3ds.py` + `tgfx_bake_*`) keyed by an **input-identity** FNV
   (`turokNativeTexKey`: format word + raw bitmap bytes + palette bytes).
   This is the pack-ready identity: a replacement texture is found by the
   vanilla input it replaces, never by pointer or index alone.
@@ -216,12 +215,12 @@ streaming worker).
 ### M3 — pack-ready lookup seam
 Insert replacement lookup at exactly one point: in
 `turokNativeDecodeTexture`, before the C decode, query the pack provider
-by input-identity FNV (same key as `TUROK_BAKE_DUMP`). Provider order:
+by input-identity FNV (same key as `TUROK_TEXDUMP`). Provider order:
 RomFS-baked pack (future) → SD pack dir → vanilla decode. Provider
-interface is a single function returning decoded RGBA8 + dims; the bake
-(`tgfx_texbake`) is the reference implementation of the file format.
+interface is a single function returning decoded RGBA8 + dims; the file
+format is the HD pack manifest (the retired Phase-5b bake is in git history).
 No behaviour change without a pack present. Acceptance: host equality
-gate `tools/bake_check.py` still 0 mismatches; a synthetic 1-texture
+gate: goldens byte-identical with no pack present; a synthetic 1-texture
 pack on SD overrides exactly that texture on appliance screenshot A/B.
 
 ### M4 — 512×512 replacement support

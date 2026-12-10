@@ -16,8 +16,8 @@
  *     every present at 60 fps is offered 1 and steps 1; a game step (min 2) offered 1 steps 2 and the
  *     extra field becomes debt (negative owed) that the next presents repay, so gaps that straddle 2
  *     fields (1.98, 2.02, ...) step 2, 2, ... at wall speed instead of 1, 3, ... (2, 3 after the floor).
- *   - Render-only GAME frames (tick 30 at fps 60) step nothing, so their time stays owed for the next
- *     logic step; a front-end screen steps on every present, also on those.
+ *   - Render-only frames (tick 30 at fps 60) step nothing, in GAME and on the front-end screens alike
+ *     (SIMGATE), so their time stays owed for the next logic step.
  *   - The debt is clamped to TUROK_REALSTEP_MAX_DEBT fields: a site whose minimum exceeds the present
  *     interval (logic above 30 Hz at min 2, the credits' min 4 at 30 fps, the min 3/4 intro cinematics)
  *     runs ahead of wall time by its minimum, as it did before realstep (the N64 scheduler held such

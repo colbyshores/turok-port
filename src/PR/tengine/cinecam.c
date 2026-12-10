@@ -523,7 +523,9 @@ void CCamera__Setup_CINEMATIC_TUROK_RESURRECT(CCamera *pThis)
 		pWarpPoint = &pEngine->m_Scene.m_WarpPoint ;
 		pTurok->ah.ih.m_vPos = pWarpPoint->m_vPos ;
 		pTurok->ah.ih.m_pCurrentRegion = CScene__GetRegionPtr(&pEngine->m_Scene, ORDERBYTES(pWarpPoint->m_nRegion)) ;
-		pTurok->m_RotY = pWarpPoint->m_RotY ;
+		/* PORT: m_RotY is big-endian in m_WarpPoint, like m_nRegion on the line above (see
+		 * CScene__WarpPointsReceived); read raw it set the facing to about -4e16. */
+		pTurok->m_RotY = ORDERBYTES(pWarpPoint->m_RotY) ;
 	}
 }
 
@@ -1974,7 +1976,11 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 
 	// Play explosion sound behind turok
-	if ((pThis->m_Stage <= 6) &&  (game_frame_number & 7) == 0)
+	if ((pThis->m_Stage <= 6) &&  (game_frame_number & 7) == 0
+#ifdef PLATFORM_PORT
+		 && g_turok_logic_tick   /* SIMGATE: game_frame_number holds across render-only frames */
+#endif
+		)
 	{
 		vPos = pTurok->ah.ih.m_vPos ;
 		vPos.x += RandomRangeFLOAT(-14*SCALING_FACTOR, 14*SCALING_FACTOR) ;

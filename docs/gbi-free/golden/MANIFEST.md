@@ -3,7 +3,7 @@
 > Deterministic PC headless-GL references (Fast3D renderer) for renderer-parity checks.
 > Regenerate with `tools/golden_capture.sh` (TICK=0/FPS=0 => no real-time interpolation).
 
-resolution: 640x480   ROM: baserom.us.v12.z64
+resolution: 640x480   ROM: baserom.us.v12.z64   config: capture.cfg
 
 | scene | file | capture frame | env | pixel-sha256 |
 |---|---|---|---|---|

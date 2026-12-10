@@ -614,6 +614,9 @@ typedef struct CGameStaticInstance_t
 #endif
 	CROMBounds			m_Bounds;
 	DWORD					m_dwFlags;
+#ifdef PLATFORM_PORT
+	DWORD					m_tgfxRetain;	/* WORLD-RETAIN slot index + 1 (geometry.c), 0 = none */
+#endif
 } CGameStaticInstance;
 
 // CGameStaticInstance operations
@@ -629,6 +632,11 @@ void		CGameStaticInstance__TakeFromROMStaticInstance(CGameStaticInstance *pThis,
 																		  CGameRegion Regions[], CEnemyAttributes Variations[]);
 void 		CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 										  	  CCartCache *pCache, CCacheEntry *pceTextureSetsIndex);
+#ifdef PLATFORM_PORT
+BOOL		CGeometry__RetainReplay(CGameStaticInstance *pThis, Gfx **ppDLP, CCartCache *pCache, CCacheEntry *pceTextureSetsIndex);
+void		CGeometry__RetainBegin(CGameStaticInstance *pThis);
+void		CGeometry__RetainEnd(CGameStaticInstance *pThis);
+#endif
 void		CGameStaticInstance__SendEvents(CGameStaticInstance *pThis, CCartCache *pCache, BOOL ConstantRateFrame);
 #endif
 
@@ -1027,6 +1035,7 @@ typedef struct CGameSection_t
 	 * CGeometry__Decompress from the polystream (0 = not built / Fast3D path).
 	 * Host-only: the N64 build keeps the struct byte-identical. */
 	DWORD				m_tgfxMesh;
+	DWORD				m_tgfxFast;						/* SECTION-FAST slot index + 1 (geometry.c), 0 = none */
 #endif
 } CGameSection;
 

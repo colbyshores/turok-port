@@ -173,7 +173,7 @@ speedup flag engaged.
 
 Known remaining costs include game simulation in dense scenes and one-time
 texture/music preparation when new content is first used. Those costs are
-tracked in [`docs/gbi-free/findings/combat-frame-protocol.md`](docs/gbi-free/findings/combat-frame-protocol.md).
+tracked in vault note `10-projects/turok/findings/combat-frame-protocol.md` (see [`docs/gbi-free/FINDINGS_INDEX.md`](docs/gbi-free/FINDINGS_INDEX.md)).
 
 ## Roadmap
 
@@ -202,7 +202,7 @@ Useful entry points:
 | No-interpreter gate | `tools/check_no_fast3d.sh` |
 | Emulator boot/capture check | `tools/ralph_emu_check.sh` |
 | Renderer specification | [`GBI_FREE_SPEC.md`](docs/GBI_FREE_SPEC.md) |
-| Engineering findings | [`docs/gbi-free/findings/`](docs/gbi-free/findings/) |
+| Engineering findings | [`docs/gbi-free/FINDINGS_INDEX.md`](docs/gbi-free/FINDINGS_INDEX.md) (notes live in the vault) |
 
 Changes to the renderer should be checked against the PC build and, for
 3DS-specific behaviour, in Mandarine and on real hardware when available.

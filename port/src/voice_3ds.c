@@ -74,7 +74,7 @@ static u64 s_winCommit, s_winSoft, s_commitMax;
 
 extern int audio3dsNdspReady(void);        /* audio_3ds.c: ndsp is open */
 
-static float frontGain(const TurokVoiceMix *m) { return m->front[0] > m->front[1] ? m->front[0] : m->front[1]; }
+static int  frontGain(const TurokVoiceMix *m) { return m->front[0] > m->front[1] ? m->front[0] : m->front[1]; }
 static int  isMusic(const Voice *v) { return v->sample && v->sample->bank == MUSIC_BANK; }
 static int  chanId(int c) { return FIRST_CHAN + c; }
 
@@ -85,8 +85,8 @@ static void setMix(int ch, const TurokVoiceMix *m)
     float mix[12];
 
     memset(mix, 0, sizeof mix);
-    mix[0] = m->front[0];       /* front left, right; the aux sends stay 0: the reverb's input is the software render */
-    mix[1] = m->front[1];
+    mix[0] = (float)m->front[0] * (1.0f / 32768.0f);   /* front left, right; the aux sends stay 0: the reverb's */
+    mix[1] = (float)m->front[1] * (1.0f / 32768.0f);   /* input is the software render */
     ndspChnSetMix(ch, mix);
 }
 
@@ -172,7 +172,7 @@ static int steal(void)
         if (isMusic(v)) continue;
         if (best < 0) { best = c; continue; }
         {   const Voice *b = &s_voice[s_chan[best].voice];
-            const float gv = frontGain(&v->mix), gb = frontGain(&b->mix);
+            const int gv = frontGain(&v->mix), gb = frontGain(&b->mix);
             if (gv < gb || (gv == gb && v->born < b->born)) best = c;
         }
     }

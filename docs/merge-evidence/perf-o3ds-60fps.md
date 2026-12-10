@@ -22,7 +22,7 @@ harness markers stay on master as compiled-out one-line markers, Option A, accep
 | voice pack and voice mode | `test_voicepack` PASS (malformed packs, real pack, decoder overflow, loop passes) | executed on the host (section 5) |
 | libaudio heap | host 282928 / 299008 (headroom 16080); 3DS the same, computed statically | measured (host), computed (3DS) (section 5) |
 | renderer latent fixes | matreg index bound, `tgfx_tex_create` NULL-texel miss, citro3d pin | source + release-gate check (section 6) |
-| hardware | appliance soaks on earlier tips (v4 on dba4306; 486c6fe and 2e7e051, code = 2be6562 / 50d56d0) | Old 3DS appliance (section 8); a soak of 34820b6 at fps 30 / tick 0 is pending (8.0) |
+| hardware | appliance soaks on earlier tips (v4 on dba4306; 486c6fe and 2e7e051, code = 2be6562 / 50d56d0) | Old 3DS appliance (section 8); the fps 30 / tick 0 soak of the final tip is in 8.0 |
 
 ## 2. Gate outputs at 34820b6
 
@@ -930,7 +930,7 @@ dump headers and CSV column line, `done tick=`) is byte-identical in v4; `[hwpha
 
 **Pre-existing defects found on later branches (outside this range):**
 - **Session memory creep:** levels' resources were never released at the level reset. Fixed on perf/phase2 by T1 residency.
-- **Frame-pacer elapsed time held in a 32-bit `long`:** it wraps at 2.147 s, which made reloads sleep up to about 4.3 s. Fixed on branch fix/reload-stall (f50f340); hardware confirmation pending.
+- **Frame-pacer elapsed time held in a 32-bit `long`:** it wraps at 2.147 s, which made reloads sleep up to about 4.3 s. Fixed on branch fix/reload-stall (f50f340), confirmed on the appliance (section 10).
 
 Both predate this merge (the pacer wrap is on master already) and neither is introduced by it.
 
@@ -1042,8 +1042,6 @@ takes damage from the scripted fire:
 
 ## 9. Still open at 34820b6
 
-- Appliance soak of 34820b6 at the 3DS default `fps 30` / `tick 0` (placeholder in 8.0). The appliance soaks so
-  far ran at `fps 60` / `tick 30` on earlier tips (section 8).
 - Enemy regeneration is verified on the host (4.2, warp 5000) but not observed on hardware: the log
   switches are host-only env vars and the scripted input diverges after the first death on the appliance.
 - 3D-slider-down (mono) capture: an owner look-test (the slider is physical). The right-eye replay is pinned
@@ -1055,7 +1053,22 @@ takes damage from the scripted fire:
 - The min 3/4 intro cinematics run ahead of wall time (1.4-1.5x at fps 30), in both arms; predates realstep
   (4.1).
 - Main-heap creep over long sessions (mainBigKB 5.7 -> 2.1 MB over 15 min on perf/phase2) is tracked as T1
-  residency work, not as a regression of this branch.
+  residency work, not as a regression of this branch. (T1 merged into perf/phase2; mainBigKB plateaus at 4.0 MB over a
+  30-min, 93-level soak.)
+
+## 10. After the merge (master e8f41f1, 2026-12-09)
+
+The final gate returned UNCERTAIN with no defect found. Its open items, answered:
+
+- **PC rendering after the tgfx_gl split:** `tools/golden_capture.sh` at d22efb3 and at e8f41f1 (GFX=egl,
+  same ROM): all 16 scenes pixel-identical (ImageMagick `compare -metric AE` = 0 for each).
+- **4.33 s reload stall** (fix/reload-stall f50f340, merged into perf/phase2 at 36b53b7): appliance A/B
+  at fps 30 / tick 0, warp 2252, fake input 5, 300 s, about 22 reloads per build. Frames of 4 s or more:
+  f160170 0, c145b2b 4, fix 0. Frames of 500 ms or more: 15 / 18 / 8, totalling 15.5 / 28.7 / 6.4 s.
+- **`lrintf` in the reverb mixer** (voice_soft.c, R2/R6): being replaced with an integer Q15 mixer on
+  fix/voice-soft-q15; the gains are Q15 at the source (turoksnd/abi/env.c `_voiceGains`).
+- **Right-eye replay pixel equivalence at the final tip:** still owed (an appliance right-eye capture
+  against a per-draw right eye, plus the owner's slider-down look test).
 
 ## Appendix: Superseded
 
@@ -2017,4 +2030,3 @@ refactor: the function body is the removed statements verbatim with `s_carry` pa
 host path runs only with `realstep 1` (off by default on the PC). The shipped 3DS binary is identical.
 Old-3DS soak below 20 fps: see "Appliance soak, harness v4" under the hardware evidence (respawn and
 warp covered; enemy regeneration not specifically exercised; the run predates the realstep floor fix).
-

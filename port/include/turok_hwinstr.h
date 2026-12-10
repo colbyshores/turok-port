@@ -30,7 +30,7 @@ enum {
     HWZ_mat = HWZ_FINE_FIRST, HWZ_vbo, HWZ_apply, HWZ_dcall,
     HWZ_COUNT
 };
-enum { HWC_draws, HWC_dyn, HWC_verts, HWC_mats, HWC_behind, HWC_stereo, HWC_blkrlen, HWC_unpackbytes, HWC_COUNT };
+enum { HWC_draws, HWC_dyn, HWC_verts, HWC_mats, HWC_behind, HWC_stereo, HWC_blkrlen, HWC_unpackbytes, HWC_on16miss, HWC_COUNT };
 enum { HWM_update, HWM_gfx, HWM_present, HWM_end, HWM_tail, HWM_frame, HWM_campos, HWM_blkdesc, HWM_audio, HWM_COUNT };
 
 #if defined(PLATFORM_3DS) && defined(TUROK_HW_HARNESS)

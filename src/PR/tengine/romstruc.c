@@ -1684,6 +1684,9 @@ void CGameSimpleInstance__Draw(CGameSimpleInstance *pThis, Gfx **ppDLP,
 
 	if (CBoundsRect__IsOverlappingBounds(&anim_bounds_rect, &pThis->m_Bounds))
 	{
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: pickups, warps and morphs advance (and emit particles) on logic ticks only */
+#endif
 		CGameSimpleInstance__Advance(pThis);
 
 		if (    (CBoundsRect__IsOverlappingBounds(&view_bounds_rect, &pThis->m_Bounds))
@@ -2276,6 +2279,9 @@ void CGameStaticInstance__TakeFromROMEfficientStaticInstance(CGameStaticInstance
 		pThis->ih.m_pCurrentRegion	= &Regions[ORDERBYTES(pSource->m_nCurrentRegion)];
 
 	pThis->m_dwFlags = ORDERBYTES(pSource->m_wFlags);	/* PORT: big-endian WORD */
+#ifdef PLATFORM_PORT
+	pThis->m_tgfxRetain = 0;
+#endif
 }
 
 /*
@@ -2372,6 +2378,9 @@ void CGameStaticInstance__TakeFromROMStaticInstance(CGameStaticInstance *pThis, 
 		pThis->ih.m_pCurrentRegion	= &Regions[ORDERBYTES(pSource->m_nCurrentRegion)];
 
 	pThis->m_dwFlags = pSource->m_bFlags;
+#ifdef PLATFORM_PORT
+	pThis->m_tgfxRetain = 0;
+#endif
 }
 
 void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
@@ -2395,6 +2404,11 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 		  && (GetApp()->m_Camera.m_Mode == CAMERA_CINEMA_TUROK_PICKUP_KEY_MODE) )
 		return ;
 
+#ifdef PLATFORM_PORT
+	if (CGeometry__RetainReplay(pThis, ppDLP, pCache, pceTextureSetsIndex))
+		return ;
+	CGeometry__RetainBegin(pThis);
+#endif
 
 	// make sure object index is current
 	pThis->m_pceObjectIndex = NULL;
@@ -2568,6 +2582,9 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 		CIndexedSet__Destruct(&isObjectIndex);
 	}
+#ifdef PLATFORM_PORT
+	CGeometry__RetainEnd(pThis);
+#endif
 }
 
 #endif
@@ -4644,6 +4661,30 @@ void CGameObjectInstance__WentOutOfAnimBounds(CGameObjectInstance *pThis)
 	pThis->m_asCurrent.m_pceAnim = NULL;
 }
 
+#ifdef PLATFORM_PORT
+/* SIMGATE: TRUE when CGameObjectInstance__SendAnimEvents would fire an event this frame (same test). */
+BOOL CGameObjectInstance__AnimEventDue(CGameObjectInstance *pThis, CIndexedSet *pisAnim)
+{
+	void				*pbEvents;
+	CUnindexedSet	usEvents;
+	CROMEventEntry	*events;
+	int				cEvent, nEvents;
+	BOOL				due = FALSE;
+
+	pbEvents = CIndexedSet__GetBlock(pisAnim, CART_ANIM_usEvents);
+	CUnindexedSet__ConstructFromRawData(&usEvents, pbEvents, FALSE);
+
+	events = (CROMEventEntry*) CUnindexedSet__GetBasePtr(&usEvents);
+	nEvents = CUnindexedSet__GetBlockCount(&usEvents);
+
+	for (cEvent=0; (cEvent<nEvents) && !due; cEvent++)
+		due = (     (pThis->m_asCurrent.m_cFrame >= events[cEvent].m_nFrame)
+				  &&	(pThis->m_asCurrent.m_cFrame < (events[cEvent].m_nFrame + frame_increment)) );
+
+	return due;
+}
+#endif
+
 void CGameObjectInstance__SendAnimEvents(CGameObjectInstance *pThis,
 													  CIndexedSet *pisAnim,
 													  CMtxF mfOrient)
@@ -4857,6 +4898,22 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 }
 
 
+#ifdef PLATFORM_PORT
+extern int		g_turok_logic_view_align_on;
+extern CQuatern	g_turok_logic_view_align;
+static CQuatern	s_sgDrawViewAlign;
+static BOOL		s_sgViewAlignSwapped = FALSE;
+/* SIMGATE: put the camera's (display) view alignment back after the player's AI and advance. */
+static void CGameObjectInstance__RestoreDrawViewAlign(void)
+{
+	if (s_sgViewAlignSwapped)
+	{
+		GetApp()->m_qViewAlign = s_sgDrawViewAlign;
+		s_sgViewAlignSwapped = FALSE;
+	}
+}
+#endif
+
 void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 {
 	CIndexedSet		isCurrentAnim;
@@ -4877,7 +4934,23 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 	{
 		CCacheEntry__ResetAge(pThis->m_asCurrent.m_pceAnim);
 
+#ifdef PLATFORM_PORT
+		/* SIMGATE: on a logic tick drawn with an interpolation alpha the player aims with the logic pose's
+		 * view alignment (tengine.c); the camera left the display pose's in m_qViewAlign. */
+		if (g_turok_logic_view_align_on)
+		{
+			s_sgDrawViewAlign = GetApp()->m_qViewAlign;
+			GetApp()->m_qViewAlign = g_turok_logic_view_align;
+			s_sgViewAlignSwapped = TRUE;
+		}
+#endif
 		HWI_ZONE_BEGIN(ai);
+#ifdef PLATFORM_PORT
+		/* SIMGATE: the player's AI (weapons, RNG) and its animation/movement advance on logic ticks
+		 * only. On render-only frames m_vPos holds the interpolated position here, so an Advance would
+		 * also re-derive region/ground state from a position the logic never had. */
+		if (g_turok_logic_tick)
+#endif
 		CGameObjectInstance__DoAI(pThis);
 		HWI_ZONE_END(ai);
 
@@ -4888,9 +4961,22 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			// This function in "cinecam.cpp"
 			frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
 			HWI_ZONE_BEGIN(adv);
+#ifdef PLATFORM_PORT
+			if (g_turok_logic_tick)   /* SIMGATE: see above */
+#endif
 			CGameObjectInstance__Advance(pThis);
 			HWI_ZONE_END(adv);
 
+#ifdef PLATFORM_PORT
+			CGameObjectInstance__RestoreDrawViewAlign();
+			/* SIMGATE: on a logic tick drawn with an interpolation alpha the player holds the logic pose for the
+			 * simulation (tengine.c); draw the model and shadow at the display pose, then put the logic pose back. */
+			{ extern int g_turok_player_disp_on; extern CVector3 g_turok_player_disp_pos;
+			  extern float g_turok_player_disp_roty; extern CQuatern g_turok_player_disp_qg;
+			  CVector3 _sgPos = pThis->ah.ih.m_vPos; float _sgRotY = pThis->m_RotY; CQuatern _sgQG = pThis->m_qGround;
+			  if (g_turok_player_disp_on)
+			  { pThis->ah.ih.m_vPos = g_turok_player_disp_pos; pThis->m_RotY = g_turok_player_disp_roty; pThis->m_qGround = g_turok_player_disp_qg; }
+#endif
 			// Don't follow turok if in cinema mode, else do!
 			if (GetApp()->m_Camera.m_CinemaMode)
 				CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vt_player_corners, mf_player_orient);
@@ -4900,6 +4986,10 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 			// draw shadow before z-buffer is cleared
 			vShadowOffset.x = vShadowOffset.y = vShadowOffset.z = 0;
 			CGameObjectInstance__DrawShadow(pThis, ppDLP, &vShadowOffset);
+#ifdef PLATFORM_PORT
+			  if (g_turok_player_disp_on)
+			  { pThis->ah.ih.m_vPos = _sgPos; pThis->m_RotY = _sgRotY; pThis->m_qGround = _sgQG; } }
+#endif
 
 
  			CIndexedSet__ConstructFromRawData(&isCurrentAnim,
@@ -4912,6 +5002,9 @@ void CGameObjectInstance__PreDrawPlayer(CGameObjectInstance *pThis, Gfx **ppDLP)
 		}
 	}
 
+#ifdef PLATFORM_PORT
+	CGameObjectInstance__RestoreDrawViewAlign();
+#endif
 	// Restore frame increment
 	frame_increment = PrevFrameIncrement ;
 }
@@ -8656,9 +8749,9 @@ static void sh_bytes(const void *p, unsigned n)
 }
 static void sh_inst(const CGameObjectInstance *pi)
 {
-    float v[3]; short rot = (short)pi->m_RotY, hp = (short)pi->m_AI.m_Health;
+    float v[3], rot = pi->m_RotY; short hp = (short)pi->m_AI.m_Health;
     v[0] = pi->ah.ih.m_vPos.x; v[1] = pi->ah.ih.m_vPos.y; v[2] = pi->ah.ih.m_vPos.z;
-    sh_bytes(v, sizeof v); sh_bytes(&rot, sizeof rot); sh_bytes(&hp, sizeof hp);
+    sh_bytes(v, sizeof v); sh_bytes(&rot, sizeof rot); sh_bytes(&hp, sizeof hp);   /* yaw by bit pattern */
     g_sh_n++;
 }
 static void turok_statehash_inst(CGameObjectInstance *pThis)
@@ -8685,10 +8778,20 @@ void turok_statehash_emit(unsigned present)
 #else
 #define TUROK_STATEHASH_INST(p) ((void)0)
 #endif
+#ifdef PLATFORM_PORT
+BOOL CGameObjectInstance__AnimEventDue(CGameObjectInstance *pThis, CIndexedSet *pisAnim);
+#endif
 void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										 CCacheEntry *pceTextureSetsIndex)
 {
 	TUROK_STATEHASH_INST(pThis);
+#ifdef PLATFORM_PORT
+	/* SIMGATE: the view-volume test below sets/clears ANIM_INSTANCE_VISIBLE, and the next logic tick
+	 * reads it (whether the instance runs AI, whether it goes to the transparent list and so the AI
+	 * order). On a render-only frame the test runs against the interpolated view, so the tick's value
+	 * is put back after the draw. */
+	DWORD _sgVisible = pThis->m_dwFlags & ANIM_INSTANCE_VISIBLE;
+#endif
 	CIndexedSet				isObjectIndex,
 								isGeometry,
 								isCurrentAnim,
@@ -8805,10 +8908,16 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 		ASSERT(pThis != CEngineApp__GetPlayer(GetApp()));
 		prevFrameIncrement = frame_increment;
 		HWI_ZONE_BEGIN(ai);
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: AI (timers, regeneration, RNG) runs on logic ticks only */
+#endif
 		CGameObjectInstance__DoAI(pThis);
 		HWI_ZONE_END(ai);
 		frame_increment = prevFrameIncrement;
 
+#ifdef PLATFORM_PORT
+		if (g_turok_logic_tick)   /* SIMGATE: visibility changes on logic ticks only (see _sgVisible) */
+#endif
 		CGameObjectInstance__SetNotVisible(pThis);
 
 		// make sure old animation doesn't get used
@@ -8866,6 +8975,12 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					sendEvents = TRUE;
 
 					HWI_ZONE_BEGIN(ai);
+#ifdef PLATFORM_PORT
+					/* SIMGATE: AI runs on logic ticks only. With frame_increment 0 it still drew RNG and
+					 * moved AI state on render-only frames; the anim events below fire in the window
+					 * [m_cFrame, m_cFrame + frame_increment), which is empty on those frames. */
+					if (g_turok_logic_tick)
+#endif
 					CGameObjectInstance__DoAI(pThis);
 					HWI_ZONE_END(ai);
 
@@ -8875,6 +8990,11 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					// This function in "cinecam.cpp"
 					frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
 
+#ifdef PLATFORM_PORT
+					/* SIMGATE: animation, movement and collision advance on logic ticks only; the draw
+					 * below interpolates the pose and position between ticks. */
+					if (g_turok_logic_tick)
+#endif
 					if (pThis->m_asCurrent.m_pceAnim)
 					{
 						HWI_ZONE_BEGIN(adv);
@@ -8905,6 +9025,10 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					/* draw at the interpolated world pos/yaw (prev->cur by alpha). The d2 guard rejects a warp/teleport or
 					 * a pre-first-snapshot/garbage/NaN delta -> snap to cur. Restored right after the matrix build. */
 					CVector3 _ipSP; float _ipSR; int _ipDP = 0;
+					/* SIMGATE: CalculateOrientationMatrix also rewrites m_BoundsRect, which the next logic
+					 * tick reads (the anim-rect visit test in CScene__DrawInstances, the collision list).
+					 * A render-only frame computes it at the interpolated position, so keep the tick's. */
+					CBoundsRect _ipSB = pThis->m_BoundsRect;
 					if (!isPlayer) { extern float turok_render_alpha(void); float _a = turok_render_alpha();
 					  float _dx = pThis->ah.ih.m_vPos.x - pThis->m_ipPrevPos.x, _dy = pThis->ah.ih.m_vPos.y - pThis->m_ipPrevPos.y,
 					        _dz = pThis->ah.ih.m_vPos.z - pThis->m_ipPrevPos.z;
@@ -8919,6 +9043,28 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vTCorners, mfOrient);
 #ifdef PLATFORM_PORT
 					if (_ipDP) { pThis->ah.ih.m_vPos = _ipSP; pThis->m_RotY = _ipSR; }
+					if (!g_turok_logic_tick) pThis->m_BoundsRect = _ipSB;
+
+					/* SIMGATE: on a logic tick drawn with an interpolation alpha, mfOrient is the interpolated
+					 * pose's, but anim events are simulation (projectiles, damage, sounds are placed with it).
+					 * When an event is due this tick, build the logic pose's matrix for them (and keep its
+					 * bounds); the drawn orientation matrix stays the interpolated one. Events are rare, so
+					 * this costs nothing on most ticks. */
+					if (sendEvents && _ipDP && g_turok_logic_tick
+						 && CGameObjectInstance__AnimEventDue(pThis, &isCurrentAnim))
+					{
+						CMtxF		mfLive;
+						CVector3	vLiveCorners[8];
+						Mtx			mDrawn = CGameObjectInstance__GetOrientationMatrix(pThis);
+						float		fi = frame_increment;
+
+						frame_increment = 0.0;		/* the melt already advanced in the call above */
+						CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vLiveCorners, mfLive);
+						frame_increment = fi;
+						CGameObjectInstance__GetOrientationMatrix(pThis) = mDrawn;
+						CGameObjectInstance__SendAnimEvents(pThis, &isCurrentAnim, mfLive);
+					}
+					else
 #endif
 
 					if (sendEvents)
@@ -9045,6 +9191,9 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 										fx_color[3] = pThis->m_ModeTime ;	// Set trans
 
 										// Only fade if not pausing
+#ifdef PLATFORM_PORT
+										if (g_turok_logic_tick)   /* SIMGATE: the fade (and SetGone below) steps per logic tick */
+#endif
 										if (!GetApp()->m_bPause)
 											pThis->m_ModeTime += pThis->m_ModeMisc1 ;	// Misc1 = fade speed
 
@@ -9119,6 +9268,10 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 				}
 			}
 
+#ifdef PLATFORM_PORT
+			if (!g_turok_logic_tick)
+				pThis->m_dwFlags = (pThis->m_dwFlags & ~ANIM_INSTANCE_VISIBLE) | _sgVisible;
+#endif
 			CGameObjectInstance__PostDraw(pThis, ppDLP);
 			frame_increment = prevFrameIncrement;
 

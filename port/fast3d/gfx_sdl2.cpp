@@ -403,6 +403,7 @@ static signed char axis_to_n64(int v) {            /* SDL axis -> N64 stick (-80
  * map in this config: Z_TRIG=fire, R_TRIG=jump, L_TRIG=map, A=next-weapon, B=prev-weapon,
  * Start=pause. */
 extern "C" { extern int g_turok_walk_mode; extern float g_look_yaw, g_look_pitch; extern int g_weapon_cycle;
+             extern float g_look_yaw_rate, g_look_pitch_rate;
              extern int g_quicksave_req, g_quickload_req; }  /* g_cfg_* declared near the top of the file */
 static int mouse_invert(void) {                          /* 0 = forward looks up (standard FPS); 1 = inverted */
     static int v = -2;                                   /* env TUROK_MOUSE_INVERT overrides the saved config */
@@ -588,6 +589,7 @@ static void turok_sdl_update_input(void) {
      * cycle weapons (A/B button path, tick-gated), Start pause. D-pad -> C-buttons (movement) NOT the raw
      * D-pad, which would fire the native run/walk toggle. */
     { extern float g_turok_forward, g_turok_strafe; g_turok_forward = g_turok_strafe = 0.0f; }  /* off/centered = no move */
+    g_look_yaw_rate = g_look_pitch_rate = 0.0f;                                                    /* centred = no turn */
     if (g_sdl_controller && gamepad_on()) {
         SDL_GameController *c = g_sdl_controller;
         int lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX);
@@ -617,8 +619,10 @@ static void turok_sdl_update_input(void) {
          * mouse's mouse_sensitivity — so a controller player tunes look feel from the same options slider. The
          * base gain reproduces the prior default at slider=1.0 (== the old mouse_sens 6.0 * 0.00004). */
         float gs = g_turok_look_sens * (6.0f * 0.00004f);
-        if (rx < -8000 || rx > 8000) g_look_yaw   += (float)rx * gs;
-        if (ry < -8000 || ry > 8000) g_look_pitch += (float)ry * gs * (mouse_invert() ? 1.0f : -1.0f);
+        /* a RATE per logic step (applied once per tick by tengine.c), not a per-present delta: the stick's
+         * turn speed must not depend on the fps. */
+        if (rx < -8000 || rx > 8000) g_look_yaw_rate   = (float)rx * gs;
+        if (ry < -8000 || ry > 8000) g_look_pitch_rate = (float)ry * gs * (mouse_invert() ? 1.0f : -1.0f);
 
         /* buttons: remappable via the options gamepad submenu (config.c g_cfg_padbind). Rebind CAPTURE is
          * serviced by the early-return block near the top of this function, so here we always apply. Held

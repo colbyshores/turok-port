@@ -5,7 +5,7 @@
  * A row is a list of present intervals in fields (may be fractional), the call site's minimum
  * (CALC_FRAMERATE(min): 2 = UpdateGAME, 1 = front-end PrepareFrame and the cheat gallery, 3/4 = intro
  * cinematics and credits) and which presents take a step (every present, or every other one: a GAME
- * render-only frame at tick 30 / fps 60). Per present, as os_shim.c + the engine do:
+ * render-only frame at tick 30 / fps 60, GAME or front-end). Per present, as os_shim.c + the engine do:
  *   f = turok_realstep_fields(gap, consumed); n_fields = n_l = n_ll = n_lll = f;
  *   if the next frame steps: nNextFields = CALC_FRAMERATE(min); consumed = nNextFields; else consumed = 0;
  *   frame_increment = REFRESHES_TO_FRAME_INC(nNextFields, hz).
@@ -110,9 +110,11 @@ int main(void)
       t = 1.0 * (i + 1) + ((double) ((x >> 8) % 101) - 50.0) / 1000.0; a[i] = t - t0; t0 = t; } }
     ROWA("min2 fps60 tick30 timestamp jitter +-0.05", a, 2, ALTERNATE, 0);
 
-    /* CALC_FRAMERATE(1): front-end screens (PrepareFrame), step on every present at any tick */
+    /* CALC_FRAMERATE(1): front-end screens (PrepareFrame), step on logic ticks (SIMGATE): every present
+     * at tick 0, every other one at fps 60 / tick 30 */
     FILL(1.0)
-    ROWA("min1 front-end fps 60 x600", a, 1, EVERY, 0);
+    ROWA("min1 front-end fps 60 tick 0 x600", a, 1, EVERY, 0);
+    ROWA("min1 front-end fps 60 tick 30 x600", a, 1, ALTERNATE, 0);
     FILL(2.0)
     ROWA("min1 front-end fps 30 x600", a, 1, EVERY, 0);
     FILL((i & 1) ? 1.02 : 0.98)

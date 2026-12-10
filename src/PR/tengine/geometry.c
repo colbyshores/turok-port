@@ -15,8 +15,10 @@
 
 #ifdef PLATFORM_PORT
 #include "turok_gfx.h"      /* GBI-free HAL (S1: native section meshes) */
-#include "tgfx_meshbake.h"  /* Phase 5b: the offline section-mesh bake lookup (no-op when inactive) */
+#include "turok_env.h"      /* turokEnv() debug switches */
 extern void *malloc(size_t);
+extern void *calloc(size_t, size_t);
+extern int   atoi(const char *);
 extern void  free(void *);
 extern char *getenv(const char *);
 extern int   fprintf(void *, const char *, ...);
@@ -148,6 +150,9 @@ static void turokEmitEnvColor(Gfx **ppDLP, float r, float g, float b, float a)
 /////////////////////////////////////////////////////////////////////////////
 
 void	CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame);
+#ifdef PLATFORM_PORT
+static void CGeometry__DrawSectionSlow(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame);
+#endif
 
 // callbacks
 void	CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget);
@@ -1065,6 +1070,460 @@ static void turokMatCensus(const TGfxMaterial *pMat)
 
 
 /////////////////////////////////////////////////////////////////////////////
+#ifdef PLATFORM_PORT
+/* ============================================================================
+ * WORLD-RETAIN (docs/PERF_O3DS_60FPS_PLAN.md item 38).
+ *
+ * A static instance's staged records equal last frame's except for the MP, the lights and the frame
+ * draw state, which the stage call re-derives. So the first draw of an instance captures what its
+ * sections staged (mesh handle + material) and the cart-cache entries it touched; a later draw whose
+ * inputs are unchanged re-stages those records through the same tgfx_native_stage_state and skips
+ * CGeometry__DrawPart, the cart requests, the texture loader and the material build. The retained
+ * bytes are the slow path's own output, so there is no second implementation of the material logic.
+ *
+ * INVALIDATION (every replay re-checks all of it; any failure falls through to the slow path, which
+ * re-captures):
+ *   - RetKey: instance geometry version/flags, object-index address, EA model/texture, app mode and
+ *     pause (Inter/Better and the lighting override), spirit time, cheat flags (quack render mode,
+ *     disco lighting), draw_transparent/intersect_geometry. Anything a section's material reads.
+ *   - fx_mode != NONE: never captured, never replayed.
+ *   - display list headroom: DrawPart returns early below DISPLAY_LIST_RESERVE_FRONTEND; so does replay.
+ *   - cart cache: each entry the slow path touched (object index, geometry, each texture set) must
+ *     still be allocated, uncompressed, in the hash table and at the same ROM address (a discard,
+ *     relocation or level change fails this). They are then aged in the slow path's order, which
+ *     keeps the cache's LRU order identical.
+ *   - resources: the mesh and texture handles must still carry the content hash they had
+ *     (tgfx_mesh_hash/tgfx_tex_hash: a released or reused slot reads 0 or another hash), and
+ *     tgfx_tex_alive must hold: it is false for an evicted image (item 35: the slow path would
+ *     re-upload it, a replay cannot) and, on the 3DS, it is also the last-use stamp the slow path's
+ *     own texture-cache hit makes.
+ *   - never retained (vol == 1, remembered so the instance is not captured again): more than RET_SECTS
+ *     sections; an animated texture (frame follows g_turok_tex_anim_frame, i.e. nFrame < 0, with
+ *     nBitmaps/nPalettes > 1); a look-at (reflection) section. Not captured this time (vol == 2,
+ *     retried): a section that staged nothing or was skipped, an unhashed mesh or texture, a missing
+ *     cache entry. A static instance has exactly one node, so a morph (CGeometry__Morph rewrites a
+ *     mesh in place) cannot reach it.
+ *   - level change / reset: TakeFrom* zero m_tgfxRetain; the cart-cache and resource checks above
+ *     fail for anything that was unloaded.
+ * Engine trackers the slow path leaves behind are restored from the capture: render mode, combine
+ * mode, geometry-mode bits DrawSection writes, section prim/env, and the texture loader's "current
+ * texture" (dropped, so the next slow draw reloads and re-stamps).
+ * ==========================================================================*/
+#define RET_SECTS	4
+#define RET_SLOTS	256
+#define RET_GEOM_MASK	(G_SHADE | G_SHADING_SMOOTH | G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN | G_FOG)
+
+typedef struct {
+	DWORD		flags, cheat, addr, mode, pause, spirit, transparent, intersect;
+	int			model, texture;
+} RetKey;
+typedef struct {
+	TGfxMesh	mesh;
+	TGfxTex		tex;
+	uint64_t	mesh_hash, tex_hash;
+	TGfxMaterial mat;
+	uint32_t	rm;
+	uint8_t		gf;
+} RetSect;
+typedef struct {
+	const void	*owner;							/* the instance; NULL = dead slot */
+	RetKey		key;
+	uint32_t	last_frame, geom_mode, cur_rm, cur_cc, staged_rm;
+	CCacheEntry	*ce[2 + RET_SECTS];				/* object index, geometry, each textured section's set */
+	ROMAddress	*ce_addr[2 + RET_SECTS];
+	uint8_t		nce, nsect, entered, vol;
+	BYTE		prim[4], env[4];
+	RetSect		sect[RET_SECTS];
+} RetSlot;
+
+static RetSlot	*s_ret_pool;
+static uint32_t	s_ret_next;
+static RetSlot	*s_ret;							/* the slot being captured, else NULL */
+static uint32_t	s_ret_n0;						/* staged count at capture begin */
+
+static void turokRetKey(const CGameStaticInstance *p, RetKey *k)
+{
+	memset(k, 0, sizeof *k);
+	k->flags = p->m_dwFlags;
+	k->cheat = GetApp()->m_dwCheatFlags;
+	k->addr = (DWORD) p->m_rpObjectIndexAddress;
+	k->mode = GetApp()->m_Mode;
+	k->pause = GetApp()->m_bPause ? 1 : 0;
+	k->spirit = (CTurokMovement.SpiritualTime > 0) ? 1 : 0;
+	k->transparent = draw_transparent_geometry;
+	k->intersect = draw_intersect_geometry;
+	k->model = p->ih.m_pEA->m_nModel;
+	k->texture = p->ih.m_pEA->m_nTexture;
+}
+
+#if !defined(PLATFORM_3DS)
+/* Host proof instrument. TUROK_RETAIN_CHECK=1: on every replay hit also run the slow path and compare
+ * its staged records (STAGEHASH's field hash) and the engine trackers with the replay's; =2: counters only. */
+static int		s_ret_mode = -1;
+static int		s_ret_checking;
+static uint64_t	s_ret_h;
+static uint32_t	s_ret_trk[5];
+static unsigned	s_ret_n[6];						/* calls, hit, miss, captures, volatile, mismatches */
+static void turokRetTrackers(uint32_t t[5])
+{
+	t[0] = current_render_mode; t[1] = current_combine_mode; t[2] = s_native_staged_rm;
+	t[3] = tgfx_native_geom_mode() & RET_GEOM_MASK;
+	{ uint32_t p, e; memcpy(&p, s_turokSecPrim, 4); memcpy(&e, s_turokSecEnv, 4); t[4] = p ^ (e * 2654435761u); }
+}
+#define RET_COUNT(i)	(s_ret_n[i]++)
+#else
+#define RET_COUNT(i)	((void) 0)
+#endif
+
+BOOL CGeometry__RetainReplay(CGameStaticInstance *pThis, Gfx **ppDLP, CCartCache *pCache, CCacheEntry *pceTextureSetsIndex)
+{
+	RetSlot		*s;
+	RetKey		k;
+	DWORD		dlistRemain;
+	int			i;
+	uint32_t	n0;
+
+	(void) pCache;
+#if !defined(PLATFORM_3DS)
+	if (s_ret_mode < 0)
+	{
+		const char *e = turokEnv(TENV_RETAIN_CHECK);
+		s_ret_mode = e ? atoi(e) : 0;
+	}
+	if (s_ret_mode && (s_ret_n[0]++ & 1023) == 1023)
+		fprintf(stderr, "[retain] calls=%u hit=%u miss=%u cap=%u vol=%u mismatch=%u\n",
+				s_ret_n[0], s_ret_n[1], s_ret_n[2], s_ret_n[3], s_ret_n[4], s_ret_n[5]);
+#endif
+	if (!pThis->m_tgfxRetain || fx_mode != FXMODE_NONE || !pThis->ih.m_pEA)
+		return FALSE;
+	s = &s_ret_pool[pThis->m_tgfxRetain - 1];
+	if (s->owner != pThis || s->vol)
+		goto miss;
+	turokRetKey(pThis, &k);
+	if (memcmp(&k, &s->key, sizeof k))
+		goto miss;
+	dlistRemain = GLIST_LEN - (((DWORD)*ppDLP) - ((DWORD)CEngineApp__GetFrameData(GetApp())->m_pDisplayList))/sizeof(Gfx);
+	if (dlistRemain < DISPLAY_LIST_RESERVE_FRONTEND)
+		goto miss;
+	for (i = 0; i < s->nce; i++)
+	{
+		const CCacheEntry *e = s->ce[i];
+		if (e->m_Allocated != CACHEENTRY_ALLOCATED || e->m_rpAddress != s->ce_addr[i] || e->m_Compressed || !e->m_InHashTable)
+			goto miss;
+	}
+	for (i = 0; i < s->nsect; i++)
+	{
+		const RetSect *r = &s->sect[i];
+		if (tgfx_mesh_hash(r->mesh) != r->mesh_hash)
+			goto miss;
+		if (r->tex && (tgfx_tex_hash(r->tex) != r->tex_hash || !tgfx_tex_alive(r->tex)))
+			goto miss;
+	}
+
+	/* hit: the slow path's side effects, in its order */
+	n0 = tgfx_native_staged_count();
+	for (i = 0; i < s->nce; i++)
+		CCacheEntry__ResetAge(s->ce[i]);
+	pThis->m_pceObjectIndex = s->ce[0];
+	pThis->m_Geometry.m_pceTextureSetsIndex = pceTextureSetsIndex;
+	pThis->m_Geometry.m_pceGeometry = s->ce[1];
+	TUROK_MATRIX(ppDLP, &pThis->m_mOrientation, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+	if (g_turok_native & TGFX_SEAM_S3)
+		tgfx_load_n64mtx(&pThis->m_mOrientation);
+	{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 0; }
+	for (i = 0; i < s->nsect; i++)
+	{
+		const RetSect	*r = &s->sect[i];
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		tgfx_drawstate_apply_rendermode(&ds, r->rm);
+		ds.gf = r->gf;
+		if (tgfx_native_stage_state(r->mesh, &r->mat, &ds))
+			turokStageTally();
+	}
+	current_render_mode = s->cur_rm;
+	current_combine_mode = s->cur_cc;
+	s_native_staged_rm = s->staged_rm;
+	turok_native_walk_render_mode(s->staged_rm);
+	turok_native_walk_geometry_mode(RET_GEOM_MASK, s->geom_mode);
+	memcpy(s_turokSecPrim, s->prim, 4);
+	memcpy(s_turokSecEnv, s->env, 4);
+	CTextureLoader__InvalidateTextureCache();
+	s->last_frame = tgfx_native_frame_no();
+	RET_COUNT(1);
+#if !defined(PLATFORM_3DS)
+	if (s_ret_mode == 1)
+	{	/* check: remember what the replay produced, drop it and let the slow path run */
+		s_ret_h = tgfx_native_stagehash_since(n0);
+		turokRetTrackers(s_ret_trk);
+		tgfx_native_staged_rewind(n0);
+		s_ret_checking = 1;
+		return FALSE;
+	}
+#endif
+	(void) n0;
+	return TRUE;
+miss:
+	RET_COUNT(2);
+	return FALSE;
+}
+
+void CGeometry__RetainBegin(CGameStaticInstance *pThis)
+{
+	RetSlot		*s;
+	uint32_t	i, now = tgfx_native_frame_no();
+
+	if (!s_ret_pool)
+	{
+		s_ret_pool = (RetSlot *) calloc(RET_SLOTS, sizeof *s_ret_pool);
+		if (!s_ret_pool)
+			return;
+	}
+	i = pThis->m_tgfxRetain;
+	if (i && s_ret_pool[i - 1].owner == pThis)
+	{
+		s = &s_ret_pool[i - 1];
+		if (s->vol == 1)
+			return;
+	}
+	else
+	{	/* a free slot, else one idle for 2+ frames, else the next in turn */
+		uint32_t n;
+		for (n = 0; n < RET_SLOTS; n++)
+		{
+			s = &s_ret_pool[(s_ret_next + n) & (RET_SLOTS - 1)];
+			if (!s->owner || s->last_frame + 2 < now)
+				break;
+		}
+		if (n == RET_SLOTS)
+			s = &s_ret_pool[s_ret_next & (RET_SLOTS - 1)];
+		s_ret_next = (uint32_t) (s - s_ret_pool) + 1;
+	}
+	memset(s, 0, sizeof *s);
+	s->last_frame = now;
+	s->nce = 2;
+	s_ret = s;
+	s_ret_n0 = tgfx_native_staged_count();
+}
+
+/* DrawSection staged one record: remember it (idx is its 1-based record index). */
+static void turokRetainSect(CGameSection *g, int textured, int animMulti, uint32_t idx, int gf)
+{
+	RetSlot		*s = s_ret;
+	RetSect		*r;
+
+	if (s->nsect >= RET_SECTS)
+		{ s->vol = 1; return; }
+	r = &s->sect[s->nsect++];
+	if (!tgfx_native_staged_get(idx, &r->mesh, &r->mat))
+		{ s->vol = 2; return; }
+	r->tex = r->mat.tex;
+	r->mesh_hash = tgfx_mesh_hash(r->mesh);
+	r->tex_hash = r->tex ? tgfx_tex_hash(r->tex) : 0;
+	r->rm = s_native_staged_rm;
+	r->gf = (uint8_t) gf;
+	if (!r->mesh_hash || (textured && !r->tex_hash))
+		s->vol = 2;
+	if ((r->mat.key.flags & TGFX_MF_TEXGEN) || animMulti)
+		s->vol = 1;
+	if (textured)
+		s->ce[s->nce++] = g->m_TextureLoader.m_pceTextureSet;
+}
+
+void CGeometry__RetainEnd(CGameStaticInstance *pThis)
+{
+	RetSlot		*s = s_ret;
+	int			i;
+
+	if (!s)
+		return;
+	s_ret = NULL;
+#if !defined(PLATFORM_3DS)
+	if (s_ret_checking)
+	{
+		uint32_t t[5];
+		s_ret_checking = 0;
+		turokRetTrackers(t);
+		if (tgfx_native_stagehash_since(s_ret_n0) != s_ret_h || memcmp(t, s_ret_trk, sizeof t))
+		{
+			if (s_ret_n[5]++ < 8)
+				fprintf(stderr, "[retain] MISMATCH f=%u records %s trackers %s\n", tgfx_native_frame_no(),
+						tgfx_native_stagehash_since(s_ret_n0) != s_ret_h ? "differ" : "equal",
+						memcmp(t, s_ret_trk, sizeof t) ? "differ" : "equal");
+		}
+	}
+#endif
+	if (s->vol == 1)
+	{	/* volatile for good: park the slot so the instance is neither replayed nor captured again */
+		s->owner = pThis;
+		pThis->m_tgfxRetain = (DWORD) (s - s_ret_pool) + 1;
+		RET_COUNT(4);
+		return;
+	}
+	s->ce[0] = pThis->m_pceObjectIndex;
+	s->ce[1] = CGeometry__GetCacheEntry(&pThis->m_Geometry);
+	if (s->vol || !s->nsect || s->entered != s->nsect || tgfx_native_staged_count() - s_ret_n0 != s->nsect
+		|| fx_mode != FXMODE_NONE || s_dl_ac_thresh || !pThis->ih.m_pEA)
+		goto vol;
+	for (i = 0; i < s->nce; i++)
+	{
+		if (!s->ce[i])
+			goto vol;
+		s->ce_addr[i] = s->ce[i]->m_rpAddress;
+	}
+	turokRetKey(pThis, &s->key);
+	s->cur_rm = current_render_mode;
+	s->cur_cc = current_combine_mode;
+	s->staged_rm = s_native_staged_rm;
+	s->geom_mode = tgfx_native_geom_mode() & RET_GEOM_MASK;
+	memcpy(s->prim, s_turokSecPrim, 4);
+	memcpy(s->env, s_turokSecEnv, 4);
+	s->owner = pThis;
+	pThis->m_tgfxRetain = (DWORD) (s - s_ret_pool) + 1;
+	RET_COUNT(3);
+	return;
+vol:
+	s->owner = NULL;
+	RET_COUNT(4);
+}
+#endif /* PLATFORM_PORT: WORLD-RETAIN */
+
+#ifdef PLATFORM_PORT
+/* ============================================================================
+ * SECTION-FAST (docs/PERF_O3DS_60FPS_PLAN.md item 41).
+ *
+ * WORLD-RETAIN covers static instances. Everything else that draws sections (actors, simple
+ * instances, an instance WORLD-RETAIN marks volatile) re-ran CTextureLoader__RequestTextureSet /
+ * GetTextureInfo / LoadTexture, the render/combine decision tree and turokMaterialFromSection for
+ * every section every frame. This keeps, per section, what that produced: the staged (mesh, material)
+ * pair, the resolved render-mode word, G_FOG, the cart entry of the texture set, and the trackers the
+ * slow path leaves behind. A call whose inputs are unchanged re-applies them and stages through the same
+ * tgfx_native_stage_state; the retained bytes are the slow path's own output (no second implementation).
+ *
+ * Inputs (the key): the cheat bits the render-mode / lighting code reads (QUACKMODE, DISCO), "mode is
+ * MODE_GAME" and spirit time (the PRELIT lighting condition), Inter, Better, draw_transparent /
+ * draw_intersect_geometry, s_dl_ac_thresh on entry (the material publishes it), and, for a section whose
+ * texture set has more than one bitmap or palette, the texture frame (the caller's nFrame, or the
+ * animation clock when nFrame < 0). The section's own fields are fixed at decompress; the mesh handle
+ * and the texture handle are re-validated by content hash (a released or reused slot reads another
+ * hash) and tgfx_tex_alive (an evicted image: the slow path would re-upload it); the texture-set cart
+ * entry must still be allocated, uncompressed, in the hash table and at the same ROM address, and is then
+ * aged as the slow path's request/load would. fx_mode != NONE: never captured, never replayed.
+ * A section the slow path skips after loading its texture (transparent pass, intersect) is retained too
+ * (kind 2): it replays only the age reset and the colour / combine trackers.
+ * ==========================================================================*/
+#define SEC_SLOTS	512
+#define SEC_CHEATS	(CHEATFLAG_QUACKMODE | CHEATFLAG_DISCO)
+
+typedef struct {
+	const CGameSection	*owner;				/* NULL = dead slot */
+	uint32_t			k0, k1;				/* key */
+	int32_t				frame;				/* texture frame, compared only when multi */
+	TGfxMesh			mesh;
+	TGfxTex				tex;
+	uint64_t			mesh_hash, tex_hash;
+	CCacheEntry			*ce;
+	ROMAddress			*ce_addr;
+	TGfxMaterial		mat;
+	uint32_t			rm, cur_rm, cur_cc, staged_rm, geom, last_frame;
+	BYTE				prim[4], env[4];
+	uint8_t				kind;				/* 1 = staged, 2 = skipped, 0 = nothing noted */
+	uint8_t				multi, textured, gf, ac_out;
+} SecSlot;
+
+static SecSlot	*s_sec_pool;
+static uint32_t	s_sec_next;
+static SecSlot	s_sec_note;					/* what the slow path in flight produced */
+
+#if !defined(PLATFORM_3DS)
+static int		s_sec_mode = -1;			/* TUROK_SECT_CHECK: 1 = check every replay, 2 = counters */
+static unsigned	s_sec_n[6];					/* calls, hit, capture, staged hit, mismatch, miss */
+#define SEC_COUNT(i)	(s_sec_n[i]++)
+#else
+#define SEC_COUNT(i)	((void) 0)
+#endif
+
+/* The slow path reports what it did (kind 1: staged record idx; kind 2: skipped after the texture load). */
+static void turokSectNote(CGameSection *g, int kind, uint32_t idx, int gf, const CTextureInfo *ti)
+{
+	SecSlot	*n = &s_sec_note;
+
+	n->kind = 0;
+	n->textured = (ti != NULL);
+	n->multi = (ti && (ti->m_nBitmaps > 1 || ti->m_nPalettes > 1));
+	n->gf = (uint8_t) gf;
+	if (kind == 1)
+	{
+		if (!tgfx_native_staged_get(idx, &n->mesh, &n->mat))
+			return;
+		n->tex = n->mat.tex;
+		n->mesh_hash = tgfx_mesh_hash(n->mesh);
+		n->tex_hash = n->tex ? tgfx_tex_hash(n->tex) : 0;
+		n->rm = s_native_staged_rm;
+		if (!n->mesh_hash || (ti && !n->tex_hash) || (DWORD) n->mesh != g->m_tgfxMesh)
+			return;
+	}
+	n->kind = (uint8_t) kind;
+}
+
+static void turokSectTrackers(SecSlot *s)
+{
+	s->cur_rm = current_render_mode;
+	s->cur_cc = current_combine_mode;
+	s->staged_rm = s_native_staged_rm;
+	s->geom = tgfx_native_geom_mode() & RET_GEOM_MASK;
+	memcpy(s->prim, s_turokSecPrim, 4);
+	memcpy(s->env, s_turokSecEnv, 4);
+	s->ac_out = (uint8_t) s_dl_ac_thresh;
+}
+
+/* All checks first, then the slow path's side effects in its order. -1 = nothing touched, else the staged
+ * record index (0 for a skipped section). */
+static int turokSectReplay(CGameSection *g, SecSlot *s)
+{
+	int		idx = 0;
+
+	if (s->textured)
+	{
+		const CCacheEntry *e = s->ce;
+		if (e->m_Allocated != CACHEENTRY_ALLOCATED || e->m_rpAddress != s->ce_addr || e->m_Compressed || !e->m_InHashTable)
+			return -1;
+	}
+	if (s->kind == 1)
+	{
+		if ((DWORD) s->mesh != g->m_tgfxMesh || tgfx_mesh_hash(s->mesh) != s->mesh_hash)
+			return -1;
+		if (s->tex && (tgfx_tex_hash(s->tex) != s->tex_hash || !tgfx_tex_alive(s->tex)))
+			return -1;
+	}
+	if (s->textured)
+	{
+		CCacheEntry__ResetAge(s->ce);
+		g->m_TextureLoader.m_pceTextureSet = s->ce;
+		CTextureLoader__InvalidateTextureCache();
+	}
+	current_combine_mode = s->cur_cc;
+	memcpy(s_turokSecPrim, s->prim, 4);
+	memcpy(s_turokSecEnv, s->env, 4);
+	if (s->kind == 1)
+	{
+		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+
+		current_render_mode = s->cur_rm;
+		s_native_staged_rm = s->staged_rm;
+		turok_native_walk_render_mode(s->staged_rm);
+		turok_native_walk_geometry_mode(RET_GEOM_MASK, s->geom);
+		tgfx_drawstate_apply_rendermode(&ds, s->rm);
+		ds.gf = s->gf;
+		idx = (int) tgfx_native_stage_state(s->mesh, &s->mat, &ds);
+		if (idx)
+			turokStageTally();
+	}
+	s_dl_ac_thresh = s->ac_out;
+	return idx;
+}
+#endif /* PLATFORM_PORT: SECTION-FAST */
+
 void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int nNode, int nPart, BOOL Inter, BOOL Better, int nFrame)
 {
 	CIndexedSet		isGeometry,
@@ -1151,7 +1610,11 @@ void CGeometry__DrawPart(CGeometry *pThis, Gfx **ppDLP, CCartCache *pCache, int 
 	HWI_ZONE_END(drawp);
 }
 
+#ifdef PLATFORM_PORT
+static void CGeometry__DrawSectionSlow(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+#else
 void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+#endif
 {
 	void					*pbDispList;
 	CGameSection		*pGameSect;
@@ -1161,15 +1624,25 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	int					nBitmap, nPalette,
 							multU, multV;
 	DWORD					newRenderMode;
+#ifdef PLATFORM_PORT
+	int					retAnim;
+#endif
 
 	//Inter = FALSE;
 	//Better = FALSE;
 	newRenderMode = (DWORD) -1;
+#ifdef PLATFORM_PORT
+	retAnim = (nFrame < 0);	/* the texture frame follows the animation clock (WORLD-RETAIN: volatile) */
+#endif
 
 	// in decompressed section, block 0 is the CGameSection struct
 	pGameSect = (CGameSection*) CIndexedSet__GetBlock(pisSection, 0);
 
 	TUROK_SEC_RESET(pGameSect);
+#ifdef PLATFORM_PORT
+	if (s_ret)
+		s_ret->entered++;
+#endif
 
 #ifdef PLATFORM_PORT
 	{	/* GBI-free S2 — QA capture lever `TUROK_FXFORCE=<FXMODE_*>` (1..7): force one special-effect
@@ -1504,7 +1977,12 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 	// Draw transparent materials?
 	if ((pGameSect->m_dwMatFlags & MATERIAL_TRANSPARENCY) && (!draw_transparent_geometry))
+	{
+#ifdef PLATFORM_PORT
+		turokSectNote(pGameSect, 2, 0, 0, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
+#endif
 		return ;
+	}
 
 	// Transparent?
 	if (		(pGameSect->m_dwMatFlags & MATERIAL_TRANSPARENCY)
@@ -1566,7 +2044,12 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 			if (pGameSect->m_dwMatFlags & MATERIAL_INTERSECT)
 			{
 				if (!draw_intersect_geometry)
+				{
+#ifdef PLATFORM_PORT
+					turokSectNote(pGameSect, 2, 0, 0, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
+#endif
 					return ;
+				}
 
 				newRenderMode = G_RM_FOG_SHADE_A__G_RM_ZB_OPA_DECAL2;
 			}
@@ -1690,6 +2173,11 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 				{
 					tgfxNativeDraw = TRUE;
 					turokStageTally();
+					if (s_ret)
+						turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet != NULL,
+										retAnim && pGameSect->m_TextureLoader.m_rpTextureSet
+										&& (textureInfo.m_nBitmaps > 1 || textureInfo.m_nPalettes > 1), idx, ds.gf);
+					turokSectNote(pGameSect, 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
 				}
 			}
 		}
@@ -1719,6 +2207,164 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	// for sparkle testing
 	//gDPSetAlphaCompare((*ppDLP)++, G_AC_NONE);
 }
+
+#ifdef PLATFORM_PORT
+#if !defined(PLATFORM_3DS)
+static void turokSectReport(void)
+{
+	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u\n",
+			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4]);
+}
+#endif
+
+void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSection, CCartCache *pCache, BOOL Inter, BOOL Better, int nFrame)
+{
+	extern int g_turok_tex_anim_frame;
+	static int		s_on = -1;
+	CGameSection	*g;
+	SecSlot			*s;
+	uint32_t		k0, k1, i, now;
+	int32_t			fe;
+	int				idx;
+#if !defined(PLATFORM_3DS)
+	uint32_t		n0 = 0, trk[5], trkNow[5];
+	uint64_t		h = 0;
+	int				checking = 0, acIn = 0;
+#endif
+
+	if (s_on < 0)
+		s_on = ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2) && !turokMatCensusEnabled()) ? 1 : 0;
+	if (!s_on || fx_mode != FXMODE_NONE)
+	{
+		CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+		return;
+	}
+	if (!s_sec_pool)
+	{
+		s_sec_pool = (SecSlot *) calloc(SEC_SLOTS, sizeof *s_sec_pool);
+#if !defined(PLATFORM_3DS)
+		{
+			const char *e = turokEnv(TENV_SECT_CHECK);
+			s_sec_mode = e ? atoi(e) : 0;
+			if (s_sec_mode)
+				atexit(turokSectReport);
+		}
+#endif
+		if (!s_sec_pool)
+		{
+			CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+			return;
+		}
+	}
+
+	g = (CGameSection *) CIndexedSet__GetBlock(pisSection, 0);
+	k0 = GetApp()->m_dwCheatFlags & SEC_CHEATS;
+	k1 = (GetApp()->m_Mode == MODE_GAME ? 1u : 0u) | (CTurokMovement.SpiritualTime > 0 ? 2u : 0u)
+		| (Inter ? 4u : 0u) | (Better ? 8u : 0u) | (draw_transparent_geometry ? 16u : 0u)
+		| (draw_intersect_geometry ? 32u : 0u) | (s_dl_ac_thresh ? 64u : 0u) | (nFrame < 0 ? 128u : 0u);
+	fe = (nFrame < 0) ? g_turok_tex_anim_frame : nFrame;
+	SEC_COUNT(0);
+
+	i = g->m_tgfxFast;
+	if (i)
+	{
+		s = &s_sec_pool[i - 1];
+		if (s->owner == g && s->k0 == k0 && s->k1 == k1 && (!s->multi || s->frame == fe))
+		{
+#if !defined(PLATFORM_3DS)
+			if (s_sec_mode == 1)
+			{	/* check: replay, remember what it staged and left behind, drop it, run the slow path */
+				n0 = tgfx_native_staged_count();
+				acIn = s_dl_ac_thresh;
+				idx = turokSectReplay(g, s);
+				if (idx >= 0)
+				{
+					h = tgfx_native_stagehash_since(n0);
+					turokRetTrackers(trk);
+					trk[0] ^= (uint32_t) s_dl_ac_thresh * 0x9E3779B1u;
+					tgfx_native_staged_rewind(n0);
+					s_dl_ac_thresh = acIn;
+					checking = 1;
+					SEC_COUNT(1);
+				}
+				goto slow;
+			}
+#endif
+			idx = turokSectReplay(g, s);
+			if (idx >= 0)
+			{
+				SEC_COUNT(1);
+				if (s->kind == 1)
+					SEC_COUNT(3);
+				if (s_ret)
+				{
+					s_ret->entered++;
+					if (idx)
+						turokRetainSect(g, s->textured, (nFrame < 0) && s->multi, (uint32_t) idx, s->gf);
+				}
+				s->last_frame = tgfx_native_frame_no();
+				return;
+			}
+		}
+		SEC_COUNT(5);
+	}
+	else
+		SEC_COUNT(5);
+#if !defined(PLATFORM_3DS)
+slow:
+#endif
+	s_sec_note.kind = 0;
+	CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
+#if !defined(PLATFORM_3DS)
+	if (checking)
+	{
+		turokRetTrackers(trkNow);
+		trkNow[0] ^= (uint32_t) s_dl_ac_thresh * 0x9E3779B1u;
+		if (tgfx_native_stagehash_since(n0) != h || memcmp(trk, trkNow, sizeof trk))
+		{
+			if (s_sec_n[4]++ < 8)
+				fprintf(stderr, "[sectfast] MISMATCH f=%u records %s trackers %s kind=%d\n", tgfx_native_frame_no(),
+						tgfx_native_stagehash_since(n0) != h ? "differ" : "equal",
+						memcmp(trk, trkNow, sizeof trk) ? "differ" : "equal", (int) s_sec_note.kind);
+		}
+	}
+	if ((s_sec_mode == 2 || s_sec_mode == 1) && (s_sec_n[0] & 4095) == 4095)
+		turokSectReport();
+#endif
+	if (!s_sec_note.kind || fx_mode != FXMODE_NONE || (s_sec_note.textured && !g->m_TextureLoader.m_pceTextureSet))
+		return;
+
+	/* capture */
+	i = g->m_tgfxFast;
+	now = tgfx_native_frame_no();
+	if (i && s_sec_pool[i - 1].owner == g)
+		s = &s_sec_pool[i - 1];
+	else
+	{
+		uint32_t n;
+		for (n = 0; n < SEC_SLOTS; n++)
+		{
+			s = &s_sec_pool[(s_sec_next + n) & (SEC_SLOTS - 1)];
+			if (!s->owner || s->last_frame + 2 < now)
+				break;
+		}
+		if (n == SEC_SLOTS)
+			s = &s_sec_pool[s_sec_next & (SEC_SLOTS - 1)];
+		s_sec_next = (uint32_t) (s - s_sec_pool) + 1;
+	}
+	*s = s_sec_note;
+	s->owner = g;
+	s->k0 = k0;
+	s->k1 = k1;
+	s->frame = fe;
+	s->ce = g->m_TextureLoader.m_pceTextureSet;
+	s->ce_addr = s->textured ? s->ce->m_rpAddress : NULL;
+	s->last_frame = now;
+	turokSectTrackers(s);
+	g->m_tgfxFast = (DWORD) (s - s_sec_pool) + 1;
+	SEC_COUNT(2);
+}
+#endif /* PLATFORM_PORT: SECTION-FAST wrapper */
 
 #ifdef PLATFORM_PORT
 /* ============================================================================
@@ -2007,95 +2653,75 @@ static int turokNativeMultiPartLog(void)
 }
 
 static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newVertices, int nVertices,
-							 uint16_t *prebuiltIdx, int prebuiltNI, uint64_t bakeKey, uint64_t hashSalt)
+							 uint64_t hashSalt)
 {
 	int			slot[VERTEX_CACHE_SIZE];
 	int			nVertexLoads, cVertexLoad, cVertex, cFacet, i, k;
 	uint16_t	*idx;
 	TGfxMesh	mesh;
 	uint64_t	hash;
-	BOOL		bBuilt;
 
 	if (nVertices <= 0 || nFacets <= 0)
 		return TGFX_NULL;
 
-	/* Phase 5b: on a bake hit the index list is already built (and re-validated by the caller),
-	 * so the slot-map walk below is skipped. The CONTENT hash is still computed over the final
-	 * vertices + indices, so the re-decompress dedup keeps working identically on both paths. */
-	bBuilt = FALSE;
-	if (prebuiltIdx && prebuiltNI == nFacets * 3)
-	{
-		idx = prebuiltIdx;
-		k = prebuiltNI;
-	}
+	if (nVertices <= VERTEX_CACHE_SIZE)
+		nVertexLoads = 1;
 	else
 	{
-		if (nVertices <= VERTEX_CACHE_SIZE)
-			nVertexLoads = 1;
-		else
-		{
-			nVertexLoads = 1 + ((nVertices - VERTEX_CACHE_SIZE) / (VERTEX_CACHE_SIZE/2));
-			if ((nVertices - VERTEX_CACHE_SIZE) % (VERTEX_CACHE_SIZE/2))
-				nVertexLoads++;
-		}
-
-		idx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
-		if (!idx)
-			return TGFX_NULL;
-		bBuilt = TRUE;
-
-		for (i = 0; i < VERTEX_CACHE_SIZE; i++)
-			slot[i] = -1;
-
-		cVertex = 0;
-		cFacet = 0;
-		k = 0;
-		for (cVertexLoad = 0; cVertexLoad < nVertexLoads && cFacet < nFacets; cVertexLoad++)
-		{
-			int	count, base, v0;
-
-			if (cVertexLoad == 0)
-			{
-				count = (nVertices < VERTEX_CACHE_SIZE) ? nVertices : VERTEX_CACHE_SIZE;
-				base = 0;
-				v0 = 0;
-			}
-			else
-			{
-				int rem = nVertices - cVertex;
-				count = (rem < (VERTEX_CACHE_SIZE/2)) ? rem : (VERTEX_CACHE_SIZE/2);
-				base = cVertex;
-				v0 = (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2);
-			}
-			for (i = 0; i < count; i++)
-				slot[v0 + i] = base + i;
-			cVertex += count;
-
-			while (cFacet < nFacets)
-			{
-				WORD	poly = facets[cFacet++];
-				int		a = slot[POLYSTREAM_GETVA(poly)];
-				int		b = slot[POLYSTREAM_GETVB(poly)];
-				int		c = slot[POLYSTREAM_GETVC(poly)];
-
-				if (a >= 0 && b >= 0 && c >= 0 &&
-				    a < nVertices && b < nVertices && c < nVertices)
-				{
-					idx[k++] = (uint16_t) a;
-					idx[k++] = (uint16_t) b;
-					idx[k++] = (uint16_t) c;
-				}
-				if (POLYSTREAM_ISLASTINRUN(poly))
-					break;
-			}
-		}
+		nVertexLoads = 1 + ((nVertices - VERTEX_CACHE_SIZE) / (VERTEX_CACHE_SIZE/2));
+		if ((nVertices - VERTEX_CACHE_SIZE) % (VERTEX_CACHE_SIZE/2))
+			nVertexLoads++;
 	}
 
-	/* Equality instrument: the FINAL (post-light-bake) vertex array + the index list, which is
-	 * exactly the bake payload layout. The checker masks cn[0..2] because the PRELIT light bake
-	 * overwrote them (the bake is deliberately unlit). */
-	if (bakeKey)
-		tgfx_bake_meshes_dump(bakeKey, newVertices, nVertices, idx, k);
+	idx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
+	if (!idx)
+		return TGFX_NULL;
+
+	for (i = 0; i < VERTEX_CACHE_SIZE; i++)
+		slot[i] = -1;
+
+	cVertex = 0;
+	cFacet = 0;
+	k = 0;
+	for (cVertexLoad = 0; cVertexLoad < nVertexLoads && cFacet < nFacets; cVertexLoad++)
+	{
+		int	count, base, v0;
+
+		if (cVertexLoad == 0)
+		{
+			count = (nVertices < VERTEX_CACHE_SIZE) ? nVertices : VERTEX_CACHE_SIZE;
+			base = 0;
+			v0 = 0;
+		}
+		else
+		{
+			int rem = nVertices - cVertex;
+			count = (rem < (VERTEX_CACHE_SIZE/2)) ? rem : (VERTEX_CACHE_SIZE/2);
+			base = cVertex;
+			v0 = (cVertexLoad & 1) ? 0 : (VERTEX_CACHE_SIZE/2);
+		}
+		for (i = 0; i < count; i++)
+			slot[v0 + i] = base + i;
+		cVertex += count;
+
+		while (cFacet < nFacets)
+		{
+			WORD	poly = facets[cFacet++];
+			int		a = slot[POLYSTREAM_GETVA(poly)];
+			int		b = slot[POLYSTREAM_GETVB(poly)];
+			int		c = slot[POLYSTREAM_GETVC(poly)];
+
+			if (a >= 0 && b >= 0 && c >= 0 &&
+			    a < nVertices && b < nVertices && c < nVertices)
+			{
+				idx[k++] = (uint16_t) a;
+				idx[k++] = (uint16_t) b;
+				idx[k++] = (uint16_t) c;
+			}
+			if (POLYSTREAM_ISLASTINRUN(poly))
+				break;
+		}
+	}
 
 	hash = turokNativeHash(newVertices, (size_t) nVertices * sizeof(Vtx),
 	                       idx, (size_t) k * sizeof(uint16_t));
@@ -2104,8 +2730,7 @@ static TGfxMesh turokNativeBuildSectionMesh(WORD *facets, int nFacets, Vtx *newV
 	if (hashSalt) { hash ^= hashSalt; if (!hash) hash = 1; }
 	mesh = tgfx_mesh_create((const TGfxVtxN64*) newVertices, nVertices, idx, k, hash);
 
-	if (bBuilt)
-		free(idx);
+	free(idx);
 	return mesh;
 }
 
@@ -2162,9 +2787,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 	Vtx				*vertices, *newVertices, *pVert, *boundsVertices;
 	BYTE				*inBytes, *pOutPlace;
 #ifdef PLATFORM_PORT
-	uint16_t			*pbBakeIdx;		/* Phase 5b: baked index list for this section (NULL = build it) */
-	uint64_t			nBakeKey;		/* its input-identity key (0 = no dump instrument) */
-	int					nBakeNI;
 #endif
 	int				cBlock, cSize;
 	BOOL				boundsCheck;
@@ -2466,6 +3088,7 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 																pThis->m_pceTextureSetsIndex);
 #ifdef PLATFORM_PORT
 				pbNewGameSection->m_tgfxMesh = (DWORD) TGFX_NULL;	/* set below once the mesh is built */
+				pbNewGameSection->m_tgfxFast = 0;
 #endif
 
 					gameSectionSize = FixAlignment(sizeof(CGameSection), IS_ALIGNMENT);
@@ -2555,59 +3178,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 					*pVertexCount = (DWORD) newVertices;
 
 					// deinterleave and copy outside of CUnindexedSet
-#ifdef PLATFORM_PORT
-					/* Phase 5b mesh bake: try the offline payload BEFORE the transpose. A hit copies the
-					 * already-transposed, already-swapped, UNLIT vertex array into `newVertices` and the
-					 * index list into pbBakeIdx, skipping the byte-plane transpose + 6*n swaps below and
-					 * the slot-map build inside turokNativeBuildSectionMesh. The load-time light bake
-					 * still runs, so per-instance version rotation / level light / purdycolors are
-					 * unaffected (findings/phase5b-the-mesh-blob-keeps-shade-at-load-time.md).
-					 * The key covers the RAW cart vertex block + the (already ORDERBYTES'd) facet words
-					 * — the only two inputs both sides hold before the decode. A key match whose shape
-					 * disagrees (nv or 3*nFacets) is refused, never rendered: the bake must never change
-					 * how many triangles a section has. */
-					pbBakeIdx = NULL;
-					nBakeNI = 0;
-					nBakeKey = 0;
-					{
-						static int s_bakeWanted = -1;
-
-						if (g_turok_native & TGFX_SEAM_S1)
-						{
-							if (s_bakeWanted < 0)
-							{
-								const char *env = getenv("TUROK_BAKE_MESH");
-								extern int g_cfg_bake_mesh;
-								int want = env ? (env[0] != '0') : (g_cfg_bake_mesh != 0);
-
-								if (want) tgfx_bake_meshes_open(NULL);
-								s_bakeWanted = tgfx_bake_meshes_active() ? 1 : 0;
-								if (s_bakeWanted) fprintf(stderr, "[meshbake] mesh bake lookup ON\n");
-							}
-							nBakeKey = tgfx_bake_meshes_key(nVertices, nFacets, vertices, facets);
-							if (s_bakeWanted)
-							{
-								int nvBaked = 0;
-
-								pbBakeIdx = (uint16_t*) malloc((size_t) nFacets * 3 * sizeof(uint16_t));
-								if (pbBakeIdx &&
-								    tgfx_bake_meshes_read(nBakeKey, newVertices, nVertices*sizeof(Vtx),
-								                          pbBakeIdx, nFacets*3*(int)sizeof(uint16_t),
-								                          &nvBaked, &nBakeNI) &&
-								    nvBaked == nVertices && nBakeNI == nFacets*3)
-									;	/* hit: verts + indices are in place */
-								else
-								{
-									if (pbBakeIdx) free(pbBakeIdx);
-									pbBakeIdx = NULL;
-									nBakeNI = 0;
-								}
-							}
-						}
-					}
-					if (!pbBakeIdx)
-#endif
-					{
 					pOutPlace = (BYTE*) newVertices;
 					inBytes = (BYTE*) vertices;
 					for (cBlock=0; cBlock<nVertices; cBlock++)
@@ -2618,13 +3188,10 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 							pOutPlace++;
 						}
 					}
-					}
 #ifdef PLATFORM_PORT
 					/* PORT: the de-interleave is a pure byte-plane transpose (no byte swap). Each Vtx's
 					 * six 16-bit fields (ob[0..2] pos, flag, tc[0..1]) are big-endian — swap them. The
-					 * cn[4]/n[3]/a fields are single BYTEs (shared union tail) and stay raw.
-					 * A bake hit already carries host-order s16 fields, so it skips this too. */
-					if (!pbBakeIdx)
+					 * cn[4]/n[3]/a fields are single BYTEs (shared union tail) and stay raw. */
 					for (cBlock=0; cBlock<nVertices; cBlock++)
 					{
 						Vtx *vt = &newVertices[cBlock];
@@ -2738,7 +3305,7 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						tgfx_owner_begin(*ppceTarget);
 						pbNewGameSection->m_tgfxMesh =
 							(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices,
-							                                     pbBakeIdx, nBakeNI, nBakeKey, hashSalt);
+							                                     hashSalt);
 						tgfx_owner_end();
 						if (nParts >= 3 && turokNativeMultiPartLog()) {
 							static int s_bld;
@@ -2749,7 +3316,6 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 						}
 					}
 				}
-				if (pbBakeIdx) { free(pbBakeIdx); pbBakeIdx = NULL; }
 #endif
 
 

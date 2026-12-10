@@ -305,6 +305,7 @@ void tgfx_shutdown(void) {
         if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
     }
     for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) glDeleteTextures(1, &s_textures[i].tex);
+    tgfx_resid_reset();
     s_inited = 0;
 }
 

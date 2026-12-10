@@ -93,7 +93,7 @@ first-use texture hitch and no New 3DS slowdown — that is the gap this
 series closes). Layers already in tree: 256-entry identity decode ring
 (`TUROK_TXIDC_N`, `textload.c:356+`), content-hash GPU registry
 (`tgfx_c3d.c`), PD-rev4 owner ledger (`tgfx_common.c:380+`), Phase-5b
-bake keyed on an input-identity FNV (`turokNativeTexKey`).
+bake (since retired) keyed on an input-identity FNV (`turokNativeTexKey`, kept as the HD-pack key).
 
 Done on this branch:
 
@@ -155,12 +155,12 @@ message. In brief:
 
 - **M3** — one lookup point in `turokNativeDecodeTexture` before the C
   decode, keyed on the input-identity FNV (same key as
-  `TUROK_BAKE_DUMP` / `tools/bake_3ds.py`). Provider order: RomFS-baked
+  `TUROK_TEXDUMP`). Provider order: RomFS-baked
   pack → SD pack → vanilla decode. When the user builds the HD pack
   (target: iddqd-textures at 512×512), it is baked into the 3DSX RomFS.
-  The Phase-5b bake (`tgfx_texbake`, `bake_textures`/`bake_swz` cfg) is
-  the reference file-format implementation. Host gate:
-  `tools/bake_check.py` must stay at 0 mismatches.
+  The Phase-5b bake (`tgfx_texbake`) was retired; the pack manifest
+  (RENDER_FEATURES_ROADMAP §4.1) is the file format. Host gate: the
+  texture-identity dump (`TUROK_TEXDUMP`, `tools/tex_census.py`) plus goldens.
 - **M4** — 512×512 replacements: the pack entry carries its own dims
   (today everything derives dims from `CROMTextureFormat`; the
   non-native tail of `LoadTexture` asserts ≤64×64). Thread provider
@@ -256,7 +256,7 @@ and never a harness build.
   `20-runbooks/3ds-autonomous-hardware-profiling-loop.md`; read the
   vault's `30-architecture/patterns/` and `50-tooling/` before
   architecture/tooling answers.
-- In-repo findings: `docs/gbi-free/findings/` (per-iteration evidence,
+- In-repo findings: vault `10-projects/turok/findings/` (index: `docs/gbi-free/FINDINGS_INDEX.md`) (per-iteration evidence,
   esp. `phase5b-*` for the bake, `pd-revision-4-resource-ownership.md`
   for the ledger), `docs/3DS_PERFORMANCE.md`.
 - Sister projects with solved analogues: `/mnt/nas/Development/mdk-sdl`
