@@ -87,3 +87,8 @@ this tree (an Old 3DS left/right capture A/B). Any change to `lib/citro3d` (an u
 edit) needs that A/B again before it ships. The installed devkitPro package is not linked, so its
 version does not matter.
 
+
+The native draw path (item 37, `port/src/c3d_ctx_3ds.c` and `tgfx_c3d_native_draw_arrays`) reads
+`C3D_Context` and its dirty flags directly and writes the pending state blocks in `C3Di_UpdateContext`'s
+order. That file is compiled with this library's flags (short enums) so the struct layout matches. A change
+to `lib/citro3d` must recheck that layout and the CMDLIST gate (command-list identity, mono and stereo).
