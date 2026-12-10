@@ -464,7 +464,7 @@ void osViSwapBuffer(void *frameBuf)
             struct timespec now; port_mono(&now);
             g_turok_step_fields = 0;
             if (s_flast.tv_sec) {
-                long long el = (long long)(now.tv_sec - s_flast.tv_sec) * 1000000000LL + (now.tv_nsec - s_flast.tv_nsec);
+                long long el = port_elapsed_ns(&now, &s_flast);
                 long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
                 long long per = 1000000000LL / hz;                   /* one field, ns */
                 static long long s_owed;                             /* wall time not yet stepped, ns (< 0: debt) */
