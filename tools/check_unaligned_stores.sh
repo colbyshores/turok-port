@@ -73,7 +73,7 @@ CGeometry__Morph 0 da39a3ee5e
 CGeometry__MorphInc 0 da39a3ee5e
 DoDrawMap.part.0.isra.0 12 813f4fc92e
 DoRevealMap 1 9e329ac751
-CGameObjectInstance__CalculateOrientationMatrix 33 5cf59f6aae
+CGameObjectInstance__CalculateOrientationMatrix 33 da0dbfe58f
 CGameRegion__GetGroundHeight 0 da39a3ee5e
 CGameRegion__GetGroundIntersection 2 aba2afa5c7
 CGameRegion__GetGroundNormal 2 31eca78eec
