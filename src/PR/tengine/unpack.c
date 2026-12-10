@@ -129,17 +129,13 @@ WORD UnpackRNC(RNC_fileptr FilePtr, BYTE *OutputBuffer)
     return result;
 }
 
-/* PORT: the RNC decoders below fill OutputBuffer with the *inner* copy loops, which never re-check
- * OutputEnd — a well-formed stream terminates exactly at OutputEnd, but a corrupt / edge-case compressed
- * block (the PC attract demo loading a wrong level from an un-decoded header) makes those loops run away and
- * write past the allocated output buffer → SIGSEGV on the protected PC host. RNC_OUT_GUARD returns cleanly
- * the instant the buffer is full.
- * ★ SCOPED TO PC ONLY (`!PLATFORM_3DS`), NOT the 3DS. On the 3DS the guard is a NO-OP so decompression is
- * byte-identical to the N64/known-good behavior: some legit Turok RNC blocks (music sequences, anims) decode
- * a hair past their UncompressedSize header and the original decoder over-runs harmlessly into adjacent
- * RDRAM — truncating them at OutputEnd (what the guard did) corrupted the music sequence = the audio
- * regression. The PC attract crash it fixes is a PC-only path, so PC keeps the guard. */
-#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+/* PORT: the inner copy loops below never re-check OutputEnd, so a corrupt stream writes past the output
+ * buffer. RNC_OUT_GUARD stops the decode at OutputEnd, which is the end of the allocation: the cart cache
+ * (CCacheEntry__DoDecompress) allocates exactly the header's UncompressedSize. A well-formed block ends
+ * exactly there, so the guard never trips on one; it applies to PC and 3DS alike.
+ * MEASURED 2026-12-10, host: all 6670 RNC blocks in the retail ROM decode to exactly UncompressedSize
+ * with the header CRC matching (0 bytes past the end). (vault: turok/findings/rnc-output-guard) */
+#if defined(PLATFORM_PORT)
 #define RNC_OUT_GUARD()  do { if (OutputPtr >= OutputEnd) return RNCERROR_OK; } while (0)
 #else
 #define RNC_OUT_GUARD()  ((void)0)
