@@ -1,0 +1,26 @@
+# p4-53 COLL-LIST
+
+## Finding (corrects HOTPATH_AUDIT_2026-12 section 4 row 6)
+The D1 misses in `CScene__BuildInstanceCollisionList` are mostly not the `CGameObjectInstance` walk
+(about 250 per frame). They are the grid-section static-instance walk: each `CGameStaticInstance`
+cost two misses, one for `ih.m_pEA` and one for `m_dwFlags`, which sat after the matrix and geometry.
+
+## Change
+Under PLATFORM_PORT, `m_dwFlags` now follows `ih`. No logic change; the struct is runtime-built
+field by field and its size is the same. No side array and no prefetch.
+
+## Measurement (host callgrind, D1 16 KB/4-way/32 B, warp 8491, drawdist 2, fakeinput 7, 600 minus 300 presents)
+D1 read misses in the function, per frame: 2732 -> 1644 (-1088). At 95 cycles and 268 MHz that is
+about 0.39 ms modelled. Instruction count unchanged. Not yet measured on hardware.
+
+## Identity (temporary, uncommitted trace: counts + hash of all three lists on every build)
+Old layout vs new layout identical at warps 0, 4002, 8491, 8997, 7999 and fake input 11, 900 frames,
+FPS=0/TICK=0, both plain and TUROK_TICK_DIV=4 (render-only frames). TUROK_FPS=120 TICK=30 follows
+the wall clock and the old binary does not match itself there, so it cannot be compared.
+
+## Gates
+- host build: pass
+- golden A/B vs master: 16/16 AE 0
+- stagehash_ab 8491 4002 7999 2252: IDENTICAL
+- gbi_census: CLEAN; check_no_fast3d (build_3ds_native): pass
+- 3DS build (build_3ds_coll): pass

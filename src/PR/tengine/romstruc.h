@@ -602,6 +602,11 @@ void 		CROMStaticInstance__TakeFromCObjectInstance(CROMStaticInstance *pThis,
 typedef struct CGameStaticInstance_t
 {
 	CInstanceHdr		ih;
+#ifdef PLATFORM_PORT
+	/* Next to ih.m_pEA on purpose: CScene__BuildInstanceCollisionList rejects nearly every static
+	 * instance on those two fields, so they share one 32-byte cache line. */
+	DWORD					m_dwFlags;
+#endif
 
    CCacheEntry			*m_pceObjectIndex,
 							*m_pceStaticEvents;
@@ -613,7 +618,9 @@ typedef struct CGameStaticInstance_t
 	CGeometry			m_Geometry;
 #endif
 	CROMBounds			m_Bounds;
+#ifndef PLATFORM_PORT
 	DWORD					m_dwFlags;
+#endif
 #ifdef PLATFORM_PORT
 	DWORD					m_tgfxRetain;	/* WORLD-RETAIN slot index + 1 (geometry.c), 0 = none */
 #endif
