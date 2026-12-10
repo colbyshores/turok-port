@@ -3731,7 +3731,7 @@ static int on16_stage(Gfx **ppDLP, TGfxTex tex, float x, float y, float w, float
  * flare (Opacity) churned the same way.
  * Now the texture is precombined with WHITE (the block's own RGB, A = I4*17: one texture per block,
  * shared by every tint) and ENV rides the quad's vertex colour, which TGFX_CC_MODULATERGBA (TEXEL0 *
- * SHADE on both rows) multiplies in - the same transport tgfx_2d_quad already uses for its tinted
+ * SHADE on both rows) multiplies in - the same transport the HAL's 2-D quad path uses for its tinted
  * textured quads, on GL and on the citro3d TEV (texture x primary colour). This is also the
  * reference's order of operations (filter the texel, THEN multiply by ENV); only the rounding of the
  * product moves (CPU floor of r*e/255 vs the GPU's multiply). */

@@ -94,10 +94,6 @@ int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does no
                                         GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
                                         Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
 #endif
-int   g_cfg_linlock      = 1;        /* 3DS GBI-free 3DS-5b: 1 (DEFAULT) = the link-time linearAlloc/linearMemAlign/
-                                        linearFree wrappers take the ONE heap lock (port/src/linheap_3ds.c). 0 = the control
-                                        arm for the linstress A/B: wrappers present, lock skipped (PD's PD_GPUHEAP_WRAP=0).
-                                        Locking is a no-op for a single thread, so 0 must still boot to the game loop. */
 int   g_cfg_linstress    = 0;        /* 3DS: >0 = run the two-thread linear-heap churn test for N seconds at boot
                                         (port/src/linheap_3ds.c) and log a CLEAN/CORRUPT verdict. 0 = OFF (default). */
 float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled default. On-device tuning, real-HW only. */
@@ -162,167 +158,6 @@ int   g_cfg_sectcull     = 1;        /* turok.dev.cfg `sectcull <0|1|2>` — the
                                         (tgfx_common.c turok_native_mesh_culled; exact, render-only): 0 = off (every section
                                         is drawn, the behaviour before it), 1 = every mesh (default), 2 = meshes of more than 24
                                         vertices only (the set the N64's gSPCullDisplayList covered). Never saved. */
-int   g_cfg_natcull      = 0;        /* turok.cfg `natcull <0|1|2>` — 3DS-6 A/B for the ONE divergence the
-                                        native world arm still admits: Fast3D back-face culls in CLIP SPACE on the
-                                        CPU (`gfx_pc.cpp:1911-1945`) and the native arm tells PICA CULL_NONE, so
-                                        every back face the GBI drops is a real pixel here. The GPU equivalent is a
-                                        winding question this port measured wrong ONCE already (while the depth
-                                        compare was inverted, iter 127), so both windings are arms rather than a
-                                        guess: 0 = NONE (shipped default, unchanged), 1 = BACK/CCW, 2 = BACK/CW. */
-int   g_cfg_nativemip    = 0;        /* turok.cfg `nativemip <0|1>` — 3DS-6 A/B for the ONE sampling lever the
-                                        native 3DS arm never modelled: `TGFX_MF_NO_MIP` is the material's mirror of
-                                        the reference's per-draw `rdp.tex_lod` (mip chain for MM16RGBA sections,
-                                        level 0 for everything else, gfx_pc.cpp:3200), but `c3d_tex_upload` allocates
-                                        with `C3D_TexInit` (one level) so both classes already sampled level 0. 0 =
-                                        the shipped single-level upload; 1 = `C3D_TexInitMipmap` + a box-filtered chain
-                                        and a per-draw LOD range (plan.mip ? full chain : level 0 only). Costs ~33 % of
-                                        the linear heap per world texture, which is why it is a knob and why the
-                                        upload census prints linFreeKB beside the chain count. */
-int   g_cfg_nativefogpre = 0;       /* turok.cfg `nativefogpre <0|1>` — 3DS-6 (iter 140) A/B for WHERE the
-                                        native arm's fog stage sits in the TEV chain. 0 = shipped (appended after
-                                        the combiner stages); 1 = stage 0, mixing the fog into the sampled TEXEL
-                                        before every combiner stage, with the later stages' TEXEL0 sources reading
-                                        PREVIOUS — which is where the reference puts it: Fast3D does
-                                        `texel = mix(texel, vFog, vFog.a)` and then feeds that to the combiner
-                                        (port/fast3d/gfx_opengl.cpp:533-537). The two differ by f*C*(1-shade) on
-                                        every combiner that post-multiplies the texel, i.e. exactly the
-                                        contrast-loss shape measured in
-                                        findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md. */
-int   g_cfg_nativefogscale = 100;    /* turok.cfg `nativefogscale <percent>` — 3DS-6 (iter 153) FOG-FACTOR SCALE.
-                                        The frame residual's shape, measured on the captured frame with
-                                        `tools/ppm_ab.py --by-luma`, is monotone DECREASING in the reference's
-                                        own luma (A 43 -> +8.2, A 65 -> +0.6, A 79 -> -3.8, A 107 -> -24.9,
-                                        A 137 -> -44.2): the native arm is too bright on dark content and too
-                                        dark on bright content, with the mid tone (56.5k of 95k pixels) already
-                                        right. That is the signature of mixing toward a mid-luma constant --
-                                        too much fog -- and NOT of a per-stage or shade error (both were
-                                        ablated in iters 143/152 and every arm was worse). This knob scales
-                                        the fog FACTOR the vertex shader computes, s = percent/100:
-                                          f = s * (fog_mul*(z/w) + fog_off), clamped to [0,255] as before.
-                                        It is a pure scale on the existing uniform (tgfx_c3d.c
-                                        c3d_native_upload writes (2*fm, fm+fo), so both terms times s), which
-                                        is why the shader does not change. 100 = shipped, byte-identical
-                                        (the arithmetic is exact in f32 for a 1.0 scale); 90 predicted to move
-                                        the tails toward zero IF the factor is over-applied.
-                                        ★ Contradicted-by-not-yet-run: iters 139/140 retired the fog's
-                                        PLACEMENT and CHANNEL, never its MAGNITUDE. */
-int   g_cfg_nativefogwinv = 0;       /* turok.cfg `nativefogwinv <0|1>` — 3DS-6 (iter 165) BEHIND-CAMERA
-                                        RECIPROCAL RULE. The Fast3D reference does NOT divide by the clip w:
-                                        it takes `winv = 1/w` and substitutes INT16_MAX when that is
-                                        negative (port/fast3d/gfx_pc.cpp:1754-1757), so a vertex BEHIND the
-                                        eye rails the fog factor instead of mirroring it into range. The
-                                        native shader computed z/w on both sides of w=0, which discards the
-                                        flip. 1 = reproduce the reference rule (raw clip z recovered from
-                                        the depth-remapped r0.z, then `z_clip*winv*fm + fo`); 0 = shipped
-                                        (byte-identical to every pre-iter-165 arm).
-                                        ★ MEASURED AND DEFEATED — iterate 164's "the bottom band is a 1.54x
-                                        fog-AMOUNT deficit" predicted this arm would fix the band. It fired
-                                        on 1.3 % of vertices / 3 of 32 straddling draws and biased 37 % of
-                                        the frame +14 luma too bright: whole-frame mae 6.0475 -> 8.4878,
-                                        every one of the four named regions worse. Kept as a lever, OFF.
-                                        findings/3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog.md */
-int   g_cfg_nativeuvbias = 0;        /* turok.cfg `nativeuvbias <tenths>` — 3DS-6 (iter 167) THE HALF-TEXEL
-                                        CENTRE CONVENTION, measured instead of assumed. The native vertex shader
-                                        samples at `tc*scale + bias` with `bias = 0.5/pw` (tgfx_c3d.c, the
-                                        padded-normalised half-texel centre, transcribed from tgfx_gl.c:1362-1395
-                                        where it is provably correct because the PC native arm PASSES all 11
-                                        scenes at mae<=1.14). But the two backends apply it at different points
-                                        in the pipeline — a per-draw f32 uniform feeding an `s16` attribute vs a
-                                        GL uniform feeding a float fetch — so a systematic half-texel difference
-                                        between them is possible and invisible to every instrument used so far
-                                        (findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md §7).
-                                        Value is TENTHS of a texel added to the bias lane on BOTH axes (clamped
-                                        -100..100); 0 = shipped, byte-identical (the addend is skipped entirely,
-                                        not added as 0.0f, so no arm that does not ask for it can move a bit). */
-/* ★ 3DS-6 (iter 169) — TWO REGISTER-SOURCE LEVERS, named by the offline constant-lane comparison
-   (findings/3ds6-the-band-owner-const-lane-is-unused-and-the-difference-is-the-cycle-1-shade-operand.md
-   §5). That note closed the "the constant word differs" dichotomy: neither band owner reads a folded
-   constant in the arm the reference actually runs, so the live candidates are the OPERAND SOURCES, which
-   the two rules name differently:
-
-     nativeshadeprev    — cc=12 cycle 1 is `COMBINED,0,SHADE,0`. The native planner maps G_CCMUX_SHADE to
-                          C3D_S_PRIMARY -> GPU_PRIMARY_COLOR (the interpolated shade); the reference's env
-                          chain numbers SHADE as INPUT_2 and in cycle 1, with one interpolant, tevSrc()
-                          returns GPU_PREVIOUS (the cycle-0 result) — the documented `COMBINED*COMBINED`
-                          approximation. 1 = mirror the reference (PREV). Predicted to move the BOTTOM
-                          band, where the shade GRADIENT is steep (flat-lit interior is identical either
-                          way).
-     nativeaprimshade   — cc=13 cycle-0 alpha is `TEXEL0,0,PRIMITIVE,0`. PRIMITIVE is the first
-                          input-numbered token of the ALPHA pass, so the reference makes it INPUT_1 =
-                          GPU_PRIMARY_COLOR (the shade alpha, because tevSrc() is pipe-agnostic); the
-                          native folds the actual PRIM constant (the faithful N64 `TEXEL0.a * PRIM.a`).
-                          1 = mirror the reference (shade alpha). Predicted to move the TRANSLUCENT cc=13
-                          draws only — opaque draws have prim.a == shade.a == 255.
-   Both are read at PLAN time (replay stays pure playback) and both skip their substitution entirely when
-   0, so an arm that does not ask for them cannot move a bit.
-
-   ★★ BOTH WERE MEASURED (iter 169) AND BOTH ARE REFUTED — they ship OFF and stay as record.
-     nativeshadeprev=1 : whole-frame mae 6.0475 -> 13.5811, and every one of the four named regions worse
-                         (stripe 8.06 -> 22.81, interior 1.32 -> 2.24, top band 9.04 -> 17.82, bottom band
-                         9.11 -> 18.39; means DROP, e.g. stripe 52.5/58.9/34.9 -> 28.0/30.7/20.2). Multiplying
-                         cycle 0 by its own result is a global darkening, so the reference is NOT reading
-                         GPU_PREVIOUS for these draws — the surviving branch of its own rule is
-                         `sBuildI2Const == true`, i.e. INPUT_2 folded to the per-draw CONSTANT
-                         (port/fast3d/gfx_citro3d.cpp:670-676), not the finding's §3.1 reading.
-     nativeaprimshade=1: whole-frame mae 6.0475 -> 6.0452, interior 1.32 -> 1.31, stripe/top/bottom
-                         unchanged to 0.01 — i.e. inert. The cc=13 alpha PRIM register is not the residual's
-                         lane either; the band owners' translucent population is too small to matter.
-   ⇒ per the finding's §5 the third branch holds: the residual is the TEXEL VALUE, and the next unit is the
-   native texture-byte census keyed by content hash (the 3DS twin of the PC `[texcensus]`). */
-int   g_cfg_nativeshadeprev  = 0;    /* turok.cfg `nativeshadeprev <0|1>` — 0 shipped, 1 reference-shaped */
-int   g_cfg_nativeaprimshade = 0;    /* turok.cfg `nativeaprimshade <0|1>` — 0 shipped, 1 reference-shaped */
-/* ★ 3DS-6 (iter 173) — THE REFERENCE-SHAPED FOG LANE. `natdraw`/`natfogc` show the native planner taking the
-   per-VERTEX fog branch on every one of the frame's 32 draws, while `natfogref`/`[gbreffog]` show the reference
-   taking the per-DRAW branch on 3 of its 15 world draws — and 0 times on the opaque ones (iter 172). The cause is
-   a naming mismatch, not a modelling one: gfx_pc.cpp:717-818 numbers each pipe's shared inputs from the SAME
-   starting id, so `SHADER_INPUT_1` is "the first of {PRIMITIVE, SHADE, ENVIRONMENT} this PIPE mentions" — in an
-   alpha pipe of `TEXEL0,0,PRIMITIVE,0` that is the PRIMITIVE. gfx_citro3d.cpp:2266-2274 tests for exactly that id
-   and calls the answer `alphaUsesShade`, so the reference drops to a flat factor on draws whose alpha is
-   `texel.a*prim.a` — where no shade is involved at all (finding §4 of
-   docs/gbi-free/findings/3ds6-the-fog-lane-populations-disagree-and-the-reference-is-the-approximating-arm.md).
-   `nativefogref 1` applies that rule verbatim (tgfx_c3d.c `c3d_sel_alpha_uses_pipe_input`): per-draw when the
-   draw's alpha is consumed AND its alpha pipe names any of the three shared inputs, per-vertex otherwise. It is
-   a PARITY-MAXIMISING lever, not a fidelity one — the native arm's per-vertex gradient and its `TEXEL0.a*PRIM.a`
-   are the faithful side of both substitutions (the same finding's direction call), so an arm that asks for it is
-   choosing the reference's approximation. `nativeaprimshade 1` is its other half; both are measured together
-   because each one alone was measured inert to within 0.003 mae. 0 = shipped. */
-int   g_cfg_nativefogref = 0;        /* turok.cfg `nativefogref <0|1>` — 0 = the native lane, 1 = the reference's */
-int   g_cfg_nativefog   = -1;        /* turok.cfg `nativefog <-1|0|1|2>` — 3DS-6 A/B for the native arm's fog
-                                        CHANNEL. The native plan appends a TEV fog stage whose factor rides either
-                                        PRIMARY.a (per-vertex, free) or the stage constant's alpha (per-DRAW, one
-                                        average per section) when the material's alpha pipe already uses the
-                                        shade (`c3d_plan_fog`, tgfx_c3d.c). A per-draw factor is FLAT across a
-                                        draw, so it removes the fog gradient the reference keeps — the shape of
-                                        a contrast loss that vanishes on flat content. This knob makes "the fog
-                                        stage is the residual" falsifiable in one boot instead of a hypothesis:
-                                        -1 = the plan decides (shipped default, unchanged), 0 = no fog stage at
-                                        all, 1 = ask for the per-vertex factor (still upgraded to per-draw by
-                                        the shade-alpha rule), 2 = force the per-DRAW factor on every fogged
-                                        plan (the control arm for "per-draw is wrong"). */
-int   g_cfg_nativestagepass = 0;     /* turok.cfg `nativestagepass <0..6>` — 3DS-6 (iter 143) STAGE ABLATION.
-                                        Neutralises the (n-1)-th TEV stage of every native plan to a pass-through
-                                        (REPLACE(PREVIOUS) on both pipes — the same neutralisation the chain's tail
-                                        already uses, tgfx_c3d.c c3d_mat_apply), so one boot isolates which stage
-                                        OWNS a pixel residual instead of arguing from combiner algebra. 0 = off
-                                        (shipped default, byte-identical frame); 1..6 = that stage's output is
-                                        its own input, everything else unchanged. Compare the frame against the
-                                        reference arm with tools/ppm_ab.py: a stage that owns the residual moves
-                                        `mae` / `bad_pct` when neutralised, a stage that does not leaves them put. */
-int   g_cfg_nativeshade = 0;         /* turok.cfg `nativeshade <0|1>` — 3DS-6 (iter 152) SHADE ABLATION.
-                                        The frame residual measured on the device is an AC (contrast) deficit with
-                                        the MEAN preserved (findings/3ds6-the-frame-residual-is-a-per-material-
-                                        ac-deficit-and-the-mip-lattice-does-not-own-it.md), owned by the `cc=12`
-                                        world class and, per-pixel worst, by the `cc=13` weapon draws. Every
-                                        other multiplicative term in those draws was retired by measurement
-                                        (texture bytes, texel scale, fog, depth ordering, filtering, mip), which
-                                        leaves the shade lane as the one factor common to both owner classes.
-                                        0 = shipped (the shader's computed shade; byte-identical frame); 1 = the
-                                        vertex shader forces outclr.rgb to 1.0 AFTER lighting and keeps the
-                                        alpha, so a `TEXEL0*SHADE` combiner samples the texel alone. Read it
-                                        beside `natshade`: if the band's sd ratio moves toward 1.0 the owner is
-                                        the lighting/shade computation; if it stays ~0.85 at an unchanged
-                                        `mae` profile the owner sits downstream of the shade (combiner
-                                        constant or fetch), and the next lever is `nativestagepass`. */
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 /* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
  * Storage of the raw TOKENS (the source of truth, persisted in turok.cfg). config.c is SDL-free, so it only
@@ -585,7 +420,6 @@ static const CfgKey s_keys[] = {
     { "nocensus",          CK_BOOL, CC_DEV, 0, &g_cfg_nocensus },
     { "selftest",          CK_BOOL, CC_DEV, 0, &g_cfg_selftest },
     { "linstress",         CK_INT,  CC_DEV, 0, &g_cfg_linstress },
-    { "linlock",           CK_BOOL, CC_DEV, 0, &g_cfg_linlock },
 #ifdef PLATFORM_3DS
     { "c3ddiet",           CK_INT,  CC_DEV, 0, &g_cfg_c3ddiet },
 #endif
@@ -602,25 +436,17 @@ static const CfgKey s_keys[] = {
     { "stereo_z",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_z },
     { "stereo_w",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_w },
     /* native renderer levers */
-    { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
     { "sectcull",          CK_CLAMP, CC_DEV, 0, &g_cfg_sectcull, 0, 2 },
-    { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
-    { "nativefog",         CK_INT,  CC_DEV, 0, &g_cfg_nativefog },
-    { "nativefogpre",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogpre },
-    { "nativefogscale",    CK_CLAMP, CC_DEV, 0, &g_cfg_nativefogscale, 0, 200 },
-    { "nativefogwinv",     CK_BOOL, CC_DEV, 0, &g_cfg_nativefogwinv },
-    { "nativeuvbias",      CK_CLAMP, CC_DEV, 0, &g_cfg_nativeuvbias, -100, 100 },
-    { "nativestagepass",   CK_INT,  CC_DEV, 0, &g_cfg_nativestagepass },
-    { "nativeshade",       CK_BOOL, CC_DEV, 0, &g_cfg_nativeshade },
-    { "nativeshadeprev",   CK_BOOL, CC_DEV, 0, &g_cfg_nativeshadeprev },
-    { "nativeaprimshade",  CK_BOOL, CC_DEV, 0, &g_cfg_nativeaprimshade },
-    { "nativefogref",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogref },
     { "natfog",            CK_CLAMP, CC_DEV, 0, &g_cfg_natfog, 0, 2 },
 };
 #define N_KEYS ((int)(sizeof s_keys / sizeof s_keys[0]))
 
 /* Keys whose levers are gone. An old card that still carries one is ignored, with one log line per key. */
-static const char *const s_retired[] = { "mpflip", "nativepoint", "bake", "fogclamp", "bake_textures", "bake_mesh", "bake_swz" };
+static const char *const s_retired[] = {
+    "mpflip", "nativepoint", "bake", "fogclamp", "bake_textures", "bake_mesh", "bake_swz",
+    "linlock", "natcull", "nativemip", "nativefog", "nativefogpre", "nativefogscale", "nativefogwinv",
+    "nativeuvbias", "nativestagepass", "nativeshade", "nativeshadeprev", "nativeaprimshade", "nativefogref",
+};
 #define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
 
 #ifdef PLATFORM_3DS

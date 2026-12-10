@@ -2,8 +2,8 @@
  * tgfx_c3d.c — Citro3D (PICA200) backend for the GBI-free HAL (port/include/turok_gfx.h).
  *
  * 3DS only. Lives inside the SAME C3D frame the existing Fast3D/gfx_3ds window manager
- * opens (gfx_3ds owns C3D_FrameBegin/End + RenderTarget), so tgfx_begin_frame/end_frame are
- * no-ops and native draws composite into that frame.
+ * opens (gfx_3ds owns C3D_FrameBegin/End + RenderTarget), and native draws composite into that
+ * frame.
  *
  * ★ SKELETON SCOPE (Phase 1, SPEC §4 step 1). This file lands the full HAL symbol set so
  * the 3DS build links with the native path switchable. The retained-mesh path (linearAlloc
@@ -20,7 +20,7 @@
  * CLAMP_S/T, MIRROR_S/T, ALPHA_MASK, TEX_POINT, NO_MIP). CONSUMED so far (iter 130): FOG, LIGHTING,
  * TEXGEN, CLAMP_S/T, MIRROR_S/T, ALPHA_MASK and (iter 181, behind the `nativepoint` lever) TEX_POINT;
  * STILL UNCONSUMED: CULL_BACK (a CPU-side decision, the GPU is told NONE — see c3d_plan_build) and
- * NO_MIP (consumed only through `plan.mip` when `nativemip 1` builds a chain). Every PICA path below must
+ * NO_MIP (every texture is one level, so every draw samples level 0). Every PICA path below must
  * read the same flags or the 3DS will silently render the GL look minus the feature. The two exceptions are DEPTH_TEST/DEPTH_WRITE, which have no setter anywhere
  * in `src/PR/tengine` — depth arrives via `tgfx_set_depth_state()` (see the note in turok_gfx.h),
  * so do NOT implement them here and assume they are live.
@@ -209,16 +209,6 @@ typedef struct {
     uint32_t held;       /* == s_tex_hold while the frame owner already holds it (c3d_tex_hold) */
     int     pw, ph;
     float   us, vs;
-    /* ★ 3DS-6 (iter 135) — THE MIP CHAIN, and the reason it is optional. `hasmips` is set only by the
-     * `nativemip 1` upload path (`c3d_mip_build`); `maxlevel` is that chain's last level. The plan's
-     * `mip` bit (the reference's `rdp.tex_lod`) is then expressed per draw as the texture's own LOD
-     * range: full chain when the material asked for mips AND a chain exists, level 0 otherwise. The
-     * texture object is shared by content hash across materials, so — exactly like the wrap pair — this
-     * is re-asserted before every bind rather than set once at create (see the bind site).
-     * ★ Why a knob and not unconditional: a chain is ~33 % more LINEAR heap per world texture, and the
-     * 3DS linear heap is the budget this port has already run out of once (CLAUDE.md`s texture-OOM). */
-    int     hasmips;
-    int     maxlevel;
 } C3dTex;
 
 static unsigned s_reg_fail;   /* creates refused because the texture or mesh registry could not grow */
@@ -279,15 +269,13 @@ static unsigned s_texpool_oom;        /* uploads that failed after eviction ran 
 static unsigned s_texpool_untex;      /* replayed draws skipped because their texture has no image */
 extern int turokGfxRenderFrame(void);
 
-static uint32_t c3d_texpool_price(int pw, int ph, int bpp, int maxlevel) {
-    uint32_t b = 0; int lv;
-    for (lv = 0; lv <= maxlevel; lv++) b += (uint32_t) ((pw >> lv) * (ph >> lv) * bpp);
-    return b;
+static uint32_t c3d_texpool_price(int pw, int ph, int bpp) {
+    return (uint32_t) (pw * ph * bpp);
 }
 static int c3d_tex_slot(const C3dTex *t) { return (int) (t - s_textures); }
 /* Mark the slot image-less; the caller has freed or retired `t->tex`. */
 static void c3d_texpool_drop(C3dTex *t) {
-    t->ok = 0; t->hasmips = 0; t->maxlevel = 0;
+    t->ok = 0;
     tgfx_resid_set_bytes(TGFX_RK_TEX, c3d_tex_slot(t), TGFX_HEAP_GPU, 0);
     tgfx_resid_note_evict(TGFX_RK_TEX);
     tgfx_c3d_texbind_invalidate();   /* the slot keeps its C3D_Tex address; drop the bind shadow */
@@ -451,9 +439,8 @@ static void mat_identity(float *m) {
 typedef struct {
     int mvp, uvx, tgv, lights, fogv;              /* float vector register bases */
     int uv_quant, texgen_en, light_en, fog_en;    /* boolean register ids (raw, 0x68..0x77) */
-    int shade_white;                              /* 3DS-6 ablation: force shade.rgb = 1 after lighting */
-    int fogwinv;                                  /* 3DS-6 (iter 165) lever: the reference's behind-camera
-                                                     reciprocal rule in the fog factor (default false) */
+    int shade_white;                              /* always false: force shade.rgb = 1 after lighting */
+    int fogwinv;                                  /* always false: the reference's behind-camera reciprocal */
     int eye;                                      /* right-eye replay clip-y delta, else zero */
     int eye3d;                                    /* bool: the draw takes the eye delta (false for 2-D) */
     int light_more;                               /* bool: lights 1..3 are present, so the program runs them */
@@ -537,6 +524,11 @@ static void c3d_native_shader_init(void) {
         plat3dsBootLog("[tgfx3ds] native vshader: uniform resolve FAILED - native draw disabled");
         return;
     }
+    /* The shader's `fogwinv` and `shade_white` branches are measurement arms that never ship: both bools
+     * are false for the program's lifetime (vault: turok/findings/gbi-free-3ds6-behind-camera-fog-rule-refuted
+     * and 3ds6-the-shade-lane-is-not-the-ac-owner-and-the-default-arm-stays-byte-identical). */
+    C3D_BoolUnifs[GPU_VERTEX_SHADER] &= (u16) ~(BIT(s_nat_u.fogwinv - 0x68)
+                                                | BIT(s_nat_u.shade_white - 0x68));
     /* The vertex fetch layout the shader above declares (its ATTRIBUTE FORMATS block):
      *   v0 pos  s16 x3     v1 uv s16 x2     v2 cn  u8 x4
      * PICA does NOT normalise integer attributes (vault
@@ -581,7 +573,6 @@ void tgfx_c3d_stereo_selftest(void);
 void tgfx_c3d_hw_selftest(void);
 
 /* ============================ lifecycle ============================ */
-const char *tgfx_backend_name(void) { return "Citro3D"; }
 
 void tgfx_init(void) {
     if (s_inited) return;
@@ -614,36 +605,8 @@ void tgfx_init(void) {
     }
 }
 
-void tgfx_shutdown(void) {
-    for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
-        if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
-        if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-        c3d_exp_drop(&s_meshes[i]);   // cached expansion (bb169a2) - shutdown must balance release
-        s_meshes[i].exp = NULL;
-        s_meshes[i].used = 0;
-    }
-    tgfx_c3d_exp_retire();
-    for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
-        /* 3DS-4: the tiled image belongs to citro3d — one release path, C3D_TexDelete. */
-        if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
-        s_textures[i].used = 0;
-    }
-    tgfx_resid_reset();
-    tgfx_hidx_reset(&s_texidx);   /* TEXLOOKUP-O1: every slot is gone */
-    if (s_nat_dvlb) {
-        if (s_nat_ready) shaderProgramFree(&s_nat_prog);
-        DVLB_Free(s_nat_dvlb);
-        s_nat_dvlb = NULL;
-        s_nat_ready = 0;
-    }
-    s_inited = 0;
-}
 
 /* gfx_3ds owns the C3D frame — those hooks are intentionally inert on 3DS. */
-void tgfx_begin_frame(void) { if (!s_inited) tgfx_init(); }
-void tgfx_end_frame(void) { }
-void tgfx_set_eye(int eye) { (void)eye; }
-void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 /* S4 executor — the mid-frame z reset that puts the first-person weapon on top of the world.
  *
@@ -745,21 +708,6 @@ void tgfx_frame_clear_apply(int target_w, int target_h)
 /* ============================ transforms ============================ */
 void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }
 void tgfx_load_matrix(const float m[16]) { memcpy(s_mvstack[s_mvdepth], m, sizeof s_mvstack[0]); }
-void tgfx_mul_matrix(const float m[16]) {
-    /* column-major out = M * m */
-    float t[16];
-    for (int c = 0; c < 4; c++)
-        for (int r = 0; r < 4; r++) {
-            float s = 0.0f;
-            for (int k = 0; k < 4; k++) s += s_mvstack[s_mvdepth][k * 4 + r] * m[c * 4 + k];
-            t[c * 4 + r] = s;
-        }
-    memcpy(s_mvstack[s_mvdepth], t, sizeof t);
-}
-void tgfx_push_matrix(void) {
-    if (s_mvdepth + 1 < 32) { memcpy(s_mvstack[s_mvdepth + 1], s_mvstack[s_mvdepth], 16 * sizeof(float)); s_mvdepth++; }
-}
-void tgfx_pop_matrix(void) { if (s_mvdepth > 0) s_mvdepth--; }
 static void n64mtx_to_float(const void *mtx, float *out) {
     /* N64 `Mtx`: first 8 int32 words = integer portion, last 8 = fraction portion, two 16-bit
      * elements per word (high half = left element). Mirrors gfx_pc.cpp gfx_sp_matrix; see
@@ -777,11 +725,9 @@ static void n64mtx_to_float(const void *mtx, float *out) {
     }
 }
 void tgfx_load_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_load_matrix(f); }
-void tgfx_mul_n64mtx(const void *mtx)  { float f[16]; n64mtx_to_float(mtx, f); tgfx_mul_matrix(f); }
 void tgfx_set_projection_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_set_projection(f); }
 
 /* ============================ lighting / fog ============================ */
-void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (void)l; (void)n; (void)ambient; }
 /* ==================== FOG (cross-cutting box): recorded + planned as a TEV stage ============
  *
  * Turok fogs per fragment from the RAW G_MOVEMEM values; the PC arm reproduces that in the fragment
@@ -920,83 +866,6 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
  * `c3d_next_pot`, `c3d_tile_order`, `c3d_rgba_to_abgr`, `c3d_tile_rgba8`, `c3d_untile_rgba8`. */
 #include "tgfx_pica_tile.h"
 
-/* ★ 3DS-6 (iter 135) — THE MIP CHAIN (`nativemip 1` only; default off = the shipped single-level upload).
- *
- * Why this exists at all: the reference samples the MIP CHAIN for an `MM16RGBA` section and LEVEL 0 for every
- * other texture (`geometry.c:903-906` publishes `TGFX_MF_NO_MIP`, `gfx_pc.cpp:3200` realises it as
- * `min_filters[mipmaps ? MIPMAP_LINEAR : 0]`). This backend has never had a chain — `C3D_TexInit` allocates
- * one level — so *both* classes of draw sampled level 0 and the flag was recorded (iter 135's `C3dMatPlan.mip`)
- * but unopenable. Measured population: 1–24 of 60 world draws per frame ask for the chain (~22 %, one class,
- * `cc=12 flags=0x5` = the world's alpha-textured MM16RGBA sections).
- *
- * The build is Fast3D's own (`gfx_citro3d.cpp`'s `wantMips` arm), deliberately not a second invention: linear
- * POT level 0 with the source WRAPPED into the pad (so GPU_REPEAT is correct past the real dimensions), then a
- * box-filter of level 0 into each level (area average, alpha included), each level tiled through the SAME
- * `c3d_tile_rgba8` bijection the single-level path uses, and `C3D_TexLoadImage` per level.
- *
- * Cost: three level-0-sized scratch buffers on the MAIN heap (CPU side; not LINEAR), capped at 256² so a
- * level's texture set cannot blow the heap: 3 × 256 KB = 768 KB total, allocated on first use. The texture
- * itself costs ~33 % more LINEAR, which is what `linFreeKB` in the upload census is there to report. */
-#define C3D_MIP_MAX_TEXELS  (256u * 256u)
-#define C3D_MIP_MAX_DIM     256u
-static uint32_t *s_mip_l0, *s_mip_l1, *s_mip_tile;
-static size_t    s_mip_cap;          /* texels the three scratch buffers hold */
-static int       s_nmipchain;        /* textures uploaded WITH a chain (the census reports it) */
-
-static int c3d_mip_scratch(size_t ntexels)
-{
-    if (s_mip_cap >= ntexels) return 1;
-    free(s_mip_l0); free(s_mip_l1); free(s_mip_tile);
-    s_mip_l0 = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
-    s_mip_l1 = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
-    s_mip_tile = (uint32_t *) malloc(ntexels * sizeof(uint32_t));
-    s_mip_cap = (s_mip_l0 && s_mip_l1 && s_mip_tile) ? ntexels : 0;
-    if (!s_mip_cap) {
-        free(s_mip_l0); free(s_mip_l1); free(s_mip_tile);
-        s_mip_l0 = s_mip_l1 = s_mip_tile = NULL;
-        return 0;
-    }
-    return 1;
-}
-
-static int c3d_mip_build(C3dTex *t, const uint32_t *src, uint32_t pw, uint32_t ph)
-{
-    const uint32_t w = (uint32_t) t->w, h = (uint32_t) t->h;
-    uint32_t x, y;
-    int lv, maxlevel = C3D_TexCalcMaxLevel(pw, ph);
-    if (!c3d_mip_scratch((size_t) pw * ph)) return 0;
-    for (y = 0; y < ph; y++)
-        for (x = 0; x < pw; x++)
-            s_mip_l0[y * pw + x] = src[(y % h) * w + (x % w)]; /* wrap into the pad, like c3d_tile_rgba8's clamp */
-    if (!C3D_TexInitMipmap(&t->tex, (u16) pw, (u16) ph, GPU_RGBA8)) return 0;
-    for (lv = 0; lv <= maxlevel; lv++) {
-        const uint32_t lw = pw >> lv, lh = ph >> lv, box = 1u << lv, nn = box * box;
-        const uint32_t *lin = s_mip_l0;
-        if (lv > 0) {
-            uint32_t lx, ly, bx, by;
-            for (ly = 0; ly < lh; ly++)
-                for (lx = 0; lx < lw; lx++) {
-                    uint32_t ar = 0, ag = 0, ab = 0, aa = 0;
-                    for (by = 0; by < box; by++)
-                        for (bx = 0; bx < box; bx++) {
-                            uint32_t c = s_mip_l0[(ly * box + by) * pw + (lx * box + bx)];
-                            ar += c & 0xffu; ag += (c >> 8) & 0xffu;
-                            ab += (c >> 16) & 0xffu; aa += (c >> 24) & 0xffu;
-                        }
-                    s_mip_l1[ly * lw + lx] = (ar / nn) | ((ag / nn) << 8) | ((ab / nn) << 16) | ((aa / nn) << 24);
-                }
-            lin = s_mip_l1;
-        }
-        c3d_tile_rgba8(lin, s_mip_tile, lw, lh, lw, lh);
-        C3D_TexLoadImage(&t->tex, s_mip_tile, GPU_TEXFACE_2D, lv);
-    }
-    C3D_TexFlush(&t->tex);
-    t->hasmips = 1; t->maxlevel = maxlevel;
-    s_nmipchain++;
-    return 1;
-}
-
-
 /* Set for the duration of the texture self-test's create: the self-test must be able to upload a
  * texture with NO seam armed. */
 static int s_tex_upload_force;
@@ -1040,76 +909,35 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
         }
         return -1;
     }
-    t->hasmips = 0; t->maxlevel = 0;
-    {
-        extern int g_cfg_nativemip;
-        int built = 0;
-        if (g_cfg_nativemip) {
-            if (pw < 8 || ph < 8 || (size_t) pw * ph > C3D_MIP_MAX_TEXELS) {
-                /* Over the chain cap (or too small to have a level 1 worth building): stay single-level and
-                 * say so ONCE, so "the chain did not help" and "the chain was never built here" stay
-                 * distinguishable — the vault pattern this port keeps re-learning. */
-                static int s_cap_logged;
-                if (s_cap_logged++ == 0) {
-                    char line[128];
-                    snprintf(line, sizeof line, "[tgfx3ds] natmipchain: %dx%d over the %ux%u cap - single level",
-                             t->w, t->h, (unsigned) C3D_MIP_MAX_DIM, (unsigned) C3D_MIP_MAX_DIM);
-                    plat3dsBootLog(line);
-                }
-            } else {
-                built = c3d_mip_build(t, src, (uint32_t) pw, (uint32_t) ph);
-                if (built) {
-                    static int s_chain_logged;
-                    if (s_chain_logged++ == 0) {
-                        char line[128];
-                        snprintf(line, sizeof line, "[tgfx3ds] natmipchain: %dx%d -> %dx%d levels 0..%d build OK",
-                                 t->w, t->h, pw, ph, t->maxlevel);
-                        plat3dsBootLog(line);
-                    }
-                } else {
-                    static int s_cfail_logged;
-                    if (s_cfail_logged++ == 0)
-                        plat3dsBootLog("[tgfx3ds] natmipchain: C3D_TexInitMipmap FAILED (linear heap) - single level");
-                }
-            }
-        }
-        if (!built) {
-            if (!c3d_texpool_admit(&t->tex, pw, ph, GPU_RGBA8, (size_t) pw * ph * 4)) {
-                /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
-                 * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
-                 * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
-                static int s_oom_logged;
-                if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
-                s_texpool_oom++;
-                c3d_ret_shed();
-                return 0;
-            }
-            c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
-                           (uint32_t) pw, (uint32_t) ph);
-        }
+    if (!c3d_texpool_admit(&t->tex, pw, ph, GPU_RGBA8, (size_t) pw * ph * 4)) {
+        /* OOM on the LINEAR heap. The reference for this failure mode is CLAUDE.md's texture-OOM
+         * note (C3D_TexInit failing under FCRAM pressure is a real, observed 3DS state): leave the
+         * handle GPU-less so the draw skips it (an N64 missing texture is a no-show, not garbage). */
+        static int s_oom_logged;
+        if (s_oom_logged++ == 0) plat3dsBootLog("[tgfx3ds] tex: C3D_TexInit FAILED (linear heap) - draw will skip");
+        s_texpool_oom++;
+        c3d_ret_shed();
+        return 0;
     }
+    c3d_tile_rgba8(src, (uint32_t *) t->tex.data, (uint32_t) t->w, (uint32_t) t->h,
+                   (uint32_t) pw, (uint32_t) ph);
     /* Sampler policy mirrors the GL arm's default (tgfx_gl.c): bilinear magnification and a
      * repeat wrap. ★ The per-draw G_TF_POINT bit (TGFX_MF_TEX_POINT) is a MATERIAL flag and the
      * sampler is a TEXTURE property, so the value stamped here is only the DEFAULT every draw
-     * inherits — the per-draw half is asserted at the bind site (`nativepoint 1`, 3DS-6 iter 181)
-     * for the same reason the wrap pair and the LOD ceiling are. It was measured inert at the HUD's
+     * inherits — the per-draw half is asserted at the bind site (3DS-6 iter 181)
+     * for the same reason the wrap pair is. It was measured inert at the HUD's
      * 2x magnification (iter 82); the lever exists because MINIFICATION is the regime where the two
      * filters differ by a whole high-pass octave (iter 180 hp ratio 0.611), and the vault's
      * `fast3d-cache-node-default-sampler-is-a-no-op-before-upload` is the hazard being avoided by
      * setting this AFTER C3D_TexInit (before the upload the param block does not exist). */
     C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
-    /* ★ 3DS-6 (iter 135) — the MIP FILTER, set at create because the param word must be complete before
-     * the first `C3D_TexBind` copies it to the command list. The per-draw half is the LOD RANGE
-     * (`tex.maxLevel` at the bind site): this line says "when a chain is sampled, blend between levels
-     * bilinearly"; the bind site says "which level is the ceiling for THIS draw". */
-    if (t->hasmips) C3D_TexSetFilterMipmap(&t->tex, GPU_LINEAR);
     C3D_TexSetWrap(&t->tex, GPU_REPEAT, GPU_REPEAT);
     t->pw = pw; t->ph = ph;
     t->us = (float) t->w / (float) pw;
     t->vs = (float) t->h / (float) ph;
     t->ok = 1;
     tgfx_resid_set_bytes(TGFX_RK_TEX, c3d_tex_slot(t), TGFX_HEAP_GPU,
-                         c3d_texpool_price(pw, ph, 4, t->hasmips ? t->maxlevel : 0));
+                         c3d_texpool_price(pw, ph, 4));
     /* FCRAM census: the LINEAR heap is where every one of these lives, and the whole reason the
      * upload is gated on a consuming seam is that a level decodes hundreds of them. One line every
      * 128 uploads is enough to answer "what does arming a native texture seam cost" without
@@ -1118,8 +946,8 @@ static int c3d_tex_upload(C3dTex *t, const uint32_t *src)
         static int s_nup, s_nlog;
         if ((++s_nup % 128) == 0 || s_nlog++ == 0) {
             char line[160];
-            snprintf(line, sizeof line, "[tgfx3ds] tex: %d uploaded (%d with a mip chain), last %dx%d -> %dx%d, linFreeKB=%u",
-                     s_nup, s_nmipchain, t->w, t->h, pw, ph, (unsigned) (linearSpaceFree() / 1024));
+            snprintf(line, sizeof line, "[tgfx3ds] tex: %d uploaded, last %dx%d -> %dx%d, linFreeKB=%u",
+                     s_nup, t->w, t->h, pw, ph, (unsigned) (linearSpaceFree() / 1024));
             plat3dsBootLog(line);
         }
     }
@@ -1716,17 +1544,6 @@ typedef struct {
      * `4510566`; `port/fast3d/gfx_citro3d.cpp:2616-2633`). `zero_cov` records that this plan carries
      * the discard so `tgfx_c3d_hw_selftest` can assert it is on EVERY blended plan. */
     int zero_cov;
-    /* ★ 3DS-6 (iter 135) — THE LOD BIT, CONSUMED. `TGFX_MF_NO_MIP` is the material's mirror of the
-     * reference's per-draw `rdp.tex_lod` (turok_gfx.h:229-236): the reference samples the MIP CHAIN for
-     * an MM16RGBA section and level 0 for everything else (geometry.c:903-906 + gfx_pc.cpp:3200). It is
-     * resolved here for the same reason as the wrap pair (replay must not read live material state) and
-     * it is expressed at the bind site as the texture's LOD ceiling (`maxLevel`), because the ceiling is a
-     * property of the shared C3D_Tex object and has to be re-asserted per draw. When the upload built no
-     * chain (`nativemip 0`, the shipped default) every texture's `maxLevel` is 0 from `C3D_TexInit`, so
-     * both classes of draw still sample level 0 and this field is inert — measured behaviour-neutral
-     * (iter 135: capture `cmp`-identical to iter 134's). Population it drives: 1–24 of 60 world draws per
-     * frame, one class (`cc=12 flags=0x5`, the world's MM16RGBA sections). */
-    int mip;            /* 1 = the reference samples mips for this draw (NO_MIP clear) */
 } C3dMatPlan;
 
 /* One TEV stage from one N64 cycle: c[4] = {a,b,c,d} raw selectors, `alpha` picks the classifier.
@@ -1745,21 +1562,11 @@ typedef struct {
  * When the material DOES carry TEX1 the selector stays on unit 1, which is the honest mapping until
  * 3DS-4 grows a second tile upload; no native seam sets the flag today (only onscrn.c's HUD does, and
  * S10 is not native on this backend), so this cannot silently substitute one texture for another. */
-/* ★ 3DS-6 (iter 169) — THE TWO REGISTER-SOURCE LEVERS (see the block in port/src/config.c). `cyc` is the
- * N64 cycle index; the reference's divergences are cycle-1-specific or alpha-pipe-specific, so the
- * planner has to know which it is building. Both levers mirror the Fast3D 3DS arm's env chain
- * (gfx_citro3d.cpp:662-668 `tevSrc`, :824 `buildTev` first pass) and are inert at 0. */
-static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, int have_tex1, int cyc)
+static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, int have_tex1)
 {
     int cls[4], i;
     int do_single, do_multiply, do_mix;
     int func, *fsrc, *fop, *fconst;
-    extern int g_cfg_nativeshadeprev, g_cfg_nativeaprimshade;
-    /* 1 = this stage's SHADE operand should read the cycle-0 result instead of the interpolant. */
-    const int shade_as_prev = (g_cfg_nativeshadeprev && cyc >= 1);
-    /* 1 = the alpha pipe's PRIMITIVE operand should read the interpolated shade alpha instead of the
-     * PRIM constant (cc=13's opaque-fine / translucent-divergent case). */
-    const int aprim_as_shade = (g_cfg_nativeaprimshade && alpha);
 
     for (i = 0; i < 4; i++) cls[i] = alpha ? c3d_cls_a(c[i]) : c3d_cls_rgb(c[i]);
     /* `cls[i] == C3D_S_CZERO` in the C slot is the do_single form (gfx_cc.cpp: c[..][2]==SHADER_0). */
@@ -1790,13 +1597,9 @@ static void c3d_plan_stage(C3dTevStage *s, const unsigned char c[4], int alpha, 
                 case C3D_S_TEX1: srcc = have_tex1 ? GPU_TEXTURE1 : GPU_TEXTURE0;
                                  if (!alpha && (c[k] == G_CCMUX_TEXEL1_ALPHA)) op = GPU_TEVOP_RGB_SRC_ALPHA;
                                  break;
-                case C3D_S_PRIMARY: srcc = shade_as_prev ? GPU_PREVIOUS : GPU_PRIMARY_COLOR; break;
+                case C3D_S_PRIMARY: srcc = GPU_PRIMARY_COLOR; break;
                 case C3D_S_PREV:    srcc = GPU_PREVIOUS; break;
                 case C3D_S_CPRIM:
-                    if (aprim_as_shade) { srcc = GPU_PRIMARY_COLOR; break; }
-                    srcc = GPU_CONSTANT;
-                    /* fall through to the shared constant folding below */
-                    /* FALLTHROUGH */
                 case C3D_S_CENV: case C3D_S_CLIT: case C3D_S_CZERO:
                     srcc = GPU_CONSTANT;
                     if (cl == C3D_S_CZERO) op = alpha ? GPU_TEVOP_A_ONE_MINUS_SRC_ALPHA
@@ -1881,32 +1684,6 @@ static int c3d_sel_rgb_uses_shade_alpha(const unsigned char sel[16], int ncyc)
     return 0;
 }
 
-/* ★ 3DS-6 (iter 173) — THE REFERENCE'S `alphaUsesShade`, MIRRORED LITERALLY. `c3d_sel_alpha_uses_shade`
- * above asks the N64 question ("does the alpha pipe name the SHADE token") and that is the right question for
- * the faithful plan. The reference asks a different one, because gfx_pc.cpp:717-818 numbers each pipe's shared
- * inputs from the SAME starting id `SHADER_INPUT_1`, so its "SHADER_INPUT_1" resolves per PIPE: the shade in a
- * pipe that mentions only the shade, the PRIMITIVE in a pipe that mentions only the primitive. Its test at
- * gfx_citro3d.cpp:2266-2274 is therefore "the alpha pipe names ANY of {PRIMITIVE, SHADE, ENVIRONMENT}" — the
- * three tokens that share that numbering (see the alpha switch at gfx_pc.cpp:805-816) — and this function is
- * that test, including the same (a==b || c==0) reduction the reference itself applies before numbering
- * (gfx_pc.cpp:677-686, mirrored by c3d_plan_build): a reduced quad keeps only `d`, so a reduced `a`/`b`/`c`
- * cannot make the reference see a shared input even though it appeared in the raw selector word. */
-static int c3d_sel_alpha_uses_pipe_input(const unsigned char sel[16], int ncyc)
-{
-    int cyc, i;
-    for (cyc = 0; cyc < ncyc; cyc++) {
-        unsigned char al[4];
-        for (i = 0; i < 4; i++) al[i] = sel[cyc * 8 + 4 + i];
-        if (al[0] == al[1] || al[2] == G_ACMUX_0) { al[0] = al[1] = al[2] = G_ACMUX_0; }
-        for (i = 0; i < 3; i++)
-            if (al[i] == G_ACMUX_PRIMITIVE || al[i] == G_ACMUX_SHADE || al[i] == G_ACMUX_ENVIRONMENT)
-                return 1;
-        if (al[3] == G_ACMUX_PRIMITIVE || al[3] == G_ACMUX_SHADE || al[3] == G_ACMUX_ENVIRONMENT)
-            return 1;
-    }
-    return 0;
-}
-
 /* Append the fog stage (see the FOG block above). PICA INTERPOLATE(a,b,c) = (a-b)*c + b, so
  *   a = the fog COLOUR (the stage constant), b = PREVIOUS, c = the factor.
  * The factor's source is the whole decision: PRIMARY (op SRC_ALPHA) is per-vertex and free, while
@@ -1938,71 +1715,10 @@ static void c3d_plan_fog(C3dMatPlan *p, int mode)
     if (p->nstages > 6) p->over_budget = 1;
 }
 
-/* ★★★ 3DS-6 (iter 140) — WHERE THE FOG GOES: the reference mixes the fog into the TEXEL, before the
- * combiner, and this planner appended it AFTER the combiner. Fast3D does
- * `texel = mix(texel, vFog.rgb, vFog.a)` on the sampled texel0 and then feeds that value to the combiner
- * as its TEXEL0 input (port/fast3d/gfx_opengl.cpp:533-537), for both cycles; its own cycle-0 output is
- * still `COMBINED`/PREVIOUS. So for any combiner that post-multiplies the texel (every LIGHTED_TEXTURE /
- * TRILERP_MODULATERGB / MODULATE variant — TEXEL0*SHADE), the two arms differ by
- *     native - reference = f · C · (1 - shade)
- * i.e. the native over-mixes toward the fog colour by exactly the factor the combiner would have
- * attenuated it with. That is a mix toward a constant whose magnitude depends on the shade — the exact
- * shape measured in findings/3ds6-the-residual-is-a-contrast-loss-in-the-viewmodel-band.md §2 (a lift on
- * the dark/mid band, zero on the flat self-illum sky, which is the one combiner class where both agree).
- *
- * Expressing the reference on PICA: the fog becomes stage 0,
- *     INTERPOLATE(fog colour, TEXEL0, factor)  -> out = (C - t)·f + t = mix(t, C, f)
- * with alpha REPLACE(TEXEL0.a) (the mix must not touch alpha), and every LATER stage's TEXEL0 source reads
- * PREVIOUS instead — because on PICA the fogged texel is what the chain now holds. That is a pure
- * re-expression of the reference, not a new decision: it is the same stage, the same factor channel and
- * the same constant, only placed where the reference places it.
- *
- * KNOWN LIMIT, written down rather than half-solved: a plan whose SECOND cycle re-reads TEXEL0 after the
- * first cycle also consumed it would get the FIRST CYCLE's output there (PREVIOUS is the immediately
- * preceding stage), not the fogged texel the reference would give it. Every combiner Turok publishes
- * reaches its second cycle through COMBINED/PREVIOUS (the `_PASS2` / MODULATE families), so this does not
- * arise in the measured frame; the census counts the draws it is applied to so a future combiner cannot
- * silently rely on it. Levered off by default (`turok.cfg nativefogpre`), because the reference-shaped
- * hypothesis has to be an arm before it is a default. */
-static void c3d_plan_fog_first(C3dMatPlan *p)
-{
-    C3dTevStage fog;
-    int i, k, at = -1;
-    if (p->fog_stage < 0 || p->fog_stage >= p->nstages) return;
-    /* WHERE, exactly: immediately after the first combiner stage that READS the texel. Not before it —
-     * that was this function's first form and it REGRESSED the frame (mae 6.05 -> 9.37): a stage that
-     * reads TEXEL0 *and* TEXEL1 together (TRILERP / MULTIBIT's texel lerp, which cc=12 is built on)
-     * would have had its TEXEL0 operand rewritten to PREVIOUS and lost the second texture entirely. The
-     * fog belongs to the texel the combine actually uses, so it goes after the stage that produced it. */
-    for (i = 0; i < p->fog_stage && at < 0; i++) {
-        for (k = 0; k < 3; k++) {
-            if (p->st[i].rgb_src[k] == GPU_TEXTURE0 || p->st[i].a_src[k] == GPU_TEXTURE0) { at = i; break; }
-        }
-    }
-    if (at < 0) return;                        /* no stage reads a texel: leave the stage where it is */
-    fog = p->st[p->fog_stage];
-    for (i = p->fog_stage; i < p->nstages - 1; i++) p->st[i] = p->st[i + 1];
-    p->nstages--;
-    for (i = p->nstages; i > at + 1; i--) p->st[i] = p->st[i - 1];
-    fog.rgb_src[1] = GPU_PREVIOUS;             /* b = the value the texel stage produced (was PREVIOUS) */
-    fog.a_src[0]   = GPU_PREVIOUS;             /* the mix leaves alpha alone: alpha = the texel stage's */
-    p->st[at + 1] = fog;
-    p->nstages++;
-    p->fog_stage = at + 1;
-    /* Every stage AFTER the fog now reads the fogged value where it used to read the raw texel. */
-    for (i = at + 2; i < p->nstages; i++) {
-        for (k = 0; k < 3; k++) {
-            if (p->st[i].rgb_src[k] == GPU_TEXTURE0) p->st[i].rgb_src[k] = GPU_PREVIOUS;
-            if (p->st[i].a_src[k]   == GPU_TEXTURE0) p->st[i].a_src[k]   = GPU_PREVIOUS;
-        }
-    }
-}
-
 /* Full plan for a material. `sel` = the 16 raw selectors (g_turok_cc_selectors[combine]).
- * `fog_mode`: 0 = no fog stage, 1 = per-vertex factor, 2 = per-draw factor (see c3d_plan_fog).
- * `fog_pre`: place the fog stage before the combiner (see c3d_plan_fog_first). */
+ * `fog_mode`: 0 = no fog stage, 1 = per-vertex factor, 2 = per-draw factor (see c3d_plan_fog). */
 static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], int two_cyc,
-                          int dp_test, int dp_write, int dp_cmp, int fog_mode, int fog_pre,
+                          int dp_test, int dp_write, int dp_cmp, int fog_mode,
                           int dp_srcprim, TGfxZMode dp_zmode,
                           C3dMatPlan *p)
 {
@@ -2038,9 +1754,9 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
          * folded constant instead of assuming it. */
         if (rgb[0] == rgb[1] || rgb[2] == G_CCMUX_0) { rgb[0] = rgb[1] = rgb[2] = G_CCMUX_0; }
         if (al[0] == al[1] || al[2] == G_ACMUX_0)    { al[0] = al[1] = al[2] = G_ACMUX_0; }
-        c3d_plan_stage(s, rgb, 0, have_tex1, cyc);
+        c3d_plan_stage(s, rgb, 0, have_tex1);
         {   const int rgb_collide = s->const_collide;
-            c3d_plan_stage(s, al, 1, have_tex1, cyc);
+            c3d_plan_stage(s, al, 1, have_tex1);
             /* ★ Two-constant mix split. The do_mix form (A-B)*C+B with A and B two DISTINCT
              * material constants (PRIM/ENV) cannot live in one PICA stage: the stage has ONE
              * constant register, first-wins, so it evaluated (A-A)*C+A — measured as the boss
@@ -2182,23 +1898,6 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     if (fog_mode && (c3d_sel_rgb_uses_shade_alpha(sel, ncyc)
                      || (c3d_plan_alpha_consumed(p) && c3d_sel_alpha_uses_shade(sel, ncyc))))
         fog_mode = 2;
-    /* ★ 3DS-6 (iter 173) — `nativefogref 1`: the REFERENCE's lane, applied verbatim (see
-     * c3d_sel_alpha_uses_pipe_input for why it is a different predicate, and config.c's block for the
-     * measurement that makes it an arm). The reference's `alphaUsed` is `stUseAlpha | opt_texture_edge |
-     * opt_alpha_threshold`; its other two terms are read from the material key rather than from `p->at_en`
-     * because this planner forces `at_en` for the 3DS-5(c) zero-coverage discard, which the reference does
-     * NOT count as alpha consumption — testing `p->at_en` here would put every blended draw on the flat
-     * lane and measure the merge of two rules instead of this one. */
-    { extern int g_cfg_nativefogref;
-      if (g_cfg_nativefogref && fog_mode == 1) {
-          const int ref_alpha_used =
-              p->blend
-              || (m->key.flags & TGFX_MF_ALPHA_MASK)
-              || m->key.render == TGFX_RM_TEX_EDGE
-              || m->key.render == TGFX_RM_TEX_EDGE_NODEPTH
-              || m->key.render == TGFX_RM_FOG_SHADE_A_TEX_EDGE;
-          if (ref_alpha_used && c3d_sel_alpha_uses_pipe_input(sel, ncyc)) fog_mode = 2;
-      } }
     /* Fog applies to the FINAL combiner RGB in both PC arms - Fast3D's generated
      * shader mixes after the cycles (gfx_opengl.cpp: 'mix(texel.rgb, vFog.rgb,
      * vFog.a)' with texel = the combiner result) and the native GL shader does
@@ -2210,7 +1909,6 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * its output variable for the texture sample; the independent review
      * caught it by reading both PC implementations.) */
     c3d_plan_fog(p, fog_mode);
-    if (fog_pre) c3d_plan_fog_first(p);
     if (p->nstages > 6) p->over_budget = 1;
     /* ★ 3DS-6 (iter 130) — the wrap pair, resolved here for the same reason as everything else in this
      * plan: replay must not read live material state (see the C3dMatPlan.wrap_s comment). */
@@ -2218,9 +1916,6 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
                             (m->key.flags & TGFX_MF_CLAMP_S)  ? 1 : 0);
     p->wrap_t = c3d_wrap_of((m->key.flags & TGFX_MF_MIRROR_T) ? 1 : 0,
                             (m->key.flags & TGFX_MF_CLAMP_T)  ? 1 : 0);
-    /* ★ 3DS-6 (iter 135) — the LOD bit, resolved here for the same reason as the wrap: replay must not
-     * read live material state. See the field comment for why this is recorded-only on this backend. */
-    p->mip = (m->key.flags & TGFX_MF_NO_MIP) ? 0 : 1;
     /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE COMPARE FUNCTION WAS INVERTED. Resolved here so the plan owns
      * it (see the `depth_func` field comment for the measurement). The port's rule is the Fast3D 3DS
      * backend's: no compare → ALWAYS; otherwise LESS, because the depth buffer is cleared to FAR = 1.0 and
@@ -2244,40 +1939,13 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
      * mechanism and therefore the parity-correct one, cf. mdk-sdl ad997c4f, which chose
      * the distance-proportional pull where its oracle offered one.) */
     p->depth_zoff = (dp_zmode == TGFX_ZMODE_DEC) ? 1.0f - 0.0015f : 1.0f;
-    /* ★★★ 3DS-6 ROOT CAUSE (iter 128) — THE GPU MUST NOT CULL THE NATIVE WORLD.
-     * This used to be `(flags & TGFX_MF_CULL_BACK) ? GPU_CULL_BACK_CCW : GPU_CULL_NONE`, reasoning that
-     * "the native mesh is submitted with the game's own winding, so the GPU culls" and that trusting the
-     * PC-measured CULL_BACK bit on PICA is "the same decision, not a new one". MEASURED: it is not. Every
-     * other draw in this port leaves `C3D_CullFace(GPU_CULL_NONE)` — Fast3D culls in CLIP SPACE on the CPU
-     * (`gfx_pc.cpp:1911-1944`, the screen-space cross product) precisely because the 3DS transform does not
-     * preserve PICA's winding convention (`gfx_citro3d.cpp:3321`, "Fast3D handles winding"). A GPU cull face
-     * on the native arm therefore rejects the world's FRONT faces: probe mode 10 (the world's own draws, the
-     * SHIPPED plan state, TEV forced to REPLACE(TEXTURE0)) renders a frame pixel-identical to the failing arm
-     * — 485 colours, one flat fill — while the same draws with cull+depth relaxed paint the world's whole
-     * 79 % silhouette (mode 9). Culling is the eraser, not the TEV chain.
-     * The material's CULL_BACK bit stays recorded (it is the PC arm's ground truth) but is a CPU-side decision
-     * for a future native CPU cull stage; until that exists the GPU is told NONE, exactly like every other
-     * draw path in this port. */
-    /* ★★★ 3DS-6 (iter 133) — THE ATTRIBUTION ABOVE IS UNMEASURED, AND THE ONE MEASUREMENT IT RESTS ON IS
-     * CONFOUNDED. Iter 127 read "mode 7 (cull relaxed, depth on) paints nothing / mode 8 (cull AND depth
-     * relaxed) paints the world" as "depth is the eraser, cull is innocent" — but iter 128 then found the
-     * plan's depth compare was inverted (GEQUAL against a FAR-cleared buffer), under which NOTHING paints
-     * whatever cull says. So mode 7's blank frame is fully explained by the compare alone, and the cull has
-     * never actually been tested on the shipped (L E S S, colour-writing) plan. The PC arm already decided
-     * this question the other way: `tgfx_gl.c:2540-2560` ENABLES GL_CULL_FACE/GL_BACK/GL_CCW from the same
-     * `TGFX_MF_CULL_BACK` bit (finding `p1-cull-back-is-published-and-never-consumed.md`), i.e. the reference
-     * draws strictly fewer triangles than this arm does. Both windings are therefore ARMS, not guesses:
-     * PICA's window space may or may not share GL's post-y-flip convention, so both orientations are ARMS
-     * (`GPU_CULL_BACK_CCW` keeps CCW-appearing triangles, `GPU_CULL_FRONT_CCW` keeps CW ones — citro3d has
-     * no BACK_CW, it is the same rule spelled the other way) measured against `natcull 0` on the same frame.
-     * Whichever keeps the world AND lowers mae is the parity rule; the other is recorded as refuted.
-     * Default 0 = byte-identical to the arm every earlier 3DS-6 number was taken on. */
-    {   extern int g_cfg_natcull;
-        const int want = (m->key.flags & TGFX_MF_CULL_BACK) ? 1 : 0;
-        if (!want || g_cfg_natcull == 0)                     p->cull = GPU_CULL_NONE;
-        else if (g_cfg_natcull == 1)                          p->cull = (int) GPU_CULL_BACK_CCW;
-        else                                                  p->cull = (int) GPU_CULL_FRONT_CCW;
-    }
+    /* The GPU does not cull native draws. Fast3D culls in clip space on the CPU because the 3DS
+     * transform does not preserve PICA's winding convention, and a GPU cull face with the wrong winding
+     * removes the world's front faces. The material's CULL_BACK bit stays recorded (the PC arm consumes
+     * it). Back-face culling the CULL_BACK draws with GPU_CULL_BACK_CCW was measured pixel-identical, so
+     * the divergence costs rasterisation, not fidelity
+     * (vault: turok/findings/3ds6-the-cull-divergence-is-real-and-not-the-residual). */
+    p->cull = GPU_CULL_NONE;
 }
 
 /* Do two blocks of `nwords` 32-bit words differ in any bit? The shadow tests of the native apply:
@@ -2317,9 +1985,8 @@ void tgfx_mat_invalidate(void) { s_st.valid = 0; s_applied_nstages = -1; }
  * sentinels are overwritten with the real plan values on the next c3d_mat_apply. */
 void tgfx_mat_invalidate_depth(void) { s_st.dtest = -1; s_st.dzoff = -1.0f; }
 
-/* Cull-only invalidation. setupPipeline() sets C3D_CullFace(GPU_CULL_NONE) directly every frame; at the
- * default native plan cull (also NONE) the shadow already matches and this is a no-op in practice, but it
- * is what keeps a `natcull 1/2` build from inheriting NONE while the shadow still says back-face. */
+/* Cull-only invalidation. setupPipeline() sets C3D_CullFace(GPU_CULL_NONE) directly every frame; the
+ * native plans also cull NONE, so the next native draw re-asserts the same value. */
 void tgfx_mat_invalidate_cull(void) { s_st.cull = -1; }
 
 /* Alpha-test-only invalidation: the depth-clear quad writes C3D_AlphaTest(false) directly, so the shadow's
@@ -2392,32 +2059,12 @@ static uint32_t c3d_stage_const(const C3dMatPlan *p, int idx, const TGfxMaterial
 static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m, int fog_alpha)
 {
     int i, any_stage = 0;
-    /* ★ 3DS-6 (iter 143) — STAGE ABLATION. `nativestagepass n` (1..6) replaces the (n-1)-th stage of the
-     * chain with its own input (REPLACE(PREVIOUS) on both pipes — the SAME neutralisation the tail
-     * pass-through below uses), so "which stage owns this residual" becomes one boot per stage instead of
-     * combiner algebra. The override is applied to a COPY of the stage, so the plan, the census and every
-     * other arm are untouched; only what is written to the TEV changes. Stage 0's PREVIOUS is the TEV's
-     * own seed (the texture), which is exactly what a pass-through of the first stage should yield. */
-    extern int g_cfg_nativestagepass;
-    const int spass = g_cfg_nativestagepass;
     for (i = 0; i < 6; i++) {
         if (i >= p->nstages) break;
         {   const C3dTevStage *s = &p->st[i];
-            C3dTevStage sv;
             uint32_t sig[5];
             uint32_t cval;
-            int neutralised = (spass > 0 && spass <= 6 && i == spass - 1);
-            if (neutralised) {
-                sv = *s;
-                sv.rgb_func = sv.a_func = GPU_REPLACE;
-                sv.rgb_src[0] = sv.rgb_src[1] = sv.rgb_src[2] = GPU_PREVIOUS;
-                sv.a_src[0]   = sv.a_src[1]   = sv.a_src[2]   = GPU_PREVIOUS;
-                sv.rgb_op[0] = sv.rgb_op[1] = sv.rgb_op[2] = GPU_TEVOP_RGB_SRC_COLOR;
-                sv.a_op[0]   = sv.a_op[1]   = sv.a_op[2]   = GPU_TEVOP_A_SRC_ALPHA;
-                sv.rgb_const = sv.a_const = C3D_S_UNSUP;   /* a pass-through reads no constant */
-                s = &sv;
-            }
-            cval = neutralised ? 0xFFFFFFFFu : c3d_stage_const(p, i, m, fog_alpha);
+            cval = c3d_stage_const(p, i, m, fog_alpha);
 
             /* Signature of the stage's EFFECTIVE state (funcs, sources, ops, constant rank). */
             sig[0] = (uint32_t) (s->rgb_func | (s->a_func << 8));
@@ -2465,9 +2112,8 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m, int fog_al
      * writes only stage 0 gets multiplied by whatever unit 0 happened to hold (the scene's last
      * texture) before it reaches the framebuffer. Measured: a REPLACE(prim 64,128,255) quad rendered
      * as the scene's own (80,80,64) fog-ish colour, i.e. the plan's stage was correct and the OUTPUT
-     * was not the plan's. The Fast3D arm never sees this because applyCmdState re-issues every stage
-     * of its shader; here the plan is the authority, so the tail of the chain is explicitly made a
-     * pass-through (REPLACE(PREVIOUS) on both pipes — the same neutralisation nativeProbeState uses).
+     * was not the plan's. The plan is the authority, so the tail of the chain is explicitly made a
+     * pass-through (REPLACE(PREVIOUS) on both pipes).
      * Only re-written when the shadow says the GPU may hold something else. */
     if (i < 6 && (s_applied_nstages < 0 || s_applied_nstages > i)) {
         for (; i < 6; i++) {
@@ -2561,7 +2207,7 @@ void tgfx_bind_material(const TGfxMaterial *m)
     if (m->key.combine >= TGFX_CC_COUNT) return;
     c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
                    s_dp_test, s_dp_write, s_dp_cmp,
-                   c3d_mat_wants_fog(m) ? 1 : 0, 0, s_dp_srcprim, s_dp_zmode, &p);
+                   c3d_mat_wants_fog(m) ? 1 : 0, s_dp_srcprim, s_dp_zmode, &p);
     c3d_mat_apply(&p, m, p.fog_alpha);
 }
 
@@ -2584,7 +2230,7 @@ void tgfx_c3d_mat_selftest(void)
             memset(&m, 0, sizeof m);
             m.key.combine = (uint16_t) comb;
             m.key.render = TGFX_RM_FOG_SHADE_A_OPA_SURF_RA;
-            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
+            c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, TGFX_ZMODE_OPA, &p);
             if (p.nstages > maxst) maxst = p.nstages;
             if (p.over_budget) over++;
             if (p.unsupported) ncoll++;
@@ -2621,7 +2267,7 @@ void tgfx_c3d_mat_selftest(void)
                  * alpha is SPOKEN FOR depends on whether the material consumes its alpha at all, so an
                  * opaque-only sweep cannot reach the branch it is meant to protect. */
                 m.key.render  = (uint16_t) rmx;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, 0, 0, TGFX_ZMODE_OPA, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 1, 0, TGFX_ZMODE_OPA, &p);
                 if (p.fog == 0) continue;
                 nfog++;
                 if (p.nstages > fmax) fmax = p.nstages;
@@ -2691,7 +2337,7 @@ void tgfx_c3d_hw_selftest(void)
                 memset(&m, 0, sizeof m);
                 m.key.combine = (uint16_t) comb;
                 m.key.render  = (uint16_t) rm;
-                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
+                c3d_plan_build(&m, g_turok_cc_selectors[comb], two, 1, 1, 1, 0, 0, TGFX_ZMODE_OPA, &p);
                 if (!p.blend) continue;
                 nblend++;
                 if (p.zero_cov) ndisc++;
@@ -2708,7 +2354,7 @@ void tgfx_c3d_hw_selftest(void)
         memset(&m, 0, sizeof m);
         m.key.combine = TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2;   /* id 0: the species/particle combine */
         m.key.render  = TGFX_RM_XLU_SURF;
-        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, 0, 0, TGFX_ZMODE_OPA, &p);
+        c3d_plan_build(&m, g_turok_cc_selectors[TGFX_CC_SELFILLUM_PSEUDO_SHADEALPHA_PASS2], 0, 1, 1, 1, 0, 0, TGFX_ZMODE_OPA, &p);
         tgfx_mat_invalidate();
         c3d_mat_apply(&p, &m, p.fog_alpha);       /* first apply: fills the shadow */
         w0 = s_wr_tev + s_wr_state;
@@ -2921,21 +2567,12 @@ static void c3d_native_upload(const float uvx[3][4], const float tgv[2][4],
         s_unif_dirty |= s_ubit[C3D_UB_LIGHTS];
         memcpy(s_upl_lights, lights, sizeof s_upl_lights);
     }
-    /* ★ 3DS-6 (iter 153) — FOG-FACTOR SCALE, folded into the uniform that already carries the factor.
-     * Multiplying BOTH terms of the pair by s scales the shader's factor by s whatever the arm, with no
-     * shader change and no change to the clamp: s=1 is an exact identity (100 = shipped). */
-    { extern int g_cfg_nativefogscale, g_cfg_nativefogwinv;
-      const float fs = (float) ((g_cfg_nativefogscale > 0) ? g_cfg_nativefogscale : 100) * 0.01f;
-      /* ★ 3DS-6 (iter 165): the pair sent depends on the ARM, because the two arms consume different
-       * depth units. Shipped (`fogwinv 0`): the shader keeps the remapped z/w and reads (2*fm, fm+fo) —
-       * the fold that makes 2*fm*z'/w + (fm+fo) equal the reference's fm*(z/w) + fo. Lever
-       * (`fogwinv 1`): the shader un-remaps to the raw clip z and needs the RAW pair, since its rule is
-       * a substitution on the reciprocal (INT16_MAX) that no linear fold can carry. Both carry the same
-       * `nativefogscale` factor, so the scale lever stays orthogonal to this one. */
-      float f0 = g_cfg_nativefogwinv ? fs * fog_mul : 2.0f * fs * fog_mul;
-      float f1 = g_cfg_nativefogwinv ? fs * fog_off : fs * (fog_mul + fog_off);
+    /* The shader keeps the remapped z/w and reads (2*fm, fm+fo): the fold that makes
+     * 2*fm*z'/w + (fm+fo) equal the reference's fm*(z/w) + fo. */
+    { float f0 = 2.0f * fog_mul;
+      float f1 = fog_mul + fog_off;
       int bools = (uv_quant ? 1 : 0) | (texgen_en ? 2 : 0) | (light_en ? 4 : 0)
-                | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0)
+                | (fog_en ? 8 : 0) | (eye3d ? 32 : 0)
                 | (light_en > 1 ? 64 : 0);   /* light_en: 1 = one directional light, 2 = more */
       if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
           C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.fogv] = FVec4_New(f0, f1, 0.0f, 0.0f);
@@ -2950,25 +2587,11 @@ static void c3d_native_upload(const float uvx[3][4], const float tgv[2][4],
           c3d_bool_put(s_nat_u.light_more, light_en > 1);
           s_unif_dirty |= 1u << C3D_UB_BOOL;
       }
-      if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16)) {
-          c3d_bool_put(s_nat_u.fogwinv, g_cfg_nativefogwinv);
-          s_unif_dirty |= 1u << C3D_UB_BOOL;
-      }
       if (!s_upl_valid || (bools & 32) != (s_upl_bools & 32)) {
           c3d_bool_put(s_nat_u.eye3d, eye3d);
           s_unif_dirty |= 1u << C3D_UB_BOOL;
       }
       s_upl_bools = bools; }
-    /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
-     * function is the ONLY place the native program's uniforms are written: the probe path and the world
-     * path therefore cannot disagree about it. OFF (the shipped default) is what a bool uniform already
-     * holds at draw time, so a play build's GPU state is unchanged by this line existing. */
-    { extern int g_cfg_nativeshade; static int s_shade = -1;
-      if (s_shade != (g_cfg_nativeshade ? 1 : 0)) {
-          c3d_bool_put(s_nat_u.shade_white, g_cfg_nativeshade);
-          s_unif_dirty |= 1u << C3D_UB_BOOL;
-          s_shade = g_cfg_nativeshade ? 1 : 0;
-      } }
     s_upl_valid = 1;
 }
 
@@ -3280,19 +2903,12 @@ void tgfx_c3d_native_eye(float dz, float dw)
  * retained per-mesh C3D_BufInfo in C3dMesh is now unused by the draw (kept: it is what proved the PICA
  * attribute layout in 3DS-3, and `bi_ok` is still the readiness gate). */
 
-void tgfx_draw_mesh(TGfxMesh m) {
-    /* The HAL's mesh-only draw has no MVP, so there is nothing to submit natively: the world path
-     * always arrives through tgfx_draw_mesh_mvp. Kept as the identity (a no-op) rather than a
-     * half-configured draw. */
-    (void)m;
-}
 
 /* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation. The C3D native draw is still
  * deferred (tgfx_native_draw_supported()==0), so there is no native shadow to drop yet; the
  * symbols are provided now so call sites in gfx_pc.cpp link on this target too. When the C3D
  * native material lands it must mirror tgfx_gl.c: clear the material key + program shadow. */
 /* (`tgfx_mat_invalidate` is defined next to the material shadow it drops, see 3DS-2 above.) */
-void tgfx_note_pipeline_lost(void) { tgfx_mat_invalidate(); }
 
 /* Native draw capability (S2): 0 on this backend until the LAST native transport exists. The world draw
  * itself is complete as of 3DS-3d (mesh/plan/uniforms/replay), but this single query also gates the sky
@@ -3496,7 +3112,6 @@ static C3dPlanSlot *s_plans;
 static int          s_nplans, s_capplans;
 static uint16_t     s_plan_tab[C3D_PLAN_MAX * 2];   /* open addressing over s_plans: slot + 1, 0 = empty */
 static uint32_t     s_plan_gen = 1;      /* a memo of another generation is dead */
-static uint32_t     s_plan_cfg;          /* the planner's cfg levers the pooled plans were built under */
 static C3dPlanMemo  s_dyn_pm;            /* the dynamic transport's previous plan */
 
 static void c3d_plan_pool_reset(void)
@@ -3506,22 +3121,17 @@ static void c3d_plan_pool_reset(void)
     s_plan_gen++;
 }
 
-/* The fog mode a draw of `m` asks of the planner: cfg `nativefog` (-1 = the material and the draw's
- * fog bits decide). */
+/* The fog mode a draw of `m` asks of the planner: the material and the draw's fog bits decide. */
 static int c3d_plan_fogm(const TGfxMaterial *m)
 {
-    extern int g_cfg_nativefog;
-    int fm = c3d_mat_wants_fog(m) ? 1 : 0;
-    if (g_cfg_nativefog >= 0) fm = g_cfg_nativefog;
-    return fm;
+    return c3d_mat_wants_fog(m) ? 1 : 0;
 }
 
 /* c3d_plan_build for a draw of `m` under the state published for it. */
 static void c3d_plan_build_now(const TGfxMaterial *m, int fogm, C3dMatPlan *p)
 {
-    extern int g_cfg_nativefogpre;
     c3d_plan_build(m, g_turok_cc_selectors[m->key.combine], s_cycle_2cyc,
-                   s_dp_test, s_dp_write, s_dp_cmp, fogm, g_cfg_nativefogpre ? 1 : 0,
+                   s_dp_test, s_dp_write, s_dp_cmp, fogm,
                    s_dp_srcprim, s_dp_zmode, p);
 }
 
@@ -3657,18 +3267,9 @@ void tgfx_c3d_native_frame_reset(void)
           s_rej_reported = s_nat_mat_rejects;
       } }
     s_nat_mat_count = 0;
-    {   /* No record names a pool slot here, so this is where the pool may be emptied: when it has
-         * outgrown C3D_PLAN_TRIM (fog fades mint keys every frame), and when a planner cfg lever
-         * differs from the value the pooled plans were built under (levers are set when the cfg is
-         * loaded at boot, never during a frame). */
-        extern int g_cfg_nativefogpre, g_cfg_nativeshadeprev, g_cfg_nativeaprimshade, g_cfg_nativefogref,
-                   g_cfg_natcull;
-        const uint32_t cfg = (g_cfg_nativefogpre ? 1u : 0u) | (g_cfg_nativeshadeprev ? 2u : 0u)
-                           | (g_cfg_nativeaprimshade ? 4u : 0u) | (g_cfg_nativefogref ? 8u : 0u)
-                           | ((uint32_t) g_cfg_natcull << 4);
-        if (cfg != s_plan_cfg || s_nplans > C3D_PLAN_TRIM) c3d_plan_pool_reset();
-        s_plan_cfg = cfg;
-    }
+    /* No record names a pool slot here, so this is where the pool may be emptied when it has
+     * outgrown C3D_PLAN_TRIM (fog fades mint keys every frame). */
+    if (s_nplans > C3D_PLAN_TRIM) c3d_plan_pool_reset();
     s_near_skip = 0; s_near_strad = 0;
     s_frame_draw = 0; s_noplan_log = 0;
 }
@@ -3771,7 +3372,7 @@ void tgfx_c3d_native_draw_2d(int on) { s_nd2d = on ? 1 : 0; }
  * #94 A/B); the saving is the skipped TexBind command traffic plus the
  * unconditional TexSetWrap/TexSetFilter writes this replaces. */
 static const void *s_bind0_tex;
-static int s_bind0_ws, s_bind0_wt, s_bind0_f, s_bind0_lvl;
+static int s_bind0_ws, s_bind0_wt, s_bind0_f;
 void tgfx_c3d_texbind_invalidate(void) { s_bind0_tex = NULL; }
 
 /* Explicit vertex-program ownership, shared by this backend and the replay in
@@ -3842,32 +3443,15 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     ti = (int) nm->mat.tex - 1;
     if (nm->mat.tex > TGFX_NULL) tgfx_c3d_tex_gpu(nm->mat.tex, &gtex, &us, &vs);
     if (gtex) {
-        /* Bind dedup: same texture + wrap + filter + LOD as the previous native draw means the
+        /* Bind dedup: same texture + wrap + filter as the previous native draw means the
          * GPU already holds this binding and the shared texture object already carries these
          * params (only this site writes them) - skip the re-assert and the TexBind entirely. */
         GPU_TEXTURE_FILTER_PARAM fbind = (nm->mat.key.flags & TGFX_MF_TEX_POINT)
                                      ? (GPU_TEXTURE_FILTER_PARAM) GPU_NEAREST
                                      : (GPU_TEXTURE_FILTER_PARAM) GPU_LINEAR;
-        int lvlbind = (ti >= 0 && ti < s_ntex && s_textures[ti].hasmips)
-                      ? (pl->mip ? s_textures[ti].maxlevel : 0) : -1;
         int bind_stale = (gtex != s_bind0_tex || pl->wrap_s != s_bind0_ws
-                          || pl->wrap_t != s_bind0_wt || (int) fbind != s_bind0_f
-                          || lvlbind != s_bind0_lvl);
+                          || pl->wrap_t != s_bind0_wt || (int) fbind != s_bind0_f);
         if (bind_stale) {
-        /* ★ 3DS-6 (iter 135) — THE PER-DRAW LOD RANGE (`TGFX_MF_NO_MIP` / `plan.mip`), asserted for the
-         * same reason as the wrap pair below and in the same place: the `C3D_Tex` object is shared by
-         * content hash across materials, so whichever sampler the LAST create or draw wrote is what this
-         * draw would otherwise get. `maxLevel` is the ceiling of the mip pyramid this draw may sample:
-         * the full chain when the reference samples mips here (`MM16RGBA` sections, plan.mip==1), level 0
-         * when it does not — which is exactly `min_filters[mipmaps ? MIPMAP_LINEAR : 0]` on the GL arm.
-         * A texture with no chain keeps `maxLevel == 0` from C3D_TexInit, so the two agree by construction
-         * and this block is inert on a build without `nativemip`.
-         * ★ BEFORE the bind, not after: `C3D_TexBind` copies the param word into the command list. */
-        if (ti >= 0 && ti < s_ntex && s_textures[ti].hasmips) {
-            C3dTex *ct = &s_textures[ti];
-            ct->tex.maxLevel = (u8) (pl->mip ? ct->maxlevel : 0);
-            if (pl->mip) C3D_TexSetFilterMipmap(&ct->tex, GPU_LINEAR);
-        }
         /* ★ 3DS-6 (iter 130) — re-assert THIS draw's wrap BEFORE the bind, because the parameter lives on
          * the shared (content-hash keyed) texture object and the previous draw may have left its own
          * there. Unconditional rather than deduped, exactly like the Fast3D arm's replay re-assert
@@ -3876,7 +3460,7 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
         C3D_TexSetWrap((C3D_Tex *) gtex, (GPU_TEXTURE_WRAP_PARAM) pl->wrap_s,
                                         (GPU_TEXTURE_WRAP_PARAM) pl->wrap_t);
         /* ★ 3DS-6 (iter 181) — THE PER-DRAW SAMPLER FILTER (`nativepoint 1`). Same site and same reason
-         * as the wrap pair directly above and the LOD ceiling above it: the filter is a property of the
+         * as the wrap pair directly above: the filter is a property of the
          * shared `C3D_Tex`, so the material's `TGFX_MF_TEX_POINT` cannot live at create time — whichever
          * draw wrote it last would own it. The reference resolves the bit per draw from `other_mode_h`
          * and re-applies it before its own bind (gfx_citro3d.cpp:1809-1814).
@@ -3898,7 +3482,7 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
         }
         C3D_TexBind(0, (C3D_Tex *) gtex);
         s_bind0_tex = gtex; s_bind0_ws = pl->wrap_s; s_bind0_wt = pl->wrap_t;
-        s_bind0_f = (int) fbind; s_bind0_lvl = lvlbind;
+        s_bind0_f = (int) fbind;
         }
     }
     /* ★ 3DS-7c — UNIT 1, the second TILE. Until now this backend bound unit 0 only, so a material that
@@ -3943,24 +3527,6 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
     if (gtex && ti >= 0 && ti < s_ntex) {
         if (s_textures[ti].pw > 0) bs = 0.5f / (float) s_textures[ti].pw;
         if (s_textures[ti].ph > 0) bt = 0.5f / (float) s_textures[ti].ph;
-        /* ★ 3DS-6 (iter 167) — THE HALF-TEXEL CENTRE CONVENTION, as a measured lever rather than an
-         * assumption. The two backends apply the SAME convention at DIFFERENT points in the pipeline
-         * (here: an f32 uniform added to an `s16` 10.5-fixed attribute; on GL: a uniform feeding a float
-         * fetch), so a systematic half-texel difference is possible and is invisible to every instrument
-         * spent so far (findings/3ds6-the-untouched-band-population-is-scatter-not-a-filter.md §7 — the
-         * remaining residual is a mean-preserving per-pixel scatter that SCALES WITH MAGNIFICATION, which
-         * is the signature of two samplers reading the same texture at slightly different texel
-         * POSITIONS). Value is TENTHS of a texel, added to both bias lanes; the unit is
-         * `tenths/10 * (1/pw)` because in this padded-normalised space one texel IS `1/pw`.
-         * ★ GATED on != 0 so the shipped arm is byte-identical: no arm that does not ask for this can
-         * move a bit (a literal `+= 0.0f` would still be exact in f32, but the guard makes that true by
-         * construction instead of by argument). */
-        {   extern int g_cfg_nativeuvbias;
-            if (g_cfg_nativeuvbias != 0) {
-                float dt = (float) g_cfg_nativeuvbias * 0.1f;   /* texels, tenths */
-                bs += dt / (float) s_textures[ti].pw;
-                bt += dt / (float) s_textures[ti].ph;
-            } }
     }
     /* ★ 3DS-7c — the 2-D (texrect twin) convention: NO half-texel centre bias. The interpreter builds a
      * texrect's four verts straight from the U10.2 coordinates and samples the texel corner
@@ -4346,14 +3912,9 @@ void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
 }
 
 /* ============================ dynamic geometry ============================ */
-/* A retained vertex pool is not needed by this backend: every dynamic consumer stages through
- * `tgfx_native_stage_dyn_state` (which COPIES into the frame pool) and replays through `tgfx_draw_dyn_mvp`.
- * These stay as the documented no-ops the HAL allows (a caller that allocates and then draws through
- * `tgfx_dyn_alloc` is using the PC-only immediate path, which has no C3D arm). */
-TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
-void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
-/* The shared dynamic submit (3DS-7c) lives below with the transport it belongs to, so the
- * immediate line entry above it can still route through it. */
+/* Every dynamic consumer stages through `tgfx_native_stage_dyn_state` (which COPIES into the frame
+ * pool) and replays through `tgfx_draw_dyn_mvp`. The shared dynamic submit (3DS-7c) lives below with
+ * the transport it belongs to. */
 static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int is2d);
 
@@ -4445,28 +4006,6 @@ static int c3d_expand_lines(const TGfxVtxDyn *v, int nv, const float *mp, float 
     return n;
 }
 
-void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px)
-{
-    /* HAL immediate entry. No game caller uses it (the automap stages through
-     * tgfx_native_stage_dyn_state so its lines replay at their DL marker, in order); it exists for the HAL
-     * contract, so the vertices are taken as already CLIP-SPACE (identity MVP), which is the only space
-     * an un-staged caller could be in without a matrix. Colour comes from the per-vertex shade, so the
-     * material is the same untextured PRIMITIVE one the map stages — with blend on and depth off, the
-     * state an `*_LINE` render mode carries (the map's own G_RM_AA_XLU_LINE). */
-    static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    TGfxMaterial m;
-    int n;
-    if (!s_nat_ready || !v || nv < 2) return;
-    n = c3d_expand_lines(v, nv, ident, width_px);
-    if (n < 3) return;
-    memset(&m, 0, sizeof m);
-    m.key.combine = (uint16_t) TGFX_CC_PRIMITIVE;
-    m.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;   /* blend on, depth off */
-    m.tex = TGFX_NULL; m.tex1 = TGFX_NULL;
-    m.env[0] = m.env[1] = m.env[2] = m.env[3] = 255;
-    m.tex_scale_s = m.tex_scale_t = 1.0f;
-    c3d_dyn_submit(s_lnv, n, &m, ident, 1);
-}
 /* ==================== the dynamic transport ====================
  *
  * A dynamic draw has no retained mesh: the game hands float vertices that change every frame. It shares
@@ -4604,8 +4143,8 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
 /* ★ 3DS-7c — the HAL's immediate 2-D path, mirroring tgfx_gl.c's `tgfx_2d_begin`/`emit_quad`: the caller
  * supplies N64 SCREEN PIXELS under the ortho that `tgfx_2d_begin(w,h)` declares, and the backend turns
  * each rect into the same screen-space quad the staged S10 consumer stages. (The game's HUD does NOT use
- * this path — it stages through `tgfx_native_stage_dyn_state` so its draws replay at their DL marker; these
- * exist for the HAL contract and for `tgfx_fullscreen_tint`.) */
+ * this path — it stages through `tgfx_native_stage_dyn_state` so its draws replay at their DL marker; the
+ * frame-clear bands below are its caller.) */
 static int s_2d_w = 320, s_2d_h = 240;
 void tgfx_2d_begin(int w, int h) { if (w > 0) s_2d_w = w; if (h > 0) s_2d_h = h; }
 static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
@@ -4634,15 +4173,11 @@ static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
     m.tex_q_s = 0.0f; m.tex_q_t = 0.0f;
     { int i; for (i = 0; i < 4; i++) memcpy(q[i].rgba, rgba, 4); }
     /* ★ P5 STEP 6 (iter 309) — `tgfx_draw_dyn_mvp` rejects a NULL `mp` (its top guard), so the old
-     * `(const float *) 0` here made every tgfx_2d_quad/tgfx_2d_fill a silent NO-OP on C3D. The
+     * `(const float *) 0` here made every tgfx_2d_fill a silent NO-OP on C3D. The
      * QUADS_NDC branch never reads `mp` (it uses its own identity), so pass an explicit identity to
      * satisfy the guard. This is what lets the P5 letterbox band clear reuse this fill path. */
     { static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
       tgfx_draw_dyn_mvp(q, 4, &m, ident, TGFX_PRIM_QUADS_NDC); }
-}
-void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
-                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
-    c3d_2d_quad(t, x, y, w, h, u0, v0, u1, v1, rgba, rm);
 }
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
     c3d_2d_quad(TGFX_NULL, x, y, w, h, 0.0f, 0.0f, 0.0f, 0.0f, rgba, rm);
@@ -4694,12 +4229,7 @@ static void c3d_stage_frame_clear_bands(void)
     memcpy(s_sc, sv_sc, sizeof sv_sc);
 }
 void tgfx_2d_end(void) { }
-void tgfx_fullscreen_tint(const uint8_t rgba[4]) { (void)rgba; }
 
 /* ============================ render targets / queries ============================ */
-TGfxRT tgfx_rt_create(int w, int h) { (void)w; (void)h; return TGFX_NULL; }
-void   tgfx_rt_bind(TGfxRT rt) { (void)rt; }
-TGfxTex tgfx_rt_texture(TGfxRT rt) { (void)rt; return TGFX_NULL; }
-int    tgfx_occlusion_visible(float sx, float sy, float depth) { (void)sx; (void)sy; (void)depth; return 1; }
 
 #endif /* PLATFORM_3DS */

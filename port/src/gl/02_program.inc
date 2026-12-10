@@ -234,8 +234,6 @@ static GLuint build_program(void) {
 }
 
 /* ============================ lifecycle ============================ */
-const char *tgfx_backend_name(void) { return "OpenGL"; }
-
 void tgfx_init(void) {
     if (s_inited) return;
     s_inited = 1;
@@ -294,22 +292,3 @@ void tgfx_init(void) {
     for (int i = 0; i < 4; i++) s_fog_rgba[i] = 0;
     fprintf(stderr, "[tgfx] OpenGL backend ready (prog=%u)\n", (unsigned)s_prog);
 }
-
-void tgfx_shutdown(void) {
-    if (!s_inited) return;
-    if (s_prog) glDeleteProgram(s_prog);
-    if (s_vao) glDeleteVertexArrays(1, &s_vao);
-    if (s_dyn_vbo) glDeleteBuffers(1, &s_dyn_vbo);
-    for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
-        glDeleteBuffers(1, &s_meshes[i].vbo);
-        if (s_meshes[i].ibo) glDeleteBuffers(1, &s_meshes[i].ibo);
-    }
-    for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) glDeleteTextures(1, &s_textures[i].tex);
-    tgfx_resid_reset();
-    s_inited = 0;
-}
-
-/* The window backend owns the GL context and the frame; nothing to do here. */
-void tgfx_begin_frame(void) { if (!s_inited) tgfx_init(); }
-void tgfx_end_frame(void) { /* presentation belongs to the window backend */ }
-void tgfx_set_eye(int eye) { s_cur_eye = eye; }

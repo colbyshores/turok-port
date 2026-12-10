@@ -341,46 +341,13 @@ void gfx_opengl_internal_res_present(uint32_t screen_fb, int dst_x, int dst_y, i
 }
 
 struct GfxRenderingAPI gfx_opengl_api = {
-    nullptr,   // get_name
-    nullptr,   // get_max_texture_size
-    nullptr,   // get_clip_parameters
-    nullptr,   // unload_shader
-    nullptr,   // load_shader
-    nullptr,   // create_and_load_new_shader
-    nullptr,   // lookup_shader
-    nullptr,   // shader_get_info
-    nullptr,   // clear_shaders
-    nullptr,   // new_texture
-    nullptr,   // select_texture
-    nullptr,   // upload_texture
-    nullptr,   // set_sampler_parameters
-    nullptr,   // set_depth_mode
-    nullptr,   // set_depth_range
-    nullptr,   // set_viewport
-    nullptr,   // set_scissor
-    nullptr,   // set_use_alpha
-    nullptr,   // draw_triangles
     gfx_opengl_init,
-    nullptr,   // on_resize
     gfx_opengl_start_frame,
     gfx_opengl_end_frame,
     gfx_opengl_finish_render,
-    nullptr,   // create_framebuffer
     gfx_opengl_update_framebuffer_parameters,
     gfx_opengl_start_draw_to_framebuffer,
-    nullptr,   // copy_framebuffer
     gfx_opengl_clear_framebuffer,
-    nullptr,   // resolve_msaa_color_buffer
-    nullptr,   // get_framebuffer_texture_id
-    nullptr,   // select_texture_fb
-    nullptr,   // delete_texture
-    nullptr,   // set_texture_filter
-    nullptr,   // get_texture_filter
-    nullptr,   // set_mipmap_filter
-    nullptr,   // set_anisotropy_level
-    nullptr,   // get_max_anisotropy_level
-    nullptr,   // invalidate_texture_cache
-    nullptr,   // set_fog
     gfx_opengl_internal_res_bind,
     gfx_opengl_internal_res_present,
 };

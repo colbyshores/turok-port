@@ -225,8 +225,8 @@ void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
      * ZMODE and Z_BUFFER are not expressible there. */
     apply_depth_state();
     meshlog_draw(i, mat, mp);           /* filtered per-mesh/per-draw trace, with the depth state */
-    /* Rebind the program only if another renderer left its own bound (tgfx_note_pipeline_lost);
-     * bind_material already rebound it via set_frame_uniforms unless it de-duped. */
+    /* Bind the program if nothing has yet; bind_material already bound it via set_frame_uniforms
+     * unless it de-duped. */
     if (!s_native_prog_bound) { glUseProgram(s_prog); s_native_prog_bound = 1; }
     if (idbuf_on()) {
         /* the ID pass must be a painter's algorithm: no blending (it would mix the codes) and

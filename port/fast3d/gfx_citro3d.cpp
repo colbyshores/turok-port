@@ -10,9 +10,9 @@
  *   - At end_frame the recorded command list is replayed once per eye, changing only the vertex-shader
  *     `transform` uniform (panel rotation * depth remap * per-eye stereo shear). The right eye resubmits
  *     the left eye's GPU command list.
- *   - tgfx_frame.c drives the frame through the seven live GfxRenderingAPI slots (init, start_frame,
- *     end_frame, finish_render, update_framebuffer_parameters, start_draw_to_framebuffer,
- *     clear_framebuffer); every other slot is NULL.
+ *   - tgfx_frame.c drives the frame through the GfxRenderingAPI slots (init, start_frame, end_frame,
+ *     finish_render, update_framebuffer_parameters, start_draw_to_framebuffer, clear_framebuffer);
+ *     the PC-only internal_res_* pair is NULL.
  *
  * The 3 render targets (top-left, top-right, bottom) live in gfx_3ds.c and are created before this
  * backend's init() runs.
@@ -41,7 +41,6 @@
 #define ZMODE_XLU     0x800
 #define ZMODE_DEC     0xc00
 
-#include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_citro3d.h"
 #include "gfx_3ds.h"
@@ -76,13 +75,6 @@ extern "C" void tgfx_c3d_native_draw_arrays(uint32_t first, uint32_t count); // 
 // needs it to put the per-eye target and eye delta in front of a list boundary.
 extern "C" void C3Di_UpdateContext(void);
 extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3ddiet`: mode word of the citro3d submission diet
-// ★ 3DS-3c finding: the two arms write the SAME PICA registers (TEV stages, depth, blend, alpha test) but
-// keep SEPARATE dedup shadows. Whichever arm writes must drop the other's shadow, or the other skips a
-// write it needs — measured: the 3DS-3c probe's REPLACE(CONSTANT) quad rendered with the colour the
-// Fast3D arm had left in stage 0 (uniform (80,80,64), the world's last constant) instead of its own
-// prim(64,128,255). So: applyCmdState drops the native shadow (below), and the native apply path drops
-// this one (already, via cmdStateInvalidate() after every native cmd).
-
 // ---------------------------------------------------------------------------
 // Tunables
 // ---------------------------------------------------------------------------
@@ -111,7 +103,6 @@ enum { VF_COMPAT = 0, VF_MESH = 1, VF_DYN = 2, VF_COUNT = 3, VF_NONE = 0xFF };  
 #define VBO_BYTES          (VBO_MAX_VERTS * VF_STRIDE_DYN)
 
 #define MAX_DRAW_CMDS      16384
-#define TEX_POOL_SIZE      4096
 
 // Stereo shear (per-eye, scaled by the 3D slider). The per-eye horizontal disparity is
 // SHEAR_Z*(z/w) + SHEAR_W. SHEAR_Z is the depth-proportional term; SHEAR_W is the CONSTANT
@@ -158,112 +149,25 @@ extern "C" void turok3dsRefreshStereo(void) {
 #define BOTTOM_H 320
 
 // ---------------------------------------------------------------------------
-// Shader programs: precomputed TEV per N64 combiner
-// ---------------------------------------------------------------------------
-
-struct ShaderProgram {
-    uint64_t shader_id0;
-    uint32_t shader_id1;
-    struct CCFeatures cc;
-    uint8_t  num_floats;       // source stride in buf_vbo
-    uint8_t  num_stages;       // active TEV stages
-    bool     uses_const;       // env[]  references a folded constant
-    bool     uses_constC;      // envC[] references a folded constant
-    bool     uses_constS;      // envS[] (swap) references a folded constant
-    bool     cyc1UsesI2;       // cycle-1 references INPUT_2 (env vs envC differ)
-    bool     usesI2;           // INPUT_2 referenced anywhere (swap candidate)
-    uint8_t  diagLogged;       // DIAG: one-shot per-shader decal log guard
-    // Source-layout offsets (floats) into buf_vbo, computed once:
-    uint8_t  off_uv0;          // tex0 u (0xff if none)
-    uint8_t  off_uv1;          // tex1 u (0xff if none)
-    uint8_t  off_input1;       // first colour input (0xff if none)
-    uint8_t  off_fog;          // fog block in buf_vbo (0xff if none): [r,g,b,FACTOR]; factor at +3
-    uint8_t  fog_stage;        // ★ distance fog: index of the appended fog INTERPOLATE stage, 0xff if none.
-                               // The fog colour is the per-draw stageConst[fog_stage]; the factor source is
-                               // PRIMARY.alpha (per-vertex) or this stage's CONSTANT.alpha (per-draw).
-    // Three precomputed stage chains differing only in how INPUT_1/INPUT_2 map to
-    // the single PICA vertex colour (see tevSrc). draw_triangles picks per-draw by
-    // testing which input actually varies across the batch (SM64 two-colour tris):
-    //   env  : INPUT_1→PRIMARY, cycle-1 INPUT_2→GPU_PREVIOUS (both vary; approx)
-    //   envC : INPUT_1→PRIMARY, cycle-1 INPUT_2→GPU_CONSTANT (INPUT_2 constant)
-    //   envS : INPUT_2→PRIMARY, INPUT_1→GPU_CONSTANT          (INPUT_2 varies, I1 const)
-    // The folded constant is patched per-draw into the chosen chain.
-    C3D_TexEnv env[6];
-    C3D_TexEnv envC[6];
-    C3D_TexEnv envS[6];
-    // ★ Per-stage TEV constant SOURCES, per chain (0=env, 1=envC, 2=envS).
-    // PICA has one constant register PER STAGE (C3D_SetTexEnv(i,..) writes it),
-    // but the old code patched EVERY stage with ONE folded color — so a 2-cycle
-    // combiner whose stage 0 needs the literal white and whose stage 1 needs the
-    // folded INPUT_3 (the intro's blue N64 logo: cyc1 = COMB*IN3) rendered BLACK.
-    // These record WHICH SHADER_* source each stage's constant register stands
-    // for (0xFF = none); draw_triangles composes the per-stage VALUES per draw.
-    uint8_t cRgbSrc[3][6];
-    uint8_t cASrc[3][6];
-};
-
-// ---------------------------------------------------------------------------
 // Recorded draw commands (replayed per eye)
 // ---------------------------------------------------------------------------
 
+// A cmd is a native draw (natIdx != 0, written by native_queue_impl) or the mid-frame depth clear
+// (clearDepth, written by gfx_citro3d_clear_framebuffer).
 typedef struct {
     uint32_t vboOffset;        // first vertex, as an index in the format `vf` from the linear heap base
-    uint32_t vertCount;        // 3 * num_tris
-    struct ShaderProgram *prg;
-    uint32_t stageConst[6];    // per-STAGE TEV constants (ABGR8), composed per draw
-                               // from the chain's cRgbSrc/cASrc sources
-    int16_t  tex0, tex1;       // texture-pool ids (-1 = none)
-    // depth state
-    bool     depthTest, depthMask, depthCompare, depthDecal, depthSourcePrim, depthInter;
-    // blend
-    bool     useAlpha, modulate;
-    uint8_t  chainSel;         // which TEV chain: 0=env, 1=envC, 2=envS (per-draw)
-    // alpha test
-    bool     alphaTest; uint8_t alphaRef;
-    // viewport / scissor in gfx_pc draw-area coords (logical 400x240)
+    uint32_t vertCount;
+    // viewport / scissor in draw-area coords (logical 400x240), applied by applyViewport
     int16_t  vpX, vpY, vpW, vpH;
-    int16_t  scX, scY, scW, scH; bool scissorOn;
-    bool     clearDepth;       // this cmd is a mid-frame depth-buffer reset (gun-on-top)
-    bool     is2d;             // ★ 2D HUD/sprite (orthographic, vertex w==1) — replayed with NO stereo
-                               // shear so it sits at the same screen pos in both eyes (flat, no ghosting)
-    // §7.1 3b — framebuffer effects (scope/lens). fbOp=1 ⇒ this cmd is the copy_framebuffer STREAM-SPLIT
-    // marker: end_frame splits the recorded stream here (scene → game-fb, then lens → eye). fbBind
-    // (non-NULL) ⇒ this draw samples that FB tex as tex0 (FIX A: the lens samples sGameFbTex directly,
-    // with a per-vertex UV remap in draw_triangles — no snapshot tex).
-    uint8_t  fbOp;             // 0 = normal draw, 1 = framebuffer-copy (stream-split) marker
-    C3D_Tex *fbBind;           // bind this C3D_Tex as tex0 instead of the pool tex (select_texture_fb)
-    // ★ Per-draw texture WRAP, snapshotted at record time. The wrap physically lives in the SHARED
-    // mutable sTexPool[id].param, which C3D_TexBind reloads — so at replay it would carry whatever the
-    // LAST set_sampler_parameters left it, NOT this draw's wrap. Two draws sharing a texid with
-    // different wraps (e.g. a CLAMP draw after a MIRROR lens-flare glare on the same texture) would make
-    // the glare replay CLAMPED → its [-w,+w] mirror collapses to 4 un-mirrored corner pieces. Recording
-    // the wrap per-cmd and re-asserting it at replay fixes this. 0xFF = leave as-is (fbBind).
-    uint8_t  wrapS0, wrapT0, wrapS1, wrapT1;
-    // SAME §7.1.3 class for the min/mag FILTER + mip filter: set_sampler_parameters mutates the shared
-    // sTexPool[id] filter, and C3D_TexBind reloads it — so without this snapshot a later same-texid draw's
-    // filter (e.g. a LINEAR draw after this NEAREST one, or vice-versa) replays onto THIS draw → it reads
-    // as the wrong sharpness / wrong mip level, intermittently (depends on draw order + texid reuse, which
-    // churns with memory). Record the per-draw filter and re-assert it at replay. 0xFF = leave as-is.
-    uint8_t  filt0, filt1;
-    // FOG (§3.3/§20.12): the N64 per-draw fog state, snapshotted from set_fog. fogEnable ⇒ replay binds
-    // the PICA fixed-function fog unit (a depth FogLut built from mul/offset + fogColor); else fog off.
-    bool     fogEnable; int16_t fogMul, fogOffset; uint32_t fogColor; // fogColor = 0x00BBGGRR for C3D_FogColor
-    bool     perVertexFog;     // this draw rides the fog factor on PRIMARY.a (per-vertex) in the appended fog
-                               // TEV stage — opaque + texel-alpha translucent geom.
-    bool     perDrawFog;       // shade-alpha draws (can't ride PRIMARY.a) instead use the fog TEV stage with a
-                               // PER-DRAW constant factor (in stageConst[fog_stage].alpha). Together these two
-                               // cover every opt_fog draw, so none falls back to the banding hardware FogLut.
-    bool     bottom;           // ★ 3DS: this draw is BOTTOM-screen content (the gamepad-rebind touch buttons),
-                               // bracketed by the game's G_NOOP 0xB077 marker. Routed to sBottom in end_frame
-                               // (replayBottom) and SKIPPED on every top-screen pass so it never shows up top.
+    int16_t  scX, scY, scW, scH;
+    uint16_t natIdx;           // 1 + index into sNatDraws[]; 0 for the depth clear
     uint8_t  vf;               // VF_*: the vertex format of the span (0 = VF_COMPAT, what a memset leaves)
-    uint16_t natIdx;           // ★ GBI-free 3DS-3b: 0 = an ordinary Fast3D clip-space draw; else 1+sNatDraws[] —
-                               // a NATIVE (object-space attributes, own program) draw. Recorded during the record
-                               // phase and executed by replayRange IN STREAM ORDER (that ordering is the whole
-                               // point: gfx_citro3d is record/replay, so drawing at record time would put the
-                               // native world under the sky/HUD). NOTE: this is the one DrawCmd field a plain
-                               // `memset` in a record site does not describe — draw_triangles must clear it.
+    bool     scissorOn;
+    bool     clearDepth;       // this cmd is the mid-frame depth-buffer reset (the viewmodel draws on top)
+    bool     bottom;           // bottom-screen content (the gamepad-rebind touch buttons): replayed by
+                               // replayBottom, skipped on every top-screen pass. No recorder sets it yet.
 } DrawCmd;
+_Static_assert(sizeof(DrawCmd) == 32, "DrawCmd is the 32-byte replay record");
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
@@ -346,59 +250,12 @@ static __attribute__((noinline)) void vtxFormatSet(unsigned vf) {
 }
 static inline void vtxFormat(unsigned vf) { if (vf != sVfCur) vtxFormatSet(vf); }
 
-// Direction of the hardware fog depth index (near/far) for the fixed-function FogLut.
-static bool    sFogZFlip = false;
-
-// ---------------------------------------------------------------------------
-// Textures
-// ---------------------------------------------------------------------------
-
-static C3D_Tex sTexPool[TEX_POOL_SIZE];
-static bool    sTexValid[TEX_POOL_SIZE];
-static bool    sTexHasMips[TEX_POOL_SIZE]; // the texture carries a mip chain: apply the mip filter
-extern bool gfx_framebuffers_enabled;   // gfx_pc.cpp (gfx_api.h) — off ⇒ no effect GDLs emit, allocate nothing
-
-// ── §7.1 framebuffer-effect state (used by draw_triangles, replayRange, end_frame). §7.1.1 #4 (RT-from-tex
-//    validation): render the scene into a Morton C3D_Tex (C3D_RenderTargetCreateFromTex), sample it back.
-//    §7.1 3b: the lens samples sGameFbTex (the scene) DIRECTLY with a per-vertex UV remap (FIX A — no
-//    snapshot tex, so no motion twitch). fbTestEnsure()/fbBlit() are defined in the frame-lifecycle section.
-static int               sFbTest = 0;
-static bool              sGameFbTried = false;
-static C3D_Tex           sGameFbTex;            // the scene (the indirection target = "fb 0")
-static C3D_RenderTarget *sGameFbRT = NULL;
-// Eye-blit UVs (sdmc-tunable via fbuv.txt: s0 s1 t0 t1). ★ REAL-HW FIX (2026-06-06): the scene renders to
-// only the [0,TOP_W]×[0,TOP_H] sub-rect of the 256×512 RT (applyViewport uses the 240×400 panel size), so it
-// occupies tex UV [0,TOP_W/256]×[0,TOP_H/512] with POT padding beyond — exactly the region the HW-validated
-// LENS samples. The old [0,1] passthrough sampled the PADDING too → the scene drew shrunk/offset with black
-// (the lens hid it behind the fisheye; the full-screen BLUR exposed it = the "~20% off-center"). Sample the
-// scene region instead. (Mandarine masked it — it filled the RT regardless; the user's HW is the ground truth.)
-static float sUvS0 = 0.f, sUvS1 = (float)TOP_W / 256.f, sUvT0 = 0.f, sUvT1 = (float)TOP_H / 512.f;
-
-// ── §7.1 MOTION/ZOOM BLUR (g_BlurFb) — CROSS-FRAME capture. Unlike the lens (same-frame scene-so-far via
-//    the in-stream stream-split → sGameFbTex), the blur quad in frame N SAMPLES the snapshot taken at the
-//    END of frame N-1, and the capture (pdsched.c:316 schedConsiderScreenshot → copy_framebuffer) runs
-//    AFTER C3D_FrameEnd (sInFrame==false, no active frame). So we hold the prior scene in ONE persistent
-//    RT-from-tex (sPrevSceneTex, same 256×512 physical basis as sGameFbTex), captured by DEFERRING a 1:1
-//    fbBlit to the next start_frame (where sGameFbTex still holds that scene + a frame is active — the
-//    proven forward-chain blit, no FrameSplit, no uncertain GX_TextureCopy flags). The blur binds
-//    sPrevSceneTex via select_texture_fb and samples it with the SAME sSnapOrient remap as the lens (the
-//    snapshot is a verbatim copy of the rotated/padded sGameFbTex). One shared tex suffices for the single
-//    full-frame blur; the cloak's 20 per-FB 16×16 captures are a later per-FB generalization (§7.1).
-static C3D_Tex           sPrevSceneTex;         // snapshot of the PRIOR frame's scene (for the blur)
-static C3D_RenderTarget *sPrevSceneRT = NULL;
-static bool              sPrevSceneTried = false;
-static bool              sPrevSceneCapPending = false; // a post-frame copy_framebuffer requested a snapshot
-static bool              sGameFbValid = false;         // sGameFbTex holds a REAL rendered scene (not garbage VRAM)
-#define FB_POOL_SIZE 40                                  // effect-FB pool size (the pool itself is below)
-static bool              sFbCopiedInStream[FB_POOL_SIZE]; // per-frame: this FB had an IN-STREAM copy (lens)
-static bool              sFbSampleThisFrame = false;      // per-frame: a draw sampled a cross-frame FB (blur)
 
 static int       sBottomRecording = 0;      // 1 while recording the bottom-screen rebind buttons (gfx_citro3d_set_bottom_recording);
                                             // reset every start_frame
 static bool      sMemLog = false;           // `memlog`: per-second MEM heartbeat in boot.log
 static uint32_t  sMemFreeMinKB = 0xFFFFFFFFu;  // sticky min free linear heap (KB)
 static uint32_t  sVramFreeMinKB = 0xFFFFFFFFu; // sticky min free VRAM (KB): render targets and framebuffer-effect textures
-static int       sMipNearest = 0;           // mip min-filter: 0 = LINEAR, 1 = NEAREST
 
 // ---------------------------------------------------------------------------
 // Frame / target state
@@ -428,12 +285,6 @@ static u32  sDietReadTicks;      // `c3ddiet` profile modes: ticks one svcGetSys
 // coordinate the raster feeds it samples white.
 static C3D_Tex sWhiteTex;
 static bool    sWhiteTexOk = false;
-
-static uint32_t nextPOT(uint32_t v) {
-    if (v < 8) return 8;
-    if ((v & (v - 1)) == 0) return v;
-    return 1u << (32 - __builtin_clz(v - 1));
-}
 
 // ---------------------------------------------------------------------------
 // Per-eye transform matrix (rotation * depth-remap * stereo shear)
@@ -483,47 +334,7 @@ static void buildTransform(C3D_Mtx *m, float eyeSign, float level, float zoom) {
 // Replay: draw the recorded command list to the current target
 // ---------------------------------------------------------------------------
 
-// FOG (§3.3/§20.12): build a PICA depth FogLut reproducing the N64 fog line. The PICA fog unit indexes the
-// LUT by WINDOW depth d∈[0,1]; with the §25 depth pipeline window=(z/w+1)/2, so z/w = 2d-1, and the N64 fog
-// density = clamp((z/w)*mul + offset, 0, 255)/255. Cache by (mul,offset) — a level's fog rarely changes — so
-// the 256-sample build + FogLut_FromArray happens once per param set, not per draw.
-#define FOGLUT_CACHE 8
-static struct { bool used; int16_t mul, offset; C3D_FogLut lut; } sFogLutCache[FOGLUT_CACHE];
-static int sFogLutNext = 0;
-static C3D_FogLut *fogLutGet(int16_t mul, int16_t offset) {
-    // Builds/caches the PICA hardware FogLut for the rare opt_fog-less-but-fogEnable draw (game geometry uses
-    // the TEV fog stage instead — see buildTev). The f24 1/w index this LUT is sampled by is exactly the
-    // precision floor the TEV path was added to avoid, so this is now a vestigial fallback path.
-    for (int i = 0; i < FOGLUT_CACHE; i++)
-        if (sFogLutCache[i].used && sFogLutCache[i].mul == mul && sFogLutCache[i].offset == offset)
-            return &sFogLutCache[i].lut;
-    int slot = sFogLutNext; sFogLutNext = (sFogLutNext + 1) % FOGLUT_CACHE;
-    // ★ FogLut_FromArray wants data[0..127] = 128 VISIBILITY samples (1=clear, 0=full fog) +
-    //   data[128..255] = the 128 consecutive DIFFERENCES (val[i]-val[i-1]) — the citro3d FogLut_Exp
-    //   layout. (The earlier code filled all 256 with density values → slots 128-255 became bogus
-    //   slopes → a wildly wrong LUT → everything fogged. And the LUT stores VISIBILITY, not density.)
-    // The hardware fog index is linear in 1/w; for a perspective projection z/w is linear in 1/w too,
-    // so z/w is linear in the LUT fraction. i=0..128 maps near→far (z/w = 2*t-1, t=i/128); zFlip
-    // selects whether the hw index runs near→far or far→near (sFogZFlip).
-    float val[129];
-    for (int i = 0; i <= 128; i++) {
-        float t  = (float)i / 128.0f;        // LUT fraction
-        float zw = 2.0f * t - 1.0f;          // §25 z/w (NDC, [-1,1]); near=-1 far=+1
-        float f  = zw * (float)mul + (float)offset;   // N64 fog factor (0..255)
-        if (f < 0.f) f = 0.f; else if (f > 255.f) f = 255.f;
-        val[i] = 1.0f - f / 255.0f;          // VISIBILITY (1=clear near, →0.71 far for villa)
-    }
-    float data[256];
-    for (int i = 0; i < 128; i++)  data[i]       = val[i];
-    for (int i = 1; i <= 128; i++) data[i + 127] = val[i] - val[i - 1];
-    FogLut_FromArray(&sFogLutCache[slot].lut, data);
-    sFogLutCache[slot].used = true; sFogLutCache[slot].mul = mul; sFogLutCache[slot].offset = offset;
-    return &sFogLutCache[slot].lut;
-}
-// Track the last-applied fog so we skip redundant LUT re-uploads / register writes across the (many) draws
-// that share a level's single fog setting. Reset each frame so the first draw always (re)binds.
-static bool sCurFogOn = false; static int16_t sCurFogMul = 0, sCurFogOff = 0; static uint32_t sCurFogCol = 0xffffffff;
-static unsigned sDbgRepSubmit = 0, sDbgRepSkipTex = 0, sDbgRepVerts = 0; static int sDbgRepLastF = -1; /* Turok gray-world diag */
+static unsigned sDbgRepSubmit = 0, sDbgRepVerts = 0; static int sDbgRepLastF = -1; /* Turok gray-world diag */
 /* Actual encoded GPU-command high-water (H3): GPUCMD_GetBuffer's offset is
  * sampled at the eye split and again immediately before FrameEnd, then summed
  * across the frame's direct command segments. This is a lower bound on the
@@ -546,208 +357,6 @@ static void gpuWordsFinishFrame(void)
     sGpuWordsDone = sGpuWordsFrame;
     if (sGpuWordsFrame > sGpuWordsMax) sGpuWordsMax = sGpuWordsFrame;
     sGpuWordsFrame = 0;
-}
-
-// ★★ THE BILLBOARD / TRANSLUCENT-PARTICLE OPACITY FIX (per-draw GPU-state DEDUP).
-// On REAL PICA200 silicon, RE-ISSUING the same depth/blend/alpha register writes on EVERY draw (which the N64
-// DL semantics make us do) intermittently provokes the hardware to render alpha==0 fragments OPAQUE — so torch
-// flames / smoke / sprite billboards flip to solid quads, HW-only, angle/scene-dependent (Mandarine's HLE
-// blend never shows it). Shadowing the last-applied effective state and SKIPPING the redundant C3D_* write when
-// it's unchanged avoids the quirk (and is faster). The applied VALUES are byte-identical to before — this only
-// changes HOW OFTEN the registers are written. Proven by bisection: defeating this dedup reintroduces the bug,
-// every other suspect (RGBA5551, texture dedup, blend values) did not. Reset (cmdStateInvalidate) at each
-// replayRange pass start (per eye) and after the mid-frame depth CLEAR (which writes depth state directly).
-static bool         sStValid = false;
-static bool         sStDTest; static GPU_TESTFUNC sStDFunc; static GPU_WRITEMASK sStDWrite;
-static float        sStZoff = -1.0f;
-static int          sStBlend = -1;                 // 0 opaque · 1 modulate · 2 alpha-over
-static bool         sStAtEn;  static GPU_TESTFUNC sStAtFunc; static int sStAtRef = -1;
-// ── TEV-stage dedup — extends the depth/blend/alpha dedup above to the COMBINER config, the costliest
-// per-draw state: up to 6 C3D_SetTexEnv writes rebuilding the whole combiner EVERY draw (and again per eye
-// under stereo). Turok submits long runs of same-combiner draws (e.g. all the fogged world geometry shares
-// one fog-stage combiner), so when the effective TEV config is unchanged — program, chain select, fog stage,
-// stage count, AND every per-stage CONSTANT colour — we skip the entire re-upload. The fog stage is part of
-// that combiner, so this directly cuts the fog's per-draw overhead. Reset by cmdStateInvalidate() at each
-// replay pass / direct-write boundary (same points, same proof, as the depth/blend dedup). 3DS-only file.
-static const void  *sTevPrg = (void*)0;
-static int          sTevChain = -1, sTevEff = -1, sTevFogStage = -1, sTevPerDrawFog = -1;
-static uint32_t     sTevConst[6] = {0};
-static inline void  cmdStateInvalidate(void) { sStValid = false; sTevPrg = (void*)0; }
-
-static void applyCmdState(const DrawCmd *cmd) {
-    // ★ 3DS-3c: this arm is about to program shared PICA state, so the native material shadow is stale
-    // (see the note beside the extern above). One store; the native side re-applies on its next draw.
-    tgfx_mat_invalidate();
-    // depth — mirror the OpenGL backend's ZMODE logic:
-    //   no compare           → ALWAYS
-    //   DEC (decal) / INTER  → LEQUAL  (DEC also gets a near-bias below)
-    //   prim-depth source    → LEQUAL
-    //   OPA / XLU (default)  → LESS    (so coplanar opaque surfaces keep the
-    //                                   first-drawn pixel instead of letting a
-    //                                   later draw overwrite it → no z-fighting
-    //                                   flicker when turning)
-    GPU_TESTFUNC df;
-    if (!cmd->depthCompare) {
-        df = GPU_ALWAYS;
-    } else if (cmd->depthDecal || cmd->depthInter || cmd->depthSourcePrim) {
-        df = GPU_LEQUAL;
-    } else {
-        df = GPU_LESS;
-    }
-    GPU_WRITEMASK dwrite = cmd->depthMask ? GPU_WRITE_ALL : GPU_WRITE_COLOR;
-    if (!sStValid || sStDTest != cmd->depthTest || sStDFunc != df || sStDWrite != dwrite) {
-        C3D_DepthTest(cmd->depthTest, df, dwrite);
-        sStDTest = cmd->depthTest; sStDFunc = df; sStDWrite = dwrite;
-    }
-    // Map our NDC z [-1,0] (near=-1, far=0) to window [0,1] for ALL geometry, so
-    // every object/pass shares one depth space and occludes correctly. (The N64
-    // per-viewport Z range is intentionally NOT applied — honouring it put rooms
-    // and props in different window-depth bands and made props show through walls.
-    // The viewmodel is kept on top by the mid-frame depth CLEAR, not the range.)
-    // Decals get a small near-bias (≈ glPolygonOffset).
-    { float zoff = cmd->depthDecal ? 1.0f - 0.0015f : 1.0f;
-      if (!sStValid || sStZoff != zoff) { C3D_DepthMap(true, 1.0f, zoff); sStZoff = zoff; } }
-
-    // blend (dedup: skip the redundant per-draw write that provokes the PICA opaque-alpha quirk)
-    int blend = !cmd->useAlpha ? 0 : (cmd->modulate ? 1 : 2);
-    if (!sStValid || sStBlend != blend) {
-        if (blend == 2)
-            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
-                           GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
-        else if (blend == 1)
-            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_DST_COLOR, GPU_ZERO);
-        else
-            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-        sStBlend = blend;
-    }
-
-    // alpha test (dedup: resolve the effective test, apply only if changed — this is the redundant write
-    // that, re-issued every draw, triggers the PICA opaque-alpha quirk on transparent billboards)
-    bool atEn; GPU_TESTFUNC atFunc; int atRef;
-    if (cmd->alphaTest) {
-        atEn = true; atFunc = GPU_GREATER; atRef = cmd->alphaRef;
-    } else {
-#ifdef PLATFORM_3DS
-        // ★★ PICA BLEND ZERO-COVERAGE CORRECTNESS RULE (general; first found as the torch-flame "yellow square").
-        // On REAL PICA200 silicon the SRC_ALPHA / 1-SRC_ALPHA blend INTERMITTENTLY renders alpha==0 fragments as
-        // OPAQUE (angle/scene/frame-dependent) — so any standard alpha-blended surface with fully-transparent
-        // texels (torch flames, animated sprites, smoke, the HUD's C16BitGraphic overlays, menus, decals…) can
-        // flicker its transparent regions to a solid coloured quad. Mandarine's HLE blend always honors alpha 0,
-        // so this is REAL-HARDWARE-ONLY (the C combiner/texture is identical on both — proven on HW via the
-        // flamediag alpha-test: the fragments' alpha really IS 0, the blend just won't drop them).
-        // FIX (uniform, DRY — one rule for ALL alpha-blended draws, not a per-effect patch): DISCARD zero-coverage
-        // fragments with a GREATER-0 alpha test. This is a MATHEMATICAL NO-OP for correct blending — an alpha==0
-        // fragment contributes src*0 + dst*(1-0) = dst (nothing), so discarding it yields the identical pixel — so
-        // it cannot harden a soft edge (alpha>0 still blends) or erase anything that was actually visible; it only
-        // removes the PICA wrong-opaque artifact. It is also FAITHFUL to the N64 coverage semantic (CLR_ON_CVG =
-        // don't draw zero-coverage). EXCLUDES modulate (DST_COLOR multiply) blends, where alpha is NOT coverage so
-        // a zero-alpha fragment still multiplies the destination and must not be discarded. PC OpenGL is a separate
-        // TU and honors alpha 0 correctly — unaffected. (If a surface ever shows the artifact at low-but-NONZERO
-        // alpha, raise the ref for THAT case only — a global raise would clip genuine soft edges.)
-        if (cmd->useAlpha && !cmd->modulate) { atEn = true;  atFunc = GPU_GREATER; atRef = 0; } // discard zero-coverage
-        else                                 { atEn = false; atFunc = GPU_ALWAYS;  atRef = 0; }
-#else
-        atEn = false; atFunc = GPU_ALWAYS; atRef = 0;
-#endif
-    }
-    if (!sStValid || sStAtEn != atEn || sStAtFunc != atFunc || sStAtRef != atRef) {
-        C3D_AlphaTest(atEn, atFunc, atRef);
-        sStAtEn = atEn; sStAtFunc = atFunc; sStAtRef = atRef;
-    }
-    sStValid = true;   // depth/blend/alpha shadows now current — subsequent same-state draws skip the writes
-
-    // FOG (§3.3/§20.12) — PICA fixed-function fog unit. Distance fog the GL backend does in its fragment
-    // shader; here it masks the N64 draw-distance popup (the villa horizon etc.). Skip redundant rebinds:
-    // a level's geometry shares one fog setting, so this fires once then no-ops for the rest of the frame.
-    // Per-vertex AND per-draw fog draws get fog from the appended TEV stage → keep the hardware FogLut OFF for
-    // them. Every opt_fog draw is one or the other, so the FogLut now only serves the rare opt_fog-less draw
-    // that still has fogEnable. The f24 1/w FogLut banding is gone from all game geometry.
-    if (cmd->fogEnable && !cmd->perVertexFog && !cmd->perDrawFog) {
-        if (!sCurFogOn || cmd->fogMul != sCurFogMul || cmd->fogOffset != sCurFogOff) {
-            C3D_FogGasMode(GPU_FOG, GPU_PLAIN_DENSITY, sFogZFlip);
-            C3D_FogLutBind(fogLutGet(cmd->fogMul, cmd->fogOffset));
-            sCurFogMul = cmd->fogMul; sCurFogOff = cmd->fogOffset;
-        }
-        if (!sCurFogOn || cmd->fogColor != sCurFogCol) { C3D_FogColor(cmd->fogColor); sCurFogCol = cmd->fogColor; }
-        sCurFogOn = true;
-    } else if (sCurFogOn) {
-        C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
-        sCurFogOn = false;
-    }
-
-    // TEV stages. The chain was chosen per-draw by which colour input actually
-    // varies (SM64 two-colour tris): env (both vary → INPUT_2 approximated as
-    // PREVIOUS), envC (INPUT_2 constant → folded), or envS (INPUT_2 is the
-    // per-vertex gradient → PRIMARY, INPUT_1 folded). Each stage gets ITS OWN
-    // constant (composed per-draw in draw_triangles from that stage's recorded
-    // source) — the old single-color patch clobbered every stage with one fold
-    // and turned multi-constant chains (the intro's blue logo) black.
-    struct ShaderProgram *prg = cmd->prg;
-    const C3D_TexEnv *chain = (cmd->chainSel == 2) ? prg->envS
-                            : (cmd->chainSel == 1) ? prg->envC : prg->env;
-    // The fog stage (index prg->fog_stage) is the LAST stage. Apply it for BOTH per-vertex and per-draw fog
-    // draws; skip it only when the draw has a fog stage but uses neither TEV-fog path (shouldn't happen — every
-    // opt_fog draw is one or the other — but keep the guard for safety → that draw would use the FogLut).
-    const bool fogStageActive = cmd->perVertexFog || cmd->perDrawFog;
-    const int effStages = (prg->fog_stage != 0xff && !fogStageActive) ? prg->fog_stage : prg->num_stages;
-    // DEDUP: skip the whole combiner re-upload when this draw's effective TEV config matches the last one.
-    // Signature = program + chain + fog-stage layout + per-stage constants (the only things that vary).
-    bool tevSame = (sTevPrg == (const void*)prg && sTevChain == cmd->chainSel && sTevEff == effStages
-                 && sTevFogStage == (int)prg->fog_stage && sTevPerDrawFog == (int)cmd->perDrawFog);
-    if (tevSame) for (int i = 0; i < effStages; i++)
-        if (sTevConst[i] != cmd->stageConst[i]) { tevSame = false; break; }
-    if (!tevSame) {
-    for (int i = 0; i < effStages; i++) {
-        C3D_TexEnv e;
-        if (cmd->perDrawFog && i == prg->fog_stage) {
-            // PER-DRAW fog stage: INTERPOLATE(CONST.rgb=fogColour, PREVIOUS, CONST.alpha=per-draw factor).
-            // Reads the factor from the stage CONSTANT alpha (NOT PRIMARY.a) so the shade alpha is untouched;
-            // alpha = PREVIOUS so the combiner's real (shade-derived) alpha still drives blend/alpha-test.
-            C3D_TexEnvInit(&e);
-            C3D_TexEnvSrc(&e, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
-            C3D_TexEnvOpRgb(&e, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
-            C3D_TexEnvFunc(&e, C3D_RGB, GPU_INTERPOLATE);
-            C3D_TexEnvSrc(&e, C3D_Alpha, GPU_PREVIOUS, GPU_PREVIOUS, GPU_PREVIOUS);
-            C3D_TexEnvOpAlpha(&e, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
-            C3D_TexEnvFunc(&e, C3D_Alpha, GPU_REPLACE);
-        } else {
-            e = chain[i];
-        }
-        e.color = cmd->stageConst[i];
-        C3D_SetTexEnv(i, &e);
-    }
-    for (int i = effStages; i < 6; i++)
-        C3D_TexEnvInit(C3D_GetTexEnv(i));
-        // record this combiner config so the next identical draw skips the re-upload
-        sTevPrg = (const void*)prg; sTevChain = cmd->chainSel; sTevEff = effStages;
-        sTevFogStage = prg->fog_stage; sTevPerDrawFog = cmd->perDrawFog;
-        for (int i = 0; i < effStages; i++) sTevConst[i] = cmd->stageConst[i];
-    }
-
-    // textures.
-    if (cmd->fbBind) {
-        C3D_TexBind(0, cmd->fbBind);           // §7.1 3b: select_texture_fb → sample the snapshot tex
-    } else if (cmd->tex0 > 0 && sTexValid[cmd->tex0]) {
-        // Re-assert THIS draw's recorded wrap before binding — the shared sTexPool[id].param may hold a
-        // later same-texid draw's wrap (the glare-flare CLAMP-collapse bug). 0xFF = leave as-is.
-        if (cmd->wrapS0 != 0xFF) C3D_TexSetWrap(&sTexPool[cmd->tex0], (GPU_TEXTURE_WRAP_PARAM)cmd->wrapS0, (GPU_TEXTURE_WRAP_PARAM)cmd->wrapT0);
-        // …and THIS draw's filter (same shared-state flaw → the intermittent "wrong mip level" blur).
-        if (cmd->filt0 != 0xFF) {
-            GPU_TEXTURE_FILTER_PARAM ff = cmd->filt0 ? GPU_LINEAR : GPU_NEAREST;
-            C3D_TexSetFilter(&sTexPool[cmd->tex0], ff, ff);
-            if (sTexHasMips[cmd->tex0]) C3D_TexSetFilterMipmap(&sTexPool[cmd->tex0], sMipNearest ? GPU_NEAREST : GPU_LINEAR);
-        }
-        C3D_TexBind(0, &sTexPool[cmd->tex0]);
-    }
-    if (cmd->tex1 > 0 && sTexValid[cmd->tex1]) {
-        if (cmd->wrapS1 != 0xFF) C3D_TexSetWrap(&sTexPool[cmd->tex1], (GPU_TEXTURE_WRAP_PARAM)cmd->wrapS1, (GPU_TEXTURE_WRAP_PARAM)cmd->wrapT1);
-        if (cmd->filt1 != 0xFF) {
-            GPU_TEXTURE_FILTER_PARAM ff = cmd->filt1 ? GPU_LINEAR : GPU_NEAREST;
-            C3D_TexSetFilter(&sTexPool[cmd->tex1], ff, ff);
-            if (sTexHasMips[cmd->tex1]) C3D_TexSetFilterMipmap(&sTexPool[cmd->tex1], sMipNearest ? GPU_NEAREST : GPU_LINEAR);
-        }
-        C3D_TexBind(1, &sTexPool[cmd->tex1]);
-    }
 }
 
 // Debug fallback (default 0): force the full top target + scissor OFF. This was
@@ -832,9 +441,6 @@ static inline bool viewportSame(const DrawCmd *a, const DrawCmd *b) {
            a->scX == b->scX && a->scY == b->scY && a->scW == b->scW && a->scH == b->scH;
 }
 
-static bool fbTestEnsure(void);                 // defined below
-static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float v1, int vpW, int vpH);  // defined below
-
 // Replay recorded cmds [start, end) to the CURRENTLY-bound render target. The caller sequences the
 // render targets as a pure FORWARD chain of C3D_FrameDrawOn switches (NO FrameSplit, never returning to a
 // prior target) — the only reliable mid-frame pattern on C3D (§7.1 3b twitch fix; cf. Forsaken's 3-target,
@@ -901,11 +507,10 @@ static int native_queue_impl(const void *v, unsigned vf, uint32_t retFirst, int 
     nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
     nd->matIdx = matIdx;
     c = &sCmds[sCmdCount++];
-    memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
+    memset(c, 0, sizeof(*c));               // clearDepth/bottom start false
     c->vboOffset = retFirst;
     c->vertCount = (uint32_t)nverts;
     c->vf = (uint8_t)vf;
-    c->tex0 = c->tex1 = -1;
     c->natIdx = (uint16_t)(sNatDrawCount + 1);
     c->vpX = (int16_t)vpX; c->vpY = (int16_t)vpY; c->vpW = (int16_t)vpW; c->vpH = (int16_t)vpH;
     /* ★ 3DS-6 (iter 132): the native draw carries the SAME clip rect as the Fast3D cmds replayed
@@ -946,11 +551,8 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     /* ★ 3DS RENDER STUB: nothing is recorded when it is on, but a command list can still be
      * replayed (e.g. a list captured before the switch was flipped). Skip the GPU draw. */
     if (g_cfg_renderstub) return;
-    // gfx_pc does the full MVP on the CPU and emits clip-space pos; the vshader applies
-    // only the per-eye `transform` (panel rotation × PICA depth remap × stereo). It is
-    // constant for this range (incl. the clearDepth quads), so upload it once — then swap to
-    // sMonoTf for any 2D HUD draw and back, re-uploading only on a transition (the HUD is
-    // contiguous at frame end, so this is ~1-2 uniform writes, not per-draw).
+    // The compatibility program applies only the per-eye `transform` (panel rotation × PICA depth
+    // remap × stereo) to the depth-clear quad's clip-space vertices. It is constant for this range.
     /* Program ownership starts with compatibility in this range. Binding it again is
      * harmless here (once per range, not per draw), and it prevents any native draw or
      * probe that ran outside this range from leaking the native program into the first
@@ -958,39 +560,25 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
      * when a program is re-selected: c0-c3 are one physical register bank per stage. */
     bindCompatProgram();
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
-    bool curMono = false;
     bool afterClear = false;   // set by the mid-frame depth clear: the viewmodel pass follows it
     /* Lazy program selection: the native program stays bound across consecutive native
      * draws. Restoring the compatibility program after EVERY native draw (the old code)
      * made citro3d re-send the native shader code at the next native draw (measured
      * host-side with citro3d's own bind/configure code: 32 consecutive native draws
      * sent 16,640 bytes of shader code+descriptors eager vs 520 lazy). The compat
-     * program is re-selected only when a non-native draw actually follows, and once
+     * program is re-selected only when the depth clear follows, and once
      * more at range end so callers inherit the state they expect. */
     bool curNat = false;
     /* The cmd whose viewport and scissor citro3d's record holds, while only native draws have run
      * since applyViewport set them. A native draw with the same viewport queues the re-send without
      * recomputing the record (C3D_SetViewport converts four floats per call). */
     const DrawCmd *vpCmd = NULL;
-    /* ★ 3DS-6 — THIS USED TO BE `sCurFogOn = false;` AND THAT WAS A LIE ABOUT HARDWARE STATE.
-     * `sCurFogOn` shadows whether the PICA FIXED-FUNCTION FOG UNIT (the FogLut path, C3D_FogGasMode) is
-     * armed. That unit is global GPU state: it survives the end of a range AND the end of a frame, and the
-     * fragment unit applies it to whatever is drawn next — including a NATIVE draw, which does its fog in a
-     * TEV stage and expects the unit OFF (see the native-cmd disown below). Zeroing the shadow at the start
-     * of every range made the shadow disagree with the silicon on exactly the draws that matter: a range
-     * that OPENS with the native world inherited the FogLut armed by the previous range/frame, `sCurFogOn`
-     * said "off", the disown below therefore did not fire, and the world was fogged to the fog colour by a
-     * unit it never asked for. (Same fingerprint 3DS-3c measured for the probe: "the REPLACE(prim
-     * 64,128,255) quad rendered as the level's own (80,80,64) fog colour".) So the range start DISARMS for
-     * real instead of assuming: one cheap register write per range (2-3 per frame) for a shadow that cannot
-     * drift, and a Fast3D fogged draw re-arms it lazily on its own first use. */
-    if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
-    cmdStateInvalidate(); // dedup: force the first draw of this pass to re-apply depth/blend/alpha (per eye/range)
     tgfx_c3d_texbind_invalidate();   // a new pass rebinds unit 0 from scratch
     for (int i = start; i < end; i++) {
         const DrawCmd *cmd = &sCmds[i];
-        if (cmd->fbOp == 1) continue;             // copy boundary marker — handled by the caller's chain
         if (cmd->bottom) continue;                // ★ 3DS bottom-screen content — drawn to sBottom, not the top
+        /* Every cmd is either the mid-frame depth clear or a native draw: those are the only two
+         * writers of sCmds (gfx_citro3d_clear_framebuffer, native_queue_impl). */
         /* GPU command capacity is bounded by SIZING (C3D_Init, gfx_3ds.c) plus the
          * eye-boundary split in end_frame. There is deliberately no mid-replay
          * backstop split here: FrameSplit subdivides at the current offset, so a
@@ -1006,8 +594,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * range transform unconditionally: one matrix per clear, and the quad can
              * never be transformed, clipped or culled by a stale native MVP. */
             if (curNat) { bindCompatProgram(); curNat = false; }
-            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
-                             curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
             // PD's mid-frame depth reset (before the viewmodel): write window
             // depth = far over the whole target so the gun always draws on top.
             // GPU_WRITE_DEPTH masks colour; GPU_ALWAYS makes every pixel write.
@@ -1028,7 +615,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             vtxFormat(cmd->vf);
             C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
             /* ★ gray-world root cause (exp/fog-lut, device-measured): this path programs the depth
-             * MAP and TEST directly, bypassing BOTH dedup shadows. Dropping only the Fast3D shadow
+             * MAP and TEST directly, bypassing the native dedup shadow. Not dropping it
              * left the native shadow believing its (1.0, zoff) map/compare were still on the GPU;
              * the next native world draw dedup-skipped C3D_DepthMap and compared in this quad's
              * (0.0, 1.0) space, so every world fragment failed -> flat fog frame. Device bisect:
@@ -1036,154 +623,101 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
              * native DEPTH BLOCK only — NOT the TEV stages: re-issuing an identical C3D_SetTexEnv is
              * the PICA opaque-alpha quirk the stage dedup exists to avoid, and this clear touches no
              * TEV state. */
-            cmdStateInvalidate();          // Fast3D shadow: next applyCmdState must re-apply
             tgfx_mat_invalidate_depth();   // native shadow: re-emit depth test + map next draw
             tgfx_mat_invalidate_alpha();   // the quad wrote AlphaTest(false) and CullFace(NONE) directly:
             tgfx_mat_invalidate_cull();    // the next native draw must re-assert its GREATER-0 test and cull
             afterClear = true;
             continue;
         }
-        if (cmd->natIdx) {
-            /* A native draw, executed here so it lands in stream order. The viewport is this cmd's own;
-             * the vertex fetch reads the one buffer record in the cmd's vertex format (vtxFormat); the
-             * program and its vertex uniforms come from tgfx_c3d.c. The compatibility path's state
-             * shadows are dropped afterwards (the program changed): cmdStateInvalidate() after the draw. */
-            const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
-            /* `fogwas` is the SHADOW at entry, i.e. what the FogLut was doing to THIS draw before the
-             * disown below. It is in the trace line for one reason: the 3DS-6 diagnosis of the invisible
-             * world is "the FogLut was armed and fogged the native draw to the fog colour", and a boot log
-             * has to be able to NAME that instead of leaving it to be inferred from pixels. fogwas=1 on a
-             * world cmd means the disown is load-bearing; fogwas=0 on every cmd means the fog theory is dead. */
-            int fogwas = sCurFogOn ? 1 : 0;
-            { extern int g_cfg_debug; static int s_nlog;
-              if (g_cfg_debug && s_nlog < 8) {
-                  char lb[176];
-                  snprintf(lb, sizeof(lb), "[c3d] replay native idx=%u cmd=%d verts=%u flags=%08x fogwas=%d",
-                           (unsigned) cmd->natIdx, i, (unsigned) cmd->vertCount, (unsigned) nd->flags, fogwas);
-                  plat3dsBootLog(lb); s_nlog++;
-              } }
-            if (vpCmd && viewportSame(vpCmd, cmd)) {
-                /* Same words as C3D_SetViewport + C3D_SetScissor would queue: both blocks, from the record. */
-                *g_c3d_ctx.flags |= C3DCTX_F_VIEWPORT | C3DCTX_F_SCISSOR;
-            } else {
-                applyViewport(cmd);
-                vpCmd = cmd;
-            }
-            /* ★ 3DS-3c finding — THE HARDWARE FOG UNIT IS GLOBAL STATE A NATIVE DRAW MUST DISOWN.
-             * `C3D_FogGasMode(GPU_FOG, …)` is left armed by the last Fast3D draw that used the f24 FogLut
-             * (the `fogclamp` fallback), and it is applied by the FRAGMENT unit to whatever is drawn next —
-             * including a native quad. Measured: the 3DS-3c probe's REPLACE(prim 64,128,255) quad rendered
-             * as the level's own (80,80,64) fog colour, and the 3DS-3 flat probe (magenta) went missing the
-             * same way in a foggy level, because both sit at mid-depth. The native arm does fog in the TEV
-             * stage (3DS-3d), never in the FogLut, so it turns the unit OFF and marks the Fast3D shadow
-             * dirty — the next Fast3D fogged draw then re-arms it rather than assuming it is still on. */
-            if (fogwas) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
-            /* ★ 3DS-3c: a WORLD cmd carries its material (TEV stages, blend/depth/cull/alpha-test and
-             * the folded PRIM/ENV constant). Applying it HERE rather than at record time is forced by
-             * the backend being record/replay — and by the second eye, which replays the same cmd with
-             * its own transform. */
-            bool nativeApplied = true;
-            /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
-             * transform, exactly like the Fast3D arm's `cmd->is2d` flattening two blocks below: a 2-D
-             * draw has no parallax, so shearing it by the eye separation pulls HUD elements apart in
-             * stereo (the same defect the Fast3D marker + sMonoTf fix was written for). The flag also
-             * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
-            if (nd->flags & NATF_2D) {
-                tgfx_c3d_native_draw_2d(1);
-                HWI_ZONE_BEGIN(apply);
-                nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf) != 0;
-                HWI_ZONE_END(apply);
-            } else {
-                HWI_ZONE_BEGIN(apply);
-                nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf) != 0;
-                HWI_ZONE_END(apply);
-            }
-            if (!nativeApplied) {
-                /* Required texture has no GPU image (or the material is invalid):
-                 * do not submit this draw against a stale unit-0 binding. */
-                curNat = tgfx_c3d_program_is_native() != 0;
-                cmdStateInvalidate();
-                continue;
-            }
-            /* The viewmodel pass (native draws after the mid-frame depth clear) renders on
-             * top of the world by design - that is the clear's whole intent (CScene draws
-             * self last, after the ClearZBuffer fill). Realise it directly instead of
-             * depending on the clear quad's written depth: keep LESS testing, so the
-             * viewmodel still depth-sorts against ITSELF (hand vs knife - a GPU_ALWAYS
-             * version painted the knife over the fingers, user-confirmed), but remap its
-             * depth into a near band (scale/offset 0.01, ~167K distinct 24-bit steps, so
-             * internal ordering is preserved) that always passes against the cleared
-             * buffer. 2D draws (HUD) keep their plan state. The depth shadow is dropped
-             * after each such draw so the next draw re-emits its own depth state. This
-             * is a workaround for the clear quad's depth not being far on this backend;
-             * the proper fix is making the clear write true far depth. */
-            if (afterClear && !(nd->flags & NATF_2D)) {
-                C3D_DepthMap(true, 0.01f, 0.01f);
-                C3D_DepthTest(true, GPU_LESS, GPU_WRITE_ALL);
-            }
-            HWI_ZONE_BEGIN(dcall);
-            vtxFormat(cmd->vf);
-            tgfx_c3d_native_draw_arrays(cmd->vboOffset, cmd->vertCount);
-            HWI_ZONE_END(dcall);
-            if (afterClear) tgfx_mat_invalidate_depth();
-            sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
-            /* The native program STAYS bound (see curNat above): the next draw decides
-             * which program it needs. Ask the owner rather than assuming the apply
-             * selected it: an invalid diagnostic material returns before selection,
-             * and this range must then restore the compatibility matrix, not skip it.
-             * cmdStateInvalidate still runs - the Fast3D state shadow is stale after
-             * any native draw, program selection or not. */
+        /* A native draw, executed here so it lands in stream order. The viewport is this cmd's own;
+         * the vertex fetch reads the one buffer record in the cmd's vertex format (vtxFormat); the
+         * program and its vertex uniforms come from tgfx_c3d.c. */
+        const NatDraw *nd = &sNatDraws[cmd->natIdx - 1];
+        { extern int g_cfg_debug; static int s_nlog;
+          if (g_cfg_debug && s_nlog < 8) {
+              char lb[176];
+              snprintf(lb, sizeof(lb), "[c3d] replay native idx=%u cmd=%d verts=%u flags=%08x fogwas=0",
+                       (unsigned) cmd->natIdx, i, (unsigned) cmd->vertCount, (unsigned) nd->flags);
+              plat3dsBootLog(lb); s_nlog++;
+          } }
+        if (vpCmd && viewportSame(vpCmd, cmd)) {
+            /* Same words as C3D_SetViewport + C3D_SetScissor would queue: both blocks, from the record. */
+            *g_c3d_ctx.flags |= C3DCTX_F_VIEWPORT | C3DCTX_F_SCISSOR;
+        } else {
+            applyViewport(cmd);
+            vpCmd = cmd;
+        }
+        /* ★ 3DS-3c: a WORLD cmd carries its material (TEV stages, blend/depth/cull/alpha-test and
+         * the folded PRIM/ENV constant). Applying it HERE rather than at record time is forced by
+         * the backend being record/replay — and by the second eye, which replays the same cmd with
+         * its own transform. */
+        bool nativeApplied = true;
+        /* ★ 3DS-7c — a screen-space 2-D cmd (S10 HUD/text/menus, S13 tint) replays under the MONO
+         * transform: a 2-D draw has no parallax, so shearing it by the eye separation pulls HUD
+         * elements apart in stereo. The flag also
+         * tells the material apply to drop the half-texel centre bias (tgfx_c3d_native_draw_2d). */
+        if (nd->flags & NATF_2D) {
+            tgfx_c3d_native_draw_2d(1);
+            HWI_ZONE_BEGIN(apply);
+            nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, &sMonoTf) != 0;
+            HWI_ZONE_END(apply);
+        } else {
+            HWI_ZONE_BEGIN(apply);
+            nativeApplied = tgfx_c3d_apply_native_draw(nd->matIdx, nd->mp, eyeTf) != 0;
+            HWI_ZONE_END(apply);
+        }
+        if (!nativeApplied) {
+            /* Required texture has no GPU image (or the material is invalid):
+             * do not submit this draw against a stale unit-0 binding. */
             curNat = tgfx_c3d_program_is_native() != 0;
-            cmdStateInvalidate();
             continue;
         }
-        if (curNat) {
-            /* Returning to compatibility also means returning its matrix. The old
-             * code re-uploaded only when the 2D mode changed, so a native sequence
-             * between two same-mode compatibility draws left the last native MVP in
-             * c0-c3. Upload this draw's expected transform with the rebind. */
-            bindCompatProgram();
-            curNat = false;
-            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
-                             cmd->is2d ? &sMonoTf : (C3D_Mtx *)eyeTf);
-            curMono = cmd->is2d;
-        } else if (cmd->is2d != curMono) {               // ★ flatten the HUD: mono transform for 2D, eye transform for 3D
-            curMono = cmd->is2d;
-            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
+        /* The viewmodel pass (native draws after the mid-frame depth clear) renders on
+         * top of the world by design - that is the clear's whole intent (CScene draws
+         * self last, after the ClearZBuffer fill). Realise it directly instead of
+         * depending on the clear quad's written depth: keep LESS testing, so the
+         * viewmodel still depth-sorts against ITSELF (hand vs knife - a GPU_ALWAYS
+         * version painted the knife over the fingers, user-confirmed), but remap its
+         * depth into a near band (scale/offset 0.01, ~167K distinct 24-bit steps, so
+         * internal ordering is preserved) that always passes against the cleared
+         * buffer. 2D draws (HUD) keep their plan state. The depth shadow is dropped
+         * after each such draw so the next draw re-emits its own depth state. This
+         * is a workaround for the clear quad's depth not being far on this backend;
+         * the proper fix is making the clear write true far depth. */
+        if (afterClear && !(nd->flags & NATF_2D)) {
+            C3D_DepthMap(true, 0.01f, 0.01f);
+            C3D_DepthTest(true, GPU_LESS, GPU_WRITE_ALL);
         }
-        // ★ A draw that WANTS a texture (tex0>0) whose slot is INVALID (upload OOM-skipped / not yet loaded,
-        // sTexValid==false) would otherwise sample the PREVIOUS draw's texture on unit 0 — and through an
-        // alpha-from-texel combiner the stale texels can paint the quad solid. SKIP it (N64 missing-texture =
-        // no-show). (commit 9a9bf34. The valid-but-stale content-validate b7f014e was a disproven torch-yellow
-        // theory — it never fired (TEXSTALE=0) and only added a regression-prone skip — so it was reverted.)
-        if (cmd->tex0 > 0 && !cmd->fbBind && !sTexValid[cmd->tex0]) {
-            sDbgRepSkipTex++;
-            continue;
-        }
-        applyViewport(cmd);
-        vpCmd = NULL;
-        applyCmdState(cmd);
-        sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
         HWI_ZONE_BEGIN(dcall);
         vtxFormat(cmd->vf);
-        C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+        tgfx_c3d_native_draw_arrays(cmd->vboOffset, cmd->vertCount);
         HWI_ZONE_END(dcall);
-        tgfx_c3d_texbind_invalidate();   // a Fast3D draw bound its own unit 0
+        if (afterClear) tgfx_mat_invalidate_depth();
+        sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
+        /* The native program STAYS bound (see curNat above): the next draw decides
+         * which program it needs. Ask the owner rather than assuming the apply
+         * selected it: an invalid diagnostic material returns before selection,
+         * and this range must then restore the compatibility matrix, not skip it. */
+        curNat = tgfx_c3d_program_is_native() != 0;
     }
     if (curNat) {
         /* Leave both the compatibility program and its expected range transform
          * installed for the caller; program selection alone does not restore c0-c3. */
         bindCompatProgram();
         curNat = false;
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform,
-                         curMono ? &sMonoTf : (C3D_Mtx *)eyeTf);
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, (C3D_Mtx *)eyeTf);
     }
     if ((sFrameCounter % 120) == 0 && sDbgRepLastF != sFrameCounter) {
         sDbgRepLastF = sFrameCounter;
         char rb[128];
-        snprintf(rb, sizeof rb, "[c3d] replay f=%d submit=%u skiptex=%u verts=%u of cmds=%d gpuwords=%lu gpumax=%lu segcap=%lu", sFrameCounter, sDbgRepSubmit, sDbgRepSkipTex, sDbgRepVerts, sCmdCount, (unsigned long) sGpuWordsDone, (unsigned long) sGpuWordsMax, (unsigned long) sGpuSegCap);
+        /* skiptex counted Fast3D draws skipped for a missing texture; there are none, so it prints 0. */
+        snprintf(rb, sizeof rb,
+                 "[c3d] replay f=%d submit=%u skiptex=%u verts=%u of cmds=%d "
+                 "gpuwords=%lu gpumax=%lu segcap=%lu",
+                 sFrameCounter, sDbgRepSubmit, 0u, sDbgRepVerts, sCmdCount, (unsigned long) sGpuWordsDone,
+                 (unsigned long) sGpuWordsMax, (unsigned long) sGpuSegCap);
         plat3dsBootLog(rb);
-        sDbgRepSubmit = 0; sDbgRepSkipTex = 0; sDbgRepVerts = 0;
+        sDbgRepSubmit = 0; sDbgRepVerts = 0;
     }
 }
 
@@ -1198,90 +732,9 @@ static bool replayBottom(void) {
     C3D_SetViewport(0, 0, BOTTOM_W, BOTTOM_H);
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, &sMonoTf);
-    /* Same rule as replayRange's range start (see the note there): disarm for real rather than declaring
-     * the hardware off. The bottom screen is 2-D UI and must never be fogged. */
-    if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; }
-    cmdStateInvalidate();
-    for (int i = 0; i < sCmdCount; i++) {
-        const DrawCmd *cmd = &sCmds[i];
-        if (!cmd->bottom || cmd->fbOp == 1 || cmd->clearDepth) continue;
-        if (cmd->tex0 > 0 && !cmd->fbBind && !sTexValid[cmd->tex0]) continue;
-        applyCmdState(cmd);
-        vtxFormat(cmd->vf);
-        C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
-    }
+    /* No recorder sets `bottom` yet: the rebind buttons come back through the native 2-D path with a
+     * bottom flag (docs/PRISTINE_PLAN.md §10.1 item 1), whose draws are replayed here. */
     return true;
-}
-
-// Lazily create the offscreen scene RT-from-tex (sGameFbTex/sGameFbRT). FIX A samples sGameFbTex directly
-// for the lens (no snapshot buffers) — so only this one VRAM tex is needed.
-static bool fbTestEnsure(void) {
-    if (sGameFbTried) return sGameFbRT != NULL;
-    sGameFbTried = true;
-    if (!C3D_TexInitVRAM(&sGameFbTex, 256, 512, GPU_RGBA8)) return false;
-    C3D_TexSetFilter(&sGameFbTex, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetWrap(&sGameFbTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    sGameFbRT = C3D_RenderTargetCreateFromTex(&sGameFbTex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24_STENCIL8);
-    return sGameFbRT != NULL;
-}
-
-// Lazily create the cross-frame snapshot RT-from-tex (sPrevSceneTex/sPrevSceneRT) for the motion/zoom blur.
-// Same 256×512 physical basis as sGameFbTex so the next-start_frame capture is a 1:1 fbBlit and the blur
-// samples it with the SAME sSnapOrient remap as the lens. No depth (it's only a flat blit target).
-static bool prevSceneEnsure(void) {
-    if (sPrevSceneTried) return sPrevSceneRT != NULL;
-    sPrevSceneTried = true;
-    if (!C3D_TexInitVRAM(&sPrevSceneTex, 256, 512, GPU_RGBA8)) return false;
-    C3D_TexSetFilter(&sPrevSceneTex, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetWrap(&sPrevSceneTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-    sPrevSceneRT = C3D_RenderTargetCreateFromTex(&sPrevSceneTex, GPU_TEXFACE_2D, 0, -1);
-    if (sPrevSceneRT) C3D_RenderTargetClear(sPrevSceneRT, C3D_CLEAR_COLOR, 0x000000FF, 0); // start black: first blur frame samples black, not garbage
-    return sPrevSceneRT != NULL;
-}
-// Fullscreen blit of `src`'s sub-rect [u0,u1]×[v0,v1] → the current target, with `orient` applied
-// (bit0 = swap u/v = the 90° rotation; bit1 = flip u; bit2 = flip v — covers all 8 orientations). Used
-// for the eye blit (orient 0, full tex) AND the copy_framebuffer snapshot, which un-rotates the physical
-// scene into the logical orientation the fisheye samples in (native 320×220), excluding the POT padding.
-static void fbBlit(C3D_Tex *src, int orient, float u0, float u1, float v0, float v1, int vpW, int vpH) {
-    uint32_t first;
-    float *d = (float *)vboReserve(VF_STRIDE_COMPAT, sVboFirst, 6, &first);
-    if (!d) return;
-    static const float corner[6][2] = {  // fullscreen NDC quad (2 tris)
-        {-1,-1}, { 1,-1}, { 1, 1},
-        {-1,-1}, { 1, 1}, {-1, 1},
-    };
-    for (int i = 0; i < 6; i++) {
-        float x = corner[i][0], y = corner[i][1];
-        float fx = (x < 0.f) ? 0.f : 1.f, fy = (y < 0.f) ? 0.f : 1.f;  // 0..1 within the quad
-        if (orient & 1) { float t = fx; fx = fy; fy = t; }              // swap → 90° rotation
-        if (orient & 2) fx = 1.f - fx;                                  // flip u
-        if (orient & 4) fy = 1.f - fy;                                  // flip v
-        d[0] = x; d[1] = y; d[2] = 0.f; d[3] = 1.f;              // pos (identity transform)
-        d[4] = u0 + fx * (u1 - u0);                              // u  (sub-rect + orient)
-        d[5] = v0 + fy * (v1 - v0);                              // v
-        d[6] = d[7] = d[8] = d[9] = 1.f;                         // rgba
-        d += VBO_FLOATS_PER_VTX;
-    }
-    C3D_Mtx idn; Mtx_Identity(&idn);
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, sUniTransform, &idn);
-    C3D_TexEnv *env = C3D_GetTexEnv(0);
-    C3D_TexEnvInit(env);
-    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
-    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-    for (int i = 1; i < 6; i++) C3D_TexEnvInit(C3D_GetTexEnv(i));
-    C3D_TexBind(0, src);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-    if (sCurFogOn) { C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false); sCurFogOn = false; } // never fog the flat blit
-    C3D_SetViewport(0, 0, vpW, vpH);   // eye = TOP_W×TOP_H; the verbatim scene capture = the full 256×512 tex
-    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-    vtxFormat(VF_COMPAT);
-    C3D_DrawArrays(GPU_TRIANGLES, first, 6);
-    /* This blit programmed TEV/depth/blend/alpha directly; the lens draw and the next Fast3D draw must
-     * re-apply both shadows, or they inherit the blit's REPLACE(TEXTURE0) chain and depth-off state. */
-    cmdStateInvalidate();
-    tgfx_mat_invalidate();
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,14 +893,7 @@ static void gfx_citro3d_start_frame(void) {
     sNatDrawCount = 0;
     tgfx_c3d_native_frame_reset();   // 3DS-3c: the retained native MATERIALS are per frame, like the cmds
     sVboOverflow = false;
-    memset(sFbCopiedInStream, 0, sizeof(sFbCopiedInStream)); // cheap; unconditional so toggling effects OFF
-    sFbSampleThisFrame = false;                              // mid-session can't leave a stale-armed indirect
     setupPipeline();
-    // §7.1 motion/zoom blur: the cross-frame snapshot is captured SAME-FRAME inside renderEyeIndirect (after
-    // the scene renders to sGameFbRT, via the FrameDrawOn switch that makes sGameFbTex sample-coherent) — NOT
-    // here at start_frame. Reading sGameFbTex (an RT's backing tex) cross-frame, before any FrameDrawOn switch
-    // this frame, returns STALE/BLACK (the PICA has no RT→texture coherency without a switch; proven by a
-    // red-clear A/B: the blur sampled red fine but a cross-frame fbBlit of sGameFbTex landed black). See §7.1.2.
 }
 
 // ---------------------------------------------------------------------------
@@ -1470,7 +916,6 @@ static bool eyeListOpen(void) {
     if (!tgfx_c3d_native_list_begin()) return false;
     bindCompatProgram();    // a program switch is pending whichever program draws first
     C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);   // the fog-unit register is re-sent inside
-    sCurFogOn = false;
     sVfCur = VF_NONE;       // and so are the two vertex-format registers, by the first draw
     return true;
 }
@@ -1612,50 +1057,6 @@ static void cmdDumpWriteData(const u32 *w, u32 n) {
 }
 #endif
 
-// §7.1 3b — render one eye WITH the framebuffer effect via a pure FORWARD chain of C3D_FrameDrawOn
-// switches (no FrameSplit, never returning to a prior target — the only reliable mid-frame pattern on C3D;
-// the old "snapshot then return to sGameFbRT" round-trip corrupted sGameFbTex → the static twitch, and even
-// a forward-chain SNAPSHOT landed stale under motion → the yaw twitch). FIX A chain: sGameFbRT (pre-lens
-// scene) → eye (base scene blit + the lens, which samples sGameFbTex DIRECTLY with a per-vertex UV remap).
-// Each FrameDrawOn flushes the prior target, so the sample is "after one switch" = the stable 3a pattern.
-// copyIdx<0 ⇒ no effect this frame ⇒ degenerates to the plain 3a path (scene → sGameFbRT → eye blit).
-static void renderEyeIndirect(C3D_RenderTarget *eye, const C3D_Mtx *tf, int copyIdx, bool capture, uint32_t clearColor) {
-    // FIX A (no snapshot): only TWO targets, ONE forward switch. The lens samples sGameFbTex DIRECTLY
-    // (the already-stable eye-blit read — no snapshot tex to land stale under motion → no twitch). The
-    // rotation/un-pad is applied as a per-vertex UV remap on the lens verts (draw_triangles, sSnapOrient +
-    // sub-rect) instead of an un-rotating render pass.
-    /* ★ P5 STEP 5: the scene target gets the SAME clear colour as the direct path, so a native frame
-     * clear is honoured on effect frames too (lens flare / scope / blur route the scene through
-     * sGameFbRT). Passing it in rather than re-reading the stored intent keeps ONE consumption per
-     * frame (end_frame already took it). */
-    C3D_RenderTargetClear(sGameFbRT, C3D_CLEAR_ALL, clearColor, 0xFFFFFFFF);
-    C3D_FrameDrawOn(sGameFbRT);
-    replayRange(tf, 0, copyIdx < 0 ? sCmdCount : copyIdx);     // scene up to the lens → sGameFbRT
-    sGameFbValid = true;                                       // sGameFbTex holds a real scene (heartbeat diag)
-    // §7.1 motion/zoom blur — SAME-FRAME snapshot for the NEXT frame's blur. The FrameDrawOn(sPrevSceneRT)
-    // switch flushes sGameFbRT → sGameFbTex sample-coherent (exactly like the eye blit below, which works),
-    // so the fbBlit reads the JUST-rendered scene (not the stale cross-frame black). Forward chain
-    // sGameFbRT → sPrevSceneRT → eye (no FrameSplit, no return). The blur quad in THIS frame already sampled
-    // the PRIOR snapshot during the scene replay above (read-before-write) → cross-frame preserved.
-    if (capture && prevSceneEnsure()) {
-        C3D_FrameDrawOn(sPrevSceneRT);
-        // ★ Copy the SCENE REGION [0,TOP_W/256]×[0,TOP_H/512] of sGameFbTex into the SAME [0,TOP_W]×[0,TOP_H]
-        // sub-rect of sPrevSceneRT using the VALIDATED (TOP_W,TOP_H) viewport — i.e. a 1:1 scene-region copy
-        // (240×400 → 240×400, NO scale, so it still CONVERGES at rest; the §7.1.2 "X" bug was a 256→240 SCALE,
-        // which this avoids). The blur then samples sPrevSceneTex at the SAME [0,TOP_W/256]×[0,TOP_H/512] region
-        // it already used → pixel-aligned. ★ REAL-HW FIX: the previous `C3D_SetViewport(0,0,256,512)` (a size
-        // used NOWHERE else) shifted the capture ~20% on the PICA (512 vs the 400 panel) → the blur drew offset
-        // with black at the top-left; the scene render + eye blit + lens all use (TOP_W,TOP_H)=(240,400) and are
-        // HW-validated, so the capture must use it too. (Mandarine filled either viewport, masking this.)
-        fbBlit(&sGameFbTex, 0, 0.f, (float)TOP_W / 256.f, 0.f, (float)TOP_H / 512.f, TOP_W, TOP_H);
-    }
-    C3D_RenderTargetClear(eye, C3D_CLEAR_ALL, clearColor, 0xFFFFFFFF);
-    C3D_FrameDrawOn(eye);                                      // forward switch (flushes the prior target → coherent)
-    fbBlit(&sGameFbTex, 0, sUvS0, sUvS1, sUvT0, sUvT1, TOP_W, TOP_H);  // base scene → eye (the lens covers it where opaque)
-    if (copyIdx >= 0)
-        replayRange(tf, copyIdx + 1, sCmdCount);              // lens + HUD → eye; the lens samples sGameFbTex
-}
-
 static void gfx_citro3d_end_frame(void) {
     g_turok_phase = "gpu_replayL";                    /* watchdog: submitting the left/main eye's draws */
     // Replay the recorded command list once per eye. Geometry uploaded once;
@@ -1665,30 +1066,7 @@ static void gfx_citro3d_end_frame(void) {
     bool stereo = gfx3dsStereoActive() && level > 0.0f;
     buildTransform(&sMonoTf, 0.f, level, 1.0f);   // ★ no-shear transform for the HUD-flatten (eyeSign=0); HUD never warp-zooms
 
-    // Single-pass stereo: the geometry VBO is uploaded once; only the per-eye `transform`
-    // changes. replayCommands folds it into each draw's full MVP (× MP_full for GPU-MVP
-    // draws) on the CPU and uploads ONE matrix/draw (deduped) — 1 mul/vertex on the GPU.
-    // §7.1.1: a framebuffer EFFECT (copy_framebuffer, fbOp==1) routes the scene through the RT-from-tex
-    // game-framebuffer so the effect can sample it, then the eye gets the scene + the lens (renderEye
-    // Indirect). ★ We do this ONLY on frames that actually contain an effect — `gfx_framebuffers_enabled`
-    // can be ON for a whole level while the scope/eyespy is used only occasionally, and paying the
-    // offscreen render + blit every frame is wasteful. No effect this frame ⇒ direct-to-eye (the stable
-    // 3a path; byte-identical to effects-off). copy_framebuffer only records fbOp when fb effects are on,
-    // so copyIdx>=0 already implies enabled; sFbTest is the dev round-trip harness.
     C3D_RenderTarget *left = (C3D_RenderTarget *)gfx3dsTopTarget(0);
-    int copyIdx = -1;
-    if (gfx_framebuffers_enabled || sFbTest)
-        for (int i = 0; i < sCmdCount; i++) if (sCmds[i].fbOp == 1) { copyIdx = i; break; }
-    // The blur SAMPLES a cross-frame snapshot (sFbSampleThisFrame) but has NO in-stream copy (copyIdx stays
-    // -1; its capture is post-frame). It still needs the indirect render so sGameFbTex holds THIS frame's
-    // scene for the next start_frame's deferred capture. copyIdx<0 ⇒ renderEyeIndirect degenerates to the
-    // plain 3a path (whole scene → sGameFbRT → eye), which is exactly what the blur wants.
-    bool useIndirect = (copyIdx >= 0 || sFbSampleThisFrame || sFbTest) && fbTestEnsure();
-    // Capture THIS frame's scene into sPrevSceneTex (for the NEXT frame's blur) once, on the LEFT eye —
-    // a post-frame copy_framebuffer requested it (sPrevSceneCapPending). Mono snapshot (both eyes' blur
-    // sample it next frame). Consume the request whether or not the indirect runs this frame.
-    bool doCapture = sPrevSceneCapPending && useIndirect;
-    if (doCapture) sPrevSceneCapPending = false;   // consume only when we actually capture (else keep for next indirect frame)
 
     // Left / main eye
     buildTransform(&tf, stereo ? -1.f : 0.f, level, g_turok_warp_zoom);
@@ -1699,35 +1077,31 @@ static void gfx_citro3d_end_frame(void) {
      * intent is per frame, and a frame that stored none must clear black. */
     const uint32_t clearRGBA8 = sNativeFrameClearSet ? sNativeFrameClearRGBA8 : BK_CLEAR_COLOR;
     sNativeFrameClearSet = false;
-    /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame,
-     * stereo, the direct path, and no probe (a probe's draw carries its eye transform in its matrix). */
-    bool eyeList = sInFrame && stereo && !useIndirect;
+    /* The left eye records a resubmittable list when the right eye can reuse it: an open citro3d frame
+     * and stereo. */
+    bool eyeList = sInFrame && stereo;
 #ifdef TUROK_CMDDUMP
-    const bool cmdDump = cmdDumpWanted() && sInFrame && !useIndirect;
+    const bool cmdDump = cmdDumpWanted() && sInFrame;
     if (cmdDump) eyeList = true;
 #endif
     u32 eyeWords = 0;
     if (sEyeDeltaSet) { tgfx_c3d_native_eye(0.f, 0.f); sEyeDeltaSet = false; }
     HWI_COUNT(stereo, stereo ? 1 : 0);
-    HWI_ZONE_BEGIN(eyeL);                  // left/main eye: clear + replay, including the indirect-fb path
-    if (useIndirect) {
-        renderEyeIndirect(left, &tf, copyIdx, doCapture, clearRGBA8);
-    } else {
-        C3D_RenderTargetClear(left, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
-        C3D_FrameDrawOn(left);
-        if (eyeList) eyeList = eyeListOpen();
+    HWI_ZONE_BEGIN(eyeL);                  // left/main eye: clear + replay
+    C3D_RenderTargetClear(left, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
+    C3D_FrameDrawOn(left);
+    if (eyeList) eyeList = eyeListOpen();
 #ifdef TUROK_CMDDUMP
-        g_turok_cmddump_live = cmdDump;
+    g_turok_cmddump_live = cmdDump;
 #endif
-        replayRange(&tf, 0, sCmdCount);
+    replayRange(&tf, 0, sCmdCount);
 #ifdef TUROK_CMDDUMP
-        g_turok_cmddump_live = 0;
+    g_turok_cmddump_live = 0;
 #endif
-        if (eyeList) eyeWords = eyeListClose();
+    if (eyeList) eyeWords = eyeListClose();
 #ifdef TUROK_CMDDUMP
-        if (cmdDump && eyeWords) { cmdDumpWrite(sEyeList, eyeWords); cmdDumpWriteData(sEyeList, eyeWords); }
+    if (cmdDump && eyeWords) { cmdDumpWrite(sEyeList, eyeWords); cmdDumpWriteData(sEyeList, eyeWords); }
 #endif
-    }
     HWI_ZONE_END(eyeL);
 
     if (stereo) {
@@ -1742,25 +1116,21 @@ static void gfx_citro3d_end_frame(void) {
             HWI_ZONE_BEGIN(eyeR);          // right eye, excluding the FrameSplit above
             const C3D_Mtx tfL = tf;
             buildTransform(&tf, 1.f, level, g_turok_warp_zoom);
-            if (useIndirect) {
-                renderEyeIndirect(right, &tf, copyIdx, false, clearRGBA8);   // re-renders the shared sGameFbTex per eye (no re-capture)
+            C3D_RenderTargetClear(right, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
+            C3D_FrameDrawOn(right);
+            if (eyeWords && stereo) {
+                /* buildTransform's eyes differ only in row 1's z and w terms. */
+                tgfx_c3d_native_eye(tf.r[1].z - tfL.r[1].z, tf.r[1].w - tfL.r[1].w);
+                sEyeDeltaSet = true;
+                C3Di_UpdateContext();   // right target and eye delta in front of the list
+                gpuWordsSampleSegment();
+                C3D_FrameSplit(0);
+                GX_ProcessCommandList(sEyeList, eyeWords * 4, 0);
+                /* The GPU now holds the list's last viewport and scissor; queue a re-send so the
+                 * next draw does not trust citro3d's record of them. */
+                C3D_SetViewport(0, 0, right->frameBuf.width, right->frameBuf.height);
             } else {
-                C3D_RenderTargetClear(right, C3D_CLEAR_ALL, clearRGBA8, 0xFFFFFFFF);
-                C3D_FrameDrawOn(right);
-                if (eyeWords && stereo) {
-                    /* buildTransform's eyes differ only in row 1's z and w terms. */
-                    tgfx_c3d_native_eye(tf.r[1].z - tfL.r[1].z, tf.r[1].w - tfL.r[1].w);
-                    sEyeDeltaSet = true;
-                    C3Di_UpdateContext();   // right target and eye delta in front of the list
-                    gpuWordsSampleSegment();
-                    C3D_FrameSplit(0);
-                    GX_ProcessCommandList(sEyeList, eyeWords * 4, 0);
-                    /* The GPU now holds the list's last viewport and scissor; queue a re-send so the
-                     * next draw does not trust citro3d's record of them. */
-                    C3D_SetViewport(0, 0, right->frameBuf.width, right->frameBuf.height);
-                } else {
-                    replayRange(&tf, 0, sCmdCount);
-                }
+                replayRange(&tf, 0, sCmdCount);
             }
             HWI_ZONE_END(eyeR);
         }
@@ -1836,58 +1206,13 @@ static void gfx_citro3d_finish_render(void) {
 }
 
 // ---------------------------------------------------------------------------
-// Framebuffer-effect plumbing (RT-backed; minimal until effects validated)
+// Framebuffer slots of the rendering API: no effect framebuffers exist on this backend
 // ---------------------------------------------------------------------------
-
-// ── EFFECT FRAMEBUFFER POOL (§7.1). PD creates offscreen FBs (g_PrevFrameFb/g_BlurFb scope+blur,
-//    g_MenuBlurFb/g_MenuScreenFb menu blur, the cloak FBs) via videoCreateFramebuffer → create_framebuffer.
-//    Each is backed by a sample-able C3D_Tex (the color). Sample-only FBs (scope/blur/cloak — the game
-//    COPIES the back-buffer in and SAMPLES it) use a plain linear tex; render-TO-FB FBs (menu blur) get a
-//    VRAM tex + a C3D_RenderTarget (created lazily, later increment). id 0 = the main framebuffer. ──
-typedef struct {
-    bool     used;
-    uint16_t w, h;        // requested logical size (0 = auto, resized by gfx_pc later)
-    uint16_t potW, potH;  // POT-rounded tex allocation
-    C3D_Tex  tex;
-    bool     texInit;
-    bool     renderTarget;
-    bool     hasDepth;
-} EffectFb;
-static EffectFb sEffectFb[FB_POOL_SIZE];
 
 static void gfx_citro3d_update_framebuffer_parameters(int fb, uint32_t w, uint32_t h, uint32_t msaa,
         bool invert_y, bool render_target, bool depth, bool extract_depth) {
-    (void)msaa; (void)invert_y; (void)extract_depth;
-    if (fb <= 0 || fb >= FB_POOL_SIZE || !sEffectFb[fb].used) return;
-    if (!gfx_framebuffers_enabled) return;       // effects off (default): allocate nothing — byte-identical to the old stub
-    if (w == 0 || h == 0) return;                // not yet sized (auto-resize FBs get a real size later)
-    EffectFb *f = &sEffectFb[fb];
-    uint16_t potW = (uint16_t)nextPOT(w), potH = (uint16_t)nextPOT(h);
-    if (potW < 8) potW = 8; if (potH < 8) potH = 8;
-    if (potW > 1024) potW = 1024; if (potH > 1024) potH = 1024;
-    if (f->texInit && f->potW == potW && f->potH == potH) { f->w = (uint16_t)w; f->h = (uint16_t)h; return; }
-    // §7.1 VRAM reclaim: the FULL-FRAME sample FBs (g_PrevFrameFb/g_BlurFb, render_target, ~400×240) are
-    // UNUSED on 3DS — the lens samples sGameFbTex and the blur samples sPrevSceneTex (their own VRAM texs),
-    // and get_framebuffer_texture_id is never called (game_renders_to_framebuffer=false). Skipping their
-    // ~0.5MB-each alloc reclaims ~1MB VRAM, so the blur build uses LESS VRAM than the validated lens build.
-    // The cloak's 16×16 FBs (w<200) still allocate below; re-enable the full-frame RTs only when the
-    // render-TO-FB menu blur increment actually needs one (§7.1).
-    if (render_target && w >= 200) {
-        if (f->texInit) { C3D_TexDelete(&f->tex); f->texInit = false; }
-        f->potW = potW; f->potH = potH; f->w = (uint16_t)w; f->h = (uint16_t)h;
-        f->renderTarget = render_target; f->hasDepth = depth;
-        return;
-    }
-    if (f->texInit) C3D_TexDelete(&f->tex);
-    bool ok = render_target ? C3D_TexInitVRAM(&f->tex, potW, potH, GPU_RGBA8)
-                            : C3D_TexInit(&f->tex, potW, potH, GPU_RGBA8);
-    f->texInit = ok;
-    if (ok) {
-        C3D_TexSetFilter(&f->tex, GPU_LINEAR, GPU_LINEAR);
-        C3D_TexSetWrap(&f->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-        f->potW = potW; f->potH = potH;
-    }
-    f->w = (uint16_t)w; f->h = (uint16_t)h; f->renderTarget = render_target; f->hasDepth = depth;
+    (void)fb; (void)w; (void)h; (void)msaa; (void)invert_y; (void)render_target; (void)depth;
+    (void)extract_depth;
 }
 static bool gfx_citro3d_start_draw_to_framebuffer(int fb, float noise_scale) {
     (void)fb; (void)noise_scale; return true;
@@ -1925,10 +1250,7 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
     }
 
     DrawCmd *c = &sCmds[sCmdCount++];
-    memset(c, 0, sizeof(*c));   // ★ sCmds[] is a static array reset only via sCmdCount=0 — clear ALL fields
-                               // so a recycled slot can't inherit a stale fbOp==1 (from a prior frame's
-                               // copy_framebuffer), which would make replayRange skip this depth clear and
-                               // let the first-person weapon z-fight/clip into the world. (§7.1 3b)
+    memset(c, 0, sizeof(*c));   // sCmds[] slots are recycled across frames: clear every field
     c->clearDepth = true;
     c->vboOffset = first;
     c->vertCount = 6;
@@ -1979,52 +1301,16 @@ extern "C" void gfx_citro3d_native_frame_clear_color(uint32_t rgba8) {
 }
 
 // ---------------------------------------------------------------------------
-// Misc getters/setters
-// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-
-// The renderer's only caller is tgfx_frame.c, which uses these seven slots; the others are NULL. internal_res_* are
-// PC-only (never set here).
+// tgfx_frame.c drives the frame through these slots; internal_res_* are PC-only.
 struct GfxRenderingAPI gfx_citro3d_api = {
-    NULL,                                         // get_name
-    NULL,                                         // get_max_texture_size
-    NULL,                                         // get_clip_parameters
-    NULL,                                         // unload_shader
-    NULL,                                         // load_shader
-    NULL,                                         // create_and_load_new_shader
-    NULL,                                         // lookup_shader
-    NULL,                                         // shader_get_info
-    NULL,                                         // clear_shaders
-    NULL,                                         // new_texture
-    NULL,                                         // select_texture
-    NULL,                                         // upload_texture
-    NULL,                                         // set_sampler_parameters
-    NULL,                                         // set_depth_mode
-    NULL,                                         // set_depth_range
-    NULL,                                         // set_viewport
-    NULL,                                         // set_scissor
-    NULL,                                         // set_use_alpha
-    NULL,                                         // draw_triangles
     gfx_citro3d_init,
-    NULL,                                         // on_resize
     gfx_citro3d_start_frame,
     gfx_citro3d_end_frame,
     gfx_citro3d_finish_render,
-    NULL,                                         // create_framebuffer
     gfx_citro3d_update_framebuffer_parameters,
     gfx_citro3d_start_draw_to_framebuffer,
-    NULL,                                         // copy_framebuffer
     gfx_citro3d_clear_framebuffer,
-    NULL,                                         // resolve_msaa_color_buffer
-    NULL,                                         // get_framebuffer_texture_id
-    NULL,                                         // select_texture_fb
-    NULL,                                         // delete_texture
-    NULL,                                         // set_texture_filter
-    NULL,                                         // get_texture_filter
-    NULL,                                         // set_mipmap_filter
-    NULL,                                         // set_anisotropy_level
-    NULL,                                         // get_max_anisotropy_level
-    NULL,                                         // invalidate_texture_cache
-    NULL,                                         // set_fog
+    NULL,                                         // internal_res_bind
+    NULL,                                         // internal_res_present
 };

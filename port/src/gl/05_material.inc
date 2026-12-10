@@ -306,25 +306,8 @@ void tgfx_bind_material(const TGfxMaterial *m) {
     upload_material_uniforms(m);
 }
 
-void tgfx_draw_mesh(TGfxMesh m) {
-    int i = (int)m - 1;
-    if (i < 0 || i >= s_nmesh || !s_meshes[i].used) return;
-    if (!s_prog) return;
-    glBindVertexArray(s_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, s_meshes[i].vbo);
-    attribs_static();
-    if (s_meshes[i].ibo) {
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s_meshes[i].ibo);
-        glDrawElements(GL_TRIANGLES, s_meshes[i].index_count, GL_UNSIGNED_SHORT, (void*)0);
-    }
-    glBindVertexArray(0);
-}
-
-/* Shared-GPU-state invalidation (see turok_gfx.h). The backend keeps two shadows of what it last
- * put on the GL context: the material key (render state, texture, uniforms) and the native
- * shader program. Any other renderer that programs the shared context makes both stale;
- * tgfx_note_pipeline_lost() drops them.
+/* Shared-GPU-state invalidation (see turok_gfx.h). The backend keeps a shadow of the material it
+ * last put on the GL context (render state, texture, uniforms); tgfx_mat_invalidate() drops it.
  * (vault: turok/findings/pd-revision-1-shared-state-invalidation) */
 void tgfx_mat_invalidate(void) { s_bound_valid = 0; }
-void tgfx_note_pipeline_lost(void) { s_native_prog_bound = 0; s_bound_valid = 0; }
 

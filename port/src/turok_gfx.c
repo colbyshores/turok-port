@@ -50,7 +50,6 @@ extern struct GfxRenderingAPI     TUROK_RAPI;      /* gfx_citro3d_api / gfx_open
  * prototype: an implicit-int declaration would work, but a future signature change must not
  * silently mis-ABI the capture path. */
 int turokGfxSavePng(const char *path);
-/* gfx_framebuffers_enabled is declared in gfx_api.h (bool) */
 
 static int s_inited = 0;
 static int s_w = 320, s_h = 240;      /* N64 hi-res-ish; Turok renders 320x240 */
@@ -79,13 +78,9 @@ void turokGfxInit(int w, int h)
 #ifdef PLATFORM_3DS
     {   extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx] gfx_init: done"); }
 #endif
-    /* render straight to the default (captured) framebuffer — no FBO indirection. The
-     * game's framebuffer-effect draws (G_SETCIMAGE to cfb) otherwise land in an FBO that
-     * isn't blitted to the OSMesa buffer, giving a black capture. */
-    gfx_framebuffers_enabled = 0;
     s_inited = 1;
     /* ★ GBI-free HAL init is EAGER, right after gfx_init() has created the backend context.
-     * It used to be purely lazy (the first tgfx_mesh_create / tgfx_begin_frame), which meant a
+     * It used to be purely lazy (the first tgfx_mesh_create), which meant a
      * backend that failed to build its program (a picasso error baked into the .shbin, a renamed
      * PICA uniform, a missing GL uniform) surfaced only once a level loaded — and on the 3DS, only
      * once someone ARMED the seam, because with `native 0` nothing touches the HAL at all. Arming
@@ -117,7 +112,6 @@ void turokGfxRun(void *dl)
 
 /* Finish + present the current frame (osViSwapBuffer). Caller may capture between
  * this and turokGfxStartFrame(). */
-extern unsigned long g_turok_tris;     /* size_t in gfx_pc; per-frame triangle count */
 static int s_frame_no = 0;             /* RENDER frame counter (real presents only) */
 static int s_cap_render = -2;          /* TUROK_CAPTURE_FRAME = which RENDER frame to PNG */
 void turokGfxEndFrame(void)
@@ -160,7 +154,6 @@ void turokGfxEndFrame(void)
         exit(0);   /* got the requested render frame — done */
     }
 #endif
-    g_turok_tris = 0;
     s_frame_no++;
 }
 

@@ -79,7 +79,6 @@ void tgfx_native_announce(void)
     {   extern void plat3dsBootLog(const char *);
         extern int  tgfx_native_draw_supported(void);
         extern int  tgfx_native_seam_supported(uint32_t seam);
-        extern int  g_cfg_nativemip;   /* 3DS-6: the mip-chain knob (config.c, turok.cfg `nativemip`) */
         /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
          * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
          * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S6|S7) means the world,
@@ -91,9 +90,8 @@ void tgfx_native_announce(void)
         for (i = 0; i < 14; i++)
             if (tgfx_native_seam_supported(1u << i)) sup |= 1u << i;
         snprintf(b, sizeof b,
-                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x nativemip=%d",
-                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup,
-                 (int) g_cfg_nativemip);
+                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x",
+                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup);
         plat3dsBootLog(b);
     }
 #endif
@@ -1183,22 +1181,6 @@ void turok_native_walk_render_mode(uint32_t combined)
      * rely on the global mirror only while NO render-mode emit executes between the emit
      * whose word it needs and its stage. */
     s_last_rm = combined;
-}
-
-/* The interpreter cleared its coefficient cache here (gfx_sp_vertex), so the native path's cache
- * must be cleared at the same point — see the call site in gfx_pc.cpp. */
-void turok_native_lit_cache_cleared(void)
-{
-    s_nat_mtx_dirty = 0;
-    s_nat_pub_valid = 0;
-}
-
-/* Has the native path published its own light/lookat state? When it has, the interpreter must
- * stand down at the S2 marker (the two would fight over the same backend state, and the
- * interpreter's values come from a different point in the frame). */
-int turok_native_state_owned(void)
-{
-    return 1;   /* the native path publishes the light state at the marker itself */
 }
 
 /* ============================ native draw transport (S2) ============================

@@ -2,13 +2,6 @@
  * Frame clears, viewport and scissor, the matrix stack, lights, look-at, aspect, HUD mapping and fog
  * state.
  * Not a header; the include order in the host file is load-bearing. */
-void tgfx_clear(int color, int depth, const uint8_t rgba[4]) {
-    glClearColor(rgba[0] / 255.0f, rgba[1] / 255.0f, rgba[2] / 255.0f, rgba[3] / 255.0f);
-    GLbitfield bits = 0;
-    if (color) bits |= GL_COLOR_BUFFER_BIT;
-    if (depth) bits |= GL_DEPTH_BUFFER_BIT;
-    glClear(bits);
-}
 /* Mid-frame depth reset: CEngineApp__ClearZBuffer stores the rect here at build time. Store
  * only: this runs while the display list is being built, before the frame it belongs to is open,
  * so a glClear here would hit the previous frame's target. The executor is
@@ -134,11 +127,6 @@ void tgfx_set_scissor(int x, int y, int w, int h) {
 /* ============================ transforms ============================ */
 void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }
 void tgfx_load_matrix(const float m[16]) { memcpy(s_mvstack[s_mvdepth], m, sizeof s_mvstack[0]); }
-void tgfx_mul_matrix(const float m[16]) { mat_mul(s_mvstack[s_mvdepth], s_mvstack[s_mvdepth], m); }
-void tgfx_push_matrix(void) {
-    if (s_mvdepth + 1 < 32) { memcpy(s_mvstack[s_mvdepth + 1], s_mvstack[s_mvdepth], 16 * sizeof(float)); s_mvdepth++; }
-}
-void tgfx_pop_matrix(void) { if (s_mvdepth > 0) s_mvdepth--; }
 
 /* Decode an N64 `Mtx` (libultra `long m[4][4]`) into a float[16]. The Mtx is not 16 contiguous
  * s15.16 words: the first 8 words are the integer portion and the last 8 the fraction portion,
@@ -158,15 +146,9 @@ static void n64mtx_to_float(const void *mtx, float *out) {
     }
 }
 void tgfx_load_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_load_matrix(f); }
-void tgfx_mul_n64mtx(const void *mtx)  { float f[16]; n64mtx_to_float(mtx, f); tgfx_mul_matrix(f); }
 void tgfx_set_projection_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_set_projection(f); }
 
 /* ============================ lighting / fog ============================ */
-void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) {
-    /* Lighting is folded into shade / vertex colour by the game for the world path; per-vertex
-     * lights arrive through tgfx_native_set_lights. */
-    (void)l; (void)n; (void)ambient;
-}
 /* The engine's live G_FOG bit (see turok_gfx.h): 1 while the display list has fog enabled, 0
  * for the 2D/UI/sky passes that clear it. */
 static int s_geom_fog = 1;
