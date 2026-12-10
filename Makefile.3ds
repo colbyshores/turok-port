@@ -221,6 +221,11 @@ $(OBJDIR)/$(C3D_DIR)/%.c.o: $(C3D_DIR)/%.c
 $(C3D_LIB): $(C3D_O)
 	@rm -f $@
 	$(PREFIX)ar rcs $@ $(C3D_O)
+# The native encoder's view of citro3d's private context (port/include/c3d_ctx.h): a game file, built
+# with the library's flags because the context's layout depends on the library's enum size.
+$(OBJDIR)/port/src/c3d_ctx_3ds.c.o: port/src/c3d_ctx_3ds.c
+	@mkdir -p $(@D)
+	$(CC) $(C3D_CFLAGS) -I$(C3D_DIR)/source -Iport/include -c $< -o $@
 
 # tgfx_c3d.c #includes the GENERATED shader header, so in a parallel cold build it must not start
 # compiling before picasso+bin2s has written it (same latent ordering hazard the committed

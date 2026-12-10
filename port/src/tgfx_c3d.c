@@ -60,6 +60,7 @@ extern void plat3dsBootLog(const char *msg);
  * port/fast3d/shaders/tgfx_native.v.pica (Makefile.3ds). GENERATED — do not edit. */
 #include "tgfx_native_shbin.h"
 #include "turok_hwinstr.h"
+#include "c3d_ctx.h"        /* citro3d's context as the native encoder sees it (plan item 37) */
 #include "tgfx_resid.h"
 
 /* The plan pool slot a draw source used last (see the plan pool): valid while `gen` is the pool's. */
@@ -2904,6 +2905,62 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
           s_shade = g_cfg_nativeshade ? 1 : 0;
       } }
     s_upl_valid = 1;
+}
+
+/* ---- Plan item 37 DIRECT-CMD: a native draw writes its own PICA command words -------------------
+ * Every packet below is transcribed from the vendored citro3d (lib/citro3d/source, v1.7.1) and from
+ * libctru's GPUCMD_Add layout: first parameter, header, the remaining parameters, and one zero pad
+ * word when the parameter count is even. CMDLIST-GATE (tools/pica_cmd_diff.py) compares the result
+ * with citro3d's own words. */
+#define C3D_HDR(reg, mask)  ((u32) GPUCMD_HEADER(0, (mask), (reg)))   /* GPUCMD_AddMaskedWrite */
+#define C3D_HDR_INC(reg)    ((u32) GPUCMD_HEADER(1, 0xF, (reg)))      /* GPUCMD_AddIncrementalWrites */
+
+/* Room for `words` more command words, with GPUCMD_Add's bounds rule and its reaction to a full
+ * buffer. One test per group of packets instead of one per packet. */
+static inline u32 *c3d_cmd_reserve(u32 words)
+{
+    u32 *p;
+    if (!gpuCmdBuf || gpuCmdBufOffset + words > gpuCmdBufSize) svcBreak(USERBREAK_PANIC);
+    p = &gpuCmdBuf[gpuCmdBufOffset];
+    gpuCmdBufOffset += words;
+    return p;
+}
+
+/* C3D_DrawArrays' own packets (lib/citro3d/source/drawArrays.c, after its C3Di_UpdateContext call):
+ * eleven single-parameter writes, as (parameter, header) pairs. The vertex count and the first
+ * vertex are patched into the copy. */
+enum { C3D_DRAW_WORDS = 22, C3D_DRAW_W_COUNT = 6, C3D_DRAW_W_FIRST = 8 };
+static const u32 s_draw_words[C3D_DRAW_WORDS] = {
+    GPU_TRIANGLES, C3D_HDR(GPUREG_PRIMITIVE_CONFIG, 2),      /* primitive type */
+    1,             C3D_HDR(GPUREG_RESTART_PRIMITIVE, 0xF),   /* start a new primitive */
+    0x80000000,    C3D_HDR(GPUREG_INDEXBUFFER_CONFIG, 0xF),  /* unused by an array draw, still required */
+    0,             C3D_HDR(GPUREG_NUMVERTICES, 0xF),         /* [C3D_DRAW_W_COUNT] */
+    0,             C3D_HDR(GPUREG_VERTEX_OFFSET, 0xF),       /* [C3D_DRAW_W_FIRST] */
+    1,             C3D_HDR(GPUREG_GEOSTAGE_CONFIG2, 1),      /* array drawing mode on */
+    0,             C3D_HDR(GPUREG_START_DRAW_FUNC0, 1),      /* drawing mode */
+    1,             C3D_HDR(GPUREG_DRAWARRAYS, 0xF),          /* trigger */
+    1,             C3D_HDR(GPUREG_START_DRAW_FUNC0, 1),      /* configuration mode */
+    0,             C3D_HDR(GPUREG_GEOSTAGE_CONFIG2, 1),      /* array drawing mode off */
+    1,             C3D_HDR(GPUREG_VTX_FUNC, 0xF),            /* clear the post-vertex cache */
+};
+
+/* citro3d internal (lib/citro3d/source/base.c): emit every pending state block without a draw. */
+void C3Di_UpdateContext(void);
+
+/* C3D_DrawArrays(GPU_TRIANGLES, first, count) for a native draw: citro3d flushes its pending state,
+ * then the draw packets are copied from the table. C3D_DrawArrays also marks the context "draw
+ * used"; C3Di_SplitFrame and a render-target switch read that mark to flush the framebuffer caches,
+ * so it is set here the same way. */
+void tgfx_c3d_native_draw_arrays(uint32_t first, uint32_t count)
+{
+    u32 *p;
+    int k;
+    C3Di_UpdateContext();
+    p = c3d_cmd_reserve(C3D_DRAW_WORDS);
+    for (k = 0; k < C3D_DRAW_WORDS; k++) p[k] = s_draw_words[k];
+    p[C3D_DRAW_W_COUNT] = count;
+    p[C3D_DRAW_W_FIRST] = first;
+    *g_c3d_ctx.flags |= C3DCTX_F_DRAWUSED;
 }
 
 /* Set the per-eye clip-y delta the shader adds to 3-D draws: y += dz * z + dw * w. Zero for the left

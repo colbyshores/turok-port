@@ -69,6 +69,7 @@ extern "C" void tgfx_c3d_program_note_compat(void); // ... native-program owners
 extern "C" int  tgfx_c3d_program_is_native(void);   // ... native-program ownership: current selection
 extern "C" int  tgfx_c3d_native_list_begin(void);   // ... drop every native shadow + select native (eye list)
 extern "C" void tgfx_c3d_native_eye(float dz, float dw); // ... the shader's per-eye clip-y delta
+extern "C" void tgfx_c3d_native_draw_arrays(uint32_t first, uint32_t count); // ... a native draw's own C3D_DrawArrays (plan item 37)
 // citro3d internal (lib/citro3d/source/base.c, vendored 1.7.1: see its PROVENANCE.md before changing the
 // library): emit every pending state block without a draw. The eye list
 // needs it to put the per-eye target and eye delta in front of a list boundary.
@@ -1102,7 +1103,7 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
             }
             HWI_ZONE_BEGIN(dcall);
             vtxFormat(cmd->vf);
-            C3D_DrawArrays(GPU_TRIANGLES, cmd->vboOffset, cmd->vertCount);
+            tgfx_c3d_native_draw_arrays(cmd->vboOffset, cmd->vertCount);
             HWI_ZONE_END(dcall);
             if (afterClear) tgfx_mat_invalidate_depth();
             sDbgRepSubmit++; sDbgRepVerts += cmd->vertCount;
