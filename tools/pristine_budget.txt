@@ -21,7 +21,7 @@ port/src/input_3ds.c 1 0 0 0 0
 port/src/linheap_3ds.c 7 0 0 0 0
 port/src/net3ds_log.c 2 0 0 0 0
 port/src/net3ds_log.h 2 0 0 0 0
-port/src/os_shim.c 0 5 0 0 4
+port/src/os_shim.c 0 5 0 0 0
 port/src/romdata.c 0 3 0 0 0
 port/src/sys_3ds.c 17 0 0 0 0
 port/src/tgfx_c3d.c 160 0 0 28 68
