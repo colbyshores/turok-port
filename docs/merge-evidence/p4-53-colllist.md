@@ -24,3 +24,14 @@ the wall clock and the old binary does not match itself there, so it cannot be c
 - stagehash_ab 8491 4002 7999 2252: IDENTICAL
 - gbi_census: CLEAN; check_no_fast3d (build_3ds_native): pass
 - 3DS build (build_3ds_coll): pass
+
+## Old 3DS A/B (2026-12-10, master d37242a, draw distance 2, timedemo, standing player, CP15 counters)
+
+| warp | arm | total ms | game ms | game cycles | D read misses |
+|---|---|---|---|---|---|
+| 8491 | base | 67.8 | 41.3 | 10.08 M | 37.0k |
+| 8491 | new | 67.6 | 41.6 | 10.02 M | 35.9k |
+| 4002 | base | 53.9 | 34.9 | 10.28 M | 38.7k |
+| 4002 | new | 53.8 | 34.8 | 10.25 M | 38.1k |
+
+The miss reduction is real (~1.1k at 8491); the time saved is only about 0.1-0.2 ms.
