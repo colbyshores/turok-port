@@ -17,7 +17,6 @@ port/src/audio.c 1 6 0 0 0
 port/src/audio_3ds.c 2 1 0 0 0
 port/src/config.c 0 2 6 0 0
 port/src/input.c 0 1 0 0 0
-port/src/input_3ds.c 1 0 0 0 0
 port/src/linheap_3ds.c 7 0 0 0 0
 port/src/net3ds_log.c 2 0 0 0 0
 port/src/net3ds_log.h 2 0 0 0 0
