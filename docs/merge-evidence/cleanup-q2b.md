@@ -65,3 +65,15 @@ Net: -1,348 lines; 3DS .text -11,848 B, .data -184 B, .bss -1,120,480 B.
    and one level transition.
 3. D3 3/3 (b838150): timedemo + standing AE 0, stereo on and off (sCmds is the per-eye replay record).
 4. D4 (e073388): boot + standing AE 0 (with the batch).
+
+## Old 3DS appliance (coordinator, 2026-12-10)
+
+Harness builds of 7de729f (base) and 6a2c366 (tip), stereo on, voices on.
+
+- Standing captures (no input, timedemo pacing, frame 600, left eye): warps 2000, 6000, 7999, 8997 all
+  byte-identical base vs tip.
+- Timedemo (fps 0, tick 0, realstep 0, fake input 7, 60 s), paired frames with identical draws: cpu +0.07
+  (8491, 1014 pairs), +0.07 (4002, 1018), +0.08 ms (8997, 1004); `end` -0.12..-0.31, `game` +0.14..+0.26
+  (layout). Within the plan's +-0.10 ms acceptance.
+- D3 1/3 trap build (22672b4), harness debug on: 0 `[c3d] TRAP` lines at warps 8491, 4002, 0 (fake input 7,
+  60 s each) and over a 120 s boot-to-attract run.
