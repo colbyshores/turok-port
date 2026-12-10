@@ -740,6 +740,10 @@ int  tgfx_clip_fan_indices(int np, int idx[6]);
  * AABB-based, so 1 is CONSERVATIVE (the mesh may straddle with no straddling triangle). */
 int  tgfx_mesh_near_state(TGfxMesh m, const float *mp);
 enum { TGFX_NEAR_IN = 0, TGFX_NEAR_STRADDLE = 1, TGFX_NEAR_BEHIND = 2 };
+/* The same per-mesh object-space AABB (built at create, rebuilt by tgfx_mesh_update_verts), for the
+ * section frustum cull in tgfx_native_stage_state. Returns the vertex count; 0 = no such mesh or no
+ * vertices (never culled). */
+int  tgfx_mesh_bounds(TGfxMesh m, float mn[3], float mx[3]);
 
 /* GBI-free S2 — combine-mode selector table (built in geometry.c from the game's own
  * G_CC_* macros via the SAME token-paste gDPSetCombineMode uses, so it can never drift).
