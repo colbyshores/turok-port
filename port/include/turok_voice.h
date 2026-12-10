@@ -55,9 +55,10 @@ struct ALWaveTable_s;
 #define TUROK_VOICE_MAX         32      /* the synthesizer's physical voices (maxPVoices) */
 #define TUROK_VOICE_BUS_SAMPLES 1024    /* the largest frame the software buses hold */
 
+/* A voice's gains, Q15 (0x8000 = 1.0) as the envmixer computes them; each is within +-0x7FFF. */
 typedef struct {
-    float front[2];     /* dry send, left and right */
-    float aux[2];       /* effects send, left and right */
+    int16_t front[2];   /* dry send, left and right */
+    int16_t aux[2];     /* effects send, left and right */
 } TurokVoiceMix;
 
 /* The mixed signal of one frame. All four are TUROK_VOICE_BUS_SAMPLES long; dryL/dryR are NULL when the
