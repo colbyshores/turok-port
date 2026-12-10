@@ -171,8 +171,8 @@ CHumvee	HumveeBossList[MAX_HUMVEES] ;
 CBossModeInfo	HumveeModeTable[] =
 {
 	// Movement modes
-	BOSS_MODE_INFO(NULL,									Humvee_Code_WAIT_FOR_START,	AI_ANIM_BOSS_HUMVEE_WAIT_FOR_START,		1.2,BF_ENTER_MODE),
-	BOSS_MODE_INFO(Humvee_Setup_JUMP_INTO_ARENA,	Humvee_Code_JUMP_INTO_ARENA,	AI_ANIM_BOSS_HUMVEE_JUMP_INTO_ARENA,	1.5,BF_ENTER_MODE),
+	BOSS_MODE_INFO(NULL,									Humvee_Code_WAIT_FOR_START,	AI_ANIM_BOSS_HUMVEE_WAIT_FOR_START,		1.2f,BF_ENTER_MODE),
+	BOSS_MODE_INFO(Humvee_Setup_JUMP_INTO_ARENA,	Humvee_Code_JUMP_INTO_ARENA,	AI_ANIM_BOSS_HUMVEE_JUMP_INTO_ARENA,	1.5f,BF_ENTER_MODE),
 
 	BOSS_MODE_INFO(NULL,							Humvee_Code_IDLE,			AI_ANIM_BOSS_HUMVEE_IDLE,	1, BF_LASER_ON),
 
@@ -201,72 +201,72 @@ CHumveeStageInfo HumveeStageInfo[] =
 {
 	//	STAGE 1
 	{0,										// Health limit for this stage
-	 0.5,										// Anim speed
+	 0.5f,										// Anim speed
 	 1,										// Hits before explode anim
 
 	 {1,										// Rockets to fire in a row
-	  SECONDS_TO_FRAMES(0.5),			// Spacing between each rocket
+	  SECONDS_TO_FRAMES(0.5f),			// Spacing between each rocket
 	  SECONDS_TO_FRAMES(6)}, 			// Spacing between firing rockets
 
 	 {24, 									// Gun bullets to fire in a row
-	  SECONDS_TO_FRAMES(0.2),				// Spacing between each bullet
+	  SECONDS_TO_FRAMES(0.2f),				// Spacing between each bullet
 	  SECONDS_TO_FRAMES(6)},	   	// Spacing between firing bullets
 	},
 
 
 	//	STAGE 2
 	{75,										// Health limit for this stage
-	 0.4,										// Anim speed
+	 0.4f,										// Anim speed
 	 1,										// Hits before explode anim
 
 	 {1,										// Rockets to fire in a row
-	  SECONDS_TO_FRAMES(0.25),			// Spacing between each rocket
+	  SECONDS_TO_FRAMES(0.25f),			// Spacing between each rocket
 	  SECONDS_TO_FRAMES(5)},	 		// Spacing between firing rockets
 
 	 {32, 									// Gun bullets to fire in a row
-	  SECONDS_TO_FRAMES(0.2),				// Spacing between each bullet
+	  SECONDS_TO_FRAMES(0.2f),				// Spacing between each bullet
 	  SECONDS_TO_FRAMES(5)},	   	// Spacing between firing bullets
 	},
 
 	//	STAGE 3
 	{50,										// Health limit for this stage
-	 0.55,									// Anim speed
+	 0.55f,									// Anim speed
 	 2,										// Hits before explode anim
 
 	 {1,										// Rockets to fire in a row
-	  SECONDS_TO_FRAMES(0.25),			// Spacing between each rocket
+	  SECONDS_TO_FRAMES(0.25f),			// Spacing between each rocket
 	  SECONDS_TO_FRAMES(4)},			// Spacing between firing rockets
 
 	 {40,										// Gun bullets to fire in a row
-	  SECONDS_TO_FRAMES(0.2),				// Spacing between each bullet
+	  SECONDS_TO_FRAMES(0.2f),				// Spacing between each bullet
 	  SECONDS_TO_FRAMES(4)},	   	// Spacing between firing bullets
 	},
 
 	//	STAGE 4
 	{25,										// Health limit for this stage
-	 0.60,									// Anim speed
+	 0.60f,									// Anim speed
 	 3,										// Hits before explode anim
 
 	 {1,										// Rockets to fire in a row
-	  SECONDS_TO_FRAMES(0.25),			// Spacing between each rocket
+	  SECONDS_TO_FRAMES(0.25f),			// Spacing between each rocket
 	  SECONDS_TO_FRAMES(3)}, 			// Spacing between firing rockets
 
 	 {48,										// Gun bullets to fire in a row
-	  SECONDS_TO_FRAMES(0.2),				// Spacing between each bullet
+	  SECONDS_TO_FRAMES(0.2f),				// Spacing between each bullet
 	  SECONDS_TO_FRAMES(3)},	   	// Spacing between firing bullets
 	},
 
 	//	STAGE 5
 	{0,										// Health limit for this stage
-	 0.65,									// Anim speed
+	 0.65f,									// Anim speed
 	 4,										// Hits before explode anim
 
 	 {2,										// Rockets to fire in a row
-	  SECONDS_TO_FRAMES(0.25),			// Spacing between each rocket
+	  SECONDS_TO_FRAMES(0.25f),			// Spacing between each rocket
 	  SECONDS_TO_FRAMES(2)}, 			// Spacing between firing rockets
 
 	 {48,										// Gun bullets to fire in a row
-	  SECONDS_TO_FRAMES(0.2),				// Spacing between each bullet
+	  SECONDS_TO_FRAMES(0.2f),				// Spacing between each bullet
 	  SECONDS_TO_FRAMES(2)},	   	// Spacing between firing bullets
 	}
 } ;
@@ -334,7 +334,7 @@ CBoss *Humvee_Initialise(CGameObjectInstance *pThis)
 	pHumvee->m_Boss.m_ModeAnimSpeed = 0 ;
 
 	pHumvee->m_Boss.m_AnimRepeats = 1 ;
-	pHumvee->m_Boss.m_AnimSpeed = 1.0 ;
+	pHumvee->m_Boss.m_AnimSpeed = 1.0f ;
 
 	pHumvee->m_Boss.m_pPreDrawFunction = (void *)Humvee_PreDraw ;
 	pHumvee->m_Boss.m_pPostDrawFunction = (void *)Humvee_PostDraw ;
@@ -420,10 +420,10 @@ void CCollisionInfo__SetHumveeEnterCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE ;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE ;
 	pThis->GravityAcceleration		= HUMVEE_GRAVITY;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 
@@ -441,10 +441,10 @@ void CCollisionInfo__SetHumveeRunCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= HUMVEE_GRAVITY;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 
@@ -771,7 +771,7 @@ void Humvee_CollisionFunction(CGameObjectInstance *pThis, CCollisionInfo2 *pColl
 #endif
 
 		// Going fast enough and collision timer done?
-		if ((pHumvee->m_Boss.m_Speed > (1.0*SCALING_FACTOR)) && (pHumvee->m_CollisionTime == 0))
+		if ((pHumvee->m_Boss.m_Speed > (1.0f*SCALING_FACTOR)) && (pHumvee->m_CollisionTime == 0))
 		{
 			// Temp impact sound for now
 			AI_DoSound(&pThis->ah.ih, 466, 1, 0) ;
@@ -1111,19 +1111,19 @@ void Humvee_SendEvent(CGameObjectInstance *pThis, CHumvee *pHumvee, INT32 Event,
 	// Send event
 	AI_Event_Dispatcher(&pThis->ah.ih, &pThis->ah.ih,
 							  Event, AI_SPECIES_ALL,
-							  vWorld, 1.0) ;
+							  vWorld, 1.0f) ;
 
 }
 
 void Humvee_FireRockets(CGameObjectInstance *pThis, CHumvee *pHumvee)
 {
-	static	CVector3	RocketLeftPos = {-6.347656*SCALING_FACTOR,
-												  -1.348877*SCALING_FACTOR,
-												  16.601563*SCALING_FACTOR} ;
+	static	CVector3	RocketLeftPos = {-6.347656f*SCALING_FACTOR,
+												  -1.348877f*SCALING_FACTOR,
+												  16.601563f*SCALING_FACTOR} ;
 
-	static	CVector3	RocketRightPos = {7.861328*SCALING_FACTOR,
-												   -1.116943*SCALING_FACTOR,
-												   16.601563*SCALING_FACTOR} ;
+	static	CVector3	RocketRightPos = {7.861328f*SCALING_FACTOR,
+												   -1.116943f*SCALING_FACTOR,
+												   16.601563f*SCALING_FACTOR} ;
 
 	// Fire the rockets
 	Humvee_SendEvent(pThis, pHumvee, AI_SEVENT_GENERIC124, &RocketLeftPos) ;
@@ -1144,13 +1144,13 @@ BOOL Humvee_CanFireRockets(CGameObjectInstance *pThis, CHumvee *pHumvee)
 
 void Humvee_FireGuns(CGameObjectInstance *pThis, CHumvee *pHumvee)
 {
-	static	CVector3	MachineGunLeftPos = {-7.519531*SCALING_FACTOR,
-														-23.144531*SCALING_FACTOR,
-														11.621094*SCALING_FACTOR} ;
+	static	CVector3	MachineGunLeftPos = {-7.519531f*SCALING_FACTOR,
+														-23.144531f*SCALING_FACTOR,
+														11.621094f*SCALING_FACTOR} ;
 
-	static	CVector3	MachineGunRightPos = {7.861328*SCALING_FACTOR,
-														 -23.144531*SCALING_FACTOR,
-														 11.621094*SCALING_FACTOR} ;
+	static	CVector3	MachineGunRightPos = {7.861328f*SCALING_FACTOR,
+														 -23.144531f*SCALING_FACTOR,
+														 11.621094f*SCALING_FACTOR} ;
 
 	// Send out bullets
 	Humvee_SendEvent(pThis, pHumvee, AI_SEVENT_GENERIC128, &MachineGunLeftPos) ;
@@ -1197,7 +1197,7 @@ void Humvee_Code_WAIT_FOR_START(CGameObjectInstance *pThis, CHumvee *pHumvee)
 	CGameObjectInstance__SetGone(pThis) ;
 
 	// No movement for now!
-	pHumvee->m_Boss.m_AnimSpeed = 0.0 ;
+	pHumvee->m_Boss.m_AnimSpeed = 0.0f ;
 
 #if MAKE_HUMVEE_START_RIGHT_AWAY
 	if (1)
@@ -1207,7 +1207,7 @@ void Humvee_Code_WAIT_FOR_START(CGameObjectInstance *pThis, CHumvee *pHumvee)
 #endif
 	{
 		GetApp()->m_BossVars.m_StartBossTimer += frame_increment ;
-		if (GetApp()->m_BossVars.m_StartBossTimer > SECONDS_TO_FRAMES(0.5))
+		if (GetApp()->m_BossVars.m_StartBossTimer > SECONDS_TO_FRAMES(0.5f))
 		{
 			// Start the humvee
 			Humvee_SetupMode(pThis, HUMVEE_JUMP_INTO_ARENA_MODE) ;
@@ -1281,7 +1281,7 @@ void Humvee_Code_JUMP_INTO_ARENA(CGameObjectInstance *pThis, CHumvee *pHumvee)
 	// If fade finished, bring on that puppy
 	if ((GetApp()->m_Camera.m_Mode == CAMERA_CINEMA_FIRST_HUMVEE_MODE) ||
 		 (GetApp()->m_Camera.m_Mode == CAMERA_CINEMA_FINAL_HUMVEE_MODE))
-		pHumvee->m_Boss.m_AnimSpeed = 1.0 ;
+		pHumvee->m_Boss.m_AnimSpeed = 1.0f ;
 
 	// Finished?
 	if (pHumvee->m_Boss.m_AnimPlayed)
@@ -1332,8 +1332,8 @@ void Humvee_Code_Movement(CGameObjectInstance *pThis, CHumvee *pHumvee)
 	
 	// Calc assist
 	Speed = pHumvee->m_Boss.m_Speed / 14 ;
-	if (Speed > 1.0)
-		Speed = 1.0 ;
+	if (Speed > 1.0f)
+		Speed = 1.0f ;
 	Assist = HUMVEE_TURN_SPEED * Speed ;
 
 	// Go straight?
