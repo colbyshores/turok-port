@@ -64,3 +64,19 @@ Play-settings runs are unpaired (input reaches different content) and are not us
 - The cost of capturing culled records' state (+0.3-1.5 ms game/stage) can be recovered exactly by the
   gate's alternative: the stage-time consumer (`tgfx_hud_ndc`) reads the frame's aspect directly, so culled
   records need not replay their setters (follow-up; must keep the full state trace identical).
+
+## After the merge (master 78145f5)
+
+The gate returned UNCERTAIN with no defect found. Answers:
+
+- **Image identity, reproduced by the coordinator** (host, GFX=egl, pinned capture.cfg): pre-cull 49e6848
+  vs master 78145f5 vs fix/sectcull-followups: `tools/golden_capture.sh` 16/16 scenes AE 0 for both; and
+  frames 200 / 600 / 1000 at warps 0, 8491, 3996, 4002, 8997 (fake input 7, fps 0, tick 0, empty cfg,
+  400x240): 15/15 AE 0 for both.
+- **Zeroed aspect pair** (latent): the identity test now reads `arat == 0` as 1, as both backends do.
+- **R3**: the corner loop carries an `@vfp-exempt R3` pin citing the appliance A/B; `SCULL_ABS` is
+  `__builtin_fabsf` (vabs.f32, no compare).
+- **Old 3DS edge pixels (f24 margin)**: appliance standing captures (no input, timedemo pacing, frame 600,
+  left eye) of fix/sectcull-followups with `sectcull 0` (scratch force) vs `sectcull 1`: warps 8997, 4002,
+  8491 and 2000 all byte-identical. The appliance runs with the 3D slider up, where the x planes are off;
+  the y and near planes are exercised.
