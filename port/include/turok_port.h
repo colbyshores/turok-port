@@ -66,9 +66,9 @@ extern float g_turok_warp_zoom;
  * Referenced ONLY inside #ifdef PLATFORM_PORT in the game source, so the N64 build never needs
  * them. */
 
-/* GBI-free native-renderer HAL (Stage 3+, branch experimental/gbi-free). The game source feeds
- * the HAL transform/texture/draw seams from inside #ifdef PLATFORM_PORT blocks; the HAL header is
- * C-clean and introduces no game-visible types. Inert while g_turok_native == 0 (Fast3D only). */
+/* The native renderer HAL. The game source feeds its transform/texture/draw entry points from
+ * inside #ifdef PLATFORM_PORT blocks; the HAL header is C-clean and introduces no game-visible
+ * types. */
 #include "turok_gfx.h"
 
 /* GBI-free S4: the Fast3D interpreter's OWN N64 viewport/scissor -> backend clip-rect conversion

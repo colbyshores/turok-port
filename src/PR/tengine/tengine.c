@@ -1025,12 +1025,9 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 	CEngineApp__GetFogColor(pThis, &r, &g, &b);
 
 #ifdef PLATFORM_PORT
-	/* GBI-free (S4): mirror the frame-clear INTENT into the native HAL (colour + depth + the
-	 * visible band). Recorded, not executed: this runs in the build phase, before the frame the
-	 * interpreter will clear, and (see the header) only the frame OWNER may clear. Fast3D owns
-	 * it today, so the fill rects below remain the only clear; tgfx_frame_clear_apply() is the
-	 * Phase-5 executor. Inert unless the S4 seam is enabled. */
-	if (g_turok_native & TGFX_SEAM_S4)
+	/* Mirror the frame-clear intent into the native HAL (colour + depth + the visible band).
+	 * Recorded, not executed: this runs in the build phase, and tgfx_frame_clear_apply() is the
+	 * executor. */
 	{
 		TGfxFrameClear	fc;
 		int				lbTop = 0, lbBot = TGFX_SCREEN_HT;
@@ -1110,13 +1107,10 @@ void CEngineApp__ClearBuffers(CEngineApp *pThis)
 void CEngineApp__ClearZBuffer(CEngineApp *pThis, int sx, int ex, int sy, int ey)
 {
 #ifdef PLATFORM_PORT
-	/* GBI-free (S4): the mid-frame z reset the first-person weapon depends on (see the 3DS
-	 * weapon-wall-clip note in CLAUDE.md §10) — STORED here and REPLAYED at its marker, so a native
-	 * weapon pass re-executes it in stream order once it owns the frame. */
-	if (g_turok_native & TGFX_SEAM_S4)
-		tgfx_clear_depth_rect(sx, sy, ex, ey);
+	/* The mid-frame z reset the first-person weapon depends on: stored here and replayed at its
+	 * marker, so the weapon pass re-executes it in stream order. */
+	tgfx_clear_depth_rect(sx, sy, ex, ey);
 
-	if (g_turok_native & TGFX_SEAM_S4)
 	{
 		uint32_t idx = tgfx_native_stage_depth_clear();
 
@@ -2140,9 +2134,8 @@ void CEngineApp__RenderTint(CEngineApp *pThis, BYTE Color[4])
 	/* ★ S13, native: the reference draw below is ONE whole-viewport PRIMITIVE fill under
 	 * G_RM_CLD_SURF (alpha blend, depth off). Stage it as a screen-space quad and leave a marker
 	 * so it replays HERE, in DL order — after the world it fades and, like the GBI fill, still
-	 * under the HUD that DrawGAME emits next. Fall through to the GBI draw when the seam is off
-	 * or the stage pool is full, so this is a clean A/B against the interpreter. */
-	if ((g_turok_native & TGFX_SEAM_S13) && tgfx_native_seam_supported(TGFX_SEAM_S13))
+	 * under the HUD that DrawGAME emits next. Fall through to the GBI draw when the stage pool
+	 * is full. */
 	{
 		/* ★ S13 STATE HALF: e718ccc removed RenderTint's CGeometry__SetRenderMode(
 		 * G_RM_CLD_SURF) with the =1 branches (the combine/prim live on in the staged

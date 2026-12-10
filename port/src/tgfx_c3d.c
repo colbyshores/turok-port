@@ -818,8 +818,7 @@ void tgfx_get_published_state(TGfxStateSnapshot *snap)
 
 void tgfx_set_cycle_2cyc(int on) { s_cycle_2cyc = on ? 1 : 0; }
 /* The interpreter's live per-draw DEPTH state (see turok_gfx.h). Same reasoning as tgfx_set_geom_fog:
- * the native C3D draw must program depth from the interpreter's decision, not from the render-mode id.
- * Record-only for now — the native C3D draw does not exist (tgfx_native_draw_supported() = 0). */
+ * the native C3D draw must program depth from the interpreter's decision, not from the render-mode id. */
 /* 3DS-2: recorded (not ignored) — these are the ONLY source of depth test/write/compare for the
  * native path (TGFX_MF_DEPTH_TEST/WRITE have no setter, see turok_gfx.h). The TEV plan carries them
  * through to C3D_DepthTest/C3D_DepthMap so the draw programs depth from the interpreter's decision
@@ -866,16 +865,6 @@ void tgfx_set_depth_state(int test, int update, int compare, int src_prim, TGfxZ
  * `c3d_next_pot`, `c3d_tile_order`, `c3d_rgba_to_abgr`, `c3d_tile_rgba8`, `c3d_untile_rgba8`. */
 #include "tgfx_pica_tile.h"
 
-/* Set for the duration of the texture self-test's create: the self-test must be able to upload a
- * texture with NO seam armed. */
-static int s_tex_upload_force;
-
-/* ★ The GPU upload is gated on a seam that actually CONSUMES a texture handle
- * (TGFX_SEAM_TEXTURE_USERS), NOT on "tgfx_tex_create was called": the cart loader decodes every
- * world texture on every target, and on 3DS that many C3D_TexInit allocations is real FCRAM spent
- * for a handle no draw names yet. Same reasoning as the find-vs-create split in tgfx_gl.c; the
- * mask is boot-constant, so a texture created while unarmed simply has no GPU image (ok = 0) and
- * the draw path skips it instead of sampling garbage. */
 /* Upload result: 1 = GPU image ready, 0 = transient failure (allocation/OOM;
  * a later create may retry), -1 = permanent rejection (format/dimensions this
  * backend can never upload; tgfx_tex_create tombstones it). */
@@ -972,13 +961,11 @@ void tgfx_c3d_tex_selftest(void)
      * a little-endian host. If the upload dropped/rotated a channel this is the line that says so. */
     img8[0] = 0x04030201u;
     for (i = 0; i < 12 * 20; i++) imgodd[i] = (uint32_t) (0x80000000u + (unsigned) i);
-    s_tex_upload_force = 1;
     h8   = tgfx_tex_create(8, 8, TGFX_TF_RGBA32, img8, 0x7433530000000001ULL);
     hodd = tgfx_tex_create(12, 20, TGFX_TF_RGBA32, imgodd, 0x7433530000000002ULL);
-    s_tex_upload_force = 0;
     t = (h8 > 0 && (int) h8 <= s_ntex) ? &s_textures[(int) h8 - 1] : NULL;
     if (!t || !t->ok) {
-        plat3dsBootLog("[tgfx3ds] texselftest: FAILED - no 8x8 GPU image (C3D_TexInit/seam gate)");
+        plat3dsBootLog("[tgfx3ds] texselftest: FAILED - no 8x8 GPU image (C3D_TexInit)");
     } else {
         c3d_untile_rgba8((const uint32_t *) t->tex.data, back, 8, 8);
         for (i = 0; i < 64; i++) {
@@ -1073,11 +1060,10 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
 #endif
         tgfx_resid_use(TGFX_RK_TEX, (int) h2 - 1, C3D_TEXPOOL_NEXT);
         if (et->perm_fail) return TGFX_NULL;   /* permanent rejection: never re-attempt */
-        if (!et->ok && texels && w > 0 && h > 0
-            && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
-            /* Hydrate a slot created while the consuming seam was unarmed (or
-             * otherwise left GPU-less). Upload into the EXISTING slot: handles
-             * already naming it stay valid, unlike a rollback/recreate cycle. */
+        if (!et->ok && texels && w > 0 && h > 0) {
+            /* Hydrate a slot left GPU-less (a transient upload failure). Upload
+             * into the EXISTING slot: handles already naming it stay valid,
+             * unlike a rollback/recreate cycle. */
             int up;
             if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* failed within the last 60 frames */
             up = c3d_tex_upload(et, (const uint32_t *) texels);
@@ -1112,8 +1098,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             tgfx_resid_track(TGFX_RK_TEX, id, evictable ? TGFX_RC_EVICTABLE : TGFX_RC_PINNED);
             tgfx_resid_use(TGFX_RK_TEX, id, C3D_TEXPOOL_NEXT);
             /* 3DS-4: decode -> tile -> C3D_TexInit (see c3d_tex_upload above). */
-            if (texels && w > 0 && h > 0
-                && (s_tex_upload_force || (g_turok_native & TGFX_SEAM_TEXTURE_USERS))) {
+            if (texels && w > 0 && h > 0) {
                 int up = c3d_tex_upload(t, (const uint32_t *) texels);
                 if (up < 0) {
                     /* Permanent rejection (format/dimensions): tombstone the slot.
@@ -2904,79 +2889,6 @@ void tgfx_c3d_native_eye(float dz, float dw)
  * attribute layout in 3DS-3, and `bi_ok` is still the readiness gate). */
 
 
-/* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation. The C3D native draw is still
- * deferred (tgfx_native_draw_supported()==0), so there is no native shadow to drop yet; the
- * symbols are provided now so call sites in gfx_pc.cpp link on this target too. When the C3D
- * native material lands it must mirror tgfx_gl.c: clear the material key + program shadow. */
-/* (`tgfx_mat_invalidate` is defined next to the material shadow it drops, see 3DS-2 above.) */
-
-/* Native draw capability (S2): 0 on this backend until the LAST native transport exists. The world draw
- * itself is complete as of 3DS-3d (mesh/plan/uniforms/replay), but this single query also gates the sky
- * (S6), particles (S8/S9), the 2-D HUD (S10) and the automap (S11) in the game, and those are still stubs
- * here — so reporting 1 would erase them rather than migrate them. Spec §7: suppression is gated on a
- * backend capability query, not on the S2 bit alone. */
-int  tgfx_native_draw_supported(void) { return tgfx_native_seam_supported(TGFX_SEAM_S2); }
-
-/* ★ 3DS-3e — WHICH PATH exists on this backend. The world mesh transport is complete (3DS-1..3d: mesh
- * create, material plan, uniforms, replay-in-stream draw), and so are the two other consumers of the
- * SAME transport: the shadow decal (a static quad mesh staged through the identical path, S7) and the
- * seams that add no GPU transport of their own (S1 mesh build, S3 node transforms, S5 orchestration).
- * Everything that needs a different transport is NOT supported yet, and each is named with the shape
- * that is missing (3DS-7a added the DYNAMIC transport, `tgfx_draw_dyn_mvp`, TRIANGLES, and with it S6;
- * 3DS-7b enables its two other TRIS consumers, S8 and S9 — both stage `TGFX_PRIM_TRIS` lists
- * (`particle.c:3030`, `fx.c:847`), so they needed no transport of their own):
- *   S6  sky        -> tgfx_draw_dyn_mvp, TRIS (3DS-7a)
- *   S8  particles  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — one staged quad per particle, 6 verts)
- *   S9  fx/swoosh  -> tgfx_draw_dyn_mvp, TRIS (3DS-7b — per-rung matrices baked CPU-side, world-space)
- *   S10 HUD/text   -> tgfx_draw_dyn_mvp, QUADS_NDC (3DS-7c — screen-space, 4 verts -> 6, MONO transform)
- *   S11 automap    -> tgfx_draw_dyn_mvp, LINES (3DS-7d — CPU NDC expansion to quads, then the 2-D submit)
- *   S13 tint       -> tgfx_native_stage_tint_state -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e — the tint rides the
- *                     S10 transport; the seam adds only its own material (PRIMITIVE + PASS_CLD_SURF_2D)
- *                     and the requirement that it replay at its DL marker, under the HUD)
- *   S4  frame setup -> no GPU transport of its own: it RECORDS (projection/viewport/scissor/frame clear/
- *                     z-rect) and the applicator is gated on `tgfx_frame_owned()`, which stays 0 while
- *                     Fast3D owns clear+present. The viewport/scissor/projection half is what a native
- *                     draw CONSUMES (`tgfx_draw_mesh_mvp` re-applies it), so without it the native draw
- *                     would inherit the interpreter's lazily-pushed clip rect (PD §43.30). Enabled in the
- *                     3DS-7f sweep after every seam that draws was measured on device.
- *   S12 sun/z-read -> CPU-side (`Sun__NativeOpacity`, a region-graph ray); it needs no GPU transport and
- *                     the sky arm it describes (S6) is native as of 3DS-7a, so the mask can no longer
- *                     create a half-arm. Enabled in the 3DS-7f sweep.
- *   S14 title/attract -> no transport of its own: the title/attract frame is S4 (projection/clear) + S10
- *                     (the 2-D sprite path) + S6 (the backdrop sky), all native above. Nothing in the
- *                     game consults the S14 bit; it is answered here so the announced capability word
- *                     means "every seam a frame can use", which is what a `native all` arm claims.
- * Returning 0 for a path is the FAIL-SAFE: the caller keeps the Fast3D gSPDisplayList. */
-int  tgfx_native_seam_supported(uint32_t seam)
-{
-    switch (seam) {
-        case TGFX_SEAM_S1:   /* mesh build     — no GPU transport                */
-        case TGFX_SEAM_S2:   /* world section  — tgfx_draw_mesh_mvp              */
-        case TGFX_SEAM_S3:   /* node transforms — consumes the S2 transport      */
-        case TGFX_SEAM_S4:   /* frame setup    — records; draw-time viewport/scissor/proj (3DS-7f) */
-        case TGFX_SEAM_S5:   /* orchestration  — no GPU transport                */
-        case TGFX_SEAM_S6:   /* sky           — tgfx_draw_dyn_mvp (TRIS, 3DS-7a)  */
-        case TGFX_SEAM_S7:   /* shadow decal   — tgfx_draw_mesh_mvp (static quad) */
-        case TGFX_SEAM_S8:   /* particles     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
-        case TGFX_SEAM_S9:   /* fx/swoosh     — tgfx_draw_dyn_mvp (TRIS, 3DS-7b)  */
-        case TGFX_SEAM_S10:  /* HUD/text/menus — tgfx_draw_dyn_mvp (QUADS_NDC, 3DS-7c) */
-        case TGFX_SEAM_S11:  /* automap lines  — tgfx_draw_dyn_mvp (LINES -> NDC quads, 3DS-7d) */
-        case TGFX_SEAM_S12:  /* sun / lens flare — CPU ray (Sun__NativeOpacity), no GPU transport (3DS-7f) */
-        case TGFX_SEAM_S13:  /* screen tint    — tgfx_native_stage_tint_state -> tgfx_draw_dyn_mvp QUADS_NDC (3DS-7e) */
-        case TGFX_SEAM_S14:  /* title/attract  — S4 + S10 + S6, no transport of its own (3DS-7f) */
-            return 1;
-        default:
-            return 0;
-    }
-}
-/* 3DS-3a: the C3D draw executes. `tgfx_native_draw_supported()` stays 0 for ONE reason, and it is an
- * ordering reason, not a capability one: gfx_citro3d is a RECORD/REPLAY backend, and this function is
- * called at RECORD time (gfx_pc.cpp:3433, inside gfx_run). A draw submitted here would execute BEFORE
- * the recorded Fast3D commands replay, so native world geometry would land under the sky/HUD instead of
- * interleaved with it. Making the world native therefore needs one more thing — the native draw queued
- * into gfx_citro3d's command stream and executed in order during replay — which is 3DS-3b. Everything
- * upstream of that (attribute fetch, BufInfo, MVP compose, program, draw call) is verified on device by
- * the probe below, so 3DS-3b only has to insert a queue entry. */
 /* ★ GBI-free 3DS-3c — the backend's queue entry (defined in gfx_citro3d.cpp). `matIdx` names a
  * material this file retained for the frame (`c3d_native_stage_mat`), 0 = a probe with no material.
  * Declared HERE, above its first use, because the world record path below is what fills it. */
@@ -3008,16 +2920,9 @@ extern int gfx_citro3d_native_queue_retained(uint32_t first, int nverts, const f
  * which the interpreter publishes per DRAW at the marker; by replay time the next frame's values may
  * already be in them (the second eye replays after the whole record phase). Freeze at record = the same
  * decision the Fast3D arm makes, made once.
- * ★ 3DS-3d CLOSED the four uploads this comment used to list as missing: the per-draw UV quantizer and
- * bias, the reflect-map (TEXGEN) axes, the LIGHT set, and the fog uniforms are now recorded
- * (`tgfx_native_set_lights`/`set_lookat`) and uploaded with the material at replay time, in the same
- * units the PICA program documents (see tgfx_c3d_apply_native_draw). That makes `tgfx_native_draw_supported()`
- * a PER-PATH question rather than a per-draw one: this arm can draw a lit, fogged, textured world section,
- * but the 2-D/particle/sky/automap native transports on this backend are still stubs (tgfx_2d_quad,
- * tgfx_draw_dyn_mvp, the map line path) and every one of them is gated on the SAME single capability
- * query in the game (`geometry.c:1528`, `scene.c:3988`, `onscrn.c:3272`, `fx.c:1051`, `map.c:573`).
- * Flipping it to 1 before those exist would drop the sky, the particles and the whole HUD on 3DS — so the
- * flip belongs to the step that makes the last of them native, not to this one. */
+ * The per-draw UV quantizer and bias, the reflect-map (TEXGEN) axes, the LIGHT set and the fog uniforms
+ * are recorded (`tgfx_native_set_lights`/`set_lookat`) and uploaded with the material at replay time, in
+ * the units the PICA program documents (see tgfx_c3d_apply_native_draw). */
 /* The per-draw fog factor (plan fog mode 2). A material whose combiner already spends the shade alpha
  * (foliage `texel.a * shade.a`, the shade-alpha blends) cannot carry the fog factor there, so the factor
  * rides the appended fog stage's constant alpha. A TEV constant is per draw, so this reduces the draw's

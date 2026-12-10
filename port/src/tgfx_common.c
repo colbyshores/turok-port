@@ -1,21 +1,6 @@
 /*
- * tgfx_common.c — platform-agnostic part of the GBI-free HAL (port/include/turok_gfx.h).
- *
- * Owns the runtime migration switch `g_turok_native` (the SEPARATE-file-so-both-backends-
- * agree trick: the mask must have exactly one definition reachable from both tgfx_gl.c and
- * tgfx_c3d.c, neither of which is compiled on the other platform). Also the one-time
- * parser for the TUROK_NATIVE lever, mirroring ../gdx-3ds `gdx3ds_native_cfg.h`'s
- * per-feature-lever idea (spec §2).
- *
- * Grammar accepted by the mask lever (all optional whitespace):
- *   all | none | 0x<hex> | <dec> | s1,s2,s10 | s1|s2 | 3,7
- * Anything unparseable leaves the mask unchanged (fail-safe: stay on Fast3D).
- *
- * Two transports, ONE parser (mask_parse, below): the `TUROK_NATIVE` env var (host — the A/B driver
- * sets it per arm) and the `native <mask>` turok.cfg key (device — the 3DS has no environment
- * variables, so a getenv-only lever made the entire native path unreachable on hardware; that was
- * the real 3DS-0 blocker, not the marker seam, which compiles for both targets because PLATFORM_PORT
- * is defined for both — the gate is the backend capability query `tgfx_native_draw_supported()`).
+ * tgfx_common.c — platform-agnostic part of the native renderer HAL (port/include/turok_gfx.h):
+ * the code both backends (tgfx_gl.c, tgfx_c3d.c) share, plus the boot-time HAL self-tests.
  */
 #include "turok_gfx.h"
 #include "turok_statetrace.h"
@@ -33,156 +18,23 @@
  * (a bare `fabsf`/`fmodf` becomes `int f()` => garbage return, see CLAUDE.md's fmodf lesson).
  * The self-tests below therefore use explicit comparisons, never a libm call. */
 
-/* ★ P5 build-flag coupling (iter 323). `TUROK_GBI_DL` (port/include/turok_port.h:34) is the
- * compile-time P5 gate: at `=0` the game's GBI emits AND Fast3D's rasteriser compile out, so the
- * native transport is the ONLY renderer that build can execute. The mask must therefore START at
- * ALL there — otherwise a shipped native-only build draws nothing — while `=1` (the dev/A-B build,
- * and the reference arm's requirement) keeps 0 "Fast3D handles everything". Gated on the build flag
- * so the `=1` arm is byte-identical: this is a build-time default, not a runtime policy. */
-uint32_t g_turok_native = TGFX_SEAM_ALL;       /* native-only build: every seam must be native    */
-
 static int s_init_done = 0;
-static int s_announced = 0;                    /* the live mask has been published at least once */
 
 static int tgfx_nearclip_selftest(void);   /* PD-revision 3 (defined below) */
 int tgfx_frameclear_selftest(void);        /* S4 frame-clear bands (defined below) */
 
-static int seam_from_token(const char *p, int len)
-{
-    /* "s<N>" (1-based) or a bare decimal bit index. Returns a bit mask, or 0 if unknown. */
-    int n = 0, i = 0;
-    if (len <= 0) return 0;
-    if (p[0] == 's' || p[0] == 'S') { i = 1; }
-    if (i >= len) return 0;
-    for (; i < len; i++) {
-        if (p[i] < '0' || p[i] > '9') return 0;
-        n = n * 10 + (p[i] - '0');
-    }
-    if (n == 0) return 0;
-    if (n > 31) return TGFX_SEAM_ALL;
-    return (uint32_t)1u << (n - 1);
-}
-
-/* Publishes the LIVE mask on both legs (stderr on the host, boot.log on the device). Split out of
- * `tgfx_native_set` so the BUILD-default case can publish too: a native-only build starts at
- * ALL and nothing calls set(), and a silent log must not be the evidence for "the arm is live"
- * (iter 323's finding, owed instrument — landed iter 324). */
-void tgfx_native_announce(void)
-{
-    s_announced = 1;
-    fprintf(stderr, "[tgfx] native mask = 0x%08x\n", (unsigned)g_turok_native);
-#ifdef PLATFORM_3DS
-    /* ★ The 3DS has no env vars and no useful `stderr` (no console on hardware, and a shipped build
-     * does not init one), so the mask announcement must ride the boot.log channel or "did the lever
-     * arm on the device?" stays an assumption. Through plat3dsBootLog, so it obeys the same `debug 1`
-     * gate as every other device trace (a play build stays silent). */
-    {   extern void plat3dsBootLog(const char *);
-        extern int  tgfx_native_draw_supported(void);
-        extern int  tgfx_native_seam_supported(uint32_t seam);
-        /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
-         * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
-         * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S6|S7) means the world,
-         * shadows and node transforms are native and the sky/HUD/particles/map are not. Without this
-         * number a `native all` arm on the device looks like four silent regressions. */
-        unsigned sup = 0;
-        int i;
-        char b[144];
-        for (i = 0; i < 14; i++)
-            if (tgfx_native_seam_supported(1u << i)) sup |= 1u << i;
-        snprintf(b, sizeof b,
-                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x",
-                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup);
-        plat3dsBootLog(b);
-    }
-#endif
-}
-
-void tgfx_native_set(uint32_t mask)
-{
-    if (mask == g_turok_native) return;
-    g_turok_native = mask;
-    tgfx_native_announce();
-}
-
-/* One parser for both transports: the TUROK_NATIVE env var (host) and the `native` turok.cfg key
- * (device — there are no env vars on the 3DS, CLAUDE.md §10). Kept as one function so the grammar
- * cannot drift between the two legs. */
-static void mask_parse(const char *e)
-{
-    uint32_t mask;
-
-    if (strcmp(e, "all") == 0) { tgfx_native_set(TGFX_SEAM_ALL); return; }
-    if (strcmp(e, "none") == 0 || strcmp(e, "0") == 0) { tgfx_native_set(0); return; }
-
-    /* Whole string as one number? */
-    {
-        char *end = NULL;
-        unsigned long v = strtoul(e, &end, 0);
-        if (end && *end == '\0') { tgfx_native_set((uint32_t)v); return; }
-    }
-
-    /* Otherwise: comma / pipe / space separated seam tokens ("s1,s2,s10"). */
-    mask = 0;
-    {
-        const char *p = e;
-        while (*p) {
-            const char *q;
-            while (*p == ',' || *p == '|' || *p == ' ' || *p == '\t') p++;
-            q = p;
-            while (*q && *q != ',' && *q != '|' && *q != ' ' && *q != '\t') q++;
-            if (q > p) mask |= (uint32_t)seam_from_token(p, (int)(q - p));
-            p = q;
-        }
-    }
-    tgfx_native_set(mask);
-}
-
 void tgfx_native_init(void)
 {
-    const char *e;
-
     if (s_init_done) return;
     s_init_done = 1;
 
-    /* PD-revision 3: the near-clip self-test. Runs before anything else so a broken clipper is
-     * caught without a GPU, a capture or a device ("every probe falsifiable"). */
+    /* The near-clip self-test runs before anything else so a broken clipper is caught without a
+     * GPU, a capture or a device. */
     if (turokEnvHasWord(TENV_SELFTEST, "clip"))
         tgfx_nearclip_selftest();
-    /* S4: the frame-clear band decomposition, same rule. */
+    /* The frame-clear band decomposition, same rule. */
     if (turokEnvHasWord(TENV_SELFTEST, "frame"))
         tgfx_frameclear_selftest();
-
-    /* Env var wins (automation sets it per run); otherwise the turok.cfg key, which is the
-     * ONLY transport on a device — so a cfg key must never override an explicit env setting. */
-    e = getenv("TUROK_NATIVE");
-    if (e != NULL && e[0] != '\0') { mask_parse(e); goto out; }
-
-    {   extern const char *turokCfgNativeMask(void);
-        e = turokCfgNativeMask();
-        if (e != NULL && e[0] != '\0' && strcmp(e, "0") != 0) mask_parse(e);
-    }
-
-out:
-    /* A native-only build's mask is a BUILD default: nobody called set(), so without this the
-     * device log carries no mask line at all and "the arm ran and drew nothing" and "the arm did
-     * not run" stay the same observation. Announced once, and only when no lever already spoke. */
-    if (!s_announced) {
-        extern void plat3dsBootLog(const char *);
-        char b[96];
-        fprintf(stderr, "[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults to ALL\n");
-#ifdef PLATFORM_3DS
-        snprintf(b, sizeof b, "[tgfx] native-only build (TUROK_GBI_DL=0): mask defaults to 0x%08x",
-                 (unsigned)g_turok_native);
-        plat3dsBootLog(b);
-#endif
-        (void)b;
-        tgfx_native_announce();
-    }
-}
-
-int tgfx_native_seam(uint32_t seam)
-{
-    return (g_turok_native & seam) != 0u;
 }
 
 /* ============================ PD-revision 3: near-clip ============================

@@ -1228,8 +1228,7 @@ BOOL CGeometry__RetainReplay(CGameStaticInstance *pThis, Gfx **ppDLP, CCartCache
 	pThis->m_Geometry.m_pceTextureSetsIndex = pceTextureSetsIndex;
 	pThis->m_Geometry.m_pceGeometry = s->ce[1];
 	TUROK_MATRIX(ppDLP, &pThis->m_mOrientation, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
-	if (g_turok_native & TGFX_SEAM_S3)
-		tgfx_load_n64mtx(&pThis->m_mOrientation);
+	tgfx_load_n64mtx(&pThis->m_mOrientation);
 	{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 0; }
 	for (i = 0; i < s->nsect; i++)
 	{
@@ -2132,61 +2131,42 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	pbDispList = CIndexedSet__GetBlock(pisSection, 1);
 
 #ifdef PLATFORM_PORT
-	/* GBI-free S2: compute the HAL material for this section (single source of truth —
-	 * current_combine_mode/current_render_mode were set by the decision tree above). Runs
-	 * under the S2 seam or the TUROK_MAT_CENSUS verify switch. When the backend can draw
-	 * natively we STAGE the (mesh, material) pair and emit a marker IN PLACE of the section's
-	 * gSPDisplayList; the Fast3D interpreter replays it with its live MP matrix, so the draw
-	 * lands in exact DL order (after the frame clear) — see turok_gfx.h. Otherwise the Gfx DL
-	 * stays live (Fast3D fallback / 3DS until its native backend exists). */
+	/* Compute the HAL material for this section (current_combine_mode/current_render_mode were
+	 * set by the decision tree above) and stage the (mesh, material, state) record; the backend
+	 * replays it in display-list order. There is no section display list to fall back on: a
+	 * section the native path declines (a morph node, or no mesh) draws nothing. */
 	{
-		BOOL	tgfxNativeDraw = FALSE;
+		extern TGfxTex	g_turok_native_tex;
+		TGfxMaterial	mat;
 
-		if ((g_turok_native & TGFX_SEAM_S2) || turokMatCensusEnabled())
+		turokMaterialFromSection(pGameSect, &textureInfo,
+				pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
+				Inter, Better, &mat);
+		/* CTextureLoader__LoadTexture (called above) published the decoded, content-hash-deduped
+		 * TGfxTex for this section into g_turok_native_tex. Untextured sections keep the null
+		 * handle (their material has no texture). */
+		mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
+		turokMatCensus(&mat);
+
 		{
-			TGfxMaterial	mat;
+			/* This section owns its draw state. Fog/aspect/cycle/depth-source come from the
+			 * frame-owned explicit base; the render-mode word this section emitted supplies the
+			 * combiner/depth bits; G_FOG is the geometry mode just set. */
+			TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 
-			turokMaterialFromSection(pGameSect, &textureInfo,
-					pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
-					Inter, Better, &mat);
-			/* S2 texture seam: CTextureLoader__LoadTexture (called above) published the decoded,
-			 * content-hash-deduped TGfxTex for THIS section into g_turok_native_tex. Untextured
-			 * sections keep the null handle (their material has no texture). */
-			if (g_turok_native & TGFX_SEAM_S2)
+			tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
+			ds.gf = (geomMode & G_FOG) ? 1 : 0;
+			uint32_t	idx = tgfx_native_stage_state((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds);
+			if (idx != 0)
 			{
-				extern TGfxTex g_turok_native_tex;
-				mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
-			}
-			turokMatCensus(&mat);
-
-			if ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2))
-			{
-				/* T2: this section owns its draw state. Fog/aspect/cycle/depth-source come from
-				 * the frame-owned explicit base; the render-mode word this section emitted supplies
-				 * the combiner/depth bits; G_FOG is the geometry mode we just set. */
-				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
-
-				tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
-				ds.gf = (geomMode & G_FOG) ? 1 : 0;
-				uint32_t	idx = tgfx_native_stage_state((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds);
-				if (idx != 0)
-				{
-					tgfxNativeDraw = TRUE;
-					turokStageTally();
-					if (s_ret)
-						turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet != NULL,
-										retAnim && pGameSect->m_TextureLoader.m_rpTextureSet
-										&& (textureInfo.m_nBitmaps > 1 || textureInfo.m_nPalettes > 1), idx, ds.gf);
-					turokSectNote(pGameSect, 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
-				}
+				turokStageTally();
+				if (s_ret)
+					turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet != NULL,
+									retAnim && pGameSect->m_TextureLoader.m_rpTextureSet
+									&& (textureInfo.m_nBitmaps > 1 || textureInfo.m_nPalettes > 1), idx, ds.gf);
+				turokSectNote(pGameSect, 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
 			}
 		}
-
-		/* ★ P5 (TUROK_GBI_DL=0): there is no section display list to submit — CGeometry__Decompress
-		 * no longer builds one — so a section the native path declines (morph node, or no S1/S2
-		 * mesh) draws NOTHING. That is a NAMED hole with a visible consequence, matching map.c /
-		 * fx.c, not a silent Fast3D fallback that P5 acceptance would have to keep alive. */
-		(void) tgfxNativeDraw;
 	}
 #else
 	gSPDisplayList((*ppDLP)++, RSP_ADDRESS((BYTE*)pbDispList + 8));
@@ -2233,7 +2213,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 #endif
 
 	if (s_on < 0)
-		s_on = ((g_turok_native & TGFX_SEAM_S2) && tgfx_native_seam_supported(TGFX_SEAM_S2) && !turokMatCensusEnabled()) ? 1 : 0;
+		s_on = !turokMatCensusEnabled();
 	if (!s_on || fx_mode != FXMODE_NONE)
 	{
 		CGeometry__DrawSectionSlow(pThis, ppDLP, pisSection, pCache, Inter, Better, nFrame);
@@ -2520,35 +2500,27 @@ void CGeometry__DrawShadow(Gfx **ppDLP, Mtx *pmShadow, BOOL Decal, BYTE Alpha)
 	{
 		uint32_t	idx = 0;
 
-		if ((g_turok_native & TGFX_SEAM_S7) && tgfx_native_seam_supported(TGFX_SEAM_S7))
-		{
-			/* ★ S7 STATE HALF (dlists.c shadow_state_dl / decal_shadow_state_dl). At
-			 * TUROK_GBI_DL=1 this function emitted the state block as a display list, so
-			 * the walk fed the native state copies and the staged record carried the
-			 * shadow's OWN depth state (DECAL -> ZMODE_DEC, no depth write). e718ccc
-			 * stripped that emit along with the =1 branches, so the shadow's explicit
-			 * state is built below from the SAME ops: earlier captures took the PREVIOUS
-			 * draw's state (ZMODE_INTER, depth writes ON), and the decal z-fought the
-			 * ground it lies on (measured: 9 px / max delta 8 LSB for the whole shadow
-			 * pass). The walk emits below also keep the inherited funnel mirrors exact.
-			 * The native material still carries combine/texture/PRIM. */
-			turokEmitClearGeometryMode(ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
-			turokEmitSetGeometryMode(ppDLP, G_SHADE | G_SHADING_SMOOTH | G_FOG);
-			turokEmitRenderMode(ppDLP, G_RM_FOG_SHADE_A,
-			                    Decal ? G_RM_ZB_XLU_DECAL2 : G_RM_ZB_CLD_SURF2);
+		/* The shadow's state half (dlists.c shadow_state_dl / decal_shadow_state_dl), built
+		 * from the same ops so the staged record carries the shadow's own depth state
+		 * (DECAL -> ZMODE_DEC, no depth write); inheriting the previous draw's state makes the
+		 * decal z-fight the ground it lies on. The walk emits also keep the funnel mirrors
+		 * exact. The native material carries combine/texture/PRIM. */
+		turokEmitClearGeometryMode(ppDLP, G_LIGHTING | G_CULL_BACK | G_TEXTURE_GEN);
+		turokEmitSetGeometryMode(ppDLP, G_SHADE | G_SHADING_SMOOTH | G_FOG);
+		turokEmitRenderMode(ppDLP, G_RM_FOG_SHADE_A,
+		                    Decal ? G_RM_ZB_XLU_DECAL2 : G_RM_ZB_CLD_SURF2);
 
-			/* T2: the shadow owns its state. The frame supplies fog/aspect/cycle/Z-source;
-			 * the render mode emitted just above supplies ZMODE/compare/write and fog blend.
-			 * gf=1 mirrors the shadow's OWN feed above, which sets G_FOG UNCONDITIONALLY —
-			 * deliberately NOT gated on g_cfg_fog (that gate only wraps tengine's frame fog
-			 * block), so with `fog 0` both arms still say gf=1 and the fmul/foff factor is 0.
-			 * (Adversarial-review MAJOR-3 judged this a divergence; it is not — verified.) */
-			{
-				TGfxDrawState	ds = *tgfx_drawstate_get_frame();
-				tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
-				ds.gf = 1;   /* G_FOG set above */
-				idx = turokNativeStageShadow(Decal, Alpha, &ds);
-			}
+		/* T2: the shadow owns its state. The frame supplies fog/aspect/cycle/Z-source;
+		 * the render mode emitted just above supplies ZMODE/compare/write and fog blend.
+		 * gf=1 mirrors the shadow's OWN feed above, which sets G_FOG UNCONDITIONALLY —
+		 * deliberately NOT gated on g_cfg_fog (that gate only wraps tengine's frame fog
+		 * block), so with `fog 0` both arms still say gf=1 and the fmul/foff factor is 0.
+		 * (Adversarial-review MAJOR-3 judged this a divergence; it is not — verified.) */
+		{
+			TGfxDrawState	ds = *tgfx_drawstate_get_frame();
+			tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
+			ds.gf = 1;   /* G_FOG set above */
+			idx = turokNativeStageShadow(Decal, Alpha, &ds);
 		}
 
 		turokShadowCensus(idx != 0);
@@ -2607,10 +2579,8 @@ void CGeometry__RequestBlock(CGeometry *pThis, CCartCache *pCache,
  * uninitialised slots, 0 out-of-range vertices (tools/ probes, see
  * docs/gbi-free/findings/polystream-vertex-cache-slot-map.md).
  *
- * Only called under `g_turok_native & TGFX_SEAM_S1`; the caller still builds the
- * Gfx display list (Phase 5 removes it), so Fast3D fallback stays live. Content-
- * hash dedup makes a cart-cache re-decompress reuse the already-created mesh — EXCEPT
- * multi-part nodes, whose hash is salted per section (see the iter-35 note at the
+ * Content-hash dedup makes a cart-cache re-decompress reuse the already-created
+ * mesh, except for multi-part nodes, whose hash is salted per section (see the
  * build site): those are private/dynamic and are rebuilt on a cache relocation.
  * -------------------------------------------------------------------------- */
 static uint64_t turokNativeHash(const void *a, size_t na, const void *b, size_t nb)
@@ -3273,47 +3243,34 @@ void CGeometry__Decompress(CGeometry *pThis, CCacheEntry **ppceTarget)
 				(void) vertexCount;
 
 #ifdef PLATFORM_PORT
-				/* GBI-free S1: build the native HAL mesh from the same decoded stream.
-				 * PD-revision 4: the mesh is owned by THIS cache entry — when the cart cache drops the
-				 * block (it re-decompresses at a new address by design) the handle is released at
-				 * end of frame instead of leaking for the session.
-				 * ★ MULTI-PART NODES (iter 35): `nParts >= 3` is CGeometry__Morph's gate, but it is
-				 * ALSO how AI_OBJECT_CHARACTER_HUMAN1 / the player select a switchable model part —
-				 * every part is a complete static model. Build a mesh for every part. A true morph
-				 * node's destination part is stale after decompress; CGeometry__Morph (below)
-				 * re-uploads it from the live in-place array via tgfx_mesh_update_verts(). Under
-				 * TUROK_GBI_DL=0 there is no Gfx fallback, so skipping these sections would draw
-				 * nothing. */
-				if (g_turok_native & TGFX_SEAM_S1) {
-					/* MULTI-PART NODES ARE TWO THINGS (iter 35): `nParts >= 3` is not only the
-					 * morph gate. AI_OBJECT_CHARACTER_HUMAN1 ("only human with switchable
-					 * models") and the player pick a PART through
-					 * CGameObjectInstance__GetModelIndex — every part is a complete static model.
-					 * The old skip treated *every* parts>=3 node as morph and left those
-					 * switchable-model limbs/hands/water with no mesh (drawn as nothing). Build a
-					 * mesh for every part instead. True morph nodes (portals/morph props) have a
-					 * stale destination part after decompress; CGeometry__Morph re-uploads it each
-					 * frame through tgfx_mesh_update_verts(). Salt the dedup hash for these nodes
-					 * so a morph destination cannot alias a frame-source part's mesh. */
-					if (nParts >= 3 && !turokNativeMorphFixEnabled()) {
-						/* A/B arm: pre-fix behavior — multi-part node stays unmapped. */
-					}
-					else {
-						uint64_t hashSalt = 0;
-						if (nParts >= 3)
-							hashSalt = (uint64_t)(uintptr_t) newVertices * 0x9E3779B97F4A7C15ULL;
-						tgfx_owner_begin(*ppceTarget);
-						pbNewGameSection->m_tgfxMesh =
-							(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices,
-							                                     hashSalt);
-						tgfx_owner_end();
-						if (nParts >= 3 && turokNativeMultiPartLog()) {
-							static int s_bld;
-							if ((s_bld++ % 32) == 0)
-								fprintf(stderr, "[multipart] build #%d nParts=%d part=%d sect=%d nv=%d mesh=%ld\n",
-								        s_bld, nParts, (int) cPart, (int) cSection, nVertices,
-								        (long) pbNewGameSection->m_tgfxMesh);
-						}
+				/* Build the native mesh from the same decoded stream. The mesh is owned by this cache
+				 * entry: when the cart cache drops the block (it re-decompresses at a new address by
+				 * design) the handle is released at end of frame.
+				 * `nParts >= 3` is CGeometry__Morph's gate, but it is also how
+				 * AI_OBJECT_CHARACTER_HUMAN1 and the player select a switchable model part, and every
+				 * part is a complete static model, so every part gets a mesh. A true morph node's
+				 * destination part is stale after decompress; CGeometry__Morph re-uploads it each frame
+				 * through tgfx_mesh_update_verts(). The dedup hash is salted for these nodes so a morph
+				 * destination cannot alias a frame-source part's mesh. There is no display-list
+				 * fallback: a section without a mesh draws nothing. */
+				if (nParts >= 3 && !turokNativeMorphFixEnabled()) {
+					/* A/B arm: pre-fix behavior — multi-part node stays unmapped. */
+				}
+				else {
+					uint64_t hashSalt = 0;
+					if (nParts >= 3)
+						hashSalt = (uint64_t)(uintptr_t) newVertices * 0x9E3779B97F4A7C15ULL;
+					tgfx_owner_begin(*ppceTarget);
+					pbNewGameSection->m_tgfxMesh =
+						(DWORD) turokNativeBuildSectionMesh(facets, nFacets, newVertices, nVertices,
+						                                     hashSalt);
+					tgfx_owner_end();
+					if (nParts >= 3 && turokNativeMultiPartLog()) {
+						static int s_bld;
+						if ((s_bld++ % 32) == 0)
+							fprintf(stderr, "[multipart] build #%d nParts=%d part=%d sect=%d nv=%d mesh=%ld\n",
+							        s_bld, nParts, (int) cPart, (int) cSection, nVertices,
+							        (long) pbNewGameSection->m_tgfxMesh);
 					}
 				}
 #endif
@@ -3540,7 +3497,7 @@ void CGeometry__Morph(CGeometry *pThis, int nNode, float Frame)
 						 * from the initial array. Mirror this frame's in-place blend into the
 						 * mesh so the drawn part (portals, morph props, animated water) is the
 						 * live pose rather than the decompress-time one. */
-						if ((g_turok_native & TGFX_SEAM_S1) && turokNativeMorphFixEnabled() && nDestVertices > 0 &&
+						if (turokNativeMorphFixEnabled() && nDestVertices > 0 &&
 						    (nVertices[0] == nDestVertices) && (nVertices[1] == nDestVertices)) {
 							CGameSection *pGameSect = (CGameSection*) CIndexedSet__GetBlock(&isDestSection, 0);
 							if (pGameSect && pGameSect->m_tgfxMesh != (DWORD) TGFX_NULL) {

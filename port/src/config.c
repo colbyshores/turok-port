@@ -147,13 +147,6 @@ int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the outp
 float g_cfg_nearclip     = 4.0f;
 int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
 int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
-/* GBI-free native-path mask, as the raw TOKEN STRING the TUROK_NATIVE env var also accepts
- * (`s1,s2` / `all` / `0x...`). config.c stores it verbatim; port/src/tgfx_common.c is the only parser.
- * ★ Why a cfg key and not just the env var: the 3DS has NO environment variables (CLAUDE.md §10, the
- * audio-bank `getenv("TUROK_ROM")` lesson), so a getenv-only transport makes the whole native path
- * unreachable on hardware — that was the actual 3DS-0 blocker (the seam itself compiles on 3DS because
- * PLATFORM_PORT is defined for both targets; the gate is `tgfx_native_draw_supported()`). */
-char  g_cfg_native[64]   = "0";      /* turok.cfg `native <mask>`; "0" = Fast3D everywhere */
 int   g_cfg_sectcull     = 1;        /* turok.dev.cfg `sectcull <0|1|2>` — the section frustum cull at native stage time
                                         (tgfx_common.c turok_native_mesh_culled; exact, render-only): 0 = off (every section
                                         is drawn, the behaviour before it), 1 = every mesh (default), 2 = meshes of more than 24
@@ -363,15 +356,10 @@ float turok_drawdist_max(void)
 #endif
 }
 
-/* The native-path mask token string (turok.cfg `native`) for the ONE parser in tgfx_common.c.
- * Deliberately an accessor, not an extern of the buffer: the single-writer/single-reader split keeps
- * the grammar in one place (tgfx_common.c owns it for both the env var and this key). */
-const char *turokCfgNativeMask(void) { return g_cfg_native; }
-
 /* ---- the key table -------------------------------------------------------------------------------------------
  * One row per `key value` setting. PLAYER rows are what turokConfigSave writes to turok.cfg. DEV rows are
  * instruments and A/B levers: they are read from turok.dev.cfg (or, for one release, from an old turok.cfg), and
- * never written. Binds (`bind_*`, `pad_*`) and the string keys (`native`, `forcetint`) are parsed separately. */
+ * never written. Binds (`bind_*`, `pad_*`) and the string key `forcetint` are parsed separately. */
 enum { CK_BOOL, CK_INT, CK_CLAMP, CK_F2, CK_F4 };   /* CK_CLAMP: int clamped to [lo, hi]; CK_F2/F4: float, saved with 2/4 decimals */
 enum { CC_PLAYER, CC_DEV };
 enum { CP_PC = 1, CP_3DS = 2, CP_ALL = 3 };         /* which platform's turok.cfg carries a PLAYER row */
@@ -446,6 +434,7 @@ static const char *const s_retired[] = {
     "mpflip", "nativepoint", "bake", "fogclamp", "bake_textures", "bake_mesh", "bake_swz",
     "linlock", "natcull", "nativemip", "nativefog", "nativefogpre", "nativefogscale", "nativefogwinv",
     "nativeuvbias", "nativestagepass", "nativeshade", "nativeshadeprev", "nativeaprimshade", "nativefogref",
+    "native",
 };
 #define N_RETIRED ((int)(sizeof s_retired / sizeof s_retired[0]))
 
@@ -516,11 +505,6 @@ static void cfg_parse_file(const char *path, int is_dev)
 #ifdef PLATFORM_PORT
         if (!strncmp(key, "pad_", 4))  { turokConfigParsePad(key, sval); continue; }
 #endif
-        if (!strcmp(key, "native")) {
-            strncpy(g_cfg_native, sval, sizeof g_cfg_native - 1);
-            g_cfg_native[sizeof g_cfg_native - 1] = 0;
-            continue;
-        }
         if (!strcmp(key, "forcetint")) {              /* "r,g,b,a" */
             int v[4] = { 0, 0, 0, 0 };
             const char *q = sval;

@@ -52,7 +52,7 @@ def dist(d, near):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--a", required=True, help="reference depth dump (GBI / TUROK_NATIVE=0)")
+    ap.add_argument("--a", required=True, help="reference depth dump (arm A)")
     ap.add_argument("--b", required=True, help="test depth dump (native)")
     ap.add_argument("--near", type=float, default=4.0, help="projection near plane (port default 4)")
     ap.add_argument("--block", type=int, default=40)

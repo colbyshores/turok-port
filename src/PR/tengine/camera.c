@@ -1168,12 +1168,9 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	 * fourth emit below (gSPPerspNormalize) is truly unconsumed. */
 	TUROK_MATRIX(ppDLP, &pFData->m_mProjection, G_MTX_PROJECTION | G_MTX_LOAD | G_MTX_NOPUSH);
 #ifdef PLATFORM_PORT
-	/* GBI-free (S4): mirror the game-computed projection (view*persp*flipX) into the native HAL
-	 * so a native world draw has a correct MVP without reading Fast3D's state. Decoded with the
-	 * same N64 Mtx layout Fast3D uses, so the HAL's MP == Fast3D's MP (findings/game-fed-transform-seam).
-	 * Inert unless the S4 seam is enabled (Fast3D owns the frame otherwise). */
-	if (g_turok_native & TGFX_SEAM_S4)
-		tgfx_set_projection_n64mtx(&pFData->m_mProjection);
+	/* Mirror the game-computed projection (view*persp*flipX) into the native HAL, decoded with the
+	 * N64 Mtx layout, so a native world draw has the game's MP (findings/game-fed-transform-seam). */
+	tgfx_set_projection_n64mtx(&pFData->m_mProjection);
 #endif
 
 	/* NOT gated: `CameraVp[even_odd]`.vp.vscale is the viewport SOURCE for the native mirror
@@ -1185,12 +1182,9 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	TUROK_SCISSOR(ppDLP, G_SC_NON_INTERLACE, ScissorLeft, ScissorTop, ScissorRight, ScissorBottom);
 
 #ifdef PLATFORM_PORT
-	/* GBI-free (S4): mirror the game-computed viewport + scissor into the native HAL as the
-	 * BACKEND clip rect Fast3D itself would apply (via its own conversion — no second impl), so a
-	 * native world draw owns its clip region instead of inheriting the interpreter's lazy push
-	 * (which happens at the first drawn triangle, AFTER the world's native markers; PD §43.30).
-	 * Inert unless the S4 seam is enabled. */
-	if (g_turok_native & TGFX_SEAM_S4)
+	/* Mirror the game-computed viewport + scissor into the native HAL as the backend clip rect
+	 * (turok_gfx_viewport_rect / turok_gfx_scissor_rect), so a native world draw owns its clip
+	 * region. */
 	{
 		int vpr[4], scr[4];
 		turok_gfx_viewport_rect(CameraVp[even_odd].vp.vscale, CameraVp[even_odd].vp.vtrans, vpr);
