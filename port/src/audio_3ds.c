@@ -155,7 +155,12 @@ static struct {
     u64 awaitMax;                             /* audio thread: time blocked acquiring the lock for BUILD */
     u64 gapMax;                               /* longest time between refill-loop passes, beyond the 2 ms sleep */
     u64 logLast;                              /* how long the PREVIOUS report's SD write took (this thread) */
+    u32 evtqPeak;                             /* most libaudio event posts one BUILD found (512-item queues) */
 } sAst;
+/* libaudio's event-queue counters (turoksnd/abi event.c, sndplayer.c): every post (read under the synth
+ * lock, per BUILD), the posts a full sound-player queue coalesced away, the posts a full queue dropped. */
+extern unsigned long g_alEvtqPosts, g_alEvtqDropped, g_alSndpCoalesced;
+static unsigned long sEvtqLast;
 static int sCore = -1;                        /* the core the audio thread actually runs on */
 /* FPSCR of the audio thread, read once at entry. The MIX is integer-only, but BUILD (libaudio's
  * envelope/pitch math, env.c) uses floats on this thread, so flush-to-zero (bit 24) and default-NaN
@@ -166,8 +171,8 @@ static u32 sFpscr;
  * per present): measured on the Old 3DS, the boot.log SD write took 15-266 ms and the audio thread's
  * longest stall tracked it (152->158, 244->252, 266->274 ms) - the instrument itself drained the DSP
  * ring. A one-slot mailbox: the audio thread drops a line if the previous one was not taken yet. */
-static char sRep[3][320];
-static volatile int sRepReady[3];
+static char sRep[4][320];
+static volatile int sRepReady[4];
 static int sMixUnlocked = 0;                  /* cfg synth_unlock_mix, latched at thread start */
 static int sProf = 0;                         /* cfg audio_prof: per-opcode mix profile in the [audio] line */
 extern void turokAudioMixerProfile(int on);
@@ -178,7 +183,7 @@ void audioFlushReport(void)
 {
     extern void plat3dsLogv(const char*, ...);
     int k;
-    for (k = 0; k < 3; k++)
+    for (k = 0; k < 4; k++)
         if (sRepReady[k]) { __sync_synchronize(); plat3dsLogv("%s", sRep[k]); sRepReady[k] = 0; }
     turokVoiceReport();                         /* voice-pack misses the audio thread recorded */
 }
@@ -267,6 +272,9 @@ static void audioThreadMain(void *arg)
             if (a - l0 > sAst.awaitMax) sAst.awaitMax = a - l0;
             if (turok_audio_ready) {
                 TurokAudioJob job;
+                {   u32 posts = (u32)(g_alEvtqPosts - sEvtqLast);
+                    sEvtqLast = g_alEvtqPosts;
+                    if (posts > sAst.evtqPeak) sAst.evtqPeak = posts; }
                 turokAudioManagerBuild(&job);       /* CPU half: game-shared state, needs the lock */
                 b = svcGetSystemTick();
                 if (sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
@@ -306,6 +314,12 @@ static void audioThreadMain(void *arg)
                             (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)), sAst.waitN,
                             (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
                 __sync_synchronize(); sRepReady[0] = 1;
+                /* its own line: plat3dsLogv cuts a line at 159 characters, and the line above runs past that */
+                if (!sRepReady[3]) {
+                    snprintf(sRep[3], sizeof sRep[3], "[audio] evtq peak=%u merged=%lu dropped=%lu",
+                             sAst.evtqPeak, g_alSndpCoalesced, g_alEvtqDropped);
+                    __sync_synchronize(); sRepReady[3] = 1;
+                }
                 if (g_turokVoiceActive) {   /* hardware voices: how many, what they cost, what was stolen */
                     TurokVoiceWindow w;
                     unsigned f;

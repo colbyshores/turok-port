@@ -5,13 +5,15 @@ set -eu
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 A=turoksnd/abi
-# The synthesizer entry points the players reference. Nothing the test posts reaches one of them.
+# The synthesizer entry points the players reference. Nothing the test posts reaches one of them, except
+# the volume ramp of the one stop test 10 hands a playing sound.
 {
 	for f in alSynNew alSynDelete alSynAllocVoice alSynFreeVoice alSynStartVoice alSynStartVoiceParams \
-	         alSynStopVoice alSynSetVol alSynSetPan alSynSetPitch alSynSetFXMix alSynSetPriority; do
+	         alSynStopVoice alSynSetPan alSynSetPitch alSynSetFXMix alSynSetPriority; do
 		echo "void $f(void) { __builtin_trap(); }"
 	done
 	echo "void alSynAddPlayer(void) {}"
+	echo "void alSynSetVol(void) {}"     # a stop's release ramp (test 10)
 	echo "unsigned long osSetIntMask(unsigned long m) { return m; }"
 } > "$T/stubs.c"
 ${CC:-gcc -m32} -O1 -w -fcommon -fno-builtin -fno-strict-aliasing \
@@ -19,6 +21,7 @@ ${CC:-gcc -m32} -O1 -w -fcommon -fno-builtin -fno-strict-aliasing \
 	-I$A -Ilib/ultralib/include/PR -Ilib/ultralib/include -I$A/buildss -Iport/include \
 	tools/test_evtq.c "$T/stubs.c" $A/event.c $A/sl.c $A/copy.c $A/heapinit.c $A/heapalloc.c $A/cents2ratio.c \
 	$A/sndplayer.c $A/sndpallocate.c $A/sndpsetsound.c $A/sndpsetvol.c \
+	$A/sndpsetpan.c $A/sndpsetpitch.c $A/sndpsetfxmix.c $A/sndpstop.c $A/sndpplay.c $A/sndpdeallocate.c \
 	$A/csplayer.c $A/cspsetvol.c $A/cseq.c $A/seqplayer.c $A/seqpsetvol.c $A/seq.c \
 	-lm -o "$T/test_evtq"
 "$T/test_evtq"

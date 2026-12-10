@@ -30,6 +30,6 @@ void alSndpStop(ALSndPlayer *sndp)
      */
     evt.common.type = AL_SNDP_STOP_EVT;
     evt.common.state = &sState[sndp->target];
-    alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, 0);
+    __sndpPostEvent(sndp, &evt, 0);
 }
 
