@@ -76,6 +76,11 @@ typedef struct TurokVoiceSample {
     TurokVoicePartInfo part[TUROK_VOICEPACK_MAXPARTS];
     uint32_t reserved;
 } TurokVoiceSample;
+/* The index is read in place (turokVoicePackOpen casts the image), so the struct must be the stored entry
+ * byte for byte on every target that reads a pack (host, 3DS ARM EABI). */
+_Static_assert(sizeof(TurokVoiceSample) == TUROK_VOICEPACK_ENTRY, "TurokVoiceSample is the 96-byte index entry");
+_Static_assert(offsetof(TurokVoiceSample, coefs) == 32 && offsetof(TurokVoiceSample, nparts) == 64
+               && offsetof(TurokVoiceSample, part) == 68, "TurokVoiceSample field offsets match the file layout");
 
 typedef struct TurokVoicePack {
     const uint8_t          *image;      /* the whole file */
@@ -107,6 +112,25 @@ static inline uint32_t turokVoiceFrames(uint32_t samples)
 static inline int turokVoiceSampleLoops(const TurokVoiceSample *s)
 {
     return s->loopCount != 0 && s->loopEnd > s->loopStart && s->loopEnd - s->loopStart > 16u && s->loopEnd <= s->nsamples;
+}
+
+/* How many times the LOOP part plays: 0 = endlessly (loopCount 0xFFFFFFFF), else 1 + loopCount (the N64
+ * ADPCM loop plays the loop once and then wraps loopCount times; voice_soft.c's loopsLeft = loopCount is the
+ * same count); 1 for a sample that does not loop. */
+static inline uint32_t turokVoiceLoopPasses(const TurokVoiceSample *s)
+{
+    if (!turokVoiceSampleLoops(s)) return 1;
+    return s->loopCount == TUROK_VOICE_FOREVER ? 0 : s->loopCount + 1u;
+}
+
+/* The wave buffers a voice with `maxBufs` buffers queues for its LOOP part (voice_3ds.c): one looping buffer
+ * for an endless loop, else one per pass, leaving a buffer for each other part (intro, tail); a loop with
+ * more passes than fit plays the passes that fit. */
+static inline uint32_t turokVoiceLoopBuffers(const TurokVoiceSample *s, uint32_t maxBufs)
+{
+    const uint32_t passes = turokVoiceLoopPasses(s), room = maxBufs - (s->nparts - 1u);
+    if (passes == 0) return 1;
+    return passes < room ? passes : room;
 }
 
 /* Kind and range of part `i` of `s` (i < s->nparts). */
@@ -155,8 +179,9 @@ static inline uint32_t turokVoicePartExpected(const TurokVoiceSample *s, uint32_
  * do not match its loop. A malformed pack should not be used at all.
  * Everything a reader later trusts is proved here, in 64-bit arithmetic so no field can wrap a check:
  * each part's count is the one its loop gives (so it is non-zero and within nsamples), the parts'
- * frames add up to exactly dataBytes, and every sample's data lies inside the file, after the index,
- * in index order without overlapping the previous sample's. */
+ * frames add up to exactly dataBytes, every sample's data lies inside the file, after the index,
+ * in index order without overlapping the previous sample's, and every frame names one of the 8
+ * predictor pairs (coefs[16] holds no more; the decoder indexes it with the frame's predictor). */
 static inline int turokVoicePackOpen(TurokVoicePack *pack, const void *image, size_t size)
 {
     const uint8_t *b = (const uint8_t *)image;
@@ -185,6 +210,8 @@ static inline int turokVoicePackOpen(TurokVoicePack *pack, const void *image, si
         if (bytes != s->dataBytes || s->dataOffset < end || (uint64_t)s->dataOffset + bytes > size) return -4;
         end = (uint64_t)s->dataOffset + bytes;
         if (end > 0xFFFFFFFFu) return -4;           /* turokVoicePackPart sums part offsets in uint32 */
+        for (p = 0; p < bytes; p += TUROK_VOICE_FRAME_BYTES)
+            if (b[s->dataOffset + p] >> 4 >= 8) return -4;   /* predictor index past coefs[] */
         total += s->nsamples;
     }
     if (total != h[4]) return -4;
@@ -221,7 +248,10 @@ static inline TurokVoicePart turokVoicePackPart(const TurokVoicePack *pack, cons
 }
 
 /* The DSP-ADPCM decoder, as the hardware does it (and as the PC software voice must): decode `count`
- * samples of `frames` from the context (h1, h2); returns the end context in *h1, *h2. */
+ * samples of `frames` from the context (h1, h2); returns the end context in *h1, *h2.
+ * The sum is formed in 64 bits: any int16 coefficients and history fit (|sum| < 2^32), so no pack, however
+ * odd its coefficients, makes it overflow; for in-range sums the result is the 32-bit one. The predictor
+ * is masked to the 8 pairs coefs[] holds (turokVoicePackOpen rejects a frame that names another). */
 static inline void turokVoiceDecode(const uint8_t *frames, uint32_t count, const int16_t coefs[16],
                                     int16_t *out, int16_t *h1, int16_t *h2)
 {
@@ -229,15 +259,15 @@ static inline void turokVoiceDecode(const uint8_t *frames, uint32_t count, const
     uint32_t done = 0, f, s;
     for (f = 0; done < count; f++) {
         const uint8_t *fr = frames + (size_t)f * TUROK_VOICE_FRAME_BYTES;
-        const int pred = fr[0] >> 4, shift = fr[0] & 0xF;
+        const int pred = (fr[0] >> 4) & 7, shift = fr[0] & 0xF;
         for (s = 0; s < TUROK_VOICE_FRAME_SAMPLES && done < count; s++) {
             int nib = (s & 1) ? (fr[1 + s / 2] & 0xF) : (fr[1 + s / 2] >> 4);
-            int v;
+            int64_t v;
             if (nib >= 8) nib -= 16;
-            v = nib * (1 << shift) * 2048 + coefs[2 * pred] * a + coefs[2 * pred + 1] * b;
+            v = (int64_t)nib * (1 << shift) * 2048 + (int64_t)coefs[2 * pred] * a + (int64_t)coefs[2 * pred + 1] * b;
             v = (v + 1024) >> 11;
             v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-            b = a; a = v; out[done++] = (int16_t)v;
+            b = a; a = (int)v; out[done++] = (int16_t)v;
         }
     }
     *h1 = (int16_t)a; *h2 = (int16_t)b;

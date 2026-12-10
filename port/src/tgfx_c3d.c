@@ -1257,6 +1257,7 @@ TGfxTex tgfx_tex_create(int w, int h, TGfxTexFmt fmt, const void *texels, uint64
             s_textures[(int)h2 - 1].refs++;
         return h2;
     }
+    if (!texels) return TGFX_NULL;   /* NULL texels = "name an existing hash only": a miss creates nothing (turok_gfx.h, as GL) */
     if (tgfx_tex_retry_throttled(content_hash)) return TGFX_NULL;   /* transient failure inside the throttle window */
     {
         int id = -1;

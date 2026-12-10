@@ -24,7 +24,9 @@
 #define __audioInternals__
 
 #include <libaudio.h>
-#include "turok_voice.h"
+#ifdef PLATFORM_PORT
+#include "turok_voice.h"        /* defines TUROK_VOICES: the voice interface (port/include) */
+#endif
 
 /*
  * filter message ids
@@ -282,12 +284,14 @@ typedef struct ALEnvMixer_s {
     ALParam		*ctrlTail;
     ALFilter            **sources;
     s32                 motion;
+#ifdef TUROK_VOICES
     s32                 vidx;           /* voice mode: this physical voice's index */
     s32                 vlive;          /* voice mode: a sample is playing on the voice interface */
     s32                 vt[2];          /* voice mode: the RSP envelope ramp (turok_amixer.c k_envmixer) */
     s32                 vrate[2];
     s32                 vtgt[2];
     s16                 vdry, vwet;
+#endif
 } ALEnvMixer;
 
 void    alEnvmixerNew(ALEnvMixer *e, ALHeap *hp);

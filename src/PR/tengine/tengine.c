@@ -5255,7 +5255,8 @@ void CEngineApp__UpdateGAME(CEngineApp *pThis)
 	 * Render at TUROK_FPS but advance the LOGIC only at TUROK_TICK_FPS (default 30): on render-only
 	 * frames the frame-pump clears g_turok_logic_tick and we freeze the step so the frame just
 	 * re-presents the same state. (port/src/os_shim.c owns the timing.) */
-	{ extern int g_turok_logic_tick; extern int g_turok_tex_anim_frame; if (!g_turok_logic_tick) frame_increment = 0.0; else { g_turok_anim_step = frame_increment; g_turok_tex_anim_frame++; } }
+	{ extern int g_turok_logic_tick; extern int g_turok_tex_anim_frame; extern unsigned long g_turok_step_fields;
+	  if (!g_turok_logic_tick) frame_increment = 0.0; else { g_turok_anim_step = frame_increment; g_turok_tex_anim_frame++; g_turok_step_fields += nNextFields; } }
 #endif
 
 	// Process player controller values
@@ -5673,6 +5674,8 @@ void CEngineApp__PrepareFrame(CEngineApp *pThis, int nMinimumFields)
 	 * logic ticks only, as UpdateGAME does; a render-only frame just re-presents. */
 	if (!g_turok_logic_tick)
 		frame_increment = 0.0;
+	else
+	{ extern unsigned long g_turok_step_fields; g_turok_step_fields += nNextFields; }   /* realstep: the step taken (os_shim.c) */
 #endif
 	pFrameData = CEngineApp__CreateGraphicsTask(pThis);
 	pFrameData->m_nPredictFields = nNextFields;

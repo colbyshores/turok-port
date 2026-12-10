@@ -93,6 +93,10 @@ void turok_logic_tick_begin_frame(void) { g_turok_logic_tick = g_turok_logic_tic
 /* SIMGATE: make the current frame a logic frame (tengine.c: a reset presents nothing, so it would
  * otherwise keep the flag of the last present), and the frames after it until the next present. */
 void turok_force_logic_tick(void) { g_turok_logic_tick = g_turok_logic_tick_next = 1; }
+/* PORT: fields the engine stepped since the last present. Each applied step adds its nNextFields
+ * (tengine.c: CEngineApp__UpdateGAME and CEngineApp__PrepareFrame, on logic ticks); realstep in
+ * osViSwapBuffer reads and clears it (turok_realstep.h). */
+unsigned long g_turok_step_fields = 0;
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
 
@@ -427,9 +431,10 @@ void osViSwapBuffer(void *frameBuf)
      * original kept real game speed when a scene dropped below 30 fps. The scheduler thread never
      * runs in the port (sched.c:207), so n_fields stayed 0, CALC_FRAMERATE always returned its floor
      * of 2, and every logic step was a fixed 1/30 s: at 20 fps the whole game ran at 2/3 speed (the
-     * Old-3DS "slow motion"). Restore it: on every present that advances the logic, record the real
-     * fields elapsed since the previous logic step (turok_realstep_fields: the cap, the hitch rule and
-     * the carry; tools/test_realstep.c checks it with CALC_FRAMERATE).
+     * Old-3DS "slow motion"). Restore it: on every present, offer the engine the whole fields of wall
+     * time not yet stepped (turok_realstep_fields: the budget, the debt, the hitch rule; the fields the
+     * engine stepped are counted in g_turok_step_fields where each step is applied, UpdateGAME and
+     * PrepareFrame; tools/test_realstep.c checks it with CALC_FRAMERATE at every minimum).
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
     {
         if (s_realstep == -2) {
@@ -443,21 +448,22 @@ void osViSwapBuffer(void *frameBuf)
             if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
 #endif
         }
-        if (s_realstep && g_turok_logic_tick_next) {
+        if (s_realstep) {   /* every present: render-only frames add owed time, the next logic step takes it */
             extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
             extern float refresh_rate;
             static struct timespec s_flast = {0, 0};
+            const long long consumed = (long long)g_turok_step_fields;   /* fields stepped in the frame just run */
             struct timespec now; port_mono(&now);
+            g_turok_step_fields = 0;
             if (s_flast.tv_sec) {
                 long long el = (long long)(now.tv_sec - s_flast.tv_sec) * 1000000000LL + (now.tv_nsec - s_flast.tv_nsec);
                 long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
                 long long per = 1000000000LL / hz;                   /* one field, ns */
-                static long long s_carry;                            /* sub-field remainder, ns */
-                long long f = turok_realstep_fields(el, per, &s_carry);
+                static long long s_owed;                             /* wall time not yet stepped, ns (< 0: debt) */
+                long long f = turok_realstep_fields(el, per, consumed, &s_owed);
                 /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
                  * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
-                 * Old 3DS. Filling the history with this step makes it return f exactly, so game time
-                 * tracks real time down to the cap. */
+                 * Old 3DS. Filling the history with this offer makes it return max(min, f) exactly. */
                 n_fields = n_l_fields = n_ll_fields = n_lll_fields = (unsigned long)f;
             }
             s_flast = now;
@@ -473,6 +479,8 @@ void osViSwapBuffer(void *frameBuf)
     g_turok_hb++;                /* heartbeat: the audio-thread watchdog reads this to detect a stall */
 #ifdef PLATFORM_3DS
     { extern void audioFlushReport(void); audioFlushReport(); }   /* audio-thread report, written HERE (never SD I/O on the audio thread) */
+#else
+    { extern void turokVoiceReport(void); turokVoiceReport(); }   /* voice-pack misses the synth thread recorded */
 #endif
     HWI_MARK(frame, 0);
 #ifdef PLATFORM_3DS
