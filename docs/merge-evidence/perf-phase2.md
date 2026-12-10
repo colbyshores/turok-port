@@ -393,6 +393,44 @@ SOAK_OK both, starve 0 both, audio real-time >= 99.7 % both:
 - **DETTICK on a loaded host:** see the caveat in 4.2.
 - **Not run here:** `tools/ralph_emu_check.sh` (Mandarine), any appliance run.
 
+## 10. After the merge (master 1d519ab, 2026-12-09)
+
+The gate returned UNCERTAIN with no defect found (asm-checker PASS on the retail AI stack tails; the
+adjudicator accepted the particle RNG change). Its open items, answered:
+
+- **Gates on the exact merged tree** (1d519ab, tree c610aea; the evidence above ran on 9c7d2de, before
+  a68bcfe and 696d0d3): `test_realstep`, `test_evtq`, `test_resid`, `test_voicepack` (real pack) PASS;
+  `gbi_census` CLEAN; `check_hwi_sites` PASS (98/98); `pristine_census` WITHIN BUDGET; 3DS build OK;
+  `check_no_fast3d` PASS; release alignment stamp `check_unaligned_stores` PASS; host egl build OK and
+  3000 frames with an empty cfg exit cleanly.
+- **Particle RNG (321cfea), accepted deviation.** `CParticle__DrawRandom` picks random bitmaps from a
+  per-particle, per-frame hash instead of `RANDOM()`, so drawing never advances the game RNG. Reason: which
+  particles are drawn depends on the view (and, on logic ticks, on the interpolation alpha), so the old code
+  made the simulation's random stream depend on the view and on the fps. Cost: the RNG stream differs from
+  the original whenever random-bitmap particles are on screen; bitmap choices may differ (pixels only).
+  The attract demos do not depend on it (`graphu64.c:1116-1118` seeds independently of call count).
+  Check run: item 15 parity (`TUROK_TICK_DIV` 1/2/3/4, 300 ticks, state hash per tick) with
+  `TUROK_FAKEINPUT=5` (forward + fire) at warps 0 and 2000: master SAME at every DIV; a control build with
+  321cfea reverted is also SAME at both warps, so these scenes draw no random-bitmap particles and the A/B
+  does not exercise the change. It shows the fire path keeps parity, not that 321cfea is needed; a scene
+  with random-bitmap particles in view is still owed for that.
+- **map / pause goldens:** unchanged, an owner decision (section 9).
+- **Old 3DS tip-level equivalence** (appliance, harness builds, no input, timedemo pacing, frame 600,
+  left eye; master e8f41f1 vs 1d519ab):
+  - warps 2000, 6000, 7999: byte-identical.
+  - warp 2252: differs (mae 18.1): a different death-camera framing. Reproduced on the host (AE 57200) and
+    bisected there to 4d8f959 (fix/cart-crash: cinema-warp position/facing byte order), an intended fix.
+  - warps 0 and 4008: differ only inside the first-person hand (mae 0.02 / 0.03, bad 0.03 %; the rest of
+    the frame identical). 3DS only (host frames identical), deterministic per build (1d519ab captured
+    three times: identical), but it flips between builds that do not touch rendering: along phase2's
+    first-parent history the hand matches e8f41f1 at 82cfbdd, 2da5a8f, fa5c27f, 94fed44 and 348153f and
+    matches 1d519ab at cc9acfc, 24a047c, d118929, 9036644 and e687c6b, with the same harness overlay on
+    both sides of a flip. Neither image is wrong: in the 69x51 box that differs, both are equally close to
+    the host render (MAE 0.0185 vs 0.0175) and indistinguishable when zoomed. Recorded as a build-layout-
+    dependent rounding/sampling variation in the 3DS viewmodel path, not a regression; worth a look if a
+    3DS-only uninitialised read ever turns up there.
+  - right-eye pixel equivalence: still owed (needs a right-eye capture; the harness captures the left eye).
+
 ## Appendix: raw outputs (9c7d2de unless noted)
 
 Scratch locations: logs `/tmp/kilo/ev2_logs/`, captures `/tmp/kilo/ev2_gold{,c}_{master,tip}/`, PPMs
