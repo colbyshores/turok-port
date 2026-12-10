@@ -29,7 +29,7 @@
 #include "gl/03_frame_state.inc"   /* clears, viewport, matrices, lights, fog */
 #include "gl/04_resources.inc"   /* textures, meshes, near-plane classifier */
 #include "gl/05_material.inc"   /* render state, uniforms, tgfx_bind_material */
-#include "gl/06_diag.inc"   /* native-draw answers, host instruments */
+#include "gl/06_diag.inc"   /* host instruments */
 #include "gl/07_draw_mesh.inc"   /* CPU near clip, tgfx_draw_mesh_mvp */
 #include "gl/08_draw_dyn.inc"   /* dynamic draws, 2-D quads, render-target stubs */
 

@@ -5,8 +5,6 @@
  * helpers, which take the raw N64 Mtx as void*). One implementation file per backend:
  *   port/src/tgfx_gl.c   OpenGL   (PC, GFX=sdl2|egl|osmesa)
  *   port/src/tgfx_c3d.c  Citro3D  (3DS)
- * Both coexist with Fast3D during migration: Fast3D keeps handling everything not yet
- * migrated, and TUROK_NATIVE (g_turok_native) gates each seam independently.
  *
  * Sep 2025 — skeleton landing (Phase 1, SPEC §4 Phase 1 step 1). The API is frozen;
  * the backends start functional on GL and skeletal on C3D, to be filled as S1/S2 land.
@@ -27,40 +25,7 @@
 extern "C" {
 #endif
 
-/* =====================================================================================
- * Runtime migration switch (spec §2 rule: one row at a time, Fast3D still the fallback).
- * Set from the TUROK_NATIVE env / turok.cfg "native" key. Bit i == seam S(i+1).
- * ===================================================================================*/
-enum {
-    TGFX_SEAM_S1  = 1u << 0,   /* world + model mesh build (CGeometry__Decompress)   */
-    TGFX_SEAM_S2  = 1u << 1,   /* section material + draw (DrawSection/SetCombineMode)*/
-    TGFX_SEAM_S3  = 1u << 2,   /* node transforms (romstruc draw)                    */
-    TGFX_SEAM_S4  = 1u << 3,   /* frame setup (SetupDraw/cfb/zbuffer)                */
-    TGFX_SEAM_S5  = 1u << 4,   /* scene orchestration (CScene__Draw)                 */
-    TGFX_SEAM_S6  = 1u << 5,   /* sky                                                */
-    TGFX_SEAM_S7  = 1u << 6,   /* shadows                                            */
-    TGFX_SEAM_S8  = 1u << 7,   /* particles                                          */
-    TGFX_SEAM_S9  = 1u << 8,   /* fx / swooshes / water                              */
-    TGFX_SEAM_S10 = 1u << 9,   /* HUD / text / menus                                 */
-    TGFX_SEAM_S11 = 1u << 10,  /* automap lines                                      */
-    TGFX_SEAM_S12 = 1u << 11,  /* sun / lens flare                                   */
-    TGFX_SEAM_S13 = 1u << 12,  /* screen tint / RT effects                           */
-    TGFX_SEAM_S14 = 1u << 13,  /* title / attract                                    */
-    TGFX_SEAM_ALL = 0x7fffffffu
-};
-
-extern uint32_t g_turok_native;              /* the live seam mask; 0 = Fast3D only */
-/* Every seam that CONSUMES a native texture handle. `CTextureLoader__LoadTexture` decodes +
- * publishes `g_turok_native_tex` under this mask — NOT under S2 alone. The S6 sky (and the
- * future S8/S9/S10 consumers) bind the same handle, so gating the publish on S2 made an
- * s6-only arm draw its native sky with TGFX_NULL (= a black, untextured fan over the whole
- * sky band: the iter-36 "the native sky over-paints" measurement). One predicate, so a new
- * consumer cannot silently inherit an empty texture. */
-#define TGFX_SEAM_TEXTURE_USERS (TGFX_SEAM_S2 | TGFX_SEAM_S6 | TGFX_SEAM_S8 | TGFX_SEAM_S9 | TGFX_SEAM_S10)
-void     tgfx_native_init(void);             /* parse TUROK_NATIVE once (idempotent) */
-void     tgfx_native_set(uint32_t mask);     /* programmatic set (tests / cfg plumbing) */
-void     tgfx_native_announce(void);         /* publish the LIVE mask (stderr / device boot.log) */
-int      tgfx_native_seam(uint32_t seam);    /* 1 when seam is enabled */
+void     tgfx_native_init(void);             /* boot-time HAL self-tests (idempotent) */
 
 /* ---------- handles ---------- */
 typedef uint32_t TGfxMesh;     /* static VBO+IBO, built once per section */
@@ -251,13 +216,7 @@ enum {
      * material's `tex1` is bound to unit 1 and the shader's `TEXEL1` is a real sample instead of
      * the `texel1 = texel0` approximation, so the combiner evaluates the reference's own two
      * interpolations. Both tiles are sampled with the SAME uv (they always are: the RDP texrect
-     * drives both tiles from one s/t), so no second uv attribute or scale is needed.
-     * ★ STEP-3 CONSTRAINT (spec §3): a preset that a backend cannot express must still be modelled
-     * there in the same change. `tgfx_c3d.c`'s native-dynamic transport is a stub
-     * (`tgfx_native_draw_supported()` returns 0, `tgfx_draw_dyn_mvp` draws nothing), so nothing
-     * staging this flag can reach the 3DS today; when the C3D dyn path lands it must bind `tex1` to
-     * `GPU_TEXUNIT1` and widen its TEV combiner mapping for `TGFX_CC_MULTIBIT_ALPHA_PASS2` (the id
-     * this flag exists to serve) in the same change that fills that stub. */
+     * drives both tiles from one s/t), so no second uv attribute or scale is needed. */
     TGFX_MF_TEX1       = 1u << 13,
 };
 
@@ -557,19 +516,8 @@ void     tgfx_mat_invalidate_alpha(void);   /* alpha test only: a direct C3D_Alp
  * correct transform — no dependence on the game-fed matrix mirror. The staged list is per-frame; tgfx_native_end_frame() clears it AFTER the
  * frame is submitted/replayed (both stereo eyes on 3DS) — PD failure-catalogue #7 / §41.2.
  * Do NOT move that rewind to start-of-frame: once the C3D stereo replay reads the list
- * twice during end_frame, resetting before the replay completes frees slots still in use.
- * Backends that cannot draw natively return 0 from tgfx_native_draw_supported() so the
- * caller keeps the Fast3D gSPDisplayList. Consumers that own a seam should prefer
- * tgfx_native_seam_supported(seam): a backend can have one transport and not another. */
+ * twice during end_frame, resetting before the replay completes frees slots still in use. */
 #define TGFX_NATIVE_TAG_MASK 0x74520000u    /* high 16 bits of the G_NOOP word1; low 16 = index+1 */
-int      tgfx_native_draw_supported(void);  /* 1 if this backend can render a staged world draw */
-/* ★ Per-PATH capability (3DS-3e). `tgfx_native_draw_supported()` answers "can this backend draw the
- * staged WORLD section" — on the PC/GL backend every seam shares one GL transport, so the answer is
- * unconditionally 1. On Citro3D the transports are separate: the world/shadow mesh path is complete
- * (3DS-1..3d) while the 2-D (`tgfx_2d_quad`), dynamic (`tgfx_draw_dyn_mvp`) and automap-line paths are
- * still stubs. A single global bit therefore cannot express the truth, and flipping it to 1 would
- * ERASE the sky/HUD/particles/map instead of migrating them. Each consumer asks about its OWN seam. */
-int      tgfx_native_seam_supported(uint32_t seam); /* 1 if the transport for THIS seam exists here */
 
 /* ★ GBI-free 3DS-3b/3c — the 3DS native-draw QUEUE flag word (shared constant: the recorder lives in
  * port/fast3d/gfx_citro3d.cpp and the backend half in port/src/tgfx_c3d.c).

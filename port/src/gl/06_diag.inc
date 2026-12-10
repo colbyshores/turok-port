@@ -1,19 +1,6 @@
 /* === 06_diag.inc -- part of tgfx_gl.c (SINGLE TRANSLATION UNIT). ===
- * Native draw capability answers and the host instruments: mesh log, id buffer, pixel watch, mesh
- * select.
+ * The host instruments: mesh log, id buffer, pixel watch, mesh select.
  * Not a header; the include order in the host file is load-bearing. */
-/* Native draw transport: renders one staged world section with an MVP supplied by the engine
- * (the live MP matrix). mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]);
- * uploaded with GL_FALSE (column-major) so GLSL sees M[c][r] == MP[c][r] and
- * out[r] = sum_c MP[c][r]*v[c], the same clip-space vertex the RSP computes.
- * (vault: turok/findings/game-fed-transform-seam) */
-int tgfx_native_draw_supported(void) { return 1; }
-/* One GL transport serves every seam here (PC acceptance is `tools/golden_capture.sh` over the
- * golden scenes at `TUROK_NATIVE=all`), so the per-path query is the constant. Kept as a real
- * function so the Citro3D backend, where the transports are only partly built, can answer differently
- * without every game call site changing again. */
-int tgfx_native_seam_supported(uint32_t seam) { (void) seam; return 1; }
-
 /* Per-mesh draw log (TUROK_NATIVE_MESHLOG="8,224"): one line per native draw of the listed mesh
  * indices (0-based; the handle is index+1) with the frame, the draw ordinal within the frame,
  * the applied depth state and the transformed AABB.

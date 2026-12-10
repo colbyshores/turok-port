@@ -74,18 +74,14 @@ u16	Connections[MAX_MAP_VTXS+MAX_MAP_VTXS] ;
 #define	MAP_NATIVE_MAX_VTX		(2*MAX_MAP_VTXS + 4*MAX_VISIBLE_ENEMIES + 32)
 static TGfxVtxDyn	s_mapNativeV[MAP_NATIVE_MAX_VTX];
 static int			s_mapNativeN;
-static int			s_mapNativeOn;
 
 /* The four emit sites below each become ONE macro call, so the GBI emit and its native
  * accumulation can never drift apart: the native arm appends the same endpoints, the GBI arm
  * is the untouched gSPVertex/gSPLine3D. On an N64 build both macros are the plain emits. */
-/* ★ P5 (TUROK_GBI_DL=0): the gspL3DEX emits are gone, so the native accumulation is the ONLY
- * consumer. `s_mapNativeOn` is deliberately NOT forced on: with the native seam off there is no
- * map renderer at all in this build — a named hole, exactly like fx.c's declined ribbons, rather
- * than a silent Fast3D fallback that P5 acceptance would have to keep alive. */
+/* On the port the gspL3DEX emits are gone and the native accumulation is the only consumer. */
 #define	MAP_VTX(ppDLP, pbase, n, v0) ((void)0)
 #define	MAP_LINE(ppDLP, pbase, a, b) \
-	do { if (s_mapNativeOn) { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } } while (0)
+	do { MapNativeVert(&(pbase)[(a)]); MapNativeVert(&(pbase)[(b)]); } while (0)
 #define	MAP_LINE_IDX(ppDLP, pbase, a, b) MAP_LINE(ppDLP, pbase, a, b)
 #else
 #define	MAP_VTX(ppDLP, pbase, n, v0)     gSPVertex((*ppDLP)++, RSP_ADDRESS(pbase), (n), (v0))
@@ -591,7 +587,6 @@ void DoDrawMap(Gfx **ppDLP)
 	void						*pbRegionAttributes;
 
 #ifdef PLATFORM_PORT
-	s_mapNativeOn = tgfx_native_seam(TGFX_SEAM_S11) && tgfx_native_seam_supported(TGFX_SEAM_S11);
 	s_mapNativeN  = 0;
 #endif
 

@@ -18,7 +18,7 @@
 #include <PR/gbi.h>          /* Gfx */
 #include "gfx_api.h"         /* GfxInitSettings + gfx_init/gfx_run/... */
 #include "turok_env.h"
-#include "turok_gfx.h"       /* GBI-free HAL: tgfx_native_init (the TUROK_NATIVE lever) */
+#include "turok_gfx.h"       /* native HAL: tgfx_native_init, tgfx_init */
 #include "turok_hwinstr.h"
 #if defined(PLATFORM_3DS)
 #include "gfx_3ds.h"         /* libctru window manager (top/bottom screens, aptMainLoop) */
@@ -62,7 +62,7 @@ void turokGfxInit(int w, int h)
     if (w > 0) s_w = w;
     if (h > 0) s_h = h;
 
-    tgfx_native_init();   /* parse TUROK_NATIVE before any seam reads g_turok_native */
+    tgfx_native_init();   /* boot-time HAL self-tests */
 
     for (size_t i = 0; i < sizeof(settings); i++) ((char*)&settings)[i] = 0;
     settings.wapi = &TUROK_WM;
@@ -79,14 +79,10 @@ void turokGfxInit(int w, int h)
     {   extern void plat3dsBootLog(const char *); plat3dsBootLog("[tgfx] gfx_init: done"); }
 #endif
     s_inited = 1;
-    /* ★ GBI-free HAL init is EAGER, right after gfx_init() has created the backend context.
-     * It used to be purely lazy (the first tgfx_mesh_create), which meant a
-     * backend that failed to build its program (a picasso error baked into the .shbin, a renamed
-     * PICA uniform, a missing GL uniform) surfaced only once a level loaded — and on the 3DS, only
-     * once someone ARMED the seam, because with `native 0` nothing touches the HAL at all. Arming
-     * the HAL here makes "the native renderer initialised" a boot-time fact on every platform, and
-     * its failure a boot-log line: the rule that a probe must be able to fail (§44.30).
-     * Rendering is unchanged — both backends' tgfx_init only allocates programs/buffers. */
+    /* HAL init is eager, right after gfx_init() has created the backend context, so a backend
+     * that fails to build its program (a picasso error baked into the .shbin, a renamed PICA
+     * uniform, a missing GL uniform) is a boot-log line rather than a failure at the first level
+     * load. tgfx_init only allocates programs/buffers. */
     tgfx_init();
     /* PD-revision 4: the resource-ownership contract self-test (needs the backend context, which
      * gfx_init just created). Falsifiable with no capture and no device: TUROK_SELFTEST=owner. */

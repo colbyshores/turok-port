@@ -44,10 +44,9 @@ void CSunFrameData__RDPComplete(CSunFrameData *pThis)
 	ASSERT(osGetThreadPri(NULL) == PRIORITY_SCHEDULER);
 
 #ifdef PLATFORM_PORT
-	/* S12 (GBI-free): under the native seam the depth image is never copied back to m_DepthData
-	 * (CSun__ReadZDepth computes sun.m_Opacity from the region graph instead — see Sun__NativeOpacity),
-	 * so the z-block below is stale garbage. Propagate visibility only and keep the computed opacity. */
-	if (tgfx_native_seam(TGFX_SEAM_S12))
+	/* The port never copies the depth image back to m_DepthData (CSun__ReadZDepth computes
+	 * sun.m_Opacity from the region graph instead, see Sun__NativeOpacity), so the z-block below is
+	 * stale. Propagate visibility only and keep the computed opacity. */
 	{
 		sun.m_Visible = pThis->m_Visible;
 		return;
@@ -73,7 +72,6 @@ void CSunFrameData__RDPComplete(CSunFrameData *pThis)
 	}
 
 	sun.m_Visible = pThis->m_Visible;
-	{ extern int fprintf(void*,const char*,...); extern void*stderr; static int _m=0; if(_m++<4) fprintf(stderr,"[SUN] RDPComplete frame vis=%d opacity=%.2f\n",(int)pThis->m_Visible,(double)sun.m_Opacity); }
 }
 
 // CSun
@@ -318,7 +316,7 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 
 #ifdef PLATFORM_PORT
 	/* S12 self-test: run once the player exists (env-gated, no effect unset). */
-	if (tgfx_native_seam(TGFX_SEAM_S12) && CEngineApp__GetPlayer(GetApp()))
+	if (CEngineApp__GetPlayer(GetApp()))
 	{
 		extern char *getenv(const char*);
 		static int s_suntest = -2;
@@ -366,10 +364,8 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 	xm3 = max(0, x-3);
 
 #ifdef PLATFORM_PORT
-	/* S12 (GBI-free): replace the (unimplementable) z readback with the CPU ray. Nothing is emitted
-	 * into the display list, so under the native seam this function is state-free apart from
-	 * m_Visible / m_Opacity. */
-	if (tgfx_native_seam(TGFX_SEAM_S12))
+	/* Replace the (unimplementable) z readback with the CPU ray. Nothing is emitted into the
+	 * display list, so on the port this function is state-free apart from m_Visible / m_Opacity. */
 	{
 		sun.m_Opacity = Sun__NativeOpacity(&vPos);
 		{ extern int fprintf(void*,const char*,...); extern char *getenv(const char*); extern void *stderr;
@@ -391,28 +387,6 @@ void CSun__ReadZDepth(CSun *pThis, Gfx **ppDLP)
 
 	pSource = &zbuffer[alignedX + y*SCREEN_WD];
 	pDest = (unsigned short*) pSunFrame->m_DepthData;
-
-#ifdef PLATFORM_PORT
-	/* PORT: the N64 reads the z-buffer back into m_DepthData by pointing the RDP color image at an
-	 * OFF-SCREEN buffer (pDest) and copying an 8x1 z-block there with a texrect at N64 (0,0)-(7,0). The
-	 * Fast3D port does NOT honor that color-image redirect, so the copy texrect renders to the REAL
-	 * framebuffer instead — a small black rectangle at the top of the centered 4:3 band (widescreen maps
-	 * N64 x=0 to ~the left edge of the 4:3 region), visible whenever the sun is in view (looking up).
-	 * Skip the readback DL entirely and mark the sun UNOCCLUDED (all depth samples at the far value) so
-	 * the lens-flare/glare opacity still reads fully visible when the sun is in the frustum. */
-	{ int i; for (i = 0; i < 8; i++) pDest[i] = 0xffff; }
-	(void) pSource;
-	return;
-#endif
-
-	/* ★ P5 / TUROK_GBI_DL — the z-readback display list. This is the FIFTH conversion class: a block
-	 * that is DEAD ON THE PORT ALREADY. Both port arms above return before reaching it (`tgfx_native_seam
-	 * (TGFX_SEAM_S12)` is the native one; the `#ifdef PLATFORM_PORT` block below is the Fast3D one, which
-	 * skips the readback because Fast3D does not honour the color-image redirect), so on PC and 3DS the
-	 * gate deletes code that can never execute — its neutrality is a reachability fact, not a pixel
-	 * measurement. On N64 (where TUROK_GBI_DL is 1) it is the only z-readback path and is left untouched.
-	 * `CTextureLoader__InvalidateTextureCache()` stays OUTSIDE the gate: it is a cache decision, not an
-	 * emit (same rule as textload.c / fx.c). */
 
 	CTextureLoader__InvalidateTextureCache();
 

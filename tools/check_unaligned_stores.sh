@@ -31,7 +31,8 @@
 #     wallCollision), CLine (pThis: CCollision::m_Line[] or a caller local), CScene::m_WarpPoint and
 #     CEngineApp (GetApp()), CTurokMovement, the vNormalCache static, the caller's float behind *Out;
 #   B locals reached through a register the tracker dropped at a branch merge: vTCorners (DoDrawMap; the
-#     V[] of the inlined CBoundsRect__EncloseVectors), qRotY;
+#     V[] of the inlined CBoundsRect__EncloseVectors), clip[] (DoDrawMap: `ldrd` of clip[cEdge] and
+#     clip[cNextEdge] through a pointer set to sp+96 and stepped by 4, so 4-aligned), qRotY;
 #   C m_pEA->m_CollisionHeight (romstruc.c CalculateOrientationMatrix): the CEnemyAttributes array of a cart
 #     unindexed set, not one of the byte-parsed buffers above; the AI reads it with vldr everywhere.
 # In every function the copied value is then read from its aligned local (_vc, _alignedCorner, _bnd,
@@ -70,7 +71,7 @@ src/PR/tengine/wradcol.c CWallRadiusCollision2__Recurse
 TRIAGED="
 CGeometry__Morph 0 da39a3ee5e
 CGeometry__MorphInc 0 da39a3ee5e
-DoDrawMap.part.0.isra.0 11 18b4876dbe
+DoDrawMap.part.0.isra.0 12 813f4fc92e
 DoRevealMap 1 9e329ac751
 CGameObjectInstance__CalculateOrientationMatrix 33 5cf59f6aae
 CGameRegion__GetGroundHeight 0 da39a3ee5e

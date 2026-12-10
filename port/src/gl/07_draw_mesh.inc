@@ -213,6 +213,9 @@ static int build_projected(int i, const TGfxMaterial *mat, const float *mp, Clip
 /* Near-plane handling in tgfx_draw_mesh_mvp: a mesh entirely behind the eye is dropped and a
  * straddling one is cut on the plane by the CPU (build_clipped), as the PICA backend must. */
 
+/* mp is a row-major float[4][4] flattened (mp[c*4+r] == MP[c][r]), uploaded with GL_FALSE
+ * (column-major) so GLSL sees M[c][r] == MP[c][r] and out[r] = sum_c MP[c][r]*v[c], the same
+ * clip-space vertex the RSP computes. (vault: turok/findings/game-fed-transform-seam) */
 void tgfx_draw_mesh_mvp(TGfxMesh m, const TGfxMaterial *mat, const float *mp) {
     int i = (int)m - 1;
     if (!s_inited) tgfx_init();

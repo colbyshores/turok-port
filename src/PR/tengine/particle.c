@@ -2935,15 +2935,12 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
   	TUROK_MATRIX(ppDLP, &CParticle__GetOrientationMatrix(pThis), G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
 
 #ifdef PLATFORM_PORT
-	particleNative = ((g_turok_native & TGFX_SEAM_S8) && tgfx_native_seam_supported(TGFX_SEAM_S8)) ? TRUE : FALSE;
-	if (particleNative)
 	{
 		/* A native draw must never be staged WITHOUT its texture: TGFX_NULL makes the shader
 		 * sample t0 = (1,1,1,1) and a PRIMALPHA combiner collapses to a flat PRIM quad. If the
 		 * handle is absent the GBI quad below keeps the particle correct (same rule as S6 sky). */
 		extern TGfxTex g_turok_native_tex;
-		if (g_turok_native_tex == TGFX_NULL)
-			particleNative = FALSE;
+		particleNative = (g_turok_native_tex != TGFX_NULL) ? TRUE : FALSE;
 	}
 #endif
 

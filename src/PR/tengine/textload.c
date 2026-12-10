@@ -686,7 +686,7 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 	 * nothing (the key-intro black rectangle, ownmat dim=0x0 on a live handle).
 	 * Validate the published handle and force the decode when it no longer
 	 * resolves; the decode re-creates it under this set's ownership. */
-	if ((g_turok_native & TGFX_SEAM_TEXTURE_USERS) && !tgfx_tex_alive(g_turok_native_tex))
+	if (!tgfx_tex_alive(g_turok_native_tex))
 		loadBitmap = TRUE;
 #endif
 
@@ -700,24 +700,20 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		currentTileFlagsV = TileFlagsV;
 
 #ifdef PLATFORM_PORT
-		/* GBI-free S2: the engine's own cache just decided the bitmap/palette changed —
-		 * decode to RGBA8 and publish to the HAL. Runs once per texture change.
-		 * PD-revision 4: the texture is owned by the texture-set cache entry, so it is
-		 * released when that block leaves the cart cache (not leaked for the session). */
-		if (g_turok_native & TGFX_SEAM_TEXTURE_USERS) {
-			tgfx_owner_begin(pThis->m_pceTextureSet);
-			HWI_ZONE_BEGIN(texdec);
-			turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
-			HWI_ZONE_END(texdec);
-			tgfx_owner_end();
-		}
+		/* The engine's own cache just decided the bitmap/palette changed: decode to RGBA8 and
+		 * publish to the HAL, once per texture change. The texture is owned by the texture-set
+		 * cache entry, so it is released when that block leaves the cart cache. */
+		tgfx_owner_begin(pThis->m_pceTextureSet);
+		HWI_ZONE_BEGIN(texdec);
+		turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
+		HWI_ZONE_END(texdec);
+		tgfx_owner_end();
 #endif
 
 		/* ★ P5 (TUROK_GBI_DL) — everything below is the RDP TEXTURE-UPLOAD half of this call and it is
 		 * the FALLBACK arm's only job here: the native arm decoded+published the texture above
-		 * (`turokNativeDecodeTexture` under `g_turok_native & TGFX_SEAM_TEXTURE_USERS`, gated by the
-		 * engine's own `loadBitmap/loadPalette` decision, which is NOT in this block) and carries its
-		 * own tile scale in the material (`tex_scale_s/t`, geometry.c:842-853, computed from the SAME
+		 * (`turokNativeDecodeTexture`, gated by the engine's own `loadBitmap/loadPalette` decision,
+		 * which is NOT in this block) and carries its own tile scale in the material (`tex_scale_s/t`, geometry.c:842-853, computed from the SAME
 		 * MultU/MultV this function receives). Nothing in the block below is a DECISION: `tileU/tileV`
 		 * feed only these emits, `detail`/`pDL` only the MM16RGBA mip-map DL, and the trailing
 		 * `gSPTexture` only the RSP's tile scale. The two cache statics above (`rp_current_textureset`,

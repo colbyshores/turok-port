@@ -77,3 +77,60 @@ Harness builds of 7de729f (base) and 6a2c366 (tip), stereo on, voices on.
   (layout). Within the plan's +-0.10 ms acceptance.
 - D3 1/3 trap build (22672b4), harness debug on: 0 `[c3d] TRAP` lines at warps 8491, 4002, 0 (fake input 7,
   60 s each) and over a 120 s boot-to-attract run.
+
+## A6 — retire the seam mask (branch `cleanup/q2b-a6`, on q2b tip 6a2c366)
+
+Brief: docs/PRISTINE_PLAN.md §8 A6, §4.9. Collisions (perf items 15, 27, 12, 19) are merged.
+
+| commit | what | lines (+/-) | 3DS text / data / bss |
+|---|---|---|---|
+| 48285ff A6 | fold every seam-mask test to true in 12 engine files; delete `g_turok_native`, `TGFX_SEAM_*`, the capability queries, the parser, `TUROK_NATIVE` and the `native` key (now retired, ignored with one log line) | +179 / -604 | 875516 -> 871636 / 231304 -> 231232 / 13703500 -> 13703508 |
+
+The bss +8 is section alignment (8 -> 16); the bss symbols shrink by 15 B. `.3dsx` 1,119,240 -> 1,115,236.
+
+Claim first (§4.9): on the base binary `TUROK_NATIVE=0` renders w0 (frame 120) as one colour, mean 0 (a
+cleared frame), against 33,738 colours by default, so a cleared bit has no renderer behind it. The base 3DS
+boot.log reads `native mask = 0x7fffffff draw_supported=1 path_supported=0x00003fff`. After A6,
+`TUROK_NATIVE=0` is inert (w0 byte-identical to the default run).
+
+Gates (A6 vs 6a2c366):
+
+- GATE-HOST: `gbi_census` CLEAN; 3DS build OK with the same warning set as the base; `check_no_fast3d` PASS.
+- GATE-ID (host EGL, pinned capture.cfg): 16/16 scenes byte-identical, MANIFEST rows identical;
+  `dettick_ab` IDENTICAL.
+- `verify_identical`: exactly the 15 edited TUs differ on 3DS (plus `tgfx_gl` on the host); every other
+  object, including the comment-only `turok_gfx.c`, is IDENTICAL.
+- GATE-SYM: removals only, except `> CEngineApp__RenderTint.part` (GCC split the tint function once its
+  S13 test folded; the global `CEngineApp__RenderTint` is inlined into its callers and collected).
+  `DoDrawMap` and `CFxSystem__DrawSwoosh.part.0.isra` are inlined into their callers for the same reason.
+  Full list in the commit message.
+- CMDLIST-GATE (Mandarine, private instance, `CMDDUMP=1`, `gpuprobe 1`, `capture_frame 120`,
+  fps/tick/realstep 0, audio off): warps 2000/6000/7999/4008/8491, mono and stereo, 10/10 byte-identical
+  command lists, `data` IDENTICAL, captures identical. The base dumps also equal the q2b D4 dumps (r5)
+  byte for byte, which shows the run reproduces across instances. The q2b `CMDDUMP_PERTURB` control still
+  applies (same tool, same instrument).
+- GATE-3DS: 20/20 launches BOOT_OK. The 3DS texture self-test passes without the deleted force flag.
+- `check_hwi_sites` PASS (96); `check_unaligned_stores` PASS after re-triage of `DoDrawMap.part.0.isra.0`
+  (11 -> 12; the new access is an `ldrd` of the local `clip[]` through sp+96, 4-aligned, class B);
+  `tools/test_*.sh` PASS; `pristine_census` WITHIN BUDGET, budget lowered.
+- `git merge-tree --write-tree master cleanup/q2b-a6`: clean (master cd3767d).
+
+Not proven here: hardware behaviour. The command lists are byte-identical in Mandarine, but the PICA alpha
+quirk, stereo on the panel and timing are device-only. Engine comments that record past `TUROK_NATIVE=all`
+measurements (`geometry.c` header, `camera.c`, `onscrn.c`) are history and are left to the comment brief.
+
+Appliance (coordinator, GATE-APPLIANCE): A6 (48285ff) vs 6a2c366, the §0.5 timedemo (paired cpu delta
+within ±0.10 ms) plus standing `capture_frame 600` AE 0 at warps 0 / 2000 / 6000, stereo on; one boot with
+`debug 1` to see the texture self-test lines. `geometry.c` (DrawSection, DrawShadow, Decompress) and
+`textload.c` are per-section paths, so check layout first if the delta is over +0.10 ms.
+
+## A6 on the Old 3DS appliance (coordinator, 2026-12-10)
+
+Standing captures need the capture fix (fix/3ds-capture-frame, 6b1c4ca): before it, `plat3dsCaptureTopFB`
+read the back buffer one VBlank after the request and could return frame N-1, N-2 or a torn frame
+depending on GPU finish time (build-layout dependent). With 6b1c4ca applied to both trees, 6a2c366 (q2b)
+vs 48285ff (A6), harness, no input, timedemo pacing, frame 600: warps 8997, 4008 and 0 byte-identical
+(including the first-person hand), and a repeat A6 capture at 8997 byte-identical. Without the fix,
+warps 2000/6000/7999 were already identical and 8997 matched on a second run.
+Timedemo (fake input 7, 60 s, paired, identical draws) at 8491: cpu -0.59 ms (game -0.38, stage -0.27).
+

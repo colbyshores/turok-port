@@ -1944,8 +1944,7 @@ void CPause__DrawBar(Gfx **ppDLP, float x, float y, float w, float h, float a)
 		uint32_t pidx = 0 ;
 
 		if (s_pb_nat < 0)
-			s_pb_nat = (tgfx_native_seam(TGFX_SEAM_S10) &&
-			            tgfx_native_seam_supported(TGFX_SEAM_S10)) ? 1 : 0 ;
+			s_pb_nat = 1 ;
 		/* Capture-only control for the A/B (the vault's "a byte-identical pair falsifies nothing"
 		 * rule): force the bar back onto its GBI emit on the SAME native arm, so `all` vs
 		 * `all + TUROK_PAUSEBAR_GBI=1` isolates exactly this draw's contribution. Default off. */
