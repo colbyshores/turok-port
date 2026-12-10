@@ -1596,7 +1596,6 @@ static uint64_t stagehash_range(uint32_t from)
         h = sh_f(h, d->mat.tex_q_s);     h = sh_f(h, d->mat.tex_q_t);
         h = sh_u(h, (uint32_t) d->dyn_off, 4); h = sh_u(h, (uint32_t) d->ndyn, 4);
         h = sh_u(h, (uint32_t) d->prim, 4);    h = sh_u(h, d->kind, 1);
-        if (d->kind == TGFX_STAGE_CULLED) continue;   /* its state and lights were never captured */
         for (j = 0; j < 16; j++) h = sh_f(h, d->mp[j]);
         for (j = 0; j < 4; j++) h = sh_u(h, d->st_fog[j], 1);
         h = sh_u(h, (uint16_t) d->st_fmul, 2); h = sh_u(h, (uint16_t) d->st_foff, 2);
@@ -1710,23 +1709,29 @@ int tgfx_native_mesh_selected(TGfxMesh m)
  * (BOUNDS_CHECK_THRESHOLD: sections of more than 24 vertices). The native path staged every section and
  * the backends drew them: 12-106 draws a frame at the benchmark warps lie wholly outside the view.
  *
- * A mesh draw is tested here, at stage time, before its state is captured: the mesh's object-space AABB
+ * A mesh draw is tested here, at stage time: the mesh's object-space AABB
  * (tgfx_mesh_bounds) goes through the draw's own MP, and the draw is dropped only when all 8 corners are
  * outside the same plane that the backend itself clips or drops on. A half-space is convex, so the whole
  * box, and every triangle in it, is outside, and the image does not change. The planes:
- *   x, y   -w <= x, y <= w: GL and PICA both clip to them. x is left out when something moves x after
- *          the MP: the X aspect adjustment (identity in play) and, on the 3DS, the stereo shear (the
- *          slider is sampled before the frame is built); a 3DS warp zoom below 1 widens x and y.
+ *   x, y   -w <= x, y <= w: GL and PICA both clip to them. The test keeps a margin of 2^-13 of the
+ *          terms' magnitude (|x*mp[0]| + ... + |mp[12]| plus the same for w, bounded once per draw from
+ *          the box's largest coordinates): PICA evaluates the MP in f24 with truncated uniforms, so a
+ *          box float32 puts barely outside could still reach an edge pixel there. A margin only culls
+ *          less, so both backends use it. x is left out when something moves x after the MP: the X
+ *          aspect adjustment (identity in play) and, on the 3DS, the stereo shear (the slider is
+ *          sampled before the frame is built); a 3DS warp zoom below 1 widens x and y.
  *   near   the backends' own BEHIND drop (tgfx_mesh_near_state, z + w*(1+GB) < 0). A box that is only
  *          behind the near plane is confirmed with that same function, so the decision is theirs.
  * There is no far plane: the PC GL context runs with GL_DEPTH_CLAMP (gfx_opengl.cpp), so a mesh beyond
  * it is still drawn there, at the clamped depth and fully fogged. (PICA does clip it, but at the
  * benchmark warps a far test with a margin for the shader's f24 rounding culled nothing more.)
  *
- * Render-only: the game side (instance visibility, AI) is untouched. The record is still written, as
- * TGFX_STAGE_CULLED with its mesh and material, so the retain/section caches that read a staged draw back
- * (tgfx_native_staged_get) capture a culled section like a drawn one, and their replays re-test it.
- * The light publish still runs: it advances the coefficient cache (see turok_native_capture_lights).
+ * Render-only: the game side (instance visibility, AI) is untouched. The record is still written in
+ * full (state, lights, MP) and marked TGFX_STAGE_CULLED: the retain/section caches that read a staged
+ * draw back (tgfx_native_staged_get) capture a culled section like a drawn one and their replays re-test
+ * it, the light publish advances the coefficient cache as before, and the replay applies the record's
+ * state like any draw (stage-time readers of that state, tgfx_hud_ndc's aspect, see the same values).
+ * Only the backend draw is skipped.
  * turok.dev.cfg `sectcull`: 0 = off, 1 = every mesh (default), 2 = meshes of more than 24 vertices only
  * (the N64's set). */
 #define SCULL_XN 0x01u
@@ -1734,10 +1739,12 @@ int tgfx_native_mesh_selected(TGfxMesh m)
 #define SCULL_YN 0x04u
 #define SCULL_YP 0x08u
 #define SCULL_NEAR 0x10u
+#define SCULL_ABS(v) ((v) < 0.0f ? -(v) : (v))
+#define SCULL_ABSMAX(a, b) (SCULL_ABS(a) > SCULL_ABS(b) ? SCULL_ABS(a) : SCULL_ABS(b))
 static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawState *st)
 {
     extern int g_cfg_sectcull;
-    float mn[3], mx[3];
+    float mn[3], mx[3], ex, ey;
     unsigned planes = SCULL_XN | SCULL_XP | SCULL_YN | SCULL_YP | SCULL_NEAR;
     int c, nv;
 
@@ -1753,6 +1760,14 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
         if (g_turok_warp_zoom < 1.0f) planes &= ~(SCULL_XN | SCULL_XP | SCULL_YN | SCULL_YP);
     }
 #endif
+    {   /* per-draw bound of the terms' magnitude: |x|max*|mp[0]| + |y|max*|mp[4]| + |z|max*|mp[8]| + |mp[12]| */
+        const float ax = SCULL_ABSMAX(mn[0], mx[0]), ay = SCULL_ABSMAX(mn[1], mx[1]), az = SCULL_ABSMAX(mn[2], mx[2]);
+        const float bw = ax * SCULL_ABS(mp[3]) + ay * SCULL_ABS(mp[7]) + az * SCULL_ABS(mp[11]) + SCULL_ABS(mp[15]);
+        ex = (ax * SCULL_ABS(mp[0]) + ay * SCULL_ABS(mp[4]) + az * SCULL_ABS(mp[8]) + SCULL_ABS(mp[12]) + bw)
+             * (1.0f / 8192.0f);
+        ey = (ax * SCULL_ABS(mp[1]) + ay * SCULL_ABS(mp[5]) + az * SCULL_ABS(mp[9]) + SCULL_ABS(mp[13]) + bw)
+             * (1.0f / 8192.0f);
+    }
     for (c = 0; c < 8; c++) {
         const float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2];
         const float cx = x * mp[0] + y * mp[4] + z * mp[8]  + mp[12];
@@ -1760,10 +1775,10 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
         const float cz = x * mp[2] + y * mp[6] + z * mp[10] + mp[14];
         const float cw = x * mp[3] + y * mp[7] + z * mp[11] + mp[15];
         unsigned out = 0;
-        if (cx < -cw) out |= SCULL_XN;
-        if (cx >  cw) out |= SCULL_XP;
-        if (cy < -cw) out |= SCULL_YN;
-        if (cy >  cw) out |= SCULL_YP;
+        if (cx + cw < -ex) out |= SCULL_XN;
+        if (cx - cw >  ex) out |= SCULL_XP;
+        if (cy + cw < -ey) out |= SCULL_YN;
+        if (cy - cw >  ey) out |= SCULL_YP;
         if (!(cz + cw * (1.0f + TGFX_NEAR_GB) >= 0.0f)) out |= SCULL_NEAR;
         planes &= out;
         if (!planes) return 0;  /* no plane has every corner so far outside it */
@@ -1786,13 +1801,10 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     d->prim = TGFX_PRIM_TRIS;
     d->kind = TGFX_STAGE_DRAW;
     HWI_ZONE_BEGIN(capture);
+    turok_native_capture_state(d, st);
     turok_native_mtx_get_mp(d->mp);
-    if (turok_native_mesh_culled(m, d->mp, st)) {
-        turok_native_publish_lights();
+    if (turok_native_mesh_culled(m, d->mp, st))
         d->kind = TGFX_STAGE_CULLED;
-    } else {
-        turok_native_capture_state(d, st);
-    }
     HWI_ZONE_END(capture);
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT STAGE (DL-BUILD) TIME, NOT AT REPLAY
      * TIME: the native modelview stack's top is this draw's modelview while the draw is being
@@ -1942,7 +1954,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         mp = s_native_draws[idx - 1].mp;
     }
     if (idx == 0 || idx > s_native_count) return;
-    if (s_native_draws[idx - 1].kind == TGFX_STAGE_CULLED) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
     /* ★ P0.2 RENDER STUB, NATIVE PATH. The three Fast3D-backend stub sites do not
@@ -1990,6 +2001,9 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         snap.mv_depth = turok_native_mtx_depth();
         tgfx_statetrace_emit("nat", idx, &snap);
     }
+    /* A culled record applied its state above like any draw (later stage-time readers of the backend
+     * state, e.g. tgfx_hud_ndc's aspect, see the same values as before the cull); only the draw is skipped. */
+    if (s_native_draws[idx - 1].kind == TGFX_STAGE_CULLED) return;
     if (s_native_draws[idx - 1].kind == TGFX_STAGE_DEPTH_CLEAR) {
         /* The interpreter already `gfx_flush()`ed the queued Fast3D triangles before calling us,
          * and every earlier staged native draw has been submitted to the GPU, so the depth reset
