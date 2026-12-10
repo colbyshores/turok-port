@@ -120,8 +120,8 @@ void CMtxF__ToMtxPostMultTranslate(CMtxF mfThis, Mtx *m, FLOAT Tx, FLOAT Ty, FLO
 //#define		BlendFLOAT(u, A, B) ((1.0-(u))*(A) + (u)*(B))
 #define		BlendFLOAT(u, A, B) ((A) + (u)*(((float)(B)) - (A)))
 #ifndef WIN32
-#define		GetCosineBlender(u) ((cos((1.0-(u))*ANGLE_PI) + 1.0)/2.0)
-#define		GetHermiteBlender(r1, r2, u) ( (-2.0 + ((float)r2) + ((float)r1))*((float)u)*((float)u)*((float)u) + (3.0 - ((float)r2) - 2.0*((float)r1))*((float)u)*((float)u) + ((float)r1)*((float)u) )
+#define		GetCosineBlender(u) ((cos((1.0f-(u))*ANGLE_PI) + 1.0f)/2.0f)
+#define		GetHermiteBlender(r1, r2, u) ( (-2.0f + ((float)r2) + ((float)r1))*((float)u)*((float)u)*((float)u) + (3.0f - ((float)r2) - 2.0f*((float)r1))*((float)u)*((float)u) + ((float)r1)*((float)u) )
 #endif
 #define		BlendFLOATCosine(u, A, B) (BlendFLOAT(GetCosineBlender(u), A, B))
 

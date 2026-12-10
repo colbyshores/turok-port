@@ -108,9 +108,9 @@
 #define	SPIRITUAL_TIMEIN					16				// frames to blend to slow speed
 #define	SPIRITUAL_TIMEOUT					60
 
-#define	SPIRITUAL_SKY						8.0
-#define	SPIRITUAL_ENEMY					0.2
-#define	SPIRITUAL_PARTICLE				0.2
+#define	SPIRITUAL_SKY						8.0f
+#define	SPIRITUAL_ENEMY					0.2f
+#define	SPIRITUAL_PARTICLE				0.2f
 
 
 /****************************************************************************

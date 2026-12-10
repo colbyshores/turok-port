@@ -24,7 +24,7 @@
 #endif
 
 #ifdef WIN32
-#define ANGLE_PI			3.14159265358979323846
+#define ANGLE_PI			3.14159265358979323846f
 #define ANGLE_DTOR(deg)	(deg*(ANGLE_PI/180))
 #endif
 

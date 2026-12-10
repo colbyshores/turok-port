@@ -31,7 +31,7 @@ extern	BOOL AICollidedWithWall ;
 
 
 // avoidance distances
-#define AVOIDANCE_RADIUS_DISTANCE_FACTOR				1.5
+#define AVOIDANCE_RADIUS_DISTANCE_FACTOR				1.5f
 #define AVOIDANCE_FLYING_RADIUS_DISTANCE_FACTOR		4
 
 
