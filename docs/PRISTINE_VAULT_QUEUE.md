@@ -51,8 +51,7 @@ write and update the existing note instead of duplicating it.
   `3ds-frame-locked-capture-holds-frame-n-or-n-minus-1` (symptom) vs `3ds-frame-capture-read-the-swapped-back-buffer` (cause)).
 - One contradicting pair: `gbi-free-3ds6-behind-camera-fog-rule-refuted` vs
   `3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog`; reconcile before merging.
-- `10-projects/turok/README.md` gives the repo as `/mnt/nas/Development/turok_tmp/turok-port`; the working repo is
-  `/mnt/nas/Development/turok`.
+- DONE 2026-12-10: `10-projects/turok/README.md` repo path corrected and the December notes linked.
 
 ### Owner calls raised by the sweep (not vault work; listed so they are not lost)
 
