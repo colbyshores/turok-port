@@ -104,7 +104,6 @@ enum { VF_COMPAT = 0, VF_MESH = 1, VF_DYN = 2, VF_COUNT = 3, VF_NONE = 0xFF };  
 #define VBO_BYTES          (VBO_MAX_VERTS * VF_STRIDE_DYN)
 
 #define MAX_DRAW_CMDS      16384
-#define TEX_POOL_SIZE      4096
 
 // Stereo shear (per-eye, scaled by the 3D slider). The per-eye horizontal disparity is
 // SHEAR_Z*(z/w) + SHEAR_W. SHEAR_Z is the depth-proportional term; SHEAR_W is the CONSTANT
@@ -151,112 +150,25 @@ extern "C" void turok3dsRefreshStereo(void) {
 #define BOTTOM_H 320
 
 // ---------------------------------------------------------------------------
-// Shader programs: precomputed TEV per N64 combiner
-// ---------------------------------------------------------------------------
-
-struct ShaderProgram {
-    uint64_t shader_id0;
-    uint32_t shader_id1;
-    struct CCFeatures cc;
-    uint8_t  num_floats;       // source stride in buf_vbo
-    uint8_t  num_stages;       // active TEV stages
-    bool     uses_const;       // env[]  references a folded constant
-    bool     uses_constC;      // envC[] references a folded constant
-    bool     uses_constS;      // envS[] (swap) references a folded constant
-    bool     cyc1UsesI2;       // cycle-1 references INPUT_2 (env vs envC differ)
-    bool     usesI2;           // INPUT_2 referenced anywhere (swap candidate)
-    uint8_t  diagLogged;       // DIAG: one-shot per-shader decal log guard
-    // Source-layout offsets (floats) into buf_vbo, computed once:
-    uint8_t  off_uv0;          // tex0 u (0xff if none)
-    uint8_t  off_uv1;          // tex1 u (0xff if none)
-    uint8_t  off_input1;       // first colour input (0xff if none)
-    uint8_t  off_fog;          // fog block in buf_vbo (0xff if none): [r,g,b,FACTOR]; factor at +3
-    uint8_t  fog_stage;        // ★ distance fog: index of the appended fog INTERPOLATE stage, 0xff if none.
-                               // The fog colour is the per-draw stageConst[fog_stage]; the factor source is
-                               // PRIMARY.alpha (per-vertex) or this stage's CONSTANT.alpha (per-draw).
-    // Three precomputed stage chains differing only in how INPUT_1/INPUT_2 map to
-    // the single PICA vertex colour (see tevSrc). draw_triangles picks per-draw by
-    // testing which input actually varies across the batch (SM64 two-colour tris):
-    //   env  : INPUT_1→PRIMARY, cycle-1 INPUT_2→GPU_PREVIOUS (both vary; approx)
-    //   envC : INPUT_1→PRIMARY, cycle-1 INPUT_2→GPU_CONSTANT (INPUT_2 constant)
-    //   envS : INPUT_2→PRIMARY, INPUT_1→GPU_CONSTANT          (INPUT_2 varies, I1 const)
-    // The folded constant is patched per-draw into the chosen chain.
-    C3D_TexEnv env[6];
-    C3D_TexEnv envC[6];
-    C3D_TexEnv envS[6];
-    // ★ Per-stage TEV constant SOURCES, per chain (0=env, 1=envC, 2=envS).
-    // PICA has one constant register PER STAGE (C3D_SetTexEnv(i,..) writes it),
-    // but the old code patched EVERY stage with ONE folded color — so a 2-cycle
-    // combiner whose stage 0 needs the literal white and whose stage 1 needs the
-    // folded INPUT_3 (the intro's blue N64 logo: cyc1 = COMB*IN3) rendered BLACK.
-    // These record WHICH SHADER_* source each stage's constant register stands
-    // for (0xFF = none); draw_triangles composes the per-stage VALUES per draw.
-    uint8_t cRgbSrc[3][6];
-    uint8_t cASrc[3][6];
-};
-
-// ---------------------------------------------------------------------------
 // Recorded draw commands (replayed per eye)
 // ---------------------------------------------------------------------------
 
+// A cmd is a native draw (natIdx != 0, written by native_queue_impl) or the mid-frame depth clear
+// (clearDepth, written by gfx_citro3d_clear_framebuffer).
 typedef struct {
     uint32_t vboOffset;        // first vertex, as an index in the format `vf` from the linear heap base
-    uint32_t vertCount;        // 3 * num_tris
-    struct ShaderProgram *prg;
-    uint32_t stageConst[6];    // per-STAGE TEV constants (ABGR8), composed per draw
-                               // from the chain's cRgbSrc/cASrc sources
-    int16_t  tex0, tex1;       // texture-pool ids (-1 = none)
-    // depth state
-    bool     depthTest, depthMask, depthCompare, depthDecal, depthSourcePrim, depthInter;
-    // blend
-    bool     useAlpha, modulate;
-    uint8_t  chainSel;         // which TEV chain: 0=env, 1=envC, 2=envS (per-draw)
-    // alpha test
-    bool     alphaTest; uint8_t alphaRef;
-    // viewport / scissor in gfx_pc draw-area coords (logical 400x240)
+    uint32_t vertCount;
+    // viewport / scissor in draw-area coords (logical 400x240), applied by applyViewport
     int16_t  vpX, vpY, vpW, vpH;
-    int16_t  scX, scY, scW, scH; bool scissorOn;
-    bool     clearDepth;       // this cmd is a mid-frame depth-buffer reset (gun-on-top)
-    bool     is2d;             // ★ 2D HUD/sprite (orthographic, vertex w==1) — replayed with NO stereo
-                               // shear so it sits at the same screen pos in both eyes (flat, no ghosting)
-    // §7.1 3b — framebuffer effects (scope/lens). fbOp=1 ⇒ this cmd is the copy_framebuffer STREAM-SPLIT
-    // marker: end_frame splits the recorded stream here (scene → game-fb, then lens → eye). fbBind
-    // (non-NULL) ⇒ this draw samples that FB tex as tex0 (FIX A: the lens samples sGameFbTex directly,
-    // with a per-vertex UV remap in draw_triangles — no snapshot tex).
-    uint8_t  fbOp;             // 0 = normal draw, 1 = framebuffer-copy (stream-split) marker
-    C3D_Tex *fbBind;           // bind this C3D_Tex as tex0 instead of the pool tex (select_texture_fb)
-    // ★ Per-draw texture WRAP, snapshotted at record time. The wrap physically lives in the SHARED
-    // mutable sTexPool[id].param, which C3D_TexBind reloads — so at replay it would carry whatever the
-    // LAST set_sampler_parameters left it, NOT this draw's wrap. Two draws sharing a texid with
-    // different wraps (e.g. a CLAMP draw after a MIRROR lens-flare glare on the same texture) would make
-    // the glare replay CLAMPED → its [-w,+w] mirror collapses to 4 un-mirrored corner pieces. Recording
-    // the wrap per-cmd and re-asserting it at replay fixes this. 0xFF = leave as-is (fbBind).
-    uint8_t  wrapS0, wrapT0, wrapS1, wrapT1;
-    // SAME §7.1.3 class for the min/mag FILTER + mip filter: set_sampler_parameters mutates the shared
-    // sTexPool[id] filter, and C3D_TexBind reloads it — so without this snapshot a later same-texid draw's
-    // filter (e.g. a LINEAR draw after this NEAREST one, or vice-versa) replays onto THIS draw → it reads
-    // as the wrong sharpness / wrong mip level, intermittently (depends on draw order + texid reuse, which
-    // churns with memory). Record the per-draw filter and re-assert it at replay. 0xFF = leave as-is.
-    uint8_t  filt0, filt1;
-    // FOG (§3.3/§20.12): the N64 per-draw fog state, snapshotted from set_fog. fogEnable ⇒ replay binds
-    // the PICA fixed-function fog unit (a depth FogLut built from mul/offset + fogColor); else fog off.
-    bool     fogEnable; int16_t fogMul, fogOffset; uint32_t fogColor; // fogColor = 0x00BBGGRR for C3D_FogColor
-    bool     perVertexFog;     // this draw rides the fog factor on PRIMARY.a (per-vertex) in the appended fog
-                               // TEV stage — opaque + texel-alpha translucent geom.
-    bool     perDrawFog;       // shade-alpha draws (can't ride PRIMARY.a) instead use the fog TEV stage with a
-                               // PER-DRAW constant factor (in stageConst[fog_stage].alpha). Together these two
-                               // cover every opt_fog draw, so none falls back to the banding hardware FogLut.
-    bool     bottom;           // ★ 3DS: this draw is BOTTOM-screen content (the gamepad-rebind touch buttons),
-                               // bracketed by the game's G_NOOP 0xB077 marker. Routed to sBottom in end_frame
-                               // (replayBottom) and SKIPPED on every top-screen pass so it never shows up top.
+    int16_t  scX, scY, scW, scH;
+    uint16_t natIdx;           // 1 + index into sNatDraws[]; 0 for the depth clear
     uint8_t  vf;               // VF_*: the vertex format of the span (0 = VF_COMPAT, what a memset leaves)
-    uint16_t natIdx;           // ★ GBI-free 3DS-3b: 0 = an ordinary Fast3D clip-space draw; else 1+sNatDraws[] —
-                               // a NATIVE (object-space attributes, own program) draw. Recorded during the record
-                               // phase and executed by replayRange IN STREAM ORDER (that ordering is the whole
-                               // point: gfx_citro3d is record/replay, so drawing at record time would put the
-                               // native world under the sky/HUD). NOTE: this is the one DrawCmd field a plain
-                               // `memset` in a record site does not describe — draw_triangles must clear it.
+    bool     scissorOn;
+    bool     clearDepth;       // this cmd is the mid-frame depth-buffer reset (the viewmodel draws on top)
+    bool     bottom;           // bottom-screen content (the gamepad-rebind touch buttons): replayed by
+                               // replayBottom, skipped on every top-screen pass. No recorder sets it yet.
 } DrawCmd;
+_Static_assert(sizeof(DrawCmd) == 32, "DrawCmd is the 32-byte replay record");
 
 static DrawCmd sCmds[MAX_DRAW_CMDS];
 static int sCmdCount = 0;
@@ -596,11 +508,10 @@ static int native_queue_impl(const void *v, unsigned vf, uint32_t retFirst, int 
     nd->color = color; nd->flags = flags; nd->tex = tex; nd->us = us; nd->vs = vs;
     nd->matIdx = matIdx;
     c = &sCmds[sCmdCount++];
-    memset(c, 0, sizeof(*c));               // clearDepth/fbOp/bottom/natIdx all start at 0/false
+    memset(c, 0, sizeof(*c));               // clearDepth/bottom start false
     c->vboOffset = retFirst;
     c->vertCount = (uint32_t)nverts;
     c->vf = (uint8_t)vf;
-    c->tex0 = c->tex1 = -1;
     c->natIdx = (uint16_t)(sNatDrawCount + 1);
     c->vpX = (int16_t)vpX; c->vpY = (int16_t)vpY; c->vpW = (int16_t)vpW; c->vpH = (int16_t)vpH;
     /* ★ 3DS-6 (iter 132): the native draw carries the SAME clip rect as the Fast3D cmds replayed
@@ -1340,10 +1251,7 @@ static void gfx_citro3d_clear_framebuffer(bool color, bool depth) {
     }
 
     DrawCmd *c = &sCmds[sCmdCount++];
-    memset(c, 0, sizeof(*c));   // ★ sCmds[] is a static array reset only via sCmdCount=0 — clear ALL fields
-                               // so a recycled slot can't inherit a stale fbOp==1 (from a prior frame's
-                               // copy_framebuffer), which would make replayRange skip this depth clear and
-                               // let the first-person weapon z-fight/clip into the world. (§7.1 3b)
+    memset(c, 0, sizeof(*c));   // sCmds[] slots are recycled across frames: clear every field
     c->clearDepth = true;
     c->vboOffset = first;
     c->vertCount = 6;
