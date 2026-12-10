@@ -19,7 +19,23 @@
 /////////////////////////////////////////////////////////////////////////////
 
 // preallocated cache and notify entries
+#if defined(PLATFORM_PORT)
+/* PORT: 512 entries matched the N64's 1448 KB pool (~2.8 KB of pool per entry). The port's pool is
+ * larger (tengine.h MEMORY_POOL_SIZE), and 512 entries hold only ~1.7-2 MB there, so the table filled
+ * first and each further miss discarded the LRU tail while the pool still had room. One entry per
+ * 2 KB of pool keeps eviction driven by memory, as on the N64; cart.c asserts the ratio. The hash
+ * table grows with it as defs.h sized it for 512: one assoc block holding every entry, and a prime
+ * near 473 buckets per 512 entries. */
+#if defined(PLATFORM_3DS)
+#define	CARTCACHE_CACHEENTRY_COUNT		2048		// 4 MB pool
+#define	CARTCACHE_HASH_BUCKETS			1889
+#else
+#define	CARTCACHE_CACHEENTRY_COUNT		16384		// 32 MB pool
+#define	CARTCACHE_HASH_BUCKETS			15131
+#endif
+#else
 #define	CARTCACHE_CACHEENTRY_COUNT		512
+#endif
 #define	CARTCACHE_NOTIFYENTRY_COUNT	16
 
 // compression types
