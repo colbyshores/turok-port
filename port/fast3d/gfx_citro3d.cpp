@@ -989,6 +989,21 @@ static void replayRange(const C3D_Mtx *eyeTf, int start, int end) {
     tgfx_c3d_texbind_invalidate();   // a new pass rebinds unit 0 from scratch
     for (int i = start; i < end; i++) {
         const DrawCmd *cmd = &sCmds[i];
+        /* D3 trap: every cmd's writer is native_queue_impl (natIdx != 0) or the depth clear
+         * (clearDepth). Say so ONCE if anything else is ever replayed; the next commit deletes the
+         * path that would execute it. */
+        if (!cmd->natIdx && !cmd->clearDepth) {
+            static int s_trap;
+            if (!s_trap) {
+                char tb[144];
+                s_trap = 1;
+                snprintf(tb, sizeof tb,
+                         "[c3d] TRAP non-native cmd f=%d i=%d of %d fbOp=%u bottom=%d is2d=%d tex0=%d",
+                         sFrameCounter, i, sCmdCount, (unsigned) cmd->fbOp, cmd->bottom ? 1 : 0,
+                         cmd->is2d ? 1 : 0, (int) cmd->tex0);
+                plat3dsBootLog(tb);
+            }
+        }
         if (cmd->fbOp == 1) continue;             // copy boundary marker — handled by the caller's chain
         if (cmd->bottom) continue;                // ★ 3DS bottom-screen content — drawn to sBottom, not the top
         /* GPU command capacity is bounded by SIZING (C3D_Init, gfx_3ds.c) plus the
