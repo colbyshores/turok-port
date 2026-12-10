@@ -10,7 +10,7 @@ string or log-format change. Each commit message carries its own gate output.
 | d0f941b | `config.c` | +180 / -155 |
 | d4454b6 | `os_shim.c` (+4 queue entries) | +136 / -147 |
 | 79087d8 | `turok_gfx.c`, `turok_main.c` | +81 / -102 |
-| 15c42a2 | `input.c`, `input_3ds.c` | +76 / -86 |
+| 15c42a2 | `input.c`, `input_3ds.c` | +77 / -87 |
 | dd52f99 | `romdata.c` | +34 / -38 |
 
 Per file (`tools/pristine_census.sh`, master -> tip; lines / comment lines / markers / gfxpc / file:line):
@@ -61,3 +61,15 @@ trailing comments up to 205 columns, which the 110-column rule rewraps onto more
   story in the crash handler, a dated superseded 3DS button layout, milestone tags (M1/M2/M4), sibling
   project names, "EGL hangs at init", "OSMesa is the default", the F3DEX interpreter / Fast3D / gfx_pc
   descriptions of the RCP seam.
+
+## After the merge (master 50ac6a0)
+
+The gate returned PASS. Its notes, answered: the 15c42a2 row is corrected to +77 / -87 (git --numstat);
+the four queue entries are banked in the vault and moved to "Banked" in docs/PRISTINE_VAULT_QUEUE.md; every
+vault note cited by the C1 comments exists (port-docs search, 12/12: 3ds-cstick-requires-irrstinit,
+link-order-symbol-collision-silent-override, 3ds5b-linear-heap-lock-belongs-to-the-allocator,
+3ds6-census-cadence-and-the-shade-lane, 3ds6-frame-locked-device-capture, 3ds-render-stub-prof-instrument,
+3ds-stereo-and-bottom-backlight-porting-spec, blend-derived-fog-gate-and-trilerp-collapse,
+intro-cinematics-ran-fast-step-floor-needs-a-present-hold, pd-revision-2-end-of-frame-rewind,
+pd-revision-4-resource-ownership, synth-lock-scope-was-the-3ds-frame-time-bottleneck).
+
