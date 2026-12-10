@@ -172,9 +172,9 @@ PORT_C := $(filter-out port/src/audio.c port/src/audio_lib_stub.c, \
           port/fast3d/gfx_3ds.c
 # Port C++: the fast3d driver + Citro3D backend (NOT gfx_opengl/sdl2/osmesa/egl).
 # Native-only: no interpreter (gfx_pc, deleted) or combiner compiler (gfx_cc,
-# deleted); the frame lifecycle is port/src/tgfx_frame.c and the combiner
-# probe stub stands in. gfx_citro3d remains as the C3D backend/present layer.
-PORT_CXX := port/fast3d/gfx_citro3d.cpp port/src/tgfx_cc_stub.cpp
+# deleted); the frame lifecycle is port/src/tgfx_frame.c. gfx_citro3d remains
+# as the C3D backend/present layer.
+PORT_CXX := port/fast3d/gfx_citro3d.cpp
 
 obj = $(OBJDIR)/$(1:.c=.o)
 GAME_O := $(GAME_C:%=$(OBJDIR)/%.o)

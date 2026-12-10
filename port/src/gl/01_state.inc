@@ -57,7 +57,6 @@ static float s_lit_amb[3];
 static float  s_proj[16];
 static float  s_mvstack[32][16];
 static int    s_mvdepth;
-static int    s_cur_eye;
 static float  s_alphaRef;
 static int    s_opaque;   /* 1 = opaque render mode: force fragment alpha 1 (N64 opaque CFB) */
 static float  s_fog_rgba[4];
@@ -78,9 +77,7 @@ static TGfxTex s_bound_tex1;
 static float   s_bound_ts, s_bound_tt;
 static int s_bound_valid;
 
-/* Whether the native shader program is the one bound on the GL context. Cleared by
- * tgfx_note_pipeline_lost() when another renderer binds its own program, so the next native draw
- * rebinds. */
+/* Whether the native shader program is the one bound on the GL context (0 until the first bind). */
 static int s_native_prog_bound;
 
 /* ============================ helpers ============================ */

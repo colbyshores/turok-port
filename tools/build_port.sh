@@ -100,7 +100,6 @@ F3D_LIST="gfx_opengl $GFX_SRC"
 for f in $F3D_LIST; do
   g++ -m32 -std=gnu++20 $OPT -g $SAN $F3D_D $F3D_I -w -fno-pie -c port/fast3d/$f.cpp -o "$OBJ/f3d_$f.o"
 done
-g++ -m32 -std=gnu++20 $OPT -g $SAN $F3D_D $F3D_I -w -fno-pie -c port/src/tgfx_cc_stub.cpp -o "$OBJ/f3d_tgfx_cc_stub.o"
 gcc -m32 $OPT -g $SAN -Iport/fast3d -w -fno-pie -c port/fast3d/glad/glad.c -o "$OBJ/f3d_glad.o"
 
 if [ "$MODE" = debug ] || [ "$MODE" = asan ]; then

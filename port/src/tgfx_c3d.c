@@ -2,8 +2,8 @@
  * tgfx_c3d.c — Citro3D (PICA200) backend for the GBI-free HAL (port/include/turok_gfx.h).
  *
  * 3DS only. Lives inside the SAME C3D frame the existing Fast3D/gfx_3ds window manager
- * opens (gfx_3ds owns C3D_FrameBegin/End + RenderTarget), so tgfx_begin_frame/end_frame are
- * no-ops and native draws composite into that frame.
+ * opens (gfx_3ds owns C3D_FrameBegin/End + RenderTarget), and native draws composite into that
+ * frame.
  *
  * ★ SKELETON SCOPE (Phase 1, SPEC §4 step 1). This file lands the full HAL symbol set so
  * the 3DS build links with the native path switchable. The retained-mesh path (linearAlloc
@@ -573,7 +573,6 @@ void tgfx_c3d_stereo_selftest(void);
 void tgfx_c3d_hw_selftest(void);
 
 /* ============================ lifecycle ============================ */
-const char *tgfx_backend_name(void) { return "Citro3D"; }
 
 void tgfx_init(void) {
     if (s_inited) return;
@@ -606,36 +605,8 @@ void tgfx_init(void) {
     }
 }
 
-void tgfx_shutdown(void) {
-    for (int i = 0; i < s_nmesh; i++) if (s_meshes[i].used) {
-        if (s_meshes[i].verts) linearFree(s_meshes[i].verts);
-        if (s_meshes[i].idx) linearFree(s_meshes[i].idx);
-        c3d_exp_drop(&s_meshes[i]);   // cached expansion (bb169a2) - shutdown must balance release
-        s_meshes[i].exp = NULL;
-        s_meshes[i].used = 0;
-    }
-    tgfx_c3d_exp_retire();
-    for (int i = 0; i < s_ntex; i++) if (s_textures[i].used) {
-        /* 3DS-4: the tiled image belongs to citro3d — one release path, C3D_TexDelete. */
-        if (s_textures[i].ok) C3D_TexDelete(&s_textures[i].tex);
-        s_textures[i].used = 0;
-    }
-    tgfx_resid_reset();
-    tgfx_hidx_reset(&s_texidx);   /* TEXLOOKUP-O1: every slot is gone */
-    if (s_nat_dvlb) {
-        if (s_nat_ready) shaderProgramFree(&s_nat_prog);
-        DVLB_Free(s_nat_dvlb);
-        s_nat_dvlb = NULL;
-        s_nat_ready = 0;
-    }
-    s_inited = 0;
-}
 
 /* gfx_3ds owns the C3D frame — those hooks are intentionally inert on 3DS. */
-void tgfx_begin_frame(void) { if (!s_inited) tgfx_init(); }
-void tgfx_end_frame(void) { }
-void tgfx_set_eye(int eye) { (void)eye; }
-void tgfx_clear(int color, int depth, const uint8_t rgba[4]) { (void)color; (void)depth; (void)rgba; }
 void tgfx_clear_depth_rect(int x0, int y0, int x1, int y1) { (void)x0; (void)y0; (void)x1; (void)y1; }
 /* S4 executor — the mid-frame z reset that puts the first-person weapon on top of the world.
  *
@@ -737,21 +708,6 @@ void tgfx_frame_clear_apply(int target_w, int target_h)
 /* ============================ transforms ============================ */
 void tgfx_set_projection(const float m[16]) { memcpy(s_proj, m, sizeof s_proj); }
 void tgfx_load_matrix(const float m[16]) { memcpy(s_mvstack[s_mvdepth], m, sizeof s_mvstack[0]); }
-void tgfx_mul_matrix(const float m[16]) {
-    /* column-major out = M * m */
-    float t[16];
-    for (int c = 0; c < 4; c++)
-        for (int r = 0; r < 4; r++) {
-            float s = 0.0f;
-            for (int k = 0; k < 4; k++) s += s_mvstack[s_mvdepth][k * 4 + r] * m[c * 4 + k];
-            t[c * 4 + r] = s;
-        }
-    memcpy(s_mvstack[s_mvdepth], t, sizeof t);
-}
-void tgfx_push_matrix(void) {
-    if (s_mvdepth + 1 < 32) { memcpy(s_mvstack[s_mvdepth + 1], s_mvstack[s_mvdepth], 16 * sizeof(float)); s_mvdepth++; }
-}
-void tgfx_pop_matrix(void) { if (s_mvdepth > 0) s_mvdepth--; }
 static void n64mtx_to_float(const void *mtx, float *out) {
     /* N64 `Mtx`: first 8 int32 words = integer portion, last 8 = fraction portion, two 16-bit
      * elements per word (high half = left element). Mirrors gfx_pc.cpp gfx_sp_matrix; see
@@ -769,11 +725,9 @@ static void n64mtx_to_float(const void *mtx, float *out) {
     }
 }
 void tgfx_load_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_load_matrix(f); }
-void tgfx_mul_n64mtx(const void *mtx)  { float f[16]; n64mtx_to_float(mtx, f); tgfx_mul_matrix(f); }
 void tgfx_set_projection_n64mtx(const void *mtx) { float f[16]; n64mtx_to_float(mtx, f); tgfx_set_projection(f); }
 
 /* ============================ lighting / fog ============================ */
-void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]) { (void)l; (void)n; (void)ambient; }
 /* ==================== FOG (cross-cutting box): recorded + planned as a TEV stage ============
  *
  * Turok fogs per fragment from the RAW G_MOVEMEM values; the PC arm reproduces that in the fragment
@@ -2949,19 +2903,12 @@ void tgfx_c3d_native_eye(float dz, float dw)
  * retained per-mesh C3D_BufInfo in C3dMesh is now unused by the draw (kept: it is what proved the PICA
  * attribute layout in 3DS-3, and `bi_ok` is still the readiness gate). */
 
-void tgfx_draw_mesh(TGfxMesh m) {
-    /* The HAL's mesh-only draw has no MVP, so there is nothing to submit natively: the world path
-     * always arrives through tgfx_draw_mesh_mvp. Kept as the identity (a no-op) rather than a
-     * half-configured draw. */
-    (void)m;
-}
 
 /* PD-revision 1: Fast3D ⇄ native shared-GPU-state invalidation. The C3D native draw is still
  * deferred (tgfx_native_draw_supported()==0), so there is no native shadow to drop yet; the
  * symbols are provided now so call sites in gfx_pc.cpp link on this target too. When the C3D
  * native material lands it must mirror tgfx_gl.c: clear the material key + program shadow. */
 /* (`tgfx_mat_invalidate` is defined next to the material shadow it drops, see 3DS-2 above.) */
-void tgfx_note_pipeline_lost(void) { tgfx_mat_invalidate(); }
 
 /* Native draw capability (S2): 0 on this backend until the LAST native transport exists. The world draw
  * itself is complete as of 3DS-3d (mesh/plan/uniforms/replay), but this single query also gates the sky
@@ -3965,14 +3912,9 @@ void tgfx_hud_ndc(float px, float py, float *ox, float *oy) {
 }
 
 /* ============================ dynamic geometry ============================ */
-/* A retained vertex pool is not needed by this backend: every dynamic consumer stages through
- * `tgfx_native_stage_dyn_state` (which COPIES into the frame pool) and replays through `tgfx_draw_dyn_mvp`.
- * These stay as the documented no-ops the HAL allows (a caller that allocates and then draws through
- * `tgfx_dyn_alloc` is using the PC-only immediate path, which has no C3D arm). */
-TGfxVtxDyn *tgfx_dyn_alloc(int nv) { (void)nv; return NULL; }
-void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) { (void)v; (void)nv; (void)prim; }
-/* The shared dynamic submit (3DS-7c) lives below with the transport it belongs to, so the
- * immediate line entry above it can still route through it. */
+/* Every dynamic consumer stages through `tgfx_native_stage_dyn_state` (which COPIES into the frame
+ * pool) and replays through `tgfx_draw_dyn_mvp`. The shared dynamic submit (3DS-7c) lives below with
+ * the transport it belongs to. */
 static void c3d_dyn_submit(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
                            const float *mp, int is2d);
 
@@ -4064,28 +4006,6 @@ static int c3d_expand_lines(const TGfxVtxDyn *v, int nv, const float *mp, float 
     return n;
 }
 
-void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px)
-{
-    /* HAL immediate entry. No game caller uses it (the automap stages through
-     * tgfx_native_stage_dyn_state so its lines replay at their DL marker, in order); it exists for the HAL
-     * contract, so the vertices are taken as already CLIP-SPACE (identity MVP), which is the only space
-     * an un-staged caller could be in without a matrix. Colour comes from the per-vertex shade, so the
-     * material is the same untextured PRIMITIVE one the map stages — with blend on and depth off, the
-     * state an `*_LINE` render mode carries (the map's own G_RM_AA_XLU_LINE). */
-    static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    TGfxMaterial m;
-    int n;
-    if (!s_nat_ready || !v || nv < 2) return;
-    n = c3d_expand_lines(v, nv, ident, width_px);
-    if (n < 3) return;
-    memset(&m, 0, sizeof m);
-    m.key.combine = (uint16_t) TGFX_CC_PRIMITIVE;
-    m.key.render  = (uint16_t) TGFX_RM_PASS_XLU_SURF_2D;   /* blend on, depth off */
-    m.tex = TGFX_NULL; m.tex1 = TGFX_NULL;
-    m.env[0] = m.env[1] = m.env[2] = m.env[3] = 255;
-    m.tex_scale_s = m.tex_scale_t = 1.0f;
-    c3d_dyn_submit(s_lnv, n, &m, ident, 1);
-}
 /* ==================== the dynamic transport ====================
  *
  * A dynamic draw has no retained mesh: the game hands float vertices that change every frame. It shares
@@ -4223,8 +4143,8 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
 /* ★ 3DS-7c — the HAL's immediate 2-D path, mirroring tgfx_gl.c's `tgfx_2d_begin`/`emit_quad`: the caller
  * supplies N64 SCREEN PIXELS under the ortho that `tgfx_2d_begin(w,h)` declares, and the backend turns
  * each rect into the same screen-space quad the staged S10 consumer stages. (The game's HUD does NOT use
- * this path — it stages through `tgfx_native_stage_dyn_state` so its draws replay at their DL marker; these
- * exist for the HAL contract and for `tgfx_fullscreen_tint`.) */
+ * this path — it stages through `tgfx_native_stage_dyn_state` so its draws replay at their DL marker; the
+ * frame-clear bands below are its caller.) */
 static int s_2d_w = 320, s_2d_h = 240;
 void tgfx_2d_begin(int w, int h) { if (w > 0) s_2d_w = w; if (h > 0) s_2d_h = h; }
 static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
@@ -4253,15 +4173,11 @@ static void c3d_2d_quad(TGfxTex t, float x, float y, float w, float h,
     m.tex_q_s = 0.0f; m.tex_q_t = 0.0f;
     { int i; for (i = 0; i < 4; i++) memcpy(q[i].rgba, rgba, 4); }
     /* ★ P5 STEP 6 (iter 309) — `tgfx_draw_dyn_mvp` rejects a NULL `mp` (its top guard), so the old
-     * `(const float *) 0` here made every tgfx_2d_quad/tgfx_2d_fill a silent NO-OP on C3D. The
+     * `(const float *) 0` here made every tgfx_2d_fill a silent NO-OP on C3D. The
      * QUADS_NDC branch never reads `mp` (it uses its own identity), so pass an explicit identity to
      * satisfy the guard. This is what lets the P5 letterbox band clear reuse this fill path. */
     { static const float ident[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
       tgfx_draw_dyn_mvp(q, 4, &m, ident, TGFX_PRIM_QUADS_NDC); }
-}
-void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
-                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
-    c3d_2d_quad(t, x, y, w, h, u0, v0, u1, v1, rgba, rm);
 }
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
     c3d_2d_quad(TGFX_NULL, x, y, w, h, 0.0f, 0.0f, 0.0f, 0.0f, rgba, rm);
@@ -4313,12 +4229,7 @@ static void c3d_stage_frame_clear_bands(void)
     memcpy(s_sc, sv_sc, sizeof sv_sc);
 }
 void tgfx_2d_end(void) { }
-void tgfx_fullscreen_tint(const uint8_t rgba[4]) { (void)rgba; }
 
 /* ============================ render targets / queries ============================ */
-TGfxRT tgfx_rt_create(int w, int h) { (void)w; (void)h; return TGFX_NULL; }
-void   tgfx_rt_bind(TGfxRT rt) { (void)rt; }
-TGfxTex tgfx_rt_texture(TGfxRT rt) { (void)rt; return TGFX_NULL; }
-int    tgfx_occlusion_visible(float sx, float sy, float depth) { (void)sx; (void)sy; (void)depth; return 1; }
 
 #endif /* PLATFORM_3DS */

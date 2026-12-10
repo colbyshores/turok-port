@@ -1,9 +1,8 @@
-/* tgfx_frame.c -- frame glue for PC: window and rendering-API init, the per-frame target bind +
- * clear + native frame-clear wash, and the present. The game emits no display list and
- * turokGfxRun walks none, so this is the whole frame lifecycle. The 3DS builds its own
- * (this TU is empty there). */
+/* tgfx_frame.c -- frame glue: window and rendering-API init, the per-frame target bind + clear +
+ * native frame-clear wash, and the present, through the window manager and rendering API that
+ * turok_gfx.c selects (gfx_3ds + gfx_citro3d on 3DS, an SDL2/EGL/OSMesa window + gfx_opengl on PC).
+ * The game emits no display list and turokGfxRun walks none, so this is the whole frame lifecycle. */
 #include "turok_port.h"
-
 
 #include <stddef.h>
 #include <stdint.h>
@@ -11,8 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <PR/mbi.h>
-#include <PR/gbi.h>          /* Gfx (gfx_api.h's gfx_run prototype needs it) */
 #include "gfx_api.h"
 #include "turok_gfx.h"
 #include "turok_statetrace.h"
@@ -22,12 +19,6 @@ extern float g_turok_aspect;                           /* published for camera.c
 
 struct GfxDimensions gfx_current_window_dimensions;
 struct GfxDimensions gfx_current_dimensions;
-struct XYWidthHeight gfx_current_game_window_viewport;
-struct XYWidthHeight gfx_current_native_viewport;
-float    gfx_current_native_aspect = 320.0f / 240.0f;
-uint32_t gfx_msaa_level = 1;
-bool     gfx_framebuffers_enabled = false;
-bool     gfx_detail_textures_enabled = false;
 
 int g_turok_proj_is_2d = 0;   /* 2D-ortho projection classification (tgfx_common feeds it) */
 static int32_t s_window_pos_x, s_window_pos_y;
@@ -45,21 +36,12 @@ void gfx_init(const struct GfxInitSettings *settings)
     s_rapi->update_framebuffer_parameters(0, settings->window_settings.width,
                                           settings->window_settings.height, 1, false, true, true, true);
     gfx_current_dimensions.internal_mul = 1;
-    gfx_current_game_window_viewport.width  = gfx_current_dimensions.width  = settings->window_settings.width;
-    gfx_current_game_window_viewport.height = gfx_current_dimensions.height = settings->window_settings.height;
-    gfx_current_native_viewport.x = 0;
-    gfx_current_native_viewport.y = 0;
-    gfx_current_native_viewport.width  = 320;
-    gfx_current_native_viewport.height = 240;
-    gfx_current_native_aspect = 320.0f / 240.0f;
+    gfx_current_dimensions.width  = settings->window_settings.width;
+    gfx_current_dimensions.height = settings->window_settings.height;
     gfx_current_dimensions.aspect_ratio =
         (float) gfx_current_dimensions.width / (float) gfx_current_dimensions.height;
     gfx_current_window_dimensions.aspect_ratio = gfx_current_dimensions.aspect_ratio;
 }
-
-void gfx_destroy(void) { }
-
-struct GfxRenderingAPI *gfx_get_current_rendering_api(void) { return s_rapi; }
 
 void gfx_start_frame(void)
 {
@@ -158,36 +140,3 @@ void turok_gfx_scissor_rect(int ulx, int uly, int lrx, int lry, int out[4])
     out[0] = ulx; out[1] = lry; out[2] = lrx - ulx; out[3] = lry - uly;
     tgfx_adjust_rect(&out[0], &out[1], &out[2], &out[3]);
 }
-
-/* Per-draw probe globals read by the GL backend; always zero here (no display-list state
- * exists to probe). */
-unsigned long long g_gbiflush_cc, g_gbiflush_cm;
-unsigned int g_gbiflush_rm, g_gbiflush_fl, g_gbiflush_prim, g_gbiflush_env;
-unsigned int g_gbiflush_cyc;
-unsigned int g_gbiflush_texbytes, g_gbiflush_texdims, g_gbiflush_texfmt;
-unsigned long g_gbiflush_texaddr;
-unsigned int g_gbiflush_fogcol;
-int g_gbiflush_fogmul, g_gbiflush_fogoff, g_gbiflush_geomfog;
-int g_gbiflush_fogmn, g_gbiflush_fogmx;
-float g_gbiflush_uvmn_s, g_gbiflush_uvmx_s, g_gbiflush_uvmn_t, g_gbiflush_uvmx_t;
-int g_gbiflush_sc_s, g_gbiflush_sc_t, g_gbiflush_shifts, g_gbiflush_shiftt;
-unsigned int g_gbiflush_uls, g_gbiflush_ult;
-int g_gbiflush_Umn, g_gbiflush_Umx, g_gbiflush_Vmn, g_gbiflush_Vmx;
-int g_gbiflush_uvlist_n;
-float g_gbiflush_uvlist[48];
-size_t g_turok_tris;
-
-/* No display list exists in a native build; turokGfxRun calls
- * tgfx_native_frame_open() + the staged replay instead. Kept for the API. */
-void gfx_run(Gfx *commands) { (void) commands; }
-
-/* Texture-cache and framebuffer seam stubs: the native texture cache is the HAL's own
- * (tgfx_tex_*), and native draws own their targets. */
-void gfx_set_mipmap_filter(enum MipmapFilteringMode mode) { (void) mode; }
-void gfx_texture_cache_clear(void) { }
-void gfx_texture_cache_delete(const uint8_t *orig_addr) { (void) orig_addr; }
-void gfx_texture_cache_delete_range(const uint8_t *start, const uint8_t *end) { (void) start; (void) end; }
-void gfx_set_framebuffer(int fb, float noise_scale) { (void) fb; (void) noise_scale; }
-void gfx_copy_framebuffer(int fb_dst, int fb_src, int left, int top, int use_back)
-{ (void) fb_dst; (void) fb_src; (void) left; (void) top; (void) use_back; }
-

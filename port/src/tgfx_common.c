@@ -1183,22 +1183,6 @@ void turok_native_walk_render_mode(uint32_t combined)
     s_last_rm = combined;
 }
 
-/* The interpreter cleared its coefficient cache here (gfx_sp_vertex), so the native path's cache
- * must be cleared at the same point — see the call site in gfx_pc.cpp. */
-void turok_native_lit_cache_cleared(void)
-{
-    s_nat_mtx_dirty = 0;
-    s_nat_pub_valid = 0;
-}
-
-/* Has the native path published its own light/lookat state? When it has, the interpreter must
- * stand down at the S2 marker (the two would fight over the same backend state, and the
- * interpreter's values come from a different point in the frame). */
-int turok_native_state_owned(void)
-{
-    return 1;   /* the native path publishes the light state at the marker itself */
-}
-
 /* ============================ native draw transport (S2) ============================
  * Platform-agnostic staging for the marker/replay draw (see turok_gfx.h). A TGfxMaterial is
  * copied by value so the record is self-contained; tgfx_native_replay() just consults it and

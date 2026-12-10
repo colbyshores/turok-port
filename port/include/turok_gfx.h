@@ -65,7 +65,6 @@ int      tgfx_native_seam(uint32_t seam);    /* 1 when seam is enabled */
 /* ---------- handles ---------- */
 typedef uint32_t TGfxMesh;     /* static VBO+IBO, built once per section */
 typedef uint32_t TGfxTex;      /* uploaded texture (bitmap+palette resolved) */
-typedef uint32_t TGfxRT;       /* render target */
 #define TGFX_NULL 0u
 
 /* ---------- vertex formats ---------- */
@@ -283,12 +282,8 @@ typedef struct {
 
 /* ---------- frame ---------- */
 void tgfx_init(void);
-void tgfx_shutdown(void);
-void tgfx_begin_frame(void);
-void tgfx_end_frame(void);                 /* submit + present */
 void tgfx_set_viewport(int x, int y, int w, int h);
 void tgfx_set_scissor(int x, int y, int w, int h);
-void tgfx_clear(int color, int depth, const uint8_t rgba[4]);
 /* ★ S4 — the MID-FRAME depth reset (`CEngineApp__ClearZBuffer`), NOT the same seam as the frame
  * clear below even though both are fills into the z-buffer. Turok draws the first-person weapon on
  * top of the world by resetting the z-buffer between the world and the weapon, so this clear has to
@@ -314,10 +309,10 @@ void tgfx_clear_depth_apply(void);                            /* executor (repla
  * visible band, black outside it when letterboxed). Fast3D executes them, so on the GBI path
  * the clear is just more display list work.
  *
- * ★ The ORDERING fact that makes a naive `tgfx_clear()` at frame start wrong: Turok builds the
+ * ★ The ORDERING fact that makes a naive clear at frame start wrong: Turok builds the
  * whole frame's display list during `CEngineApp__BuildDispList` and only THEN submits it
  * (`turokGfxRun` -> `gfx_run`), while the port's frame is opened by `gfx_start_frame()` at the
- * END of the previous present. So at `tgfx_begin_frame()` time this frame's fog colour is not
+ * END of the previous present. So at frame-open time this frame's fog colour is not
  * known yet. The clear intent is therefore RECORDED at build time and applied by whoever owns
  * the frame, in stream order.
  *
@@ -353,7 +348,6 @@ int  tgfx_frame_clear_bands(const TGfxFrameClear *c, TGfxClearBand *out, int max
  * 30-architecture/patterns/quad-emulated-clear-inherits-the-raster-pipeline.md). Inert unless
  * tgfx_frame_owned(). */
 void tgfx_frame_clear_apply(int target_w, int target_h);
-void tgfx_set_eye(int eye);                /* 3DS stereo; no-op on PC mono */
 
 /* ---------- transforms (CPU stack, top uploaded per draw) ---------- */
 void tgfx_set_projection(const float m[16]);
@@ -362,12 +356,8 @@ void tgfx_set_projection(const float m[16]);
  * Fast3D's own decode (and therefore MP = modelview * projection) bit-for-bit. S3/S4 seam. */
 void tgfx_set_projection_n64mtx(const void *mtx);
 void tgfx_load_matrix(const float m[16]);
-void tgfx_mul_matrix(const float m[16]);
-void tgfx_push_matrix(void);
-void tgfx_pop_matrix(void);
 /* Helper for existing N64 Mtx (s15.16) values produced by the game: */
 void tgfx_load_n64mtx(const void *mtx);
-void tgfx_mul_n64mtx(const void *mtx);
 
 /* ---------- the native path's own display-list state (fed BY THE WALK) ----------
  * ★ These are fed by the DISPLAY-LIST WALK, not by a call-site mirror in the game's code, for two
@@ -405,9 +395,6 @@ void turok_native_publish_lights(void);
  * so this header stays free of N64 headers. */
 void turok_native_walk_geometry_mode(uint32_t clear, uint32_t set);
 void turok_native_walk_render_mode(uint32_t combined);   /* c0|c1 of gDPSetRenderMode */
-/* The interpreter cleared its coefficient cache at this point; the native path's cache must be
- * cleared at the same points (gfx_pc.cpp's gfx_sp_vertex and the S2 marker). */
-void turok_native_lit_cache_cleared(void);
 /* WHAT THE DRAW IS ACTUALLY DRAWN WITH — the backend's own published state (the fog colour, the
  * two combiner facts, the cycle type, the depth state, the X-aspect triple). The native path's
  * state oracle reports this, because a draw is submitted against the BACKEND's state, not against
@@ -430,8 +417,6 @@ void tgfx_get_published_state(TGfxStateSnapshot *snap);
 void turok_n64mtx_to_float(const void *mtx, float out[16]);
 
 /* ---------- lighting / fog ---------- */
-typedef struct { int8_t dir[3]; uint8_t col[3]; } TGfxLight;
-void tgfx_set_lights(const TGfxLight *l, int n, const uint8_t ambient[3]);  /* n <= 7 */
 void tgfx_set_fog(const uint8_t rgba[4], int16_t fm, int16_t fo);  /* gSPFogPosition-equivalent mult/offset */
 /* The interpreter's live `G_FOG` geometry-mode bit (the gate Fast3D applies to every vertex's fog
  * factor). Published at the S2 marker: the native path must fog exactly the draws the interpreter
@@ -490,7 +475,6 @@ void     tgfx_mesh_release(TGfxMesh m);
  * near-clip path sees the current pose. `nv` must equal the count the mesh was created with. */
 void     tgfx_mesh_update_verts(TGfxMesh m, const TGfxVtxN64 *v, int nv);
 void     tgfx_bind_material(const TGfxMaterial *m);   /* dedups against last bound key */
-void     tgfx_draw_mesh(TGfxMesh m);
 
 /* ---------- PD-revision 4: resource ownership (cart-cache eviction) ----------
  * Turok STREAMS geometry/texture blocks through a small cart cache that re-decompresses a block
@@ -536,12 +520,10 @@ void tgfx_resource_stats(int *mesh_live, int *tex_live);  /* live handles (leak 
  * program) so it can skip redundant binds. But Fast3D and the native path share one GPU
  * context: whenever the OTHER side programs depth / blend / alpha / program / texture, the
  * shadow is stale and the next native draw renders with the other backend's state.
- * PD solved this with pdgfxMatCacheInvalidate()/pdgfxNotePipelineLost() (../perfect_dark
- * port/include/pdgfx.h:506/515); these are the faithful port:
+ * PD solved this with pdgfxMatCacheInvalidate() (../perfect_dark port/include/pdgfx.h);
+ * this is the faithful port:
  *   tgfx_mat_invalidate()     — drop "the material I last bound is still on the context".
- *   tgfx_note_pipeline_lost() — drop the above AND "my shader program is still bound"
- *                               (call where the interpreter binds its own program/attrs).
- * Both are unconditional symbols on every backend, so a call site never has to be gated in
+ * It is an unconditional symbol on every backend, so a call site never has to be gated in
  * step with the definition (perfect_dark §43.8). A missing call is a wrong pixel; a spare
  * one merely costs a re-bind. */
 void     tgfx_mat_invalidate(void);
@@ -563,7 +545,6 @@ int      tgfx_c3d_program_is_native(void);    /* current program ownership, for 
  * re-emit cull without touching the TEV/depth/blend shadows. */
 void     tgfx_mat_invalidate_cull(void);
 void     tgfx_mat_invalidate_alpha(void);   /* alpha test only: a direct C3D_AlphaTest (depth-clear quad) */
-void     tgfx_note_pipeline_lost(void);
 
 /* ---------- native draw transport (S2) ----------
  * Turok builds the whole frame's display list BEFORE Fast3D interprets it, and the frame's
@@ -775,9 +756,6 @@ typedef enum { TGFX_PRIM_TRIS, TGFX_PRIM_STRIP, TGFX_PRIM_QUADS, TGFX_PRIM_LINES
                 * at all (Fast3D's gfx_dp_texture_rectangle builds its own verts in screen space).
                 * See findings/s10-hud-2d-seam-design.md. */
                TGFX_PRIM_QUADS_NDC } TGfxPrim;
-TGfxVtxDyn *tgfx_dyn_alloc(int nv);               /* per-frame ring, per-eye safe */
-void        tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim /* TGfxPrim */);
-void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);
 
 /* ---------- 2D ---------- */
 /* S10: an N64 on-screen PIXEL (not U10.2) -> device NDC, mirroring the interpreter's texrect
@@ -786,20 +764,8 @@ void        tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px);
  * in onscrn.c) so a native 2-D draw lands exactly where its gSPTextureRectangle twin does. */
 void tgfx_hud_ndc(float px, float py, float *ox, float *oy);
 void tgfx_2d_begin(int w, int h);                  /* ortho, depth off */
-void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
-                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm);
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm);
 void tgfx_2d_end(void);
-void tgfx_fullscreen_tint(const uint8_t rgba[4]);  /* CEngineApp__RenderTint */
-
-/* ---------- render targets / queries ---------- */
-TGfxRT tgfx_rt_create(int w, int h);
-void   tgfx_rt_bind(TGfxRT rt);                    /* TGFX_NULL = backbuffer */
-TGfxTex tgfx_rt_texture(TGfxRT rt);
-int    tgfx_occlusion_visible(float sx, float sy, float depth);   /* sun flare, see spec 4.7 */
-
-/* ---------- diagnostics ---------- */
-const char *tgfx_backend_name(void);
 
 #ifdef __cplusplus
 }

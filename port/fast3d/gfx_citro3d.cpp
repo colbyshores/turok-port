@@ -10,9 +10,9 @@
  *   - At end_frame the recorded command list is replayed once per eye, changing only the vertex-shader
  *     `transform` uniform (panel rotation * depth remap * per-eye stereo shear). The right eye resubmits
  *     the left eye's GPU command list.
- *   - tgfx_frame.c drives the frame through the seven live GfxRenderingAPI slots (init, start_frame,
- *     end_frame, finish_render, update_framebuffer_parameters, start_draw_to_framebuffer,
- *     clear_framebuffer); every other slot is NULL.
+ *   - tgfx_frame.c drives the frame through the GfxRenderingAPI slots (init, start_frame, end_frame,
+ *     finish_render, update_framebuffer_parameters, start_draw_to_framebuffer, clear_framebuffer);
+ *     the PC-only internal_res_* pair is NULL.
  *
  * The 3 render targets (top-left, top-right, bottom) live in gfx_3ds.c and are created before this
  * backend's init() runs.
@@ -41,7 +41,6 @@
 #define ZMODE_XLU     0x800
 #define ZMODE_DEC     0xc00
 
-#include "gfx_cc.h"
 #include "gfx_rendering_api.h"
 #include "gfx_citro3d.h"
 #include "gfx_3ds.h"
@@ -1302,52 +1301,16 @@ extern "C" void gfx_citro3d_native_frame_clear_color(uint32_t rgba8) {
 }
 
 // ---------------------------------------------------------------------------
-// Misc getters/setters
-// ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-
-// The renderer's only caller is tgfx_frame.c, which uses these seven slots; the others are NULL. internal_res_* are
-// PC-only (never set here).
+// tgfx_frame.c drives the frame through these slots; internal_res_* are PC-only.
 struct GfxRenderingAPI gfx_citro3d_api = {
-    NULL,                                         // get_name
-    NULL,                                         // get_max_texture_size
-    NULL,                                         // get_clip_parameters
-    NULL,                                         // unload_shader
-    NULL,                                         // load_shader
-    NULL,                                         // create_and_load_new_shader
-    NULL,                                         // lookup_shader
-    NULL,                                         // shader_get_info
-    NULL,                                         // clear_shaders
-    NULL,                                         // new_texture
-    NULL,                                         // select_texture
-    NULL,                                         // upload_texture
-    NULL,                                         // set_sampler_parameters
-    NULL,                                         // set_depth_mode
-    NULL,                                         // set_depth_range
-    NULL,                                         // set_viewport
-    NULL,                                         // set_scissor
-    NULL,                                         // set_use_alpha
-    NULL,                                         // draw_triangles
     gfx_citro3d_init,
-    NULL,                                         // on_resize
     gfx_citro3d_start_frame,
     gfx_citro3d_end_frame,
     gfx_citro3d_finish_render,
-    NULL,                                         // create_framebuffer
     gfx_citro3d_update_framebuffer_parameters,
     gfx_citro3d_start_draw_to_framebuffer,
-    NULL,                                         // copy_framebuffer
     gfx_citro3d_clear_framebuffer,
-    NULL,                                         // resolve_msaa_color_buffer
-    NULL,                                         // get_framebuffer_texture_id
-    NULL,                                         // select_texture_fb
-    NULL,                                         // delete_texture
-    NULL,                                         // set_texture_filter
-    NULL,                                         // get_texture_filter
-    NULL,                                         // set_mipmap_filter
-    NULL,                                         // set_anisotropy_level
-    NULL,                                         // get_max_anisotropy_level
-    NULL,                                         // invalidate_texture_cache
-    NULL,                                         // set_fog
+    NULL,                                         // internal_res_bind
+    NULL,                                         // internal_res_present
 };

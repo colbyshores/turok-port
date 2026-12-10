@@ -275,43 +275,6 @@ void tgfx_draw_dyn_mvp(const TGfxVtxDyn *v, int nv, const TGfxMaterial *mat,
     pixwatch_draw('D', -1, mat, mp);
 }
 
-/* ============================ dynamic geometry ============================ */
-static TGfxVtxDyn *s_dyn; static int s_dyn_n, s_dyn_cap;
-TGfxVtxDyn *tgfx_dyn_alloc(int nv) {
-    if (nv <= 0) return NULL;
-    if (s_dyn_n + nv > s_dyn_cap) {
-        int nc = (s_dyn_n + nv) * 2;
-        TGfxVtxDyn *nd = (TGfxVtxDyn *)realloc(s_dyn, nc * sizeof(TGfxVtxDyn));
-        if (!nd) return NULL;
-        s_dyn = nd; s_dyn_cap = nc;
-    }
-    TGfxVtxDyn *p = &s_dyn[s_dyn_n];
-    s_dyn_n += nv;
-    return p;
-}
-void tgfx_dyn_draw(const TGfxVtxDyn *v, int nv, int prim) {
-    if (!s_prog || nv <= 0 || !v) return;
-    glBindVertexArray(s_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, s_dyn_vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(TGfxVtxDyn)), v, GL_STREAM_DRAW);
-    attribs_dyn();
-    GLenum mode = (prim == TGFX_PRIM_STRIP) ? GL_TRIANGLE_STRIP
-                 : (prim == TGFX_PRIM_QUADS) ? GL_TRIANGLES : GL_TRIANGLES;
-    if (prim == TGFX_PRIM_QUADS) {
-        /* expand quads to tris (skeleton: caller passes 4nv verts) */
-        glDrawArrays(GL_TRIANGLES, 0, nv);
-    } else {
-        glDrawArrays(mode, 0, nv);
-    }
-    glBindVertexArray(0);
-    s_dyn_n = 0;
-}
-void tgfx_draw_lines(const TGfxVtxDyn *v, int nv, float width_px) {
-    if (nv <= 0 || !v) return;
-    glLineWidth(width_px > 0 ? width_px : 1.0f);
-    tgfx_dyn_draw(v, nv, TGFX_PRIM_STRIP);   /* callers pass line-strip vertex pairs */
-}
-
 /* ============================ 2D ============================ */
 static int s_2d_w, s_2d_h;
 void tgfx_2d_begin(int w, int h) {
@@ -347,23 +310,8 @@ static void emit_quad(TGfxTex t, float x, float y, float w, float h,
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
 }
-void tgfx_2d_quad(TGfxTex t, float x, float y, float w, float h,
-                  float u0, float v0, float u1, float v1, const uint8_t rgba[4], TGfxRender rm) {
-    emit_quad(t, x, y, w, h, u0, v0, u1, v1, rgba, rm);
-}
 void tgfx_2d_fill(float x, float y, float w, float h, const uint8_t rgba[4], TGfxRender rm) {
     emit_quad(TGFX_NULL, x, y, w, h, 0, 0, 0, 0, rgba, rm);
 }
 void tgfx_2d_end(void) { /* batched immediately in the skeleton */ }
-void tgfx_fullscreen_tint(const uint8_t rgba[4]) {
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    tgfx_2d_begin(320, 240);
-    tgfx_2d_fill(0, 0, 320, 240, rgba, TGFX_RM_PASS_XLU_SURF_2D);
-}
-
-/* ============================ render targets / queries ============================ */
-TGfxRT tgfx_rt_create(int w, int h) { (void)w; (void)h; return TGFX_NULL; }
-void   tgfx_rt_bind(TGfxRT rt) { (void)rt; }
-TGfxTex tgfx_rt_texture(TGfxRT rt) { (void)rt; return TGFX_NULL; }
-int    tgfx_occlusion_visible(float sx, float sy, float depth) { (void)sx; (void)sy; (void)depth; return 1; }
 

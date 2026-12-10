@@ -6,8 +6,13 @@
 # script is that census: give it a native-only ELF (`make -f Makefile.3ds BUILD=build_3ds_native
 # all`, with the native-only TUROK_GBI_DL default) and it asserts
 #   (1) NO rasteriser symbol is linked   — the RSP/RDP emulation is what "Fast3D" names, and
-#   (2) the residue stays within the declared 12-function interface contract, so a NEW Fast3D
-#       dependency cannot be introduced silently. Report-only symbols are printed either way.
+#   (2) the residue stays within the declared 5-function interface contract (the frame lifecycle
+#       tgfx_frame.c provides), so a NEW Fast3D dependency cannot be introduced silently.
+#       Report-only symbols are printed either way.
+# Control (run it after changing this file): add one undeclared symbol to a copy of a passing ELF and
+# the gate must FAIL, e.g.
+#   arm-none-eabi-objcopy --add-symbol gfx_foo=.text:0,global,function turok.elf /tmp/ctl.elf
+#   tools/check_no_fast3d.sh /tmp/ctl.elf        # -> "UNDECLARED gfx_* symbols ... gfx_foo", exit 1
 #
 # Exit 0 = conjunct as defined by this gate holds; 1 = a violation (prints what);
 # 2 = the ELF is missing or the toolchain is not on PATH.
@@ -38,12 +43,12 @@ syms=$("$NM" --defined-only "$ELF" 2>/dev/null | awk '$2 ~ /^[TtWwBbDdRr]$/ {pri
 raster_pattern='gfx_sp_(vertex|modify_vertex|tri1|tri4|line3d|pop_matrix|movemem|moveword|texture|geometry_mode|extra_geometry_mode)|gfx_dp_|gfx_import_texture|gfx_texture_cache_lookup|gfx_generate_cc|gfx_lookup_or_create_shader|gb_material_snapshot|gfx_lerp_vtx|gfx_compute_depth_state'
 bad=$(printf '%s\n' "$syms" | grep -E "$raster_pattern" || true)
 
-# (2) The declared interface contract: what a state-only walker + the native path legitimately needs.
-# The 12-function contract, then the two things that are NOT Fast3D and never will be: the 3DS
+# (2) The declared interface contract: the frame lifecycle and the viewport/scissor conversion that
+# tgfx_frame.c provides. Then the two things that are NOT Fast3D and never will be: the 3DS
 # window manager (gfx_3ds_*) and the Citro3D backend (gfx_citro3d_*, including its shader blob), plus
-# the data words the native path and the capture path read. Anything else gfx_* is a new dependency.
-contract='gfx_run|gfx_start_frame|gfx_end_frame|gfx_init|gfx_set_framebuffer|gfx_set_mipmap_filter|gfx_copy_framebuffer|gfx_texture_cache_clear|gfx_texture_cache_delete|reset_texture_state|turok_gfx_scissor_rect|turok_gfx_viewport_rect'
-allowed="^($contract)$|^gfx_3ds$|^gfx_3ds_|^gfx_citro3d_|^gfx_current_|^gfx_msaa_level$|^gfx_framebuffers_enabled$|^gfx_yield_buf$"
+# the frame dimensions tgfx_frame.c keeps (gfx_current_*). Anything else gfx_* is a new dependency.
+contract='gfx_init|gfx_start_frame|gfx_end_frame|turok_gfx_scissor_rect|turok_gfx_viewport_rect'
+allowed="^($contract)$|^gfx_3ds$|^gfx_3ds_|^gfx_citro3d_|^gfx_current_|^gfx_yield_buf$"
 residue=$(printf '%s\n' "$syms" | grep -E "^($contract)$" || true)
 nres=$(printf '%s\n' "$residue" | grep -c . || true)
 outside=$(printf '%s\n' "$syms" | grep -E '^gfx_' | grep -vE "$allowed" || true)
@@ -63,5 +68,5 @@ if [ -n "$bad" ] || [ -n "$outside" ]; then
 	echo "check_no_fast3d: FAIL"
 	exit 1
 fi
-echo "check_no_fast3d: PASS — no rasteriser linked; residue matches the 12-function contract"
+echo "check_no_fast3d: PASS — no rasteriser linked; residue matches the 5-function contract"
 exit 0
