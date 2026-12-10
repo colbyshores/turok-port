@@ -1559,6 +1559,14 @@ int tgfx_mesh_near_state(TGfxMesh m, const float *mp) {
     return TGFX_NEAR_STRADDLE;
 }
 
+int tgfx_mesh_bounds(TGfxMesh m, float mn[3], float mx[3]) {
+    int i = (int)m - 1;
+    if (i < 0 || i >= s_nmesh || !s_meshes[i].used || s_meshes[i].nv <= 0) return 0;
+    memcpy(mn, s_meshes[i].mn, sizeof s_meshes[i].mn);
+    memcpy(mx, s_meshes[i].mx, sizeof s_meshes[i].mx);
+    return s_meshes[i].nv;
+}
+
 /* ==================== 3DS-2: material key -> TEV / blend / depth ====================
  *
  * The combiner fidelity earned on the PC leg (11/11 scenes, bad_pct 0.0000 %) is expressed in

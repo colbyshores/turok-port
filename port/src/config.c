@@ -158,6 +158,10 @@ int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, tu
  * unreachable on hardware — that was the actual 3DS-0 blocker (the seam itself compiles on 3DS because
  * PLATFORM_PORT is defined for both targets; the gate is `tgfx_native_draw_supported()`). */
 char  g_cfg_native[64]   = "0";      /* turok.cfg `native <mask>`; "0" = Fast3D everywhere */
+int   g_cfg_sectcull     = 1;        /* turok.dev.cfg `sectcull <0|1|2>` — the section frustum cull at native stage time
+                                        (tgfx_common.c turok_native_mesh_culled; exact, render-only): 0 = off (every section
+                                        is drawn, the behaviour before it), 1 = every mesh (default), 2 = meshes of more than 24
+                                        vertices only (the set the N64's gSPCullDisplayList covered). Never saved. */
 int   g_cfg_natcull      = 0;        /* turok.cfg `natcull <0|1|2>` — 3DS-6 A/B for the ONE divergence the
                                         native world arm still admits: Fast3D back-face culls in CLIP SPACE on the
                                         CPU (`gfx_pc.cpp:1911-1945`) and the native arm tells PICA CULL_NONE, so
@@ -599,6 +603,7 @@ static const CfgKey s_keys[] = {
     { "stereo_w",          CK_F4,   CC_DEV, 0, &g_cfg_stereo_w },
     /* native renderer levers */
     { "natcull",           CK_INT,  CC_DEV, 0, &g_cfg_natcull },
+    { "sectcull",          CK_CLAMP, CC_DEV, 0, &g_cfg_sectcull, 0, 2 },
     { "nativemip",         CK_BOOL, CC_DEV, 0, &g_cfg_nativemip },
     { "nativefog",         CK_INT,  CC_DEV, 0, &g_cfg_nativefog },
     { "nativefogpre",      CK_BOOL, CC_DEV, 0, &g_cfg_nativefogpre },
