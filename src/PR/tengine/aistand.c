@@ -19,7 +19,7 @@
 
 #ifdef WIN32
 #define RANDOM(n) (rand()%n)
-#define ANGLE_PI			3.14159265358979323846
+#define ANGLE_PI			3.14159265358979323846f
 #define ANGLE_DTOR(deg)	(deg*(ANGLE_PI/180))
 #endif
 
@@ -404,7 +404,7 @@ void AI_Standard_TeleportMoveSlow(CGameObjectInstance *pMe)
 	AI_Make_TeleportMoveSlow(pMe, turnang);
 
 	// increase teleport time
-	AI_GetDyn(pMe)->m_TeleportTime -= frame_increment*(1.0/FRAME_FPS);
+	AI_GetDyn(pMe)->m_TeleportTime -= frame_increment*(1.0f/FRAME_FPS);
 	if (    (AI_GetDyn(pMe)->m_TeleportTime < 0)
 		  || (dist <= AI_GetEA(pMe)->m_AttackRadius) )
 	{
@@ -1197,7 +1197,7 @@ void AI_Standard_Explosion(CGameObjectInstance *pMe)
 			if (AI_GetDyn(pMe)->m_vExplosion.y)
 				AI_GetVelocity(pMe)->y = max(5*SCALING_FACTOR*15, AI_GetDyn(pMe)->m_vExplosion.y);
 			else
-				AI_GetVelocity(pMe)->y = 0.0;
+				AI_GetVelocity(pMe)->y = 0.0f;
 
 			AI_GetVelocity(pMe)->z = AI_GetDyn(pMe)->m_vExplosion.z;
 		}
@@ -1974,7 +1974,7 @@ void AI_Standard_Flying(CGameObjectInstance *pMe, CGameObjectInstance *pDest)
 #define AI_ASSIST_TURN_SPEED			ANGLE_DTOR(2)
 
 #define AI_ASSIST_WTURN_SPEED			ANGLE_DTOR(4)
-#define AI_ASSIST_WALK_SPEED			ANGLE_DTOR(7.5)
+#define AI_ASSIST_WALK_SPEED			ANGLE_DTOR(7.5f)
 
 #define AI_ASSIST_RUN_SPEED			ANGLE_DTOR(15)
 #define AI_ASSIST_RTURN_SPEED			ANGLE_DTOR(10)
@@ -2019,11 +2019,11 @@ void AI_AssistRun(CGameObjectInstance *pMe)
 	switch(CGameObjectInstance__TypeFlag(pMe))
 	{
 		case AI_OBJECT_CHARACTER_HULK:
-			AssistFactor = 0.25 ;
+			AssistFactor = 0.25f ;
 			break;
 
 		case AI_OBJECT_CHARACTER_DIMETRODON:
-			AssistFactor = 0.0;
+			AssistFactor = 0.0f;
 			break;
 
 		default:
