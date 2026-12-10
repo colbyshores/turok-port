@@ -1751,6 +1751,86 @@ the STAGEHASH field hash and the trackers; `=2` prints counters only.
 - **Deps:** 36 for the tick calibration. **Size:** fable. Each step is its own commit with its own
   CMDLIST-GATE result; stop at the first step that fails the gate on hardware.
 
+### 37 as built — citro3d stays the record, the flush is replaced (branch `perf/p3-37-directcmd`, 2026-12-09)
+
+Appliance verdict pending at the time of writing: everything below is Mandarine and host proof.
+
+**What changed from the brief.** Steps 1 and 2 are as written. Step 3 keeps citro3d's setters. The native
+apply still calls `C3D_SetTexEnv`, `C3D_TexBind` and the effect setters, and `replayRange` still calls
+`C3D_SetViewport` / `C3D_SetScissor` (and the viewmodel's depth override), so citro3d's context remains the
+one record of GPU state (P2). What is gone is the flush: `tgfx_c3d_native_draw_arrays` (`tgfx_c3d.c`) reads
+the context's dirty flags and writes, in `C3Di_UpdateContext`'s order and from the context's own words, the
+blocks a native draw can have pending (viewport, scissor, effect, texture units and their status word,
+combiner stages), then the native uniforms, then the draw packets. Anything else pending (a program or
+render-target switch, the attribute or buffer record, the fog unit's registers, a uniform word of citro3d's
+own, a light environment, a fixed attribute) sends the whole draw to `C3D_DrawArrays`. That is two draws per
+frame in the scenes measured: the first native draw of the range and the first after the mid-frame depth
+clear.
+
+- **Why not direct writes at the setter sites.** The brief's hand-off (`C3D_DirtyTexEnv` for the six stages,
+  re-dirtying the uniform ranges when a native run ends) makes citro3d re-send those blocks before the next
+  compatibility draw. Master does not write them there, so CMDLIST-GATE's written-set test fails on that
+  draw, and a redundant TEV write is the quirk's trigger. Flushing from the record needs no hand-off: every
+  list is byte-identical to master's, not merely equivalent, and a HOME-menu return still finds a current
+  context for citro3d to restore.
+- **The bridge.** `C3D_Context` is private to the library and the library is built with short enums while
+  the game uses `-fno-short-enums`, so the game cannot include `internal.h`. `port/src/c3d_ctx_3ds.c` is a
+  game file compiled with the library's flags (`Makefile.3ds`); it exports the addresses of the fields the
+  encoder reads (`port/include/c3d_ctx.h`), the effect record as the eighteen parameter words of
+  `C3Di_EffectBind`, and compile-time asserts of the flag values against `internal.h`. `lib/citro3d` is not
+  touched. This is a second dependency on the exact vendored version, next to the eye-list replay.
+- **Uniforms.** `c3d_native_upload` writes the values into citro3d's public arrays (`C3D_FVUnif`,
+  `C3D_BoolUnifs`) without their dirty flags and keeps its own five-bit block mask. The draw writes the
+  dirty blocks as `C3D_UpdateUniforms` would (ascending registers, adjacent blocks joined into one run). On
+  a draw citro3d takes, the mask is turned into citro3d's dirty flags first, so its own scan merges them
+  with the program constants as before.
+- **The encoder is tables plus forced unrolling.** Register, mask and parameter count of every packet are in
+  `static const` tables (`s_pkt_*`, `s_hdr_*`, `s_draw_words`); `c3d_put` is always inlined with both loops
+  unrolled, so each block compiles to its stores. `tgfx_c3d_native_draw_arrays` is 1,872 bytes and replaces,
+  for 99 % of native draws, `DietUpdateContext` (6,820) + `C3Di_GdxUpdateUniforms` (1,700) in the loop.
+- **Also in these commits, exact and covered by the same gate:** the uniform shadows and the TEV signature
+  are compared with an inline word compare instead of `memcmp`; the MVP is composed in place in `C3D_FVUnif`
+  (and its dead zero fill removed); a native draw whose viewport and scissor equal the previous native
+  draw's queues the re-send without calling `C3D_SetViewport` again (four float conversions per call).
+- **Steps 1 and 2 alone are slower than master**: they still call `C3Di_UpdateContext`, which is the stock
+  update, not the diet's (static in `gdx_submit.c`). Only step 3 is a performance point.
+
+**Proof.** CMDLIST-GATE in Mandarine, base `1d519ab`, timedemo settings, `debug 1`, `nocensus 1`.
+- Standing frame 120 at warps 2000 / 6000 / 7999 / 4008 / 8491 (40 / 145 / 175 / 281 / 146 draws), mono and
+  stereo, after every step: `diff` IDENTICAL (byte-identical lists) and `data` IDENTICAL at all ten.
+- Step 3 also at fakeinput 7 frame 600 (7999 / 4008 / 6000, stereo), the title at frame 300 (stereo) and the
+  attract walk (fakeinput 11) at frame 900 (mono and stereo): IDENTICAL in `diff` and `data`.
+- Controls: two base dumps of one scene are byte-identical; step 3 built with `CMDDUMP_PERTURB=3` is
+  DIFFERENT (`TEXENV2_COLOR`, draw 0).
+- Builds without the dump instrument (mono there never opens the eye list, so the native shadows live across
+  frames): captures at frame 120 of warps 7999 / 2000 / 4008 in mono, and after a 1,500-frame fakeinput 7
+  walk at 7999 in mono and in stereo, are byte-identical to base's capture of the same frame.
+- Host: the loadable code and data segments of the `GFX=egl` binary are byte-identical to base's (the files
+  touched are 3DS-only), 3,000 frames run clean.
+- Size (`arm-none-eabi-size` text, base → steps 1 / 2 / 3): `tgfx_c3d.c.o` 41,589 → 41,845 / 42,698 /
+  43,950; `gfx_citro3d.cpp.o` 14,696 → 14,688 / 14,688 / 15,014; `c3d_ctx_3ds.c.o` 4 / 4 / 220;
+  `turok.elf` 883,004 → 883,260 / 884,108 / 885,916.
+
+**Emulated cost** (Mandarine's tick model follows the instruction count, not the caches: it ranks, it does
+not predict microseconds). Ticks per native draw at warp 7999 / 4008, stereo, standing, each of the three
+zones including about 180 ticks of probe overhead:
+
+| | viewport | apply | draw call | sum |
+|---|---|---|---|---|
+| base | 413 / 413 | 3,659 / 3,688 | 3,032 / 2,956 | 7,104 / 7,057 |
+| step 1 | 413 / 413 | 3,659 / 3,688 | 5,634 / 5,312 | 9,706 / 9,413 |
+| step 2 | 413 / 413 | 3,159 / 3,222 | 5,077 / 4,762 | 8,649 / 8,397 |
+| step 3 | 247 / 246 | 2,935 / 2,979 | 1,155 / 1,092 | 4,337 / 4,317 |
+
+What is left in the apply at step 3 (7999, same overhead per zone): `c3d_mat_apply` 1,001, the texture bind
+block 334, zeroing and filling the uv / light blocks 599, the MVP compose 544, bind + upload 1,022. None of it
+is citro3d any more.
+
+**Not built.** The brief's "encode the TEV block once per plan": `c3d_mat_apply` still builds each stage's
+signature from the plan's `C3dTevStage` (seventeen `int`s) on every draw. Storing the four signature words
+per stage in the pooled plan would remove most of its 1,001 ticks, at 96 bytes per plan, but every site that
+builds a plan would have to fill them; it belongs with a plan-record diet, not with the encoder.
+
 ### 40. CAP-ONCE — publish lights and build the MP once per matrix load
 
 - **Why:** `tgfx_native_stage_state` is 38–39 % of a section, and almost nine tenths of that is the light

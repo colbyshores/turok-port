@@ -2422,7 +2422,7 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m, int fog_al
              * PRIM (a lit section next to a tinted one), and a dedup that ignored it would silently keep
              * the previous draw's colour. */
             sig[4] = cval;
-            if (i >= s_applied_nstages || memcmp(sig, s_applied_env[i], sizeof sig) != 0) {
+            if (i >= s_applied_nstages || c3d_words_differ(sig, s_applied_env[i], 5)) {
                 C3D_TexEnv env;
                 C3D_TexEnvInit(&env);
 #ifdef TUROK_CMDDUMP_PERTURB
@@ -2972,6 +2972,71 @@ static void c3d_native_upload(const float uvx[3][4], const float tgv[2][4],
 #define C3D_HDR(reg, mask)  ((u32) GPUCMD_HEADER(0, (mask), (reg)))   /* GPUCMD_AddMaskedWrite */
 #define C3D_HDR_INC(reg)    ((u32) GPUCMD_HEADER(1, 0xF, (reg)))      /* GPUCMD_AddIncrementalWrites */
 
+/* A packet of the state tables below: its header and how many consecutive parameter words it takes. */
+typedef struct { u32 hdr; u32 n; } C3dPkt;
+
+/* Append the packets of `t`, their parameters taken in order from `par`, in GPUCMD_Add's layout:
+ * first parameter, header with (n - 1) in bits 20-27, the other parameters, and a zero pad word when
+ * n is even. Returns the next free word. Every call names a constant table and count, and both loops
+ * are unrolled, so a block compiles to its stores: the table is where the registers are written
+ * down, not something walked per draw. */
+static inline __attribute__((always_inline)) u32 *c3d_put(u32 *restrict p, const C3dPkt *t, const int npkt,
+                                                          const u32 *restrict par)
+{
+    int i;
+#pragma GCC unroll 16
+    for (i = 0; i < npkt; i++) {
+        const u32 n = t[i].n;
+        u32 k;
+        p[0] = par[0];
+        p[1] = t[i].hdr | ((n - 1) << 20);
+#pragma GCC unroll 8
+        for (k = 1; k < n; k++) p[1 + k] = par[k];
+        p += 1 + n;
+        if (!(n & 1)) *p++ = 0;
+        par += n;
+    }
+    return p;
+}
+
+/* The state blocks of C3Di_UpdateContext (lib/citro3d/source/base.c) a native draw can have pending,
+ * each as the packets citro3d's bind function writes for it. */
+/* viewport: GPUCMD_AddIncrementalWrites(GPUREG_VIEWPORT_WIDTH, ctx->viewport, 4) + GPUREG_VIEWPORT_XY */
+static const C3dPkt s_pkt_viewport[2] = {
+    { C3D_HDR_INC(GPUREG_VIEWPORT_WIDTH), 4 }, { C3D_HDR(GPUREG_VIEWPORT_XY, 0xF), 1 },
+};
+/* scissor: GPUCMD_AddIncrementalWrites(GPUREG_SCISSORTEST_MODE, ctx->scissor, 3) */
+static const C3dPkt s_pkt_scissor[1] = { { C3D_HDR_INC(GPUREG_SCISSORTEST_MODE), 3 } };
+/* C3Di_EffectBind (effect.c); the parameters come from c3d_ctx_effect_params in the same order */
+static const C3dPkt s_pkt_effect[14] = {
+    { C3D_HDR(GPUREG_DEPTHMAP_ENABLE, 0xF), 1 },   { C3D_HDR(GPUREG_FACECULLING_CONFIG, 0xF), 1 },
+    { C3D_HDR_INC(GPUREG_DEPTHMAP_SCALE), 2 },     { C3D_HDR_INC(GPUREG_FRAGOP_ALPHA_TEST), 4 },
+    { C3D_HDR(GPUREG_GAS_DELTAZ_DEPTH, 0x8), 1 },  { C3D_HDR(GPUREG_BLEND_COLOR, 0xF), 1 },
+    { C3D_HDR(GPUREG_BLEND_FUNC, 0xF), 1 },        { C3D_HDR(GPUREG_LOGIC_OP, 0xF), 1 },
+    { C3D_HDR(GPUREG_COLOR_OPERATION, 7), 1 },     { C3D_HDR(GPUREG_FRAGOP_SHADOW, 0xF), 1 },
+    { C3D_HDR(GPUREG_EARLYDEPTH_TEST1, 1), 1 },    { C3D_HDR(GPUREG_EARLYDEPTH_TEST2, 0xF), 1 },
+    { C3D_HDR(GPUREG_EARLYDEPTH_FUNC, 1), 1 },     { C3D_HDR(GPUREG_EARLYDEPTH_DATA, 0x7), 1 },
+};
+/* The per-unit and per-stage blocks have one shape each and differ in their registers only, so
+ * their tables hold the headers (parameter count included) and the shape is written out once. */
+#define C3D_HDR_INC_N(reg, n)  (C3D_HDR_INC(reg) | (((n) - 1u) << 20))
+/* C3Di_SetTex (texture.c), a 2-D texture: border colour, dimensions, parameters, LOD and address as
+ * five incremental writes, then the format */
+static const u32 s_hdr_tex[3][2] = {
+    { C3D_HDR_INC_N(GPUREG_TEXUNIT0_BORDER_COLOR, 5), C3D_HDR(GPUREG_TEXUNIT0_TYPE, 0xF) },
+    { C3D_HDR_INC_N(GPUREG_TEXUNIT1_BORDER_COLOR, 5), C3D_HDR(GPUREG_TEXUNIT1_TYPE, 0xF) },
+    { C3D_HDR_INC_N(GPUREG_TEXUNIT2_BORDER_COLOR, 5), C3D_HDR(GPUREG_TEXUNIT2_TYPE, 0xF) },
+};
+/* C3Di_TexEnvBind (texenv.c): a stage's five words; stages 4 and 5 sit two register blocks further up */
+static const u32 s_hdr_texenv[6] = {
+    C3D_HDR_INC_N(GPUREG_TEXENV0_SOURCE, 5), C3D_HDR_INC_N(GPUREG_TEXENV1_SOURCE, 5),
+    C3D_HDR_INC_N(GPUREG_TEXENV2_SOURCE, 5), C3D_HDR_INC_N(GPUREG_TEXENV3_SOURCE, 5),
+    C3D_HDR_INC_N(GPUREG_TEXENV4_SOURCE, 5), C3D_HDR_INC_N(GPUREG_TEXENV5_SOURCE, 5),
+};
+/* Words the blocks come to when every one is pending: viewport 8, scissor 4, effect 34, three texture
+ * units of 8, the texture-status block's three single writes, six stages of 6. */
+enum { C3D_STATE_MAX_WORDS = 8 + 4 + 34 + 3 * 8 + 3 * 2 + 6 * 6 };
+
 /* C3D_DrawArrays' own packets (lib/citro3d/source/drawArrays.c, after its C3Di_UpdateContext call):
  * eleven single-parameter writes, as (parameter, header) pairs. The vertex count and the first
  * vertex are patched into the copy. */
@@ -2989,9 +3054,6 @@ static const u32 s_draw_words[C3D_DRAW_WORDS] = {
     0,             C3D_HDR(GPUREG_GEOSTAGE_CONFIG2, 1),      /* array drawing mode off */
     1,             C3D_HDR(GPUREG_VTX_FUNC, 0xF),            /* clear the post-vertex cache */
 };
-
-/* citro3d internal (lib/citro3d/source/base.c): emit every pending state block without a draw. */
-void C3Di_UpdateContext(void);
 
 /* The dirty native uniforms, as C3D_UpdateUniforms(GPU_VERTEX_SHADER) writes them
  * (lib/citro3d/source/uniforms.c): per run of consecutive dirty registers one
@@ -3051,39 +3113,149 @@ static __attribute__((noinline)) void c3d_unif_to_citro(void)
     if (m & (1u << C3D_UB_BOOL)) C3D_BoolUnifsDirty[GPU_VERTEX_SHADER] = true;
 }
 
-/* C3D_DrawArrays(GPU_TRIANGLES, first, count) for a native draw: citro3d flushes its pending state,
- * the native uniforms follow (they are the last thing a context update writes), then the draw
- * packets are copied from the table. C3D_DrawArrays also marks the context "draw used";
- * C3Di_SplitFrame and a render-target switch read that mark to flush the framebuffer caches, so it
- * is set here the same way.
- *
- * When citro3d has uniform words of its own to write, the draw is citro3d's: a program bind queues
- * the program's constants and the bool register (C3Di_LoadShaderUniforms sets C3D_BoolUnifsDirty on
- * every bind, which is the test below), and the compatibility program's transform shares registers
- * with the native MVP. That is the first native draw after any compatibility draw and the first of
- * every replayed range; citro3d then merges the native blocks into its own runs as it always did.
- * Nothing else writes a citro3d uniform between two native draws: tgfx_c3d_native_eye's callers
- * flush it with C3Di_UpdateContext or start a range.
- * The draw is also citro3d's within a draw's worth of the end of the command buffer, so that a full
- * buffer is met by GPUCMD_Add's own test. */
+/* The pending state blocks of citro3d's context, written as C3Di_UpdateContext writes them and in
+ * its order: viewport, scissor, effect, texture units and their status, combiner stages. `*pf` is the
+ * context's flag word; the served bits are cleared in it. citro3d's setters stay the record of this
+ * state (the native apply and the replay still call them); only the flush is here.
+ * Returns the next free word, or NULL, with nothing changed, when a unit to be re-sent holds a
+ * texture that is not 2-D (C3Di_SetTex writes six addresses for a cube): that draw is citro3d's. */
+static inline u32 *c3d_state_emit(u32 *restrict p, u32 *pf)
+{
+    const C3dCtx *const cx = &g_c3d_ctx;
+    u32 f = *pf;
+    int i;
+    if (f & C3DCTX_F_VIEWPORT) p = c3d_put(p, s_pkt_viewport, 2, cx->viewport);
+    if (f & C3DCTX_F_SCISSOR)  p = c3d_put(p, s_pkt_scissor, 1, cx->scissor);
+    if (f & C3DCTX_F_EFFECT) {
+        u32 fx[C3DCTX_FX_PARAMS];
+        c3d_ctx_effect_params(fx);
+        p = c3d_put(p, s_pkt_effect, 14, fx);
+    }
+    if (f & C3DCTX_F_TEXALL) {
+        u32 units = 0, cfg;
+        for (i = 0; i < 3; i++) {
+            C3D_Tex *const t = cx->tex[i];
+            if (!t) continue;
+            units |= BIT(i);
+            if (f & (C3DCTX_F_TEX0 << i)) {
+                if (C3D_TexGetType(t) != GPU_TEX_2D) return NULL;
+                p[0] = t->border;
+                p[1] = s_hdr_tex[i][0];
+                p[2] = t->dim;
+                p[3] = t->param;
+                p[4] = t->lodParam;
+                p[5] = osConvertVirtToPhys(t->data) >> 3;
+                p[6] = t->fmt;
+                p[7] = s_hdr_tex[i][1];
+                p += 8;
+            }
+        }
+        /* Enable the bound units and ask for a texture-cache clear, as base.c does; the clear goes
+         * out after the unit configuration, and the record keeps the word without the request. */
+        cfg = (*cx->texConfig & ~(7u | BIT(16))) | units;
+        *cx->texConfig = cfg;
+        p[0] = cfg | BIT(16);
+        p[1] = C3D_HDR(GPUREG_TEXUNIT_CONFIG, 0xB);
+        p[2] = BIT(16);
+        p[3] = C3D_HDR(GPUREG_TEXUNIT_CONFIG, 0x4);
+        p[4] = *cx->texShadow;
+        p[5] = C3D_HDR(GPUREG_TEXUNIT0_SHADOW, 0xF);
+        p += 6;
+    } else if (f & C3DCTX_F_TEXSTATUS) {
+        /* The status block alone: the unit word, the cache clear if the record asks for one, the shadow word. */
+        const u32 cfg = *cx->texConfig;
+        p[0] = cfg;
+        p[1] = C3D_HDR(GPUREG_TEXUNIT_CONFIG, 0xB);
+        p += 2;
+        if (cfg & BIT(16)) {
+            *cx->texConfig = cfg & ~BIT(16);
+            p[0] = BIT(16);
+            p[1] = C3D_HDR(GPUREG_TEXUNIT_CONFIG, 0x4);
+            p += 2;
+        }
+        p[0] = *cx->texShadow;
+        p[1] = C3D_HDR(GPUREG_TEXUNIT0_SHADOW, 0xF);
+        p += 2;
+    }
+    if (f & C3DCTX_F_TEXENVALL)
+        for (i = 0; i < 6; i++)
+            if (f & (C3DCTX_F_TEXENV0 << i)) {
+                const u32 *const e = (const u32 *) &cx->texEnv[i];
+                p[0] = e[0];
+                p[1] = s_hdr_texenv[i];
+                p[2] = e[1];
+                p[3] = e[2];
+                p[4] = e[3];
+                p[5] = e[4];
+                p += 6;
+            }
+    *pf = f & ~(C3DCTX_F_VIEWPORT | C3DCTX_F_SCISSOR | C3DCTX_F_EFFECT | C3DCTX_F_TEXALL
+                | C3DCTX_F_TEXSTATUS | C3DCTX_F_TEXENVALL);
+    return p;
+}
+
+/* Every flag C3Di_UpdateContext acts on that c3d_state_emit does not serve means the draw is
+ * citro3d's: a render-target or program switch, the attribute or buffer record, the fog unit's
+ * registers, procedural textures, gas, the light environment. */
+#define C3D_NAT_FLAGS (C3DCTX_F_ACTIVE | C3DCTX_F_DRAWUSED | C3DCTX_F_VIEWPORT | C3DCTX_F_SCISSOR | C3DCTX_F_EFFECT \
+                       | C3DCTX_F_TEXALL | C3DCTX_F_TEXSTATUS | C3DCTX_F_TEXENVALL | C3DCTX_F_FOGLUT)
+
+/* Can this draw's context update be written here? Only when everything citro3d has pending is one
+ * of the blocks above and the native uniforms. The tests follow C3Di_UpdateContext line by line:
+ *  - a flag outside C3D_NAT_FLAGS;
+ *  - a queued fog table while the fog unit is on (with the unit off citro3d leaves it queued), or
+ *    the unit in gas mode, which citro3d updates on every draw;
+ *  - a bound light environment (updated on every draw) or a dirty fixed attribute;
+ *  - uniform words of citro3d's own: a program bind queues the program's constants and the bool
+ *    register (C3Di_LoadShaderUniforms sets C3D_BoolUnifsDirty on every bind, which is the test),
+ *    and the compatibility program's transform shares registers with the native MVP. That is the
+ *    first native draw after any compatibility draw and the first of every replayed range; citro3d
+ *    then merges the native blocks into its own runs as it always did. Nothing else writes a
+ *    citro3d uniform between two native draws: tgfx_c3d_native_eye's callers flush it with
+ *    C3Di_UpdateContext or start a range;
+ *  - less than a draw's worth of room in the command buffer, so that a full buffer is met by
+ *    GPUCMD_Add's own test. */
+static inline int c3d_draw_is_native(u32 f)
+{
+    const C3dCtx *const cx = &g_c3d_ctx;
+    const u32 fog = *cx->texEnvBuf & 7;
+    if (f & ~(u32) C3D_NAT_FLAGS) return 0;
+    if (fog == GPU_GAS || ((f & C3DCTX_F_FOGLUT) && fog != GPU_NO_FOG)) return 0;
+    if (*cx->lightEnv || *cx->fixedAttribDirty) return 0;
+    if (C3D_BoolUnifsDirty[GPU_VERTEX_SHADER]) return 0;
+    if (!gpuCmdBuf || gpuCmdBufOffset + C3D_STATE_MAX_WORDS + C3D_UNIF_MAX_WORDS + C3D_DRAW_WORDS > gpuCmdBufSize)
+        return 0;
+    return 1;
+}
+
+/* C3D_DrawArrays(GPU_TRIANGLES, first, count) for a native draw. What citro3d's context update would
+ * write for this draw is written here from citro3d's own record, in its order - the pending state
+ * blocks, then the native uniforms (the last thing a context update writes) - followed by the draw
+ * packets from the table. No dirty-flag scan, no GPUCMD_Add call chain. C3D_DrawArrays also marks
+ * the context "draw used"; C3Di_SplitFrame and a render-target switch read that mark to flush the
+ * framebuffer caches, so it is set here the same way.
+ * A draw c3d_draw_is_native or c3d_state_emit refuses goes to citro3d whole, native uniforms
+ * included: nothing has been written or changed for it at that point. */
 void tgfx_c3d_native_draw_arrays(uint32_t first, uint32_t count)
 {
-    u32 *p;
-    int k;
-    if (!C3D_BoolUnifsDirty[GPU_VERTEX_SHADER]) {
-        C3Di_UpdateContext();
-        if (gpuCmdBufOffset + C3D_UNIF_MAX_WORDS + C3D_DRAW_WORDS <= gpuCmdBufSize) {
-            p = c3d_unif_emit(&gpuCmdBuf[gpuCmdBufOffset]);
-            for (k = 0; k < C3D_DRAW_WORDS; k++) p[k] = s_draw_words[k];
-            p[C3D_DRAW_W_COUNT] = count;
-            p[C3D_DRAW_W_FIRST] = first;
-            gpuCmdBufOffset = (u32) (p + C3D_DRAW_WORDS - gpuCmdBuf);
-            *g_c3d_ctx.flags |= C3DCTX_F_DRAWUSED;
-            return;
-        }
+    u32 f = *g_c3d_ctx.flags;
+    u32 *p = NULL;
+    if (c3d_draw_is_native(f)) p = c3d_state_emit(&gpuCmdBuf[gpuCmdBufOffset], &f);
+    if (!p) {
+        c3d_unif_to_citro();
+        C3D_DrawArrays(GPU_TRIANGLES, (int) first, (int) count);
+        return;
     }
-    c3d_unif_to_citro();
-    C3D_DrawArrays(GPU_TRIANGLES, (int) first, (int) count);
+    p = c3d_unif_emit(p);
+    {   u32 *restrict d = p;
+        int k;
+#pragma GCC unroll 22
+        for (k = 0; k < C3D_DRAW_WORDS; k++) d[k] = s_draw_words[k];
+        d[C3D_DRAW_W_COUNT] = count;
+        d[C3D_DRAW_W_FIRST] = first;
+    }
+    gpuCmdBufOffset = (u32) (p + C3D_DRAW_WORDS - gpuCmdBuf);
+    *g_c3d_ctx.flags = f | C3DCTX_F_DRAWUSED;
 }
 
 /* Set the per-eye clip-y delta the shader adds to 3-D draws: y += dz * z + dw * w. Zero for the left
