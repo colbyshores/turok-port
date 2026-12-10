@@ -649,10 +649,10 @@ static void _rampAdvance(s32 *t, s32 *rate, s32 tgt, s32 n)
 /* The voice's four gains for envelope levels `volL`/`volR` (k_envmixer's dry/wet gain stage). */
 static void _voiceGains(s32 dry, s32 wet, s32 volL, s32 volR, TurokVoiceMix *m)
 {
-    m->front[0] = (float)((volL * dry + 0x4000) >> 15) * (1.0f / 32768.0f);
-    m->front[1] = (float)((volR * dry + 0x4000) >> 15) * (1.0f / 32768.0f);
-    m->aux[0]   = (float)((volL * wet + 0x4000) >> 15) * (1.0f / 32768.0f);
-    m->aux[1]   = (float)((volR * wet + 0x4000) >> 15) * (1.0f / 32768.0f);
+    m->front[0] = (s16)((volL * dry + 0x4000) >> 15);
+    m->front[1] = (s16)((volR * dry + 0x4000) >> 15);
+    m->aux[0]   = (s16)((volL * wet + 0x4000) >> 15);
+    m->aux[1]   = (s16)((volR * wet + 0x4000) >> 15);
 }
 
 /* The voice's sample rate: the resampler's pitch ratio, clipped and quantized as alResamplePull does. */
