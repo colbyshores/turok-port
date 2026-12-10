@@ -129,17 +129,17 @@ ALMicroTime _sndpNextEvent(ALSndPlayer *sndp)
  * posted since its last call in one go, every frameTime. When the game runs
  * more ticks than that between two handler calls (an unpaced host run: dozens
  * per synth frame), those posts fill the queue and alEvtqPostEvent drops the
- * rest - a stop among them leaves a looping sound playing. Most of them change
- * nothing: a parameter post matters only until the next post of the same
- * parameter for the same sound, and a stop after a stop (a play after a play)
- * of the same sound finds it already stopped (playing) and returns. So when
- * the free list is empty such a post is taken off the queue, or not made, to
- * make room. The handler's own posts (decay, stop, end) come here too: the
- * event a handler call starts with was taken off the queue at the end of the
- * previous call, and the game may have used its item since, so the end a stop
- * posts could be dropped - and a sound left stopping for ever. With a free item
- * nothing changes, so paced play, which never fills the queue, behaves exactly
- * as before.
+ * rest - a stop among them leaves a looping sound playing. So on a full queue
+ * _sndpReclaim makes room: it keeps only the newest post of each parameter of
+ * a sound, and drops a play or stop repeating the sound's last one (it would
+ * find the sound already in that state). Sound states and the voices' last
+ * values match a big queue (tools/test_evtq_diff.c); it is not strictly a
+ * no-op, though: the envelope mixer does not restart its ramp on a pan or fx
+ * update (env.c), so a skipped one can move where a running ramp (a volume
+ * post's: 1 ms) goes on from - only on a full queue, where posts were lost.
+ * The handler's posts come here too (the game may have used the item of the
+ * event it holds), but with nothing to reclaim one is still dropped (an end:
+ * the sound stays stopping). With a free item, paced play is as before.
  */
 void __sndpPostEvent(ALSndPlayer *sndp, ALSndpEvent *evt, ALMicroTime delta)
 {
@@ -182,14 +182,14 @@ static s32 _sndpParamSlot(s16 type)
  * comes last. Going forward, per sound:
  *   param[slot] - its latest parameter event of that kind since the last event
  *                 that reads the parameters (a play, a stop, a decay, an end);
- *                 a later one of the same kind replaces it, so it is freed;
+ *                 a later one of the same kind supersedes it: freed (newest kept);
  *   last        - the last play or stop seen (or -1): a play after a play, or a
  *                 stop after a stop, with only parameters between them, finds
  *                 the sound already in the state it asks for and does nothing,
  *                 so it is freed (or, being `next`, not posted) and it does not
  *                 count as reading the parameters.
- * Returns 1 if an item was freed, 2 if `next` changes nothing, 0 otherwise. The
- * API event (no sound) is never touched.
+ * Returns 1 if an item was freed, 2 if `next` is a redundant play or stop, 0
+ * otherwise (the post is then dropped). The API event (no sound) is untouched.
  */
 static s32 _sndpReclaim(ALSndPlayer *sndp, ALSndpEvent *next)
 {
