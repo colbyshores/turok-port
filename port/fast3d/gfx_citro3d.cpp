@@ -69,7 +69,8 @@ extern "C" void tgfx_c3d_program_note_compat(void); // ... native-program owners
 extern "C" int  tgfx_c3d_program_is_native(void);   // ... native-program ownership: current selection
 extern "C" int  tgfx_c3d_native_list_begin(void);   // ... drop every native shadow + select native (eye list)
 extern "C" void tgfx_c3d_native_eye(float dz, float dw); // ... the shader's per-eye clip-y delta
-// citro3d internal (base.c, citro3d 1.7.1): emit every pending state block without a draw. The eye list
+// citro3d internal (lib/citro3d/source/base.c, vendored 1.7.1: see its PROVENANCE.md before changing the
+// library): emit every pending state block without a draw. The eye list
 // needs it to put the per-eye target and eye delta in front of a list boundary.
 extern "C" void C3Di_UpdateContext(void);
 extern "C" int g_cfg_c3ddiet;                      // config.c — turok.cfg `c3ddiet`: mode word of the citro3d submission diet

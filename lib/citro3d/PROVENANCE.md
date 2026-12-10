@@ -78,3 +78,12 @@ cannot be reported as a state mismatch. The rule that the queue itself is never 
 `source/gdx_submit.c` was derived mechanically from the sibling's 1,387-line file (line ranges kept
 or dropped, one rewritten function, `VerifyOne`); the scan header passes the sibling's host test
 (`port/3ds/test/gdx3ds_c3d_scan_host_tests.c`, 205,682 checks).
+
+## What depends on this exact version
+
+The right-eye command-list replay (`port/fast3d/gfx_citro3d.cpp`, eyeListOpen/eyeListClose) calls the
+internal `C3Di_UpdateContext` and relies on what it flushes, which is not public API. It was verified on
+this tree (an Old 3DS left/right capture A/B). Any change to `lib/citro3d` (an upstream bump or a local
+edit) needs that A/B again before it ships. The installed devkitPro package is not linked, so its
+version does not matter.
+
