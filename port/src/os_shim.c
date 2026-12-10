@@ -126,6 +126,14 @@ static void port_sleep_ns(long ns) { if (ns > 0) svcSleepThread((long long)ns); 
 static void port_sleep_ns(long ns) { if (ns > 0) { struct timespec d = {0, ns}; nanosleep(&d, NULL); } }
 #endif
 
+/* PORT: nanoseconds from `then` to `now`, in 64 bits. A 32-bit `long` (3DS, and the -m32 host) holds
+ * only 2.147 s of nanoseconds: a longer gap wrapped negative, so a pacing cap read it as "early" and
+ * slept up to 2 s more (a level reload then took exactly 4.33 s), and the tick gate held the logic. */
+static long long port_elapsed_ns(const struct timespec *now, const struct timespec *then)
+{
+    return (long long)(now->tv_sec - then->tv_sec) * 1000000000LL + (now->tv_nsec - then->tv_nsec);
+}
+
 /* PORT: render-side interpolation factor (0..1) — how far the current real time is from the last
  * logic tick toward the next. CEngineApp__UpdateGAME renders the player at lerp(prev,cur,alpha) so
  * motion is smooth at the 60fps render rate despite the 30Hz logic. 0 when TUROK_TICK_FPS=0. */
@@ -178,7 +186,7 @@ float turok_render_alpha(void)
 #endif
     if (g_tick_interval_ns <= 0 || g_tick_last.tv_sec == 0) return 0.0f;
     struct timespec now; port_mono(&now);
-    long el = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
+    long long el = port_elapsed_ns(&now, &g_tick_last);
     float a = (float)el / (float)g_tick_interval_ns;
     return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
 }
@@ -201,8 +209,8 @@ s32 osRecvMesg(OSMesgQueue *mq, OSMesg *msg, s32 flag)
                 struct timespec now; port_mono(&now);
                 if (last.tv_sec) {
                     long tgt = 1000000000L / s_fps;
-                    long el = (now.tv_sec - last.tv_sec) * 1000000000L + (now.tv_nsec - last.tv_nsec);
-                    if (el < tgt) { port_sleep_ns(tgt - el);
+                    long long el = port_elapsed_ns(&now, &last);
+                    if (el < tgt) { port_sleep_ns((long)(tgt - el));
                                     port_mono(&now); }
                 }
                 last = now;
@@ -351,10 +359,10 @@ void osViSwapBuffer(void *frameBuf)
             struct timespec now; port_mono(&now);
             if (plast.tv_sec) {
                 long tgt = 1000000000L / s_pfps;
-                long el = (now.tv_sec - plast.tv_sec) * 1000000000L + (now.tv_nsec - plast.tv_nsec);
+                long long el = port_elapsed_ns(&now, &plast);
                 if (el < tgt) {
                     HWI_ZONE_BEGIN(pace);
-                    port_sleep_ns(tgt - el);
+                    port_sleep_ns((long)(tgt - el));
                     HWI_ZONE_END(pace);
                     port_mono(&now);
                 }
@@ -403,7 +411,7 @@ void osViSwapBuffer(void *frameBuf)
             struct timespec now; port_mono(&now);
             if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick_next = 1; }
             else {
-                long el = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
+                long long el = port_elapsed_ns(&now, &g_tick_last);
                 if (el >= g_tick_interval_ns) {
                     g_turok_logic_tick_next = 1;
                     /* PHASE-ACCUMULATE: advance the tick time by exactly one interval, NOT to 'now'.
@@ -416,7 +424,7 @@ void osViSwapBuffer(void *frameBuf)
                     while (g_tick_last.tv_nsec >= 1000000000L) { g_tick_last.tv_nsec -= 1000000000L; g_tick_last.tv_sec++; }
                     /* If a slow frame left us a whole interval behind, don't bank a backlog (we run at most
                      * one logic tick per present) — snap forward so we don't fast-forward to "catch up". */
-                    { long beh = (now.tv_sec - g_tick_last.tv_sec) * 1000000000L + (now.tv_nsec - g_tick_last.tv_nsec);
+                    { long long beh = port_elapsed_ns(&now, &g_tick_last);
                       if (beh >= g_tick_interval_ns) g_tick_last = now; }
                 } else g_turok_logic_tick_next = 0;
             }
