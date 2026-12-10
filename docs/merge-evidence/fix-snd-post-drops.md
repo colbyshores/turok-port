@@ -29,8 +29,9 @@ against 60 synth frames/s), but N ticks' worth when the game runs N ticks per sy
 libultra only reports `ERR_ALEVENTNOFREE` under `_DEBUG`).
 
 Queue contents at the first unpaced drop (warp 4002, fake input 5, scratch dump): 506 leading delta-0 items,
-almost all for one sound, repeating `STOP, PITCH, FX, PAN, VOL` - one block per tick. Every one of them
-after the first stop changes nothing.
+almost all for one sound, repeating `STOP, PITCH, FX, PAN, VOL` - one block per tick. After the first stop,
+only the newest post of each parameter matters to the sound's state (see section 7 for the one pan/fx
+caveat).
 
 A second, smaller hole: the event a handler call starts with was taken off the queue at the end of the
 previous call. If that event is a timed stop (posted by a decay) and the game has filled the queue in
@@ -51,13 +52,18 @@ values instead of losing posts.
   FXMix/Play/PlayAt/Stop` and the handler's own decay, stop and end posts. With a free item it is the old
   `alEvtqPostEvent` call. With none, `_sndpReclaim` walks the leading delta-0 run (the posts the handler
   has not taken; they fire at once, in order, and a delta-0 post goes at their end) and frees one item that
-  changes nothing:
+  a later post supersedes (the newest value of each parameter is kept):
   - a parameter event (pan, volume, pitch, fx mix) followed by a later one of the same kind for the same
     sound, with no play, stop, decay or end for that sound between them (those read the parameters);
   - a stop after a stop (a play after a play) of the same sound with only parameters between: the handler
     finds the sound already stopped (playing) and returns. If the post being made is such an event it is
     not posted.
-  If nothing qualifies the post is dropped as before, and counted. The API event (no sound) is never touched,
+  If nothing qualifies the post is dropped as before, and counted. Keeping only the newest pan or fx mix is
+  not strictly a no-op at the synthesizer: the envelope mixer does not reset its ramp position on a pan or
+  fx update (`env.c` `AL_FILTER_SET_PAN`/`SET_FXAMT`: `e->delta` is reset only by a volume update), so each
+  update re-estimates the running volume ramp, and a skipped one can change where that ramp (usually a
+  volume post's 1 ms ramp) goes on from. That happens only on a full queue, where the old code lost the
+  post entirely. Volume updates at the same instant match (a volume update resets the ramp position). The API event (no sound) is never touched,
   so the 24804ad invariant holds. Cost: O(queue) only on a full queue.
 - `event.c`: `g_alEvtqPosts`, `g_alEvtqDropped` (`PLATFORM_PORT`); `sndplayer.c`: `g_alSndpCoalesced`.
 - `port/src/audio.c` (host): the posts each synth frame found (peak), a one-time stderr warning at the first
@@ -174,3 +180,76 @@ line every 5 s: fps 30 / tick 0: peak max 58 posts per BUILD (of 512), merged 0,
 fps 60 / tick 30: peak max 58, merged 0, dropped 0, SOAK_OK. (The first appliance attempt on fc94d0c showed
 nothing because the `evtq=` field sat past the 160-character log line cap; 2ccca1d moved it to its own
 line.)
+
+## 7. Differential test (gate follow-up, 2026-12-10)
+
+The merge gate (`reverse-pr-merge-master-20261210-070158`, UNCERTAIN) asked for execution evidence that
+the reclaim path changes nothing a big queue would not. Branch `test/snd-evtq-diff`.
+
+**Existing test** (`TMPDIR=... sh tools/test_evtq.sh` on master `aaf5c5c`):
+`test_evtq: PASS (3 players, 200 rounds each, up to 24 posts into a 8-item queue; sound player coalescing:
+5386 coalesced, 3245 dropped)`.
+
+**New: `tools/test_evtq_diff.c`**, built and run by `test_evtq.sh` after `test_evtq`. Two `ALSndPlayer`s get
+the same seeded call sequence, one with a 2048-item queue (never fills) and one with 12-128 items (fills over
+and over). Calls: the game's per-tick block (a play every tick while it wants the sound started and it is
+stopped, or a stop every tick while it wants it stopped, then pitch/fx/pan/volume; what it wants changes
+now and then) plus, 1 call in 16, any other API call: play, play-at (delta 0 or timed), stop, a single
+parameter, priority, allocate/deallocate, including a slot with no sound. Envelopes have zero, short or long
+attack, decay (or looped, -1) and release, and pitches include 0 and 1e-5 (clamped), so decays, timed
+stops, ends and immediate stops land among the posts, and sounds really play. The `alSyn*` functions are
+recording stubs; nothing is flushed. Bursts between handler calls: 0-3, 0-15, up to 2x or up to 6x the
+small queue. After every handler call both players must agree on the return value, `curTime`,
+`nextDelta`, `nextEvent`, every queue item (order, delta, type, sound, value), every `ALSoundState` field
+and `target`, the voice alloc/start/stop/free calls of that call in order (each with the voice's setter
+values at that moment), and each voice's last pan, volume (and ramp time), pitch and fx mix. The number of
+pan/vol/pitch/fx calls is not compared (a superseded post makes none). A trial ends at the first true drop
+(`g_alEvtqDropped` rises), which is outside the no-op claim. Seeds are the trial numbers; deterministic.
+
+Result, unmutated (`test_evtq.sh`, ~28 s):
+
+```
+test_evtq_diff: PASS (1000 trials, 180275 handler calls compared; 988 trials filled the small queue,
+21917677 coalesced, 459 ended at a true drop, 6 of them a handler post; 29932 voices started, 26744 stopped)
+```
+
+and 3000 trials (537336 handler calls, 64880702 coalesced, 86923 voices started): PASS. **No real bug
+found**: the reclaim path leaves everything the comparison sees as a big queue would.
+
+**Mutants** (each applied to `sndplayer.c`, differential run alone, then reverted; it stops after 3 failing
+trials):
+
+| mutant | result | first failure |
+|---|---|---|
+| (a) `last[i] == e->common.type` -> `last[i] != -1` (a stop after a play is dropped) | FAIL | trial 1 (6 sounds, 43 items), call 2: handler returned 3632 vs 16000 |
+| (b) `drop = param[slot][i]` -> `drop = item` (keeps the older value) | FAIL | trial 2 (3 sounds, 117 items), call 2: handler returned 3658 vs 2775 |
+| (c) delete the `param[k][i] = 0` reset (a parameter before a play/stop is superseded by one after it) | FAIL | trial 1, call 2: handler returned 3632 vs 2724 (pitch read by the play's decay time) |
+| (d) pass `next` for timed posts too (`_sndpReclaim(sndp, evt)`) | FAIL | trial 1348, call 3: handler returned 675 vs 1032 |
+| (e) scan past the leading delta-0 run | FAIL | trial 275, call 0: queue item 1 delta 661 PLAY vs 19595 DECAY |
+| (f) reset `param` only on a play or stop, not on a decay or end | PASS (3000 trials) | equivalent: see below |
+
+The existing `test_evtq` also fails (a), (b) and (c) (checks 9, 5 and 6). (f) cannot be seen: a decay or
+end is in the leading run only at its head (a timed event due at the same instant as the held event, with
+the game's posts behind it) or at its tail (posted with delta 0 by the handler, after the game's posts), so
+a run never holds a parameter of that sound both before and after it. The reset stays as the safe reading.
+
+**Open item: handler posts on a full queue.** The 6 handler-post drops above were (scratch print in
+`event.c`, not committed) 2 ENDs, 2 decay-posted STOPs, 1 DECAY and 1 delta-0 STOP (a zero decay time). With
+the game's pattern only (no single random calls; scratch switch, 1000 trials, 226756 handler calls, PASS),
+285 trials ended at a true drop and 1 of those was a handler post (a decay STOP); those drops come from
+12-item queues smaller than one tick's posts that cannot be coalesced (up to 7 sounds x a play or stop
+plus 4 parameters, plus the timed events). A dropped END leaves the sound STOPPING for ever (its voice and
+SFX channel leak); a dropped decay STOP leaves a non-looped sound sustaining until the game stops it; a
+dropped DECAY leaves it at its attack volume. In the game's configuration (`maxSounds` 16, 512 items) a
+leading run reduces, per sound, to at most 4 parameters plus, for each change between play and stop, the
+play or stop and 4 parameters; with one change per sound per synth frame that is at most 16 x 14 = 224
+items plus the timed events, under 512, so a full queue with nothing to reclaim needs sounds toggled
+between play and stop several times within one 16 ms synth frame. The 31 unpaced host runs and the Old
+3DS soak dropped nothing. A fix would keep one item for handler posts (application posts treat a queue
+with one free item as full); not done here, since nothing in the differential needs it and it changes
+the queue limit the paced path sees. Watch `dropped=` on the Old 3DS `[audio] evtq` line.
+
+**Comments.** `sndplayer.c` (the `__sndpPostEvent` and `_sndpReclaim` comments) now say the newest value per
+parameter is kept, give the pan/fx ramp caveat and the open handler-post item. The objects are
+byte-identical before and after (`gcc -m32 -O1 -g` with the `build_port.sh` flags, and the
+`make -f Makefile.3ds` object `sndplayer.c.o`, rebuilt).
