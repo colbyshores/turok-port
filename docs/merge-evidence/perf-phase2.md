@@ -415,8 +415,21 @@ adjudicator accepted the particle RNG change). Its open items, answered:
   does not exercise the change. It shows the fire path keeps parity, not that 321cfea is needed; a scene
   with random-bitmap particles in view is still owed for that.
 - **map / pause goldens:** unchanged, an owner decision (section 9).
-- **Old 3DS tip-level equivalence** (frame-locked standing captures and the right-eye capture A/B at
-  e8f41f1 vs 1d519ab): queued on the appliance.
+- **Old 3DS tip-level equivalence** (appliance, harness builds, no input, timedemo pacing, frame 600,
+  left eye; master e8f41f1 vs 1d519ab):
+  - warps 2000, 6000, 7999: byte-identical.
+  - warp 2252: differs (mae 18.1): a different death-camera framing. Reproduced on the host (AE 57200) and
+    bisected there to 4d8f959 (fix/cart-crash: cinema-warp position/facing byte order), an intended fix.
+  - warps 0 and 4008: differ only inside the first-person hand (mae 0.02 / 0.03, bad 0.03 %; the rest of
+    the frame identical). 3DS only (host frames identical), deterministic per build (1d519ab captured
+    three times: identical), but it flips between builds that do not touch rendering: along phase2's
+    first-parent history the hand matches e8f41f1 at 82cfbdd, 2da5a8f, fa5c27f, 94fed44 and 348153f and
+    matches 1d519ab at cc9acfc, 24a047c, d118929, 9036644 and e687c6b, with the same harness overlay on
+    both sides of a flip. Neither image is wrong: in the 69x51 box that differs, both are equally close to
+    the host render (MAE 0.0185 vs 0.0175) and indistinguishable when zoomed. Recorded as a build-layout-
+    dependent rounding/sampling variation in the 3DS viewmodel path, not a regression; worth a look if a
+    3DS-only uninitialised read ever turns up there.
+  - right-eye pixel equivalence: still owed (needs a right-eye capture; the harness captures the left eye).
 
 ## Appendix: raw outputs (9c7d2de unless noted)
 
