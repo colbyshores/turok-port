@@ -42,8 +42,8 @@ w2000      mae 0.2915  bad 0.3226%  max 110
 w6000      mae 0.0017  bad 0.0013%  max 114
 w8000      mae 0.0048  bad 0.0029%  max 68
 ```
-All inside the gate (mae <= 2.0, bad <= 0.5 %). w2000 is the largest (0.29 / 0.32 %); the images were
-judged by these numbers only, not visually.
+All inside the gate (mae <= 2.0, bad <= 0.5 %). w2000 is the largest (0.29 / 0.32 %); w2000 diff image (x8): the held knife/hand is offset by about a pixel or less
+(bob/pose rounding), otherwise isolated edge pixels. No missing draw or moved object. Other scenes judged by numbers.
 
 ## Gameplay sanity (3000 presents, TUROK_TICK_DIV=1, temporary [pos] print in both arms, not committed)
 ```
