@@ -176,13 +176,17 @@ static void c3d_exp_drop(C3dMesh *m) {
 done:
     m->exp = NULL; m->exp_first = 0;
 }
-void tgfx_c3d_exp_retire(void) {
+static void c3d_tex_retire_drain(void);
+/* Called right after C3D_FrameBegin(SYNCDRAW) has returned: no frame is in flight, so everything retired
+ * before it (spans and texture images) is dead. */
+void tgfx_c3d_retire_drain(void) {
     int i;
     for (i = 0; i < s_nretire; i++) {
         linearFree(s_retire[i].p);
         s_ret_retire_b -= s_retire[i].bytes;
     }
     s_nretire = 0;
+    c3d_tex_retire_drain();
 }
 /* De-index a mesh into TGFX3DS_VF_MESH vertices: the source vertex with `flag` holding the position's w.
  * The PICA reads x,y,z,flag as four s16 and converts them to float exactly, so the shader's position is
@@ -212,6 +216,7 @@ typedef struct {
 } C3dTex;
 
 static unsigned s_reg_fail;   /* creates refused because the texture or mesh registry could not grow */
+static uint32_t s_tex_hold;   /* the frame-hold generation; defined with C3D_FRAME_TEX_OWNER */
 extern unsigned int plat3dsHeapLargestFree(void);
 /* Textures outrank retained expansions: on a texture-upload OOM, queue every retained span for release
  * (freed after the next C3D_FrameBegin, so nothing in flight is touched). Those meshes fall back to the
@@ -280,35 +285,58 @@ static void c3d_texpool_drop(C3dTex *t) {
     tgfx_resid_note_evict(TGFX_RK_TEX);
     tgfx_c3d_texbind_invalidate();   /* the slot keeps its C3D_Tex address; drop the bind shadow */
 }
+static void c3d_tex_free_image(C3dTex *t);
 static void c3d_texpool_evict_one(C3dTex *t) {
-    C3D_TexDelete(&t->tex);
+    c3d_tex_free_image(t);
     c3d_texpool_drop(t);
 }
 static void c3d_texpool_evict_slot(int slot) { c3d_texpool_evict_one(&s_textures[slot]); }
+
+/* ============================ texture image retire list ============================
+ * The GPU executes frame N from C3D_FrameEnd until the next C3D_FrameBegin(SYNCDRAW) returns, while the
+ * CPU runs the game phase of frame N+1. An image a queued draw names must not be freed in that window:
+ * linearFree hands the bytes to the next C3D_TexInit, whose texels the in-flight frame would sample.
+ * An image that may still be read is copied onto this list and freed by tgfx_c3d_retire_drain, right
+ * after the next C3D_FrameBegin(SYNCDRAW) (the same rule as the retained spans above). */
+static C3D_Tex *s_tex_retired; static int s_tex_nretired, s_tex_capretired;
+static unsigned s_tex_retire_n;   /* images that had to wait for the frame boundary ([memw] texRet) */
+/* Defer `t`'s image to the next frame boundary; the caller then marks the slot image-less. On a list
+ * allocation failure the image is leaked rather than freed under the GPU. */
+static void c3d_tex_retire(C3dTex *t) {
+    s_tex_retire_n++;
+    if (s_tex_nretired == s_tex_capretired) {
+        int nc = s_tex_capretired ? s_tex_capretired * 2 : 64;
+        C3D_Tex *r = (C3D_Tex *) realloc(s_tex_retired, (size_t) nc * sizeof *r);
+        if (!r) { s_reg_fail++; return; }
+        s_tex_retired = r; s_tex_capretired = nc;
+    }
+    s_tex_retired[s_tex_nretired++] = t->tex;
+}
+static void c3d_tex_retire_drain(void) {
+    int i;
+    for (i = 0; i < s_tex_nretired; i++) C3D_TexDelete(&s_tex_retired[i]);
+    s_tex_nretired = 0;
+}
+/* Free `t`'s image now, or at the next frame boundary when a draw of the current frame names it (held
+ * under the frame owner, see C3D_FRAME_TEX_OWNER: its cmds may be queued or executing). Eviction never
+ * picks such an image (C3D_TEXPOOL_MIN_AGE) and the frame hold keeps its refcount above zero, so this
+ * is the guard behind both rules; texRet counts the times it deferred. */
+static void c3d_tex_free_image(C3dTex *t) {
+    if (t->held == s_tex_hold) c3d_tex_retire(t);
+    else C3D_TexDelete(&t->tex);
+}
 #ifdef C3D_TEXPOOL_PROOF
 /* Proof builds only: while s_texpool_touch_on, drop an evictable image at its first build-phase use of
  * the frame, so every use re-uploads through the hydrate branch. The previous replay may still be
- * reading it on the GPU, so the image is freed at the next frame reset (after FrameBegin(SYNCDRAW)). */
-static C3D_Tex *s_texpool_retired; static int s_texpool_nretired, s_texpool_capretired;
+ * reading it on the GPU, so the image goes through the retire list. */
 static int s_texpool_touch_on;
 static void c3d_texpool_stress_touch(C3dTex *t) {
     const int slot = c3d_tex_slot(t);
     if (!s_texpool_touch_on) return;
     if (!t->ok || tgfx_resid_class(TGFX_RK_TEX, slot) != TGFX_RC_EVICTABLE
         || tgfx_resid_last_use(TGFX_RK_TEX, slot) == C3D_TEXPOOL_NEXT) return;
-    if (s_texpool_nretired == s_texpool_capretired) {
-        int nc = s_texpool_capretired ? s_texpool_capretired * 2 : 256;
-        C3D_Tex *r = (C3D_Tex *) realloc(s_texpool_retired, (size_t) nc * sizeof *r);
-        if (!r) return;
-        s_texpool_retired = r; s_texpool_capretired = nc;
-    }
-    s_texpool_retired[s_texpool_nretired++] = t->tex;
+    c3d_tex_retire(t);
     c3d_texpool_drop(t);
-}
-static void c3d_texpool_stress_drain(void) {
-    int i;
-    for (i = 0; i < s_texpool_nretired; i++) C3D_TexDelete(&s_texpool_retired[i]);
-    s_texpool_nretired = 0;
 }
 #endif
 /* C3D_TexInit, evicting least-recently-used images until the allocation succeeds. */
@@ -338,7 +366,7 @@ static void c3d_texpool_memw(void) {
     tgfx_owner_stats(&own_live, &own_cap);
     snprintf(b, sizeof b, "[memw] f=%d linFreeKB=%u liveTex=%d gpuTex=%d texKB=%u retKB=%u texOOM=%u "
              "evicted=%u evOOM=%u untex=%u liveMesh=%d regFail=%u mainUsedKB=%u mainBigKB=%u "
-             "texBudKB=%u meshKB=%u lvl=%u ledger=%d texPkKB=%u meshPkKB=%u",
+             "texBudKB=%u meshKB=%u lvl=%u ledger=%d texPkKB=%u meshPkKB=%u texRet=%u",
              turokGfxRenderFrame(), (unsigned) (linearSpaceFree() >> 10),
              live, gpu, (unsigned) (tgfx_resid_total(TGFX_RK_TEX, TGFX_HEAP_GPU) >> 10),
              (unsigned) (c3d_ret_bytes() >> 10),
@@ -349,7 +377,7 @@ static void c3d_texpool_memw(void) {
              (unsigned) (tgfx_resid_total(TGFX_RK_MESH, TGFX_HEAP_GPU) >> 10),
              rs.levels, own_live,
              (unsigned) (rs.peak[TGFX_RK_TEX][TGFX_HEAP_GPU] >> 10),
-             (unsigned) (rs.peak[TGFX_RK_MESH][TGFX_HEAP_GPU] >> 10));
+             (unsigned) (rs.peak[TGFX_RK_MESH][TGFX_HEAP_GPU] >> 10), s_tex_retire_n);
     plat3dsBootLog(b);
 }
 /* Frame boundary (after C3D_FrameBegin(SYNCDRAW): the GPU is idle). Images past the texture budget and,
@@ -369,9 +397,6 @@ static void c3d_texpool_frame(void) {
         const uint64_t floor = (uint64_t) C3D_TEXPOOL_MIN_BUDGET_KB << 10;
         s_texpool_budget = (uint32_t) (room > keep + floor ? room - keep : floor);
     }
-#ifdef C3D_TEXPOOL_PROOF
-    c3d_texpool_stress_drain();
-#endif
 #ifdef TUROK_TEXPOOL_STRESS
     { static int s_said;
       if (!s_said++) plat3dsBootLog("[texpool] STRESS build: every evictable image evicted each frame"); }
@@ -1190,7 +1215,7 @@ void tgfx_tex_release(TGfxTex t) {
     /* PD-revision 4: refcounted (content-hash dedup shares one object between blocks). */
     if (--s_textures[i].refs > 0) return;
     /* 3DS-4: citro3d owns the tiled allocation — C3D_TexDelete is the ONLY release path. */
-    if (s_textures[i].ok) { C3D_TexDelete(&s_textures[i].tex); s_textures[i].ok = 0; }
+    if (s_textures[i].ok) { c3d_tex_free_image(&s_textures[i]); s_textures[i].ok = 0; }
     tgfx_resid_untrack(TGFX_RK_TEX, i);
     tgfx_hidx_remove(&s_texidx, i);   /* TEXLOOKUP-O1: unlink before the slot stops being used */
     s_textures[i].used = 0; s_textures[i].hash = 0; s_textures[i].refs = 0;
@@ -3121,13 +3146,12 @@ static int       s_near_skip, s_near_strad;
 extern int turokGfxRenderFrame(void);
 
 /* Called by gfx_citro3d.cpp beside `sNatDrawCount = 0`: the material records are per frame. */
-/* Frame-scoped texture owner: staged draws adopt their textures under this token so a
- * texture named by a queued draw cannot be freed between staging and execution (the
- * owner flush runs at the end of native replay, before the queued cmds execute in
- * end_frame). The token is released by this reset (it runs in
- * end_frame, after this frame's cmds executed) and the release is only QUEUED; the refs drop at the
- * next owner flush, the end of the following frame's replay, whose staged draws have re-adopted
- * what they still use. */
+/* Frame-scoped texture owner: staged draws adopt their textures under this token so a texture named by
+ * a queued draw keeps a reference while its cmds can still run. The owner flush (tgfx_native_end_frame)
+ * runs after C3D_FrameEnd, while the GPU executes this frame. The token is released by this reset, after
+ * the next C3D_FrameBegin(SYNCDRAW) has waited for that frame, and the release is only QUEUED; the refs
+ * drop at the following owner flush, after that frame's staged draws have re-adopted what they still
+ * use. tgfx_tex_release defers an image held in the current generation (c3d_tex_free_image). */
 static const char s_frame_tex_owner_token;
 #define C3D_FRAME_TEX_OWNER ((const void *) &s_frame_tex_owner_token)
 /* Advanced each time the frame owner is released. The ledger keeps one record per (owner, handle), so
