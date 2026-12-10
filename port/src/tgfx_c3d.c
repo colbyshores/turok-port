@@ -462,6 +462,7 @@ typedef struct {
 static DVLB_s           *s_nat_dvlb;
 static shaderProgram_s   s_nat_prog;
 static C3dNativeUniforms s_nat_u;
+static void c3d_unif_blocks_init(void);   /* the float blocks in register order (plan item 37 step 2) */
 static int               s_nat_ready;
 /* 3DS-3: the native vertex fetch layout, one for the whole program (attributes are fixed by the
  * shader, not by the mesh). Owned here and SET/SAVED-AROUND each native draw because AttrInfo is a
@@ -560,6 +561,7 @@ static void c3d_native_shader_init(void) {
         plat3dsBootLog("[tgfx3ds] native attr layout REJECTED by citro3d - native draw disabled");
         return;
     }
+    c3d_unif_blocks_init();
     s_nat_ready = 1;
     /* No constant upload ever writes the eye register, so it starts from a defined zero. */
     C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye, 0.0f, 0.0f, 0.0f, 0.0f);
@@ -2270,6 +2272,18 @@ static void c3d_plan_build(const TGfxMaterial *m, const unsigned char sel[16], i
     }
 }
 
+/* Do two blocks of `nwords` 32-bit words differ in any bit? The shadow tests of the native apply:
+ * the same answer as memcmp() != 0 over the same bytes, without the call and its per-word branch. */
+static inline u32 c3d_words_differ(const void *a, const void *b, unsigned nwords)
+{
+    const u32 *x = (const u32 *) a, *y = (const u32 *) b;
+    u32 d = 0;
+    unsigned k;
+#pragma GCC unroll 4
+    for (k = 0; k < nwords; k++) d |= x[k] ^ y[k];
+    return d;
+}
+
 /* Apply a plan. ★ Per-draw state DEDUP, deliberately: re-issuing the SAME TEV/blend/depth register
  * writes on every draw is the documented PICA200 quirk that intermittently renders alpha==0 fragments
  * OPAQUE (CLAUDE.md "BILLBOARD/PARTICLE OPACITY BUG — redundant per-draw register-write quirk"), and
@@ -2770,7 +2784,6 @@ static void c3d_native_mvp(C3D_Mtx *out, const float *mp, const C3D_Mtx *tf)
      * arm; here it folds into row 2 of G, so the vertex shader still costs one dp4 per row. c.w is
      * untouched and rows 0/1 are untouched, which is what keeps the shear term exact. */
     for (j = 0; j < 4; j++) g[2][j] = 0.5f * (g[2][j] - g[3][j]);
-    Mtx_Zeros(out);
     /* out = tf * g: out row i, COMPONENT j (the one multiplying v[j]) = sum_m tf.r[i].m * g[m][j].
      * Checked by tgfx_c3d_stereo_selftest — which caught this composition being written the other way
      * round (sum_m tf.r[i].m * g[0][m]): symmetric for the identity `mp` the probes use, wrong for every
@@ -2840,27 +2853,64 @@ static float s_upl_lights[9][4];
 static float s_upl_fogv[2];
 static int   s_upl_bools = -1, s_upl_valid = 0;
 
-static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const float tgv[2][4],
+/* Plan item 37 step 2: the native program's uniforms are not handed to citro3d's dirty flags.
+ * The values still live in citro3d's own arrays (C3D_FVUnif, C3D_BoolUnifs: its public record, so
+ * whatever citro3d re-sends later is current), but which blocks changed is kept here, and the draw
+ * (tgfx_c3d_native_draw_arrays) writes them itself instead of citro3d scanning 96 flags per shader
+ * stage per draw. s_ublk is the float blocks in ascending register order, as citro3d's scan meets
+ * them; bit i of s_unif_dirty is block i, C3D_UB_BOOL the bool register. */
+enum { C3D_UB_MVP, C3D_UB_UVX, C3D_UB_TGV, C3D_UB_LIGHTS, C3D_UB_FOGV, C3D_UB_COUNT, C3D_UB_BOOL = C3D_UB_COUNT };
+static struct { uint8_t reg, n; } s_ublk[C3D_UB_COUNT];
+static uint8_t  s_ubit[C3D_UB_COUNT];   /* block kind -> its bit in s_unif_dirty */
+static unsigned s_unif_dirty;
+
+/* Called once the uniform locations are known. */
+static void c3d_unif_blocks_init(void)
+{
+    const int reg[C3D_UB_COUNT] = { s_nat_u.mvp, s_nat_u.uvx, s_nat_u.tgv, s_nat_u.lights, s_nat_u.fogv };
+    static const uint8_t n[C3D_UB_COUNT] = { 4, 3, 2, 9, 1 };   /* vec4s c3d_native_upload writes per block */
+    int i, j;
+    for (i = 0; i < C3D_UB_COUNT; i++) {
+        int pos = 0;
+        for (j = 0; j < C3D_UB_COUNT; j++) if (reg[j] < reg[i]) pos++;
+        s_ublk[pos].reg = (uint8_t) reg[i];
+        s_ublk[pos].n = n[i];
+        s_ubit[i] = (uint8_t) (1u << pos);
+    }
+}
+
+static inline void c3d_bool_put(int id, int value)   /* C3D_BoolUnifSet without its dirty flag */
+{
+    if (value) C3D_BoolUnifs[GPU_VERTEX_SHADER] |= (u16) BIT(id - 0x68);
+    else       C3D_BoolUnifs[GPU_VERTEX_SHADER] &= (u16) ~BIT(id - 0x68);
+}
+
+/* The draw's MVP is composed in place: c3d_native_mvp writes these four registers. */
+static inline C3D_Mtx *c3d_unif_mvp(void)
+{
+    return (C3D_Mtx *) &C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.mvp];
+}
+
+static void c3d_native_upload(const float uvx[3][4], const float tgv[2][4],
                               const float lights[9][4], float fog_mul, float fog_off,
                               int uv_quant, int texgen_en, int light_en, int fog_en, int eye3d)
 {
-    C3D_FVec a[9];
+    C3D_FVec *a;
     int i;
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_nat_u.mvp, mvp);
-    if (!s_upl_valid || memcmp(s_upl_uv, uvx, 3 * sizeof(float[4])) != 0
-                      || memcmp(s_upl_uv + 3, tgv, 2 * sizeof(float[4])) != 0) {
-        float uvall[5][4];
-        memcpy(uvall, uvx, 3 * sizeof(float[4]));
-        memcpy(uvall + 3, tgv, 2 * sizeof(float[4]));
+    s_unif_dirty |= s_ubit[C3D_UB_MVP];          /* the caller wrote it through c3d_unif_mvp() */
+    if (!s_upl_valid || (c3d_words_differ(s_upl_uv, uvx, 3 * 4) | c3d_words_differ(s_upl_uv + 3, tgv, 2 * 4))) {
+        a = &C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.uvx];
         for (i = 0; i < 3; i++) a[i] = FVec4_New(uvx[i][0], uvx[i][1], uvx[i][2], uvx[i][3]);
-        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.uvx, (const C3D_Mtx *) a, 3);
+        a = &C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.tgv];
         for (i = 0; i < 2; i++) a[i] = FVec4_New(tgv[i][0], tgv[i][1], tgv[i][2], tgv[i][3]);
-        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.tgv, (const C3D_Mtx *) a, 2);
-        memcpy(s_upl_uv, uvall, sizeof s_upl_uv);
+        s_unif_dirty |= s_ubit[C3D_UB_UVX] | s_ubit[C3D_UB_TGV];
+        memcpy(s_upl_uv, uvx, 3 * sizeof(float[4]));
+        memcpy(s_upl_uv + 3, tgv, 2 * sizeof(float[4]));
     }
-    if (!s_upl_valid || memcmp(s_upl_lights, lights, sizeof s_upl_lights) != 0) {
+    if (!s_upl_valid || c3d_words_differ(s_upl_lights, lights, 9 * 4)) {
+        a = &C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.lights];
         for (i = 0; i < 9; i++) a[i] = FVec4_New(lights[i][0], lights[i][1], lights[i][2], lights[i][3]);
-        C3D_FVUnifMtxNx4(GPU_VERTEX_SHADER, s_nat_u.lights, (const C3D_Mtx *) a, 9);
+        s_unif_dirty |= s_ubit[C3D_UB_LIGHTS];
         memcpy(s_upl_lights, lights, sizeof s_upl_lights);
     }
     /* ★ 3DS-6 (iter 153) — FOG-FACTOR SCALE, folded into the uniform that already carries the factor.
@@ -2880,20 +2930,26 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
                 | (fog_en ? 8 : 0) | (g_cfg_nativefogwinv ? 16 : 0) | (eye3d ? 32 : 0)
                 | (light_en > 1 ? 64 : 0);   /* light_en: 1 = one directional light, 2 = more */
       if (!s_upl_valid || s_upl_fogv[0] != f0 || s_upl_fogv[1] != f1) {
-          C3D_FVUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogv, f0, f1, 0.0f, 0.0f);
+          C3D_FVUnif[GPU_VERTEX_SHADER][s_nat_u.fogv] = FVec4_New(f0, f1, 0.0f, 0.0f);
+          s_unif_dirty |= s_ubit[C3D_UB_FOGV];
           s_upl_fogv[0] = f0; s_upl_fogv[1] = f1;
       }
       if (!s_upl_valid || (bools & 79) != (s_upl_bools & 79)) {
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.uv_quant,  uv_quant  ? true : false);
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.texgen_en, texgen_en ? true : false);
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_en,  light_en  ? true : false);
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fog_en,    fog_en    ? true : false);
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.light_more, light_en > 1 ? true : false);
+          c3d_bool_put(s_nat_u.uv_quant,  uv_quant);
+          c3d_bool_put(s_nat_u.texgen_en, texgen_en);
+          c3d_bool_put(s_nat_u.light_en,  light_en);
+          c3d_bool_put(s_nat_u.fog_en,    fog_en);
+          c3d_bool_put(s_nat_u.light_more, light_en > 1);
+          s_unif_dirty |= 1u << C3D_UB_BOOL;
       }
-      if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16))
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.fogwinv, g_cfg_nativefogwinv ? true : false);
-      if (!s_upl_valid || (bools & 32) != (s_upl_bools & 32))
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.eye3d, eye3d ? true : false);
+      if (!s_upl_valid || (bools & 16) != (s_upl_bools & 16)) {
+          c3d_bool_put(s_nat_u.fogwinv, g_cfg_nativefogwinv);
+          s_unif_dirty |= 1u << C3D_UB_BOOL;
+      }
+      if (!s_upl_valid || (bools & 32) != (s_upl_bools & 32)) {
+          c3d_bool_put(s_nat_u.eye3d, eye3d);
+          s_unif_dirty |= 1u << C3D_UB_BOOL;
+      }
       s_upl_bools = bools; }
     /* ★ 3DS-6 (iter 152) SHADE ABLATION — read here, not threaded through the signature, because this
      * function is the ONLY place the native program's uniforms are written: the probe path and the world
@@ -2901,7 +2957,8 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
      * holds at draw time, so a play build's GPU state is unchanged by this line existing. */
     { extern int g_cfg_nativeshade; static int s_shade = -1;
       if (s_shade != (g_cfg_nativeshade ? 1 : 0)) {
-          C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_nat_u.shade_white, g_cfg_nativeshade ? true : false);
+          c3d_bool_put(s_nat_u.shade_white, g_cfg_nativeshade);
+          s_unif_dirty |= 1u << C3D_UB_BOOL;
           s_shade = g_cfg_nativeshade ? 1 : 0;
       } }
     s_upl_valid = 1;
@@ -2914,17 +2971,6 @@ static void c3d_native_upload(const C3D_Mtx *mvp, const float uvx[3][4], const f
  * with citro3d's own words. */
 #define C3D_HDR(reg, mask)  ((u32) GPUCMD_HEADER(0, (mask), (reg)))   /* GPUCMD_AddMaskedWrite */
 #define C3D_HDR_INC(reg)    ((u32) GPUCMD_HEADER(1, 0xF, (reg)))      /* GPUCMD_AddIncrementalWrites */
-
-/* Room for `words` more command words, with GPUCMD_Add's bounds rule and its reaction to a full
- * buffer. One test per group of packets instead of one per packet. */
-static inline u32 *c3d_cmd_reserve(u32 words)
-{
-    u32 *p;
-    if (!gpuCmdBuf || gpuCmdBufOffset + words > gpuCmdBufSize) svcBreak(USERBREAK_PANIC);
-    p = &gpuCmdBuf[gpuCmdBufOffset];
-    gpuCmdBufOffset += words;
-    return p;
-}
 
 /* C3D_DrawArrays' own packets (lib/citro3d/source/drawArrays.c, after its C3Di_UpdateContext call):
  * eleven single-parameter writes, as (parameter, header) pairs. The vertex count and the first
@@ -2947,20 +2993,97 @@ static const u32 s_draw_words[C3D_DRAW_WORDS] = {
 /* citro3d internal (lib/citro3d/source/base.c): emit every pending state block without a draw. */
 void C3Di_UpdateContext(void);
 
+/* The dirty native uniforms, as C3D_UpdateUniforms(GPU_VERTEX_SHADER) writes them
+ * (lib/citro3d/source/uniforms.c): per run of consecutive dirty registers one
+ * GPUREG_VSH_FLOATUNIFORM_CONFIG write (0x80000000 | first register: 32-bit float mode) and one
+ * GPUREG_VSH_FLOATUNIFORM_DATA packet of four words per register, in ascending register order;
+ * then the bool register. A run joins adjacent blocks exactly when citro3d's register scan would.
+ * Appends at `p` and returns the next free word; the caller has made room for C3D_UNIF_MAX_WORDS. */
+enum { C3D_UNIF_VEC4S = 4 + 3 + 2 + 9 + 1,       /* the blocks' sizes, as c3d_unif_blocks_init lists them */
+       C3D_UNIF_MAX_WORDS = C3D_UB_COUNT * 4 + C3D_UNIF_VEC4S * 4 + 2 };   /* every block its own run, + the bool write */
+_Static_assert(C3D_UNIF_VEC4S * 4 <= 256, "one run fits one GPUCMD_Add packet (256 parameters)");
+static u32 *c3d_unif_emit(u32 *p)
+{
+    const unsigned m = s_unif_dirty;
+    int i = 0;
+    s_unif_dirty = 0;
+    while (i < C3D_UB_COUNT) {
+        unsigned reg, end, nw, k;
+        const u32 *restrict src;
+        u32 *restrict d;
+        if (!(m & (1u << i))) { i++; continue; }
+        reg = s_ublk[i].reg;
+        end = reg + s_ublk[i].n;
+        for (i++; i < C3D_UB_COUNT && (m & (1u << i)) && s_ublk[i].reg == end; i++) end += s_ublk[i].n;
+        nw = (end - reg) * 4;                      /* a multiple of 4: the packet ends in one pad word */
+        src = (const u32 *) &C3D_FVUnif[GPU_VERTEX_SHADER][reg];
+        d = p;
+        d[0] = 0x80000000 | reg;
+        d[1] = C3D_HDR(GPUREG_VSH_FLOATUNIFORM_CONFIG, 0xF);
+        d[2] = src[0];
+        d[3] = C3D_HDR(GPUREG_VSH_FLOATUNIFORM_DATA, 0xF) | ((nw - 1) << 20);
+        d[4] = src[1]; d[5] = src[2]; d[6] = src[3];
+        for (k = 4; k < nw; k += 4) {              /* the remaining registers, a vec4 per pass */
+            d[3 + k] = src[k];     d[4 + k] = src[k + 1];
+            d[5 + k] = src[k + 2]; d[6 + k] = src[k + 3];
+        }
+        d[3 + nw] = 0;
+        p += 4 + nw;
+    }
+    if (m & (1u << C3D_UB_BOOL)) {
+        p[0] = 0x7FFF0000 | C3D_BoolUnifs[GPU_VERTEX_SHADER];
+        p[1] = C3D_HDR(GPUREG_VSH_BOOLUNIFORM, 0xF);
+        p += 2;
+    }
+    return p;
+}
+
+/* Hand the dirty native uniforms to citro3d instead: its next context update writes them, merged
+ * with whatever else it has pending. */
+static __attribute__((noinline)) void c3d_unif_to_citro(void)
+{
+    const unsigned m = s_unif_dirty;
+    int i, k;
+    s_unif_dirty = 0;
+    for (i = 0; i < C3D_UB_COUNT; i++)
+        if (m & (1u << i))
+            for (k = 0; k < s_ublk[i].n; k++) C3D_FVUnifDirty[GPU_VERTEX_SHADER][s_ublk[i].reg + k] = true;
+    if (m & (1u << C3D_UB_BOOL)) C3D_BoolUnifsDirty[GPU_VERTEX_SHADER] = true;
+}
+
 /* C3D_DrawArrays(GPU_TRIANGLES, first, count) for a native draw: citro3d flushes its pending state,
- * then the draw packets are copied from the table. C3D_DrawArrays also marks the context "draw
- * used"; C3Di_SplitFrame and a render-target switch read that mark to flush the framebuffer caches,
- * so it is set here the same way. */
+ * the native uniforms follow (they are the last thing a context update writes), then the draw
+ * packets are copied from the table. C3D_DrawArrays also marks the context "draw used";
+ * C3Di_SplitFrame and a render-target switch read that mark to flush the framebuffer caches, so it
+ * is set here the same way.
+ *
+ * When citro3d has uniform words of its own to write, the draw is citro3d's: a program bind queues
+ * the program's constants and the bool register (C3Di_LoadShaderUniforms sets C3D_BoolUnifsDirty on
+ * every bind, which is the test below), and the compatibility program's transform shares registers
+ * with the native MVP. That is the first native draw after any compatibility draw and the first of
+ * every replayed range; citro3d then merges the native blocks into its own runs as it always did.
+ * Nothing else writes a citro3d uniform between two native draws: tgfx_c3d_native_eye's callers
+ * flush it with C3Di_UpdateContext or start a range.
+ * The draw is also citro3d's within a draw's worth of the end of the command buffer, so that a full
+ * buffer is met by GPUCMD_Add's own test. */
 void tgfx_c3d_native_draw_arrays(uint32_t first, uint32_t count)
 {
     u32 *p;
     int k;
-    C3Di_UpdateContext();
-    p = c3d_cmd_reserve(C3D_DRAW_WORDS);
-    for (k = 0; k < C3D_DRAW_WORDS; k++) p[k] = s_draw_words[k];
-    p[C3D_DRAW_W_COUNT] = count;
-    p[C3D_DRAW_W_FIRST] = first;
-    *g_c3d_ctx.flags |= C3DCTX_F_DRAWUSED;
+    if (!C3D_BoolUnifsDirty[GPU_VERTEX_SHADER]) {
+        C3Di_UpdateContext();
+        if (gpuCmdBufOffset + C3D_UNIF_MAX_WORDS + C3D_DRAW_WORDS <= gpuCmdBufSize) {
+            p = c3d_unif_emit(&gpuCmdBuf[gpuCmdBufOffset]);
+            for (k = 0; k < C3D_DRAW_WORDS; k++) p[k] = s_draw_words[k];
+            p[C3D_DRAW_W_COUNT] = count;
+            p[C3D_DRAW_W_FIRST] = first;
+            gpuCmdBufOffset = (u32) (p + C3D_DRAW_WORDS - gpuCmdBuf);
+            *g_c3d_ctx.flags |= C3DCTX_F_DRAWUSED;
+            return;
+        }
+    }
+    c3d_unif_to_citro();
+    C3D_DrawArrays(GPU_TRIANGLES, (int) first, (int) count);
 }
 
 /* Set the per-eye clip-y delta the shader adds to 3-D draws: y += dz * z + dw * w. Zero for the left
@@ -3508,7 +3631,7 @@ int tgfx_c3d_native_list_begin(void)
 
 int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
 {
-    C3D_Mtx mvp, mono;
+    C3D_Mtx mono;
     float uvx[3][4], tgv[2][4], lights[9][4];
     const C3dNatMat *nm;
     const C3dMatPlan *pl;
@@ -3714,9 +3837,9 @@ int tgfx_c3d_apply_native_draw(int matIdx, const float *mp, const void *tfm)
      *           the vertex's own alpha alone (fog_en = 0) or the TEV would read a per-vertex factor from a
      *           channel that material is using for coverage. */
     if (pl->fog == 1) fog_en = 1;
-    c3d_native_mvp(&mvp, mp, (const C3D_Mtx *) tfm);
+    c3d_native_mvp(c3d_unif_mvp(), mp, (const C3D_Mtx *) tfm);
     tgfx_c3d_program_bind_native();
-    c3d_native_upload(&mvp, (const float (*)[4]) uvx, (const float (*)[4]) tgv,
+    c3d_native_upload((const float (*)[4]) uvx, (const float (*)[4]) tgv,
                       (const float (*)[4]) lights, pl->fog_mul, pl->fog_off,
                       uv_quant, texgen_en, light_en, fog_en, !s_nd2d);
     s_nd2d = 0;   /* 3DS-7c: the flag is per DRAW — never let the next replayed draw inherit it */
