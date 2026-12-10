@@ -120,11 +120,11 @@ void CMtxF__Clamp(CMtxF mfThis)
    	for (c=0; c<4; c++)
 		{
 			// Range check matrix value
-			if (mfThis[r][c] > 32767.0)
-				mfThis[r][c] = 32767.0 ;
+			if (mfThis[r][c] > 32767.0f)
+				mfThis[r][c] = 32767.0f ;
 			else
-			if (mfThis[r][c] < -32767.0)
-				mfThis[r][c] = -32767.0 ;
+			if (mfThis[r][c] < -32767.0f)
+				mfThis[r][c] = -32767.0f ;
 		}
 	}
 }
@@ -654,7 +654,7 @@ void CQuatern__BlendThreshold(CQuatern *pqThis, float u, CQuatern *pqA, CQuatern
 		pqB = &qBN;
 	}
 
-#define COS_THRESHOLD_ANGLE	 0.7071067811865	// cos(45) degrees
+#define COS_THRESHOLD_ANGLE	 0.7071067811865f	// cos(45) degrees
 	if (dot > COS_THRESHOLD_ANGLE)
 	{
 		pqThis->x = BlendFLOAT(u, pqA->x, pqB->x);
@@ -696,7 +696,7 @@ void CQuatern__BlendThreshold(CQuatern *pqThis, float u, CQuatern *pqA, CQuatern
 
 //#define GETCLOSER_MAX_DEGREE_INC		35
 #define GETCLOSER_MAX_DEGREE_INC		25
-#define GETCLOSER_MIN_DEGREE_INC		0.01
+#define GETCLOSER_MIN_DEGREE_INC		0.01f
 void CQuatern__GetCloser(CQuatern *pqThis, CQuatern *pqTarget)
 {
 	CQuatern		qResult;
@@ -799,7 +799,7 @@ CVector3 CVector3__RandomizeDirectionX(CVector3 *pvThis, float uRandom)
 {
 	CVector3 vRandom, vOut;
 
-	vRandom.x = (RANDOM(20000) - 10000) * 0.0001;
+	vRandom.x = (RANDOM(20000) - 10000) * 0.0001f;
 	vRandom.y = pvThis->y;
 	vRandom.z = pvThis->z;
 
@@ -818,7 +818,7 @@ CVector3 CVector3__RandomizeDirectionY(CVector3 *pvThis, float uRandom)
 	CVector3 vRandom, vOut;
 
 	vRandom.x = pvThis->x;
-	vRandom.y = (RANDOM(20000) - 10000) * 0.0001;
+	vRandom.y = (RANDOM(20000) - 10000) * 0.0001f;
 	vRandom.z = pvThis->z;
 
 	CVector3__Normalize(&vRandom);
@@ -837,7 +837,7 @@ CVector3 CVector3__RandomizeDirectionZ(CVector3 *pvThis, float uRandom)
 
 	vRandom.x = pvThis->x;
 	vRandom.y = pvThis->y;
-	vRandom.z = (RANDOM(20000) - 10000) * 0.0001;
+	vRandom.z = (RANDOM(20000) - 10000) * 0.0001f;
 
 	CVector3__Normalize(&vRandom);
 	CVector3__Normalize(pvThis);
@@ -1212,7 +1212,10 @@ void NormalizeRotation(float *pTheta)
 	 * {0,_,0}) feeds AI_GetAvoidanceAngle a non-finite goalAngle. For sane
 	 * angles this yields the identical [-PI, PI) result. */
 	{
-		float t = fmodf(*pTheta + ANGLE_PI, 2.0f*ANGLE_PI);
+		float t;
+		if (*pTheta >= -ANGLE_PI && *pTheta < ANGLE_PI)
+			return;                 /* already in range: skip fmodf */
+		t = fmodf(*pTheta + ANGLE_PI, 2.0f*ANGLE_PI);
 		if (t < 0.0f) t += 2.0f*ANGLE_PI;
 		t -= ANGLE_PI;
 		if (t != t) t = 0.0f;       /* NaN (e.g. Inf input) -> neutral */
@@ -1236,8 +1239,8 @@ float acos(float x)
 	float 			val, x2, f;
 	//static float 	coef[] = { -1.0/6.0, -3.0/40.0, -5.0/112.0, -35.0/1152.0, -63.0/2816.0 };
 
-	static float 	coef[] = { -1.0/6.0, -3.0/40.0, -5.0/112.0, -35.0/1152.0, -63.0/2816.0,
-									  -231.0/13312.0, -143.0/557056.0, -12155.0/1245184.0, -46189.0/5505024.0, -88179.0/12058624.0 };
+	static float 	coef[] = { -1.0f/6.0f, -3.0f/40.0f, -5.0f/112.0f, -35.0f/1152.0f, -63.0f/2816.0f,
+									  -231.0f/13312.0f, -143.0f/557056.0f, -12155.0f/1245184.0f, -46189.0f/5505024.0f, -88179.0f/12058624.0f };
 
 	x2 = x*x;
 	val = ANGLE_PI/2 - x;
