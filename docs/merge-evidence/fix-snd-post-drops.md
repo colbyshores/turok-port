@@ -166,3 +166,11 @@ max=` part (the game thread's synth-lock waits) never reach boot.log. The `mixpr
 26 characters plus ~14 per opcode, so past ~9 opcodes it is cut too. The `voices` line is ~115-126 and fits.
 Moving `game wait` to its own line would be the one worth doing if lock contention is being measured. Sound check: no looping sound keeps playing after its
 source dies or the level changes.
+
+## Old 3DS appliance (coordinator, 2026-12-10)
+
+Harness build of 2ccca1d, warp 4002, fake input 5 (forward + fire), 300 s, audio voices on, `[audio] evtq`
+line every 5 s: fps 30 / tick 0: peak max 58 posts per BUILD (of 512), merged 0, dropped 0, SOAK_OK;
+fps 60 / tick 30: peak max 58, merged 0, dropped 0, SOAK_OK. (The first appliance attempt on fc94d0c showed
+nothing because the `evtq=` field sat past the 160-character log line cap; 2ccca1d moved it to its own
+line.)
