@@ -214,7 +214,7 @@ static void  *sVboRaw = NULL;  // pointer to hand back to linearFree
 static uint32_t sVboFirst = 0; // sVbo as a VF_COMPAT vertex index from the linear heap base (set once at init)
 static uint32_t sVboFirstMesh = 0, sVboFirstDyn = 0;   // the same position as a VF_MESH / VF_DYN index
 extern "C" u32 __ctru_linear_heap;
-extern "C" void tgfx_c3d_exp_retire(void);
+extern "C" void tgfx_c3d_retire_drain(void);
 extern "C" uint32_t gfx_citro3d_lin_first(const void *p);   // libctru: virtual base of the linear heap
 static uintptr_t sLinBase = 0;
 static uint32_t sVboOff = 0;   // bytes written this frame
@@ -886,7 +886,7 @@ static void gfx_citro3d_start_frame(void) {
     if (!sInFrame) {
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
         sInFrame = true;
-        tgfx_c3d_exp_retire();   // SYNCDRAW returned: the GPU is idle, retained spans freed since the last frame are dead
+        tgfx_c3d_retire_drain();   // SYNCDRAW returned: the GPU is idle, retired spans and texture images are dead
     }
     sVboOff = 0;
     sCmdCount = 0;
