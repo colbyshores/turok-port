@@ -77,3 +77,10 @@ from the guard. The claim in its comment was never measured and is removed.
 The 3DS is the only platform whose code changes: one compare per output byte in the decoder. Check a
 music-heavy soak (attract plus warps that switch tunes, e.g. 0, 4002, 6000, 8491) for continuous music, and the
 HWI `unpack` zone time against master.
+
+## Old 3DS appliance soak (2026-12-10)
+
+Harness build of `bb44961` (guard on for 3DS), voices on: attract 7 min (30 resets), warps 4002, 6000 and 8491
+with fake input 7 (2 min each). 0 stalls, 0 crashes, no frame >= 4 s. Audio: `evtq peak=56 merged=0 dropped=0`,
+`voices ... steals=0 dropped=0 full=0`. The `unpack` zone shows the usual per-level load spikes (160-187 ms on a
+level change) and 0.0 ms in steady play, as before.
