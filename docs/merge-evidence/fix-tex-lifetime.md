@@ -83,3 +83,12 @@ The HUD ring cannot pass 96.
    world textures after level resets).
 2. Optional: standing `capture_frame 600` AE 0 vs base at 2000/6000/7999. The CMDLIST is byte-identical, so no
    change is expected.
+
+## Old 3DS appliance (coordinator, 2026-12-10)
+
+Harness build of fix/tex-lifetime, boot -> intro -> attract, no input, 1500 s: SOAK_OK, 82 level resets,
+0 stalls, `texOOM` and `regFail` 0 on every `[memw]` line, `texRet=0` on all 84 `[memw]` lines.
+Trend (f, linFreeKB, liveTex): 598 26018 100 | 5398 25749 177 | 10198 25832 193 | 19798 25786 198 |
+24598 25766 198 | 29398 25774 206 | 34198 25743 221 | 43798 25728 212 | 48598 25728 210 (heavy attract
+levels spike to 329-400 and return). liveTex levels off at ~210 by ~25 min with linFree flat, as the
+host census predicted (HUD ring 64 + glyph cache 108 plateaus).
