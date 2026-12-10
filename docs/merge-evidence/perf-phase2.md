@@ -16,7 +16,7 @@ Scope: `git log --first-parent master..perf/phase2` = 27 commits (24 merges, 3 d
 | area | result | how |
 |---|---|---|
 | host unit gates | `test_realstep`, `test_evtq`, `test_resid`, `test_voicepack` (with a real pack), `test_matreg`: PASS | host, reproduced (section 2) |
-| tree gates | `gbi_census` CLEAN; `check_no_fast3d` PASS; `check_hwi_sites` PASS (98/98); `check_unaligned_stores` PASS (21 sites, 0 untriaged); `pristine_census` WITHIN BUDGET; citro3d pin + alignment release stamp PASS | host + fresh 3DS build, reproduced (section 2) |
+| tree gates | `gbi_census` CLEAN; `check_no_fast3d` PASS; `check_hwi_sites` PASS (98/98); `check_unaligned_stores` PASS (21 sites, 0 untriaged); `pristine_census` WITHIN BUDGET; alignment release stamp PASS (the citro3d package pin was removed in a68bcfe, see 9) | host + fresh 3DS build, reproduced (section 2) |
 | builds | 3DS (`make -f Makefile.3ds`), host sdl2, host egl, host ubsan: all build | reproduced (section 2) |
 | PC pixels vs master | 13/16 scenes byte-identical; `map`, `pause`, `sun` differ, each traced to one intended commit by revert/bisect | host A/B, reproduced (section 3) |
 | PC pixels vs committed goldens | 15/15 within the CLAUDE.md gate on master, 13/15 on the tip; tip fails `map` (mae 28.87) and `pause` (bad 1.667 %): both caused by 7bee51a (the pad is now read once per logic step), not a renderer change | host, reproduced (section 3) |
@@ -346,24 +346,34 @@ identical" = frame-locked appliance captures equal to the base.
 
 The last appliance soak is on 6b5202d. 6b5202d..9c7d2de changes only voice mode (`voice_soft.c`,
 `voice_3ds.c`, `turok_voice.h`, `turoksnd/abi/env.c` `_voiceGains`) plus `docs/merge-evidence/perf-o3ds-60fps.md` (849b189); the
-default-audio WAVs are byte-identical across it (section 5.1). The appliance A/B of the Q15 mixer
-(849b189 vs 9c7d2de, voices on) was running when this document was written and is not recorded here.
-Q15 host evidence (merge 9c7d2de, coordinator): aux +-1 LSB, dry +-2, WAV +-3/4 vs the float mixer, no bias.
+default-audio WAVs are byte-identical across it (section 5.1). Q15 host evidence (merge 9c7d2de, coordinator): aux +-1 LSB, dry +-2, WAV +-3/4 vs the float mixer, no bias.
+Q15 appliance A/B (coordinator, after this document's first version): 849b189 (float mixer) vs 9c7d2de,
+`audio_voices 1`, voice pack from romfs, fps 60 / tick 30, warp 2252 fake 5, 300 s each, 22 / 23 resets,
+SOAK_OK both, starve 0 both, audio real-time >= 99.7 % both:
+
+| | float (849b189) | Q15 (9c7d2de) |
+|---|---|---|
+| auxrender median / max | 206 / 2100 us | 200 / 1396 us |
+| mix median / max | 2428 / 4409 us | 2377 / 3711 us |
+| build median / max | 904 / 1271 us | 949 / 1323 us |
 
 ## 9. Still open
 
 - **map / pause goldens.** The committed `map` and `pause` goldens fail the gate at the tip because
   7bee51a changed when poll-counted fake input reaches its phase (section 3.3). Re-capturing them is an
   oracle change for the owner to approve. The tip's `map` scene is no longer vacuous.
-- **Golden capture depends on the caller's `turok.cfg`** (section 3.1). `tools/golden_capture.sh` should
-  pin a cfg (or the goldens should be re-captured with an explicit one); until then numbers against the
-  committed goldens depend on the directory the script runs in.
+- **Golden capture depended on the caller's `turok.cfg`** (section 3.1): fixed in 696d0d3. The only
+  setting that matters is `drawdist 3`; `tools/golden_capture.sh` now uses
+  `docs/gbi-free/golden/capture.cfg` (just that line) unless `TUROK_CFG` is set. Master e8f41f1 with it:
+  w0 mae 0.90 / bad 0.26 %, w2000 1.00 / 0.01 %, fx6000 0.10 / 0 %, the same as with the full developer
+  file; the pinned capture of w0 is pixel-identical (AE 0) to the `TUROK_CFG=drawdist 3` one.
 - **Right-eye replay pixel equivalence** at the tip: still only the pre-cleanup measurement (mae 0.012,
   max 16); no Old 3DS right-eye capture vs a per-draw right eye at a phase2 commit.
-- **citro3d pin is checking the wrong thing.** The release stamp compares the installed devkitPro
-  package (`citro3d-1.7.1-2`) with `CITRO3D_PIN`, and the Makefile comment above it says "citro3d is not
-  vendored". Since 37a (e2e96dd) the linked library is the vendored `lib/citro3d` (1.7.1, rebuilt with
-  gcc 15.2.0), so the check passes or fails independently of what is linked. Not changed here.
+- **citro3d pin checked the wrong thing:** fixed in a68bcfe. The release stamp compared the installed
+  devkitPro package with `CITRO3D_PIN`, but since 37a (e2e96dd) the linked library is the vendored
+  `lib/citro3d` (1.7.1). The package check is gone; `lib/citro3d/PROVENANCE.md` now records that the
+  right-eye replay depends on that tree's `C3Di_UpdateContext`, so any change to `lib/citro3d` needs the
+  left/right capture A/B again. Release alignment stamp after the change: `check_unaligned_stores: PASS`.
 - **Owner look-tests:** PC mouse/stick look feel after the per-tick look rate (bf30e09, d7ada5e); title
   and options menu fade speed; options save/reload on device (Q1 rewrote the config writer); a session
   with `audio_voices 1` on hardware.
