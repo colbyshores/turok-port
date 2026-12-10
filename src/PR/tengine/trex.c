@@ -66,7 +66,7 @@
 #define TREX_MAX_RUN_TIME					SECONDS_TO_FRAMES(2)		// Time before attack
 #define TREX_MAX_TURN_TIME					SECONDS_TO_FRAMES(2)		// Time before attack
 
-#define TREX_STUNNED_MAX_ANIM_SPEED		4.0
+#define TREX_STUNNED_MAX_ANIM_SPEED		4.0f
 #define TREX_STUNNED_TIME					SECONDS_TO_FRAMES(2)
 
 #define TREX_CAVE_CRUSH_TIME				SECONDS_TO_FRAMES(20)
@@ -222,25 +222,25 @@ CBossModeInfo	TRexModeTable[] =
 //	BOSS_MODE_INFO(NULL,								BOSS_Code_NextModeAfterAnim,			AI_ANIM_BOSS_TREX_LOOK,1,BF_INVINCIBLE | BF_ENTER_MODE | BF_LASER_ON),
 	BOSS_MODE_INFO(NULL,								BOSS_Code_NextModeAfterAnim,			AI_ANIM_BOSS_TREX_BREATH_FIRE, 1, BF_INVINCIBLE | BF_ENTER_MODE | BF_LASER_ON),
 
-	BOSS_MODE_INFO(NULL,								NULL,							AI_ANIM_BOSS_TREX_RUN,1.5,BF_HEAD_TRACK_TUROK | BF_INVINCIBLE | BF_ENTER_MODE | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								NULL,							AI_ANIM_BOSS_TREX_RUN,1.5f,BF_HEAD_TRACK_TUROK | BF_INVINCIBLE | BF_ENTER_MODE | BF_LASER_ON),
 
 	// Idle modes
 	BOSS_MODE_INFO(TRex_Code_Movement,			TRex_Code_Movement,	AI_ANIM_BOSS_TREX_IDLE,1,BF_HEAD_TRACK_TUROK | BF_LASER_ON),
 	BOSS_MODE_INFO(NULL,								TRex_Code_Attack,		AI_ANIM_BOSS_TREX_LOOK,1,0 | BF_LASER_ON),
 
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN_LEFT90,1.5,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN_RIGHT90,1.5,BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN180,1.5,		BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN_LEFT90,1.5f,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN_RIGHT90,1.5f,BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_TURN180,1.5f,		BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
 
 	// Move modes
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN,1.5,					BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN_TURN_LEFT90,1.5,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN_TURN_RIGHT90,1.5,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_RUN_BITE,	AI_ANIM_BOSS_TREX_RUN_BITE,1.5,				BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN,1.5f,					BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN_TURN_LEFT90,1.5f,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_RUN_TURN_RIGHT90,1.5f,	BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_RUN_BITE,	AI_ANIM_BOSS_TREX_RUN_BITE,1.5f,				BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK),
 
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP,1.5,					BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP_LEFT90,1.5,			BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
-	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP_RIGHT90,1.5,			BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP,1.5f,					BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP_LEFT90,1.5f,			BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
+	BOSS_MODE_INFO(NULL,								TRex_Code_Movement,	AI_ANIM_BOSS_TREX_LIMP_RIGHT90,1.5f,			BF_RUNNING_MODE | BF_HEAD_TRACK_TUROK | BF_LASER_ON),
 
 	// Attacks
 	BOSS_MODE_INFO(NULL,								TRex_Code_Attack,		AI_ANIM_BOSS_TREX_TAIL_SLAM,1,0 | BF_HEAD_TRACK_TUROK),
@@ -277,7 +277,7 @@ CBossModeInfo	TRexModeTable[] =
 	BOSS_MODE_INFO(NULL,								TRex_Code_Explode,	AI_ANIM_BOSS_TREX_EXPLODE_BACK,1,BF_EXPLODE_MODE),
 
 	// Hurt modes
-	BOSS_MODE_INFO(NULL,								TRex_Code_STUNNED,	AI_ANIM_BOSS_TREX_STUNNED,1.5,0),
+	BOSS_MODE_INFO(NULL,								TRex_Code_STUNNED,	AI_ANIM_BOSS_TREX_STUNNED,1.5f,0),
 	BOSS_MODE_INFO(NULL,								TRex_Code_STUN_OUT,	AI_ANIM_BOSS_TREX_STUN_OUT,1,0),
 	BOSS_MODE_INFO(NULL,								NULL,						AI_ANIM_BOSS_TREX_DEATH,1,BF_DEATH_MODE | BF_RUN_AT_MODE_ANIM_SPEED),
 
@@ -521,7 +521,7 @@ CTRexStageInfo TRexStageInfo[] =
 {
 	//	STAGE 1
 	{75,										// Health limit for this stage
-	 1.0, 									// Anim speed
+	 1.0f, 									// Anim speed
 	 1,										// Hits before explode
 	 1,										// Cave Tail Slams
 
@@ -535,7 +535,7 @@ CTRexStageInfo TRexStageInfo[] =
 
 	//	STAGE 2
 	{50,										// Health limit for this stage
-	 1.1,										// Anim speed
+	 1.1f,										// Anim speed
 	 2,										// Hits before explode
 	 2,										// Cave Tail Slams
 
@@ -549,7 +549,7 @@ CTRexStageInfo TRexStageInfo[] =
 
 	//	STAGE 3
 	{25,										// Health limit for this stage
-	 1.2,										// Anim speed
+	 1.2f,										// Anim speed
 	 4,										// Hits before explode
 	 4,										// Cave Tail Slams
 
@@ -563,7 +563,7 @@ CTRexStageInfo TRexStageInfo[] =
 
 	//	STAGE 4
 	{0,										// Health limit for this stage
-	 1.3,										// Anim speed
+	 1.3f,										// Anim speed
 	 6,										// Hits before explode
 	 6,										// Cave Tail Slams
 
@@ -815,10 +815,10 @@ void CCollisionInfo__SetTRexCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE ;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE ;
 	pThis->GravityAcceleration		= TREX_GRAVITY ;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 
@@ -896,7 +896,7 @@ CBoss *TRex_Initialise(CGameObjectInstance *pThis)
 	pTRex->m_Boss.m_Mode = TREX_ON_ELEVATOR_IDLE_MODE ;
 	pTRex->m_Boss.m_ModeAnimSpeed = 0 ;
 	pTRex->m_Boss.m_AnimRepeats = 1 ;
-	pTRex->m_Boss.m_AnimSpeed = 1.0 ;
+	pTRex->m_Boss.m_AnimSpeed = 1.0f ;
 
 	pTRex->m_Boss.m_pPreDrawFunction = (void *)TRex_PreDraw ;
 	pTRex->m_Boss.m_pPostDrawFunction = (void *)TRex_PostDraw ;
@@ -981,9 +981,9 @@ void TRex_PostDraw(CGameObjectInstance *pThis, CTRex *pTRex, Gfx **ppDLP)
 }
 
 
-#define L_X				(0.01)
-#define L_Y				(-0.2)
-#define L_Z				(0.65)
+#define L_X				(0.01f)
+#define L_Y				(-0.2f)
+#define L_Z				(0.65f)
 
 #define L_DELTA_X		-100		// (+ve = back, -ve = front)
 #define L_DELTA_Y		0			// (+ve = to right, -ve = to left)
@@ -1034,7 +1034,7 @@ CSwooshInfo	TRexLaserSwooshInfo =
 {
 	SECONDS_TO_FRAMES(10000), 	// Total time on screen
 	SECONDS_TO_FRAMES(10000), 	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.2),		// Total edge life time
+	SECONDS_TO_FRAMES(0.2f),		// Total edge life time
 	4,								 	// Object node
 	SCALING_FACTOR*10,			// Scale
 	NULL,					 			// General flags
@@ -1128,8 +1128,8 @@ void TRex_UpdateLaserSound(CGameObjectInstance *pThis, CTRex *pTRex)
 		return ;
 
 	// Setup local positions for laser start and end
-	CVector3__Set(&vLaserStartLocal,	  0*SCALING_FACTOR*10, 0*SCALING_FACTOR*10, 0.5*SCALING_FACTOR*10) ;
-	CVector3__Set(&vLaserEndLocal,	  150*SCALING_FACTOR*10, 0*SCALING_FACTOR*10, 124.5*SCALING_FACTOR*10) ;
+	CVector3__Set(&vLaserStartLocal,	  0*SCALING_FACTOR*10, 0*SCALING_FACTOR*10, 0.5f*SCALING_FACTOR*10) ;
+	CVector3__Set(&vLaserEndLocal,	  150*SCALING_FACTOR*10, 0*SCALING_FACTOR*10, 124.5f*SCALING_FACTOR*10) ;
 
 	// Transform local positions into world positions using node matrix
 	CMtxF__FromMtx(mfMtx, pThis->pmtDrawMtxs[4]) ;
@@ -1199,15 +1199,15 @@ void TRex_UpdateLaserSound(CGameObjectInstance *pThis, CTRex *pTRex)
 			osSyncPrintf("Dist from Turok:%f\r\n", t / SCALING_FACTOR) ;
 #endif
 
-			t = 1.0 - (t / (SCALING_FACTOR * 300)) ;
+			t = 1.0f - (t / (SCALING_FACTOR * 300)) ;
 			t *= t*t ;
 //			osSyncPrintf("t:%f\r\n", t) ;
 
-			if (t < 0.2)
-				t = 0.2 ;
+			if (t < 0.2f)
+				t = 0.2f ;
 			else
-			if (t > 0.4)
-				t = 0.4 ;
+			if (t > 0.4f)
+				t = 0.4f ;
 
 			UpdateSoundPitch(pTRex->m_LaserSoundHandle, t) ;
 		}
@@ -1341,7 +1341,7 @@ void TRex_Update(CGameObjectInstance *pThis, CTRex *pTRex)
 	if (pTRex->m_Boss.m_Action == TREX_ON_ELEVATOR_ACTION)
 	{
 		pTRex->m_Boss.m_ActionTime += frame_increment ;
-		if (pTRex->m_Boss.m_ActionTime >= SECONDS_TO_FRAMES(3.5))
+		if (pTRex->m_Boss.m_ActionTime >= SECONDS_TO_FRAMES(3.5f))
 		{
 // ELEVATOR NOW STAYS UP - SIMPLY MAKE TREX ATTACK!!
 #if 0
@@ -1619,8 +1619,8 @@ void TRex_GetTarget(CGameObjectInstance *pThis, CTRex *pTRex)
 	// Be more accurate if Turok in in a tunnel
 	if (TurokInTunnel)
 	{
-		pTRex->m_TargetDist *= 0.5 ;
-		pTRex->m_AtTargetDist *= 0.5 ;
+		pTRex->m_TargetDist *= 0.5f ;
+		pTRex->m_AtTargetDist *= 0.5f ;
 	}
 
 	// Setup distance stuff
@@ -1732,7 +1732,7 @@ BOOL TRex_CheckForTurokInCave(CGameObjectInstance *pThis, CTRex *pTRex)
 
 			// Flinch back turok
 			CVector3__Subtract(&pTurok->ah.m_vVelocity, &pCave->m_vTargetPos, &pCave->m_vLookPos) ;
-			CVector3__MultScaler(&pTurok->ah.m_vVelocity, &pTurok->ah.m_vVelocity, 1.0/3.0) ;
+			CVector3__MultScaler(&pTurok->ah.m_vVelocity, &pTurok->ah.m_vVelocity, 1.0f/3.0f) ;
 
 			// Make Turok face crusher
 			CVector3__Subtract(&vDir, &pCave->m_vLookPos, &pCave->m_vTargetPos) ;
@@ -2420,7 +2420,7 @@ void TRex_Code_STUNNED(CGameObjectInstance *pThis, CTRex *pTRex)
 		BOSS_DoNodeDamage(pThis, pTRex->m_pDamage->m_Node2) ;
 
 	// Speed up stun
-	pTRex->m_Boss.m_ModeAnimSpeed += (TREX_STUNNED_MAX_ANIM_SPEED - 1.0) / TREX_STUNNED_TIME ;
+	pTRex->m_Boss.m_ModeAnimSpeed += (TREX_STUNNED_MAX_ANIM_SPEED - 1.0f) / TREX_STUNNED_TIME ;
 
 	// Finished?
 	if (pTRex->m_Boss.m_ModeTime >= TREX_STUNNED_TIME)
