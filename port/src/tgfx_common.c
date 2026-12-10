@@ -1438,6 +1438,7 @@ static uint64_t stagehash_range(uint32_t from)
         h = sh_u(h, d->st_dsp, 1); h = sh_u(h, d->st_zm, 1);
         h = sh_f(h, d->st_ao); h = sh_f(h, d->st_asc); h = sh_f(h, d->st_arat);
         h = sh_u(h, (uint32_t) d->st_afb, 4);
+        if (d->kind == TGFX_STAGE_CULLED) continue;   /* a culled record carries no lights */
         h = sh_u(h, (uint32_t) d->lit_n, 4); h = sh_u(h, (uint32_t) d->la_en, 4);
         for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
             for (k = 0; k < 3; k++) h = sh_f(h, d->lit_coeff[j][k]);
@@ -1560,12 +1561,16 @@ int tgfx_native_mesh_selected(TGfxMesh m)
  * it is still drawn there, at the clamped depth and fully fogged. (PICA does clip it, but at the
  * benchmark warps a far test with a margin for the shader's f24 rounding culled nothing more.)
  *
- * Render-only: the game side (instance visibility, AI) is untouched. The record is still written in
- * full (state, lights, MP) and marked TGFX_STAGE_CULLED: the retain/section caches that read a staged
- * draw back (tgfx_native_staged_get) capture a culled section like a drawn one and their replays re-test
- * it, the light publish advances the coefficient cache as before, and the replay applies the record's
- * state like any draw (stage-time readers of that state, tgfx_hud_ndc's aspect, see the same values).
- * Only the backend draw is skipped.
+ * Render-only: the game side (instance visibility, AI) is untouched. The record is still written, as
+ * TGFX_STAGE_CULLED with its mesh, material, MP and fog/depth/aspect state: the retain/section caches
+ * that read a staged draw back (tgfx_native_staged_get) capture a culled section like a drawn one and
+ * their replays re-test it, and the light publish still runs (it advances the coefficient cache). The
+ * lights are not snapshotted and the replay skips the record, so its setters do not run either: every
+ * drawn record applies its own complete state before it draws, so a skipped record's setters are
+ * overwritten unread. The one exception is the last record of a replay batch, whose state outlives the
+ * batch (tgfx_hud_ndc reads the aspect at stage time, the 3DS letterbox bands read the depth state at
+ * frame open): a culled last record applies its captured state (see tgfx_native_replay). Nothing outside
+ * a draw reads the backend's lights.
  * turok.dev.cfg `sectcull`: 0 = off, 1 = every mesh (default), 2 = meshes of more than 24 vertices only
  * (the N64's set). */
 #define SCULL_XN 0x01u
@@ -1641,10 +1646,14 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     d->prim = TGFX_PRIM_TRIS;
     d->kind = TGFX_STAGE_DRAW;
     HWI_ZONE_BEGIN(capture);
-    turok_native_capture_state(d, st);
     turok_native_mtx_get_mp(d->mp);
-    if (turok_native_mesh_culled(m, d->mp, st))
+    if (turok_native_mesh_culled(m, d->mp, st)) {
         d->kind = TGFX_STAGE_CULLED;
+        turok_native_fill_state(d, st);
+        turok_native_publish_lights();
+    } else {
+        turok_native_capture_state(d, st);
+    }
     HWI_ZONE_END(capture);
     /* ★ THE TRANSFORM AND THE LIGHT STATE ARE CAPTURED AT STAGE (DL-BUILD) TIME, NOT AT REPLAY
      * TIME: the native modelview stack's top is this draw's modelview while the draw is being
@@ -1794,6 +1803,8 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         mp = s_native_draws[idx - 1].mp;
     }
     if (idx == 0 || idx > s_native_count) return;
+    /* A culled record is skipped unless it ends the batch (see the section cull's note). */
+    if (s_native_draws[idx - 1].kind == TGFX_STAGE_CULLED && idx != s_native_count) return;
     rng_parse();
     if ((int)(idx - 1) < s_rng0 || (int)(idx - 1) >= s_rng1) return;
     /* ★ P0.2 RENDER STUB, NATIVE PATH. The three Fast3D-backend stub sites do not
@@ -1822,6 +1833,8 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         tgfx_set_cycle_2cyc(rd->st_cy2);
         tgfx_set_depth_state(rd->st_dt, rd->st_du, rd->st_dc, rd->st_dsp, (TGfxZMode)rd->st_zm);
         tgfx_native_set_aspect(rd->st_ao, rd->st_asc, rd->st_arat, rd->st_afb);
+        /* The last record of a batch, culled: its state outlives the batch; it has no lights. */
+        if (rd->kind == TGFX_STAGE_CULLED) return;
         tgfx_native_set_lights(rd->lit_n, &rd->lit_coeff[0][0], &rd->lit_col[0][0]);
         tgfx_native_set_lookat(rd->la_en, rd->la_en ? rd->la_coeff : NULL);
     }
@@ -1841,9 +1854,6 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         snap.mv_depth = turok_native_mtx_depth();
         tgfx_statetrace_emit("nat", idx, &snap);
     }
-    /* A culled record applied its state above like any draw (later stage-time readers of the backend
-     * state, e.g. tgfx_hud_ndc's aspect, see the same values as before the cull); only the draw is skipped. */
-    if (s_native_draws[idx - 1].kind == TGFX_STAGE_CULLED) return;
     if (s_native_draws[idx - 1].kind == TGFX_STAGE_DEPTH_CLEAR) {
         /* The interpreter already `gfx_flush()`ed the queued Fast3D triangles before calling us,
          * and every earlier staged native draw has been submitted to the GPU, so the depth reset
