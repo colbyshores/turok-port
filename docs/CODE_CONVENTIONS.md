@@ -89,6 +89,28 @@ what goes is section 5; the rules in short:
 
 The marker regex the census uses is `iter [0-9]+|3DS-[0-9]|★|PD failure|GBI-free`.
 
+### 5.1 Comment-pass procedure (keeps unique knowledge)
+
+For each file or slice, in one commit:
+
+1. List the journal blocks: `grep -nE 'iter [0-9]+|3DS-[0-9]|★|PD failure|GBI-free|PD-revision|§[0-9]' <file>`,
+   plus `file.c:NNN` references and names of deleted files.
+2. Write down the claims each block makes, one line each.
+3. Search the vault for each claim (`10-projects/turok/`, `30-architecture/patterns/`, and the tracked
+   copies in `docs/gbi-free/findings/`), by the block's tag or its key noun.
+4. Then, per claim:
+   - **In the vault**: rewrite the comment to the standard and link the note.
+   - **Not in the vault, durable** (a hardware behaviour, a measured number, a rule that prevents a
+     regression): append it to `docs/PRISTINE_VAULT_QUEUE.md` as
+     `file / symbol / the claim, verbatim / suggested note name`. The comment keeps the fact, in the
+     standard's form, until the coordinator banks the entry.
+   - **Not in the vault, narrative** (what was tried, in which order): delete it.
+5. `tools/verify_identical.sh <base>` must report IDENTICAL for host and 3DS. A comment commit that changes
+   an object is rejected.
+6. `tools/pristine_census.sh --update`: the file's numbers fall and the budget is lowered.
+
+Never write ROM bytes, asset data or secrets to the vault or to the queue.
+
 ## 6. Docs and repo
 
 - The repo root holds `README.md`, `AGENTS.md` (pointing at `CLAUDE.md`), `LICENSE` and the Makefiles.
