@@ -682,10 +682,11 @@ satisfy hot-only rules. R2-R9 and R11 are hot-only; R1, R10, T1/T2 and P1-P6 are
 - **R3 — No float comparison driving control flow in a hot loop** (`vcmp` + `vmrs`). New occurrences
   are restricted pending profiling and a fidelity review. Ported gameplay predicates (collision/hit
   windows, AI thresholds) are the protected set: pin them (`@vfp-exempt R3`), do not "fix" them.
-- **R4 — No `double` in hot paths.** Use `float` and `f`-suffixed literals; `(float)M_PI * k` not
-  `(float)(M_PI * k)`. Beware macros that hide promotion (Citro3D angle macros, `M_TAU`): recheck
-  headers and generated code, a text scan clears nothing. Mechanics-gated `double` in ported game math
-  is a standing exemption — a ULP shift can change gameplay; do not retype it without a fidelity check.
+- **R4 — No `double` anywhere in the 3DS build** (owner ruling 2026-12-10). Use `float` and
+  `f`-suffixed literals; `(float)M_PI * k` not `(float)(M_PI * k)`. Beware macros that hide promotion
+  (headers, Citro3D angle macros, `M_TAU`): recheck headers and generated code, a text scan clears
+  nothing. The former "mechanics-gated `double`" exemption is withdrawn: bit-exact gameplay is not
+  required and attract-demo desync is acceptable.
 - **R5 — Loop counters and indices MUST be integer.**
 - **R6 — No libm transcendentals in hot paths.** Trig goes through one LUT path shared by every
   target; no `#ifdef __3DS__` LUT/libm fork (a host harness must prove the 3DS arithmetic). Do not use
