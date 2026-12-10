@@ -1,17 +1,16 @@
 /*
- * input.c — host controller seam (the same shared-layer role as perfect_dark /
- * banjo-kazooie `port/src/input.c`; a minimal subset — read + push, no rebind/mouse/rumble).
+ * input.c — the host controller seam: the backend pushes a pad, the libultra shim reads it.
  *
- * The window/input backend (SDL2 on PC via gfx_sdl2.cpp, hid on 3DS) maps real device input
- * to N64 controller bits and pushes it via inputSetState(). The libultra shim (os_shim.c
- * osContGetReadData) reads the current pad via inputReadController().
+ * The window/input backend (SDL2 on PC via gfx_sdl2.cpp, HID on 3DS via input_3ds.c) maps real device
+ * input to N64 controller bits and pushes it with inputSetState(). The libultra shim (os_shim.c
+ * osContGetReadData) reads the current pad with inputReadController().
  *
- * Headless builds (EGL/OSMesa capture) have no backend feeding input, so the pad stays
- * neutral — unless TUROK_FAKEINPUT is set, which injects synthetic motion so the
- * input -> player-movement path can be exercised without a window.
+ * Headless builds (EGL/OSMesa capture) have no backend feeding input, so the pad stays neutral unless
+ * TUROK_FAKEINPUT injects synthetic input, which exercises the input -> player-movement path without
+ * a window.
  *
- * See input.h for the opaque-pad-handle rationale (npad is an OSContPad* passed as void*
- * so the contract header stays libultra-free and C++-includable).
+ * npad is an OSContPad* passed as void*, so the contract header (input.h) stays libultra-free and
+ * C++-includable.
  */
 #include <stddef.h>
 #include <stdlib.h>
@@ -25,56 +24,50 @@ static volatile unsigned short g_button = 0;
 static volatile signed char    g_stick_x = 0;
 static volatile signed char    g_stick_y = 0;
 
-/* PC walk/run toggle (bound to E in the SDL2 backend; read by tmove.c TUROK_WALKCAP). Defined here in
- * an always-linked TU so the EGL/OSMesa headless builds — which don't compile the SDL2 backend — still
- * resolve the symbol. */
+/* Walk/run toggle (E in the SDL2 backend, SELECT on 3DS; read by TUROK_WALKCAP in tmove.c). Defined in
+ * this always-linked file so the headless EGL/OSMesa builds, which have no SDL2 backend, resolve it. */
 int g_turok_walk_mode = 0;
 
-/* Per-frame HELD mouse-look deltas (radians), written by the SDL2 backend (PC) / hid (3DS), consumed +
- * zeroed by the tengine.c mouse-look hook. Held (no spring back to center), gated PLATFORM_PORT. */
+/* Per-frame held mouse-look deltas (radians), written by the backend, consumed and zeroed by the
+ * tengine.c mouse-look hook. Held: no spring back to centre. */
 float g_look_yaw = 0.0f, g_look_pitch = 0.0f;
 /* Analog-stick look RATE (radians per logic step), set by the backend on every present (0 when centred) and
  * applied once per logic tick by tengine.c, so a held stick turns at the same speed at any fps. The mouse
  * deltas above are distances instead: they accumulate over the presents of a logic step. */
 float g_look_yaw_rate = 0.0f, g_look_pitch_rate = 0.0f;
 
-/* LOOK sensitivity multiplier (the options-menu "look sensitivity" slider = m_HAnalog/128; default 1.0).
- * Published each frame by tengine.c from m_Options so a backend can read it without the game struct. The PC
- * SDL2 backend scales its analog CONTROLLER look (right stick) by this, so a controller player can set look
- * sensitivity from the menu (the mouse keeps its own mouse_sensitivity; the 3DS/arrow-key N64-stick look is
- * already scaled by m_HAnalog in control.c). Always-linked so headless/EGL builds resolve it. */
+/* Look sensitivity multiplier: the options-menu "look sensitivity" slider, m_HAnalog / 128 (default 1.0).
+ * tengine.c publishes it each frame from m_Options so a backend can read it without the game struct. The
+ * SDL2 backend scales its controller right-stick look by it; the mouse keeps its own mouse_sensitivity, and
+ * the N64-stick look (3DS, arrow keys) is already scaled by m_HAnalog in control.c. */
 float g_turok_look_sens = 1.0f;
 
-/* Analog MOVEMENT levels for the 3DS dual-analog "move stick" (the nub), -1..+1. In Turok's control config the
- * N64 analog stick is the LOOK stick (stick_y = look up/down, stick_x = turn), so a movement stick CANNOT go
- * through stick_x/stick_y — it must inject translation directly into the movement code:
+/* Analog movement levels for the 3DS dual-analog move stick (the nub), -1..+1. In Turok's control config
+ * the N64 analog stick is the look stick (stick_y = look up/down, stick_x = turn), so a movement stick
+ * cannot go through stick_x/stick_y; it injects translation into the movement code directly:
  *   g_turok_forward (+ = forward) -> CTMove__ControlFBward  (translate along m_RotY)
  *   g_turok_strafe  (+ = right)   -> CTMove__ControlSideStep (translate perpendicular)
- * Both frame_increment-gated in CTMove (a LEVEL not a delta — no FPS coupling). Always-linked; only the 3DS
- * backend writes them (keyboard/mouse movement uses its own bind path). */
+ * CTMove scales both by frame_increment: they are levels, not deltas, so they do not couple to the fps.
+ * Only the 3DS backend writes them. */
 float g_turok_strafe  = 0.0f;
 float g_turok_forward = 0.0f;
 
-/* Discrete weapon-cycle accumulator (signed notch count: +next, -prev), written by the scroll wheel in
- * the SDL2 backend, consumed ONE step per LOGIC TICK by tmove.c (CTMove__UpdateTurokInstance). A dedicated
- * seam — NOT a held N64 button — so each wheel notch switches exactly one weapon regardless of render rate
- * (the button path's SelectWeaponTimer is frame_increment-gated, so a held button over-cycles at FPS>TICK).
- * Defined here (always-linked) so the EGL/OSMesa headless builds resolve the symbol. */
+/* Discrete weapon-cycle accumulator (signed notch count: +next, -prev), written by the SDL2 backend's
+ * scroll wheel and consumed one step per logic tick by CTMove__UpdateTurokInstance. A dedicated seam, not a
+ * held N64 button, so each wheel notch switches exactly one weapon at any render rate: the button path's
+ * SelectWeaponTimer is frame_increment-gated, so a held button over-cycles at fps > tick. */
 int g_weapon_cycle = 0;
 
-/* 3DS menu CANCEL/back request (set by the input backend when B is pressed while a menu is up; consumed by
- * the pause/options code to back out one level). Always-linked so all builds resolve it; only the 3DS
- * backend writes it and only the 3DS-gated menu code reads it. */
+/* 3DS menu cancel/back request: the input backend sets it when B is pressed while a menu is up; the
+ * pause/options code consumes it to back out one level. Defined for every build; only 3DS uses it. */
 int g_turok_menu_cancel = 0;
 
-/* 3DS pause-menu QUIT request (set by pause.c PAUSE_QUIT on 3DS; consumed by gfx_3ds.c's per-frame
- * handle_events, which does the clean GSP/audio teardown then exit — same path as a HOME-menu close).
- * Always-linked so all builds resolve it; only the 3DS pause code writes it and only gfx_3ds reads it. */
+/* 3DS pause-menu quit request: pause.c sets it (PAUSE_QUIT); gfx_3ds.c's per-frame handle_events does the
+ * clean GSP/audio teardown and exits, the same path as a HOME-menu close. Defined for every build. */
 int g_turok_quit_requested = 0;
 
-/* PC-ONLY quick-save / quick-load requests (F5 / F9 in the SDL2 backend), consumed by the tengine.c hook.
- * A PC dev convenience, separate from the in-game N64 save system; the 3DS uses save points + the file-backed
- * pak (os_shim.c) and has no F5/F9. Gated off 3DS so the whole quick-save path is PC-only. */
+/* PC quick-save / quick-load requests (F5 / F9 in the SDL2 backend), consumed by the tengine.c hook. A PC
+ * convenience separate from the N64 save system; the 3DS has save points and the file-backed pak only. */
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 int g_quicksave_req = 0, g_quickload_req = 0;
 #endif
@@ -137,10 +130,9 @@ s32 inputReadController(s32 idx, void *npad)
 
     INPUT_MEMZERO(pad, sizeof(*pad));    /* clears button/stick/errno */
 
-    /* Synthetic input for headless testing: TUROK_FAKEINPUT drifts the player forward
-     * (=1), forward+turn (=2), or patrols (=7) so the movement/collision path can be
-     * validated without a window. 3 fwd, 5 fwd+fire, 6 fire, 8/10 map, 9 pause, 11 front-end
-     * to new game then patrol (fake11). Any other value drifts forward and turns. */
+    /* Synthetic input for headless testing (TUROK_FAKEINPUT; cfg `fakeinput` on 3DS): 1 drift forward,
+     * 2 forward + turn, 3 forward (C-up), 5 forward + fire, 6 fire, 7 patrol, 8/10 map, 9 pause,
+     * 11 front end to a new game, then patrol (fake11). Any other nonzero value drifts forward and turns. */
     {
         static int fake = -1;
 #if defined(PLATFORM_3DS)

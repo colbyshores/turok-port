@@ -1,18 +1,16 @@
 /*
  * input_3ds.c — Turok 3DS controller source (libctru HID).
  *
- * Reads the 3DS pad each frame and pushes it through the SAME portable seam the PC backend uses:
- * inputSetState() -> g_button/g_stick in input.c, which the libultra shim (os_shim osContGetReadData)
- * reads via inputReadController(). So input.c stays platform-agnostic (kept in the 3DS build); this
- * file only adds the HID poll + the 3DS button map.
+ * Reads the 3DS pad each frame and pushes it through the same portable seam the PC backend uses:
+ * inputSetState() -> g_button/g_stick in input.c, which the libultra shim (os_shim.c osContGetReadData)
+ * reads with inputReadController(). input.c stays platform-agnostic; this file adds the HID poll and the
+ * 3DS button map.
  *
- * input3dsScan() is called once per frame from gfx_3ds.c::handle_events (the per-frame wapi callback).
+ * input3dsScan() runs once per frame from gfx_3ds.c handle_events (the per-frame wapi callback).
  *
- * Control layout (user, 2026-06-21): Y=forward, A=backward, X=strafe-left, B=strafe-right (the face
- * buttons -> the engine's C-button movement); D-pad up/right=cycle weapon up, down/left=cycle weapon
- * down (-> A/B weapon next/prev); R=fire (Z_TRIG), L=jump (R_TRIG); START=pause; SELECT=run/walk toggle;
- * circle pad = turn/move (analog stick). (Default engine config is right-handed: movement on the
- * C-buttons, jump on R_TRIG, fire on Z_TRIG, weapon next/prev on A/B.)
+ * The default button layout is turokPadSetDefaults (config.c), remappable from the options menu. It
+ * drives the engine's default right-handed config: movement on the C-buttons, jump on R_TRIG, fire on
+ * Z_TRIG, weapon next/prev on A/B. START is always pause. The Circle Pad is the N64 analog stick.
  */
 #ifdef PLATFORM_3DS
 #include <3ds.h>
@@ -39,7 +37,7 @@
 extern int   g_turok_walk_mode;        /* input.c — E-equivalent run/walk toggle (SELECT) */
 extern int   g_cfg_swap_sticks;        /* config.c — 0 (default): nub = analog move; 1: swapped (New 3DS) */
 extern float g_turok_strafe;           /* input.c — analog strafe level (-1..+1, + = right), read by CTMove */
-extern float g_turok_forward;          /* input.c — analog fwd/back level (-1..+1, + = forward), read by CTMove */
+extern float g_turok_forward;          /* input.c — analog forward level (-1..+1, + = forward), read by CTMove */
 
 /* Map an abstract PADBTN_* to its 3DS HID key mask (ZL/ZR are New-3DS only; never fire on an OG 3DS). */
 static u32 pad_btn_key(int pb)
@@ -80,11 +78,11 @@ static s8 cpad_axis(int v)             /* circle pad ~±156 -> N64 stick ±80, d
     return (s8)s;
 }
 
-/* C-stick NUB scale: the New-3DS nub is stiffer with a SMALLER raw range than the Circle Pad, so the
- * /156 pad scale never reaches full ±80 -> as the analog MOVE stick it topped out below full run speed,
- * which walks on flat ground but is too slow to climb slopes/cliffs (the digital forward ramps to full
- * TMOVE_MAX_RUNSPEED; the nub must too). Normalize the nub by its OWN range (/90) + clamp so a firm push
- * = full ±80 = 1.0 = full run speed, matching the digital forward; still proportional below that. */
+/* C-stick nub scale. The New 3DS nub is stiffer, with a smaller raw range than the Circle Pad, so the
+ * /156 pad scale never reaches ±80: as the analog move stick it would top out below full run speed,
+ * enough on flat ground but too slow to climb slopes (the digital forward ramps to TMOVE_MAX_RUNSPEED).
+ * Normalizing by the nub's own range (/90) and clamping makes a firm push ±80 = 1.0 = full run speed,
+ * proportional below that. */
 static s8 cstick_axis(int v)
 {
     if (v > -24 && v < 24) return 0;
@@ -109,11 +107,12 @@ void input3dsScan(void)
     kDown = hidKeysDown();
     hidCircleRead(&cp);
 
-    /* New 3DS has the C-stick nub; OG 3DS doesn't. Probe once (cached). The nub-as-movement-stick + the flip
-     * need two sticks, so OG 3DS (no nub) just keeps the Circle Pad on its classic move+turn scheme. */
+    /* The New 3DS has the C-stick nub; the Old 3DS does not. Probed once. The nub move stick and the swap
+     * need two sticks, so an Old 3DS keeps the Circle Pad on its classic move+turn scheme. */
     if (s_new3ds < 0) { bool n = false; APT_CheckNew3DS(&n); s_new3ds = n ? 1 : 0; }
 
-    /* C-stick (the nub). irrst is a SEPARATE libctru service from hid — lazy-init it once. On OG 3DS unused. */
+    /* C-stick (the nub). irrst is a libctru service separate from hid and needs its own init, done once.
+     * (vault: 30-architecture/patterns/3ds-cstick-requires-irrstinit) */
     if (s_new3ds) {
         static int s_irrst = 0; if (!s_irrst) { irrstInit(); s_irrst = 1; }
         irrstScanInput();
@@ -123,12 +122,12 @@ void input3dsScan(void)
     cpx = cpad_axis(cp.dx);    cpy = cpad_axis(cp.dy);   /* circle pad -80..80 (its ±156 range) */
     csx = cstick_axis(cs.dx);  csy = cstick_axis(cs.dy); /* C-stick nub -80..80 (reaches full for climb) */
 
-    /* ★ Turok's N64 analog stick is the LOOK stick (stick_x = turn, stick_y = LOOK up/down). So the two roles:
-     *   LOOK stick (UNTOUCHED): X -> stick_x (turn), Y -> stick_y (look up/down). The shipped Circle Pad.
-     *   MOVE stick (analog):    X -> g_turok_strafe (strafe), Y -> g_turok_forward (fwd/back). Injected into
-     *                           the movement code (CTMove) — NEVER the analog stick, or "move up" would LOOK up.
-     * Default (swap_sticks 0): Circle Pad = LOOK (untouched), C-stick nub = MOVE.  swap_sticks 1 flips them.
-     * OG 3DS (no nub): Circle Pad stays LOOK; movement is the face-button C-buttons (flip ignored). */
+    /* Turok's N64 analog stick is the look stick (stick_x = turn, stick_y = look up/down). The two roles:
+     *   look stick:          X -> stick_x (turn), Y -> stick_y (look up/down), as the N64 stick.
+     *   move stick (analog): X -> g_turok_strafe, Y -> g_turok_forward, injected into CTMove. Never the
+     *                        analog stick, or "move up" would look up.
+     * Default (swap_sticks 0): Circle Pad = look, C-stick nub = move; swap_sticks 1 swaps them.
+     * Old 3DS (no nub): the Circle Pad is the look stick; movement is the face-button C-buttons. */
     {
         s8 lkx, lky, mvx, mvy;
         if (s_new3ds && g_cfg_swap_sticks) { lkx = csx; lky = csy; mvx = cpx; mvy = cpy; }  /* flip: nub=LOOK, pad=MOVE */
@@ -143,21 +142,20 @@ void input3dsScan(void)
         g_turok_forward = (float)mvy / 80.0f;         /* MOVE Y -> analog FWD/BACK (-1..+1, + = forward) */
     }
 
-    /* ── PAUSE / OPTIONS MENU: route the D-pad to menu nav (the menu reads U/D/L/R_JPAD for navigation AND
-     * L/R_JPAD for slider adjust), A -> accept (N64 A_BUTTON = the menu's UseMenu), B -> cancel/back, START
-     * passes through. Totally independent of the in-game map: the in-game movement/weapon/look buttons are
-     * suppressed while a menu is up so they can't leak into it, and the analog seams are zeroed so the player
-     * can't drift while paused. */
+    /* ── Pause / options menu: the D-pad navigates (the menu reads U/D/L/R_JPAD for navigation and L/R_JPAD
+     * for sliders), A accepts (N64 A_BUTTON, the menu's UseMenu), B cancels one level, START passes
+     * through. The in-game movement, weapon and look buttons are suppressed while a menu is up so they
+     * cannot leak into it, and the analog seams are zeroed so the player does not drift while paused. */
     {   extern int turokMenuActive(void);
         extern int g_turok_menu_cancel;
         if (turokMenuActive()) {
-            /* pad rebind CAPTURE (options gamepad submenu armed it). The two meta-actions live on the BOTTOM
-             * touchscreen (drawn by options_pad_draw_bottom, lit by gfx_3ds.c only while capturing) so EVERY
-             * physical button — incl. B and SELECT — stays bindable:
-             *   touch LEFT half (px < 160)  = cancel  (non-destructive back-out; a stray touch never deletes)
-             *   touch RIGHT half (px >= 160) = clear   (remove the binding → none, freeing that button)
-             * Any real button press is captured as the new binding. START is reserved (it's always pause).
-             * Suppress nav + movement while armed so the press only rebinds. */
+            /* Pad rebind capture (armed by the options gamepad submenu). The two meta-actions live on the
+             * bottom touchscreen (drawn by options_pad_draw_bottom, lit by gfx_3ds.c only while capturing),
+             * so every physical button, B and SELECT included, stays bindable:
+             *   touch left half (px < 160)   = cancel (a stray touch never deletes a binding)
+             *   touch right half (px >= 160) = clear  (the binding becomes none, freeing that button)
+             * Any real button press becomes the new binding; START is reserved for pause. Navigation and
+             * movement are suppressed while armed, so the press only rebinds. */
             if (g_padbind_capture_action >= 0) {
                 if (kDown & KEY_TOUCH) {                 /* bottom-screen touch buttons */
                     touchPosition tp; hidTouchRead(&tp);
@@ -195,13 +193,13 @@ void input3dsScan(void)
         g_turok_menu_cancel = 0;
     }
 
-    /* ── In-play BUTTONS — remappable via the options gamepad submenu (config.c g_cfg_padbind) ────────────────
-     * Each PADACT_* is bound to an abstract PADBTN_* (-> a KEY_ mask via pad_btn_key). Held actions assert an
-     * N64 bit; weapon-cycle uses the held A/B bit (tick-gated by the engine at the locked 30Hz — safe on 3DS);
-     * WALK toggles on the button DOWN edge. Default scheme (turokPadSetDefaults, PLATFORM_3DS): the natural
-     * face diamond X/B/Y/A = fwd/back/strafeL/strafeR, R=fire, L=jump, D-up/down = weapon next/prev, SELECT =
-     * walk. The N64 D-pad is never asserted (it IS the engine's run/walk toggle); movement is the C-buttons.
-     * START stays hard-wired to pause below (never remappable) so a bad rebind can't lock out the menu. */
+    /* ── In-play buttons, remappable from the options gamepad submenu (g_cfg_padbind) ──────────────────
+     * Each PADACT_* is bound to an abstract PADBTN_* (a KEY_ mask through pad_btn_key). Held actions assert
+     * an N64 bit; weapon cycle uses the held A/B bit (the engine tick-gates it at the locked 30 Hz, which is
+     * safe on 3DS); WALK toggles on the button-down edge. Default scheme (turokPadSetDefaults): face diamond
+     * X/B/Y/A = forward/back/strafe left/strafe right, R = fire, L = jump, D-up/down = weapon next/prev,
+     * SELECT = walk. The N64 D-pad is never asserted, because it is the engine's run/walk toggle; movement is
+     * the C-buttons. START stays wired to pause below, so a bad rebind cannot lock out the menu. */
     {   int a;
         for (a = 0; a < PADACT_MAX; a++) {
             u32 km = pad_btn_key(g_cfg_padbind[a]);

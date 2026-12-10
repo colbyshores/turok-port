@@ -1,15 +1,13 @@
-/* romdata.c — the cartridge data seam (CLAUDE.md §1 Path A, §4).
+/* romdata.c — the cartridge data seam.
  *
- * Turok locates every asset by walking a self-describing CIndexedSet directory anchored
- * at _staticSegmentRomStart (see scene.c / cart.c). The game uses (u32)base+offset as a
- * "device address" handed to osPiStartDma. We load the cart data blob into the
- * _staticSegmentRomStart buffer (turok_runtime.c), so those device addresses are already
- * valid host pointers — romPiRead is then just a memcpy, exactly like cart.c's existing
- * #ifdef WIN32 path (`memcpy(pData, (void*)addr, len)`).
+ * Turok locates every asset by walking a self-describing CIndexedSet directory anchored at
+ * _staticSegmentRomStart (see scene.c / cart.c). The game hands (u32)base+offset to osPiStartDma as a
+ * "device address". The cart data blob is loaded into the _staticSegmentRomStart buffer
+ * (turok_runtime.c), so those device addresses are valid host pointers and romPiRead is a memcpy, like
+ * cart.c's #ifdef WIN32 path (`memcpy(pData, (void*)addr, len)`).
  *
- * Path A uses the source tree's own matched cartdata.dat (drift-free). Override with
- * TUROK_CARTDATA=<path> to point at a different blob (e.g. one extracted from the
- * retail ROM for Path B).
+ * Path B (the default): the retail v1.2 blob read from the ROM (turokRomPath). Path A: the source tree's
+ * own matched dev cartdata.dat, or TUROK_CARTDATA=<path>, used when no ROM is found.
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -34,8 +32,8 @@ static const char *DEFAULT_CARTDATA[] = {
 
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
 #include <unistd.h>                   /* readlink */
-/* NB: no <string.h> — its <strings.h> pulls bcopy/bzero/bcmp which clash with os_libc.h (see line 22).
- * Use the compiler builtins for the string ops; snprintf comes from <stdio.h> (already included). */
+/* No <string.h>: its <strings.h> pulls bcopy/bzero/bcmp, which clash with os_libc.h (see the memcpy
+ * define above). String ops use the compiler builtins; snprintf comes from <stdio.h>. */
 static int rom_file_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) { fclose(f); return 1; } return 0; }
 /* Build "<dir-of-this-executable>/<name>" into buf. Returns buf, or NULL if the exe dir can't be found. */
 static const char *rom_exe_relative(const char *name, char *buf, size_t bufsz)
@@ -53,14 +51,14 @@ static const char *rom_exe_relative(const char *name, char *buf, size_t bufsz)
 }
 #endif
 
-/* The retail ROM path (Path B). PC: $TUROK_ROM (NULL if unset -> caller uses the dev fallback). 3DS: the
- * SD-card ROM, since there are no env vars. Shared by romdataInit AND the audio bank loads (audio.c) — the
- * audio used bare getenv("TUROK_ROM"), which is NULL on 3DS, so the SFX/SEQ banks never loaded and the SFX
- * player dereferenced a NULL bank. */
+/* The retail ROM path (Path B). PC: $TUROK_ROM, else an auto-found ROM, else NULL (the caller uses the dev
+ * fallback). 3DS: RomFS or the SD card; there are no env vars. romdataInit and the audio bank loads
+ * (audio.c) both use it: on 3DS a bare getenv("TUROK_ROM") is NULL, which leaves the SFX/SEQ banks unloaded
+ * and the SFX player with a NULL bank. */
 #ifdef PLATFORM_3DS
-/* libctru: Result romfsMountSelf(const char*) mounts the title's own RomFS at "<name>:/".
- * (romfsInit() is only a static-inline wrapper in the header, so we can't link to it; call the
- * real exported symbol directly to avoid pulling in <3ds.h>, whose u8/u32 typedefs clash with ultra64.h.) */
+/* libctru: Result romfsMountSelf(const char*) mounts the title's own RomFS at "<name>:/". romfsInit() is
+ * a static-inline wrapper in the header, so the exported symbol is declared here instead of including
+ * <3ds.h>, whose u8/u32 typedefs clash with ultra64.h. */
 extern int romfsMountSelf(const char *name);
 #endif
 
@@ -69,9 +67,9 @@ const char *turokRomPath(void)
     const char *rom = getenv("TUROK_ROM");
     if (rom && *rom) return rom;            /* explicit override always wins */
 #ifdef PLATFORM_3DS
-    /* A CIA install carries baserom.us.v12.z64 inside its RomFS, so the game is fully
-     * self-contained on ANY console (no SD-card ROM needed). Mount it once and read from
-     * romfs:/; fall back to the SD card for .3dsx dev runs, which have no RomFS appended. */
+    /* A CIA install carries baserom.us.v12.z64 inside its RomFS, so it is self-contained on any
+     * console. Mount it once and read from romfs:/; fall back to the SD card for .3dsx dev runs,
+     * which have no RomFS. */
     {
         static int s_romfs = -1;            /* -1 untried, 1 mounted, 0 failed */
         if (s_romfs < 0) s_romfs = (romfsMountSelf("romfs") == 0) ? 1 : 0;
@@ -79,11 +77,10 @@ const char *turokRomPath(void)
     }
     return "sdmc:/3ds/turok/baserom.us.v12.z64";
 #else
-    /* PC: with no explicit $TUROK_ROM, AUTO-DISCOVER the retail ROM so the game runs as a plain
-     * `./turok` (or an installed `turok`) with the ROM sitting alongside it — no env var / launcher
-     * script needed. Search the executable's own directory first (a normal install: turok + the ROM
-     * in one folder), then the current directory (running from the repo root). Cached after the first
-     * lookup. Not found -> return NULL and the caller falls back to the dev cartdata.dat (v49 assets). */
+    /* PC: with no $TUROK_ROM, find the retail ROM so a plain `./turok` runs with the ROM beside it.
+     * Search the executable's directory first (an install: turok and the ROM in one folder), then the
+     * current directory (the repo root). Cached after the first lookup. Not found: NULL, and the caller
+     * falls back to the dev cartdata.dat (v49 assets). */
     {
         static char found[4096];
         static int  state = 0;              /* 0 untried, 1 found (in found[]), 2 not found */
@@ -112,11 +109,10 @@ int romdataInit(void)
     long sz;
     int i;
 
-    /* Path B (TUROK_ROM=<retail .z64>): load the v1.2 asset blob straight from the retail ROM
-     * at ROM offset 0x1F00. Verified byte-for-byte to be the same CIndexedSet format + size as
-     * cartdata.dat (root word 0x0b, index size 0x38), so the whole cart cache / offset / RNC
-     * path works unchanged — but it's the RETAIL v1.2 content, not the v49 dev cartdata.dat
-     * (the two share a root header but their data is ~99% different). */
+    /* Path B: load the v1.2 asset blob straight from the retail ROM at offset 0x1F00. It has the same
+     * CIndexedSet format and size as cartdata.dat (root word 0x0b, index size 0x38), so the cart cache,
+     * offset and RNC paths work unchanged; the content is retail v1.2, not the v49 dev cartdata.dat
+     * (the two share a root header but about 99% of their data differs). */
     { const char *rom = turokRomPath(); FILE *rf;   /* PC: $TUROK_ROM (NULL->dev path). 3DS: romfs:/ or SD. */
       if (rom && *rom) {
         rf = fopen(rom, "rb");
@@ -163,8 +159,8 @@ int romdataInit(void)
     }
     fclose(f);
 
-    /* Sanity: the root CIndexedSet header is a big-endian DWORD blockCount == 11
-     * (CART_ROOT_nItems). This is our drift check from CLAUDE.md §1 in code form. */
+    /* Drift check: the root CIndexedSet header is a big-endian DWORD blockCount == 11
+     * (CART_ROOT_nItems). */
     {
         u32 root = ((u32)_staticSegmentRomStart[0] << 24) | ((u32)_staticSegmentRomStart[1] << 16)
                  | ((u32)_staticSegmentRomStart[2] << 8)  |  (u32)_staticSegmentRomStart[3];
@@ -174,8 +170,8 @@ int romdataInit(void)
     return 0;
 }
 
-/* The single PI/DMA read seam. devAddr is base+offset into the loaded blob (already a
- * host pointer on the -m32 build); copy nbytes to dst. Mirrors cart.c's WIN32 memcpy. */
+/* The single PI/DMA read seam. devAddr is base+offset into the loaded blob, already a host pointer
+ * (32-bit pointers); copy nbytes to dst. Mirrors cart.c's WIN32 memcpy. */
 extern u8 _staticSegmentRomEnd[];
 static int s_dma_calls = 0;
 void romPiRead(void *dst, u32 devAddr, u32 nbytes)
@@ -184,7 +180,7 @@ void romPiRead(void *dst, u32 devAddr, u32 nbytes)
     uintptr_t end  = base + TUROK_CARTDATA_SIZE;
     uintptr_t a    = (uintptr_t)devAddr;
     int oob = (a < base || a + nbytes > end);
-    if (oob && nbytes > 0)                       /* real OOB always-on */
+    if (oob && nbytes > 0)                       /* a real out-of-range read is always logged */
         fprintf(stderr, "[dma %d] dst=%p devAddr=0x%08x nbytes=%u  off=%ld%s\n",
                 s_dma_calls, dst, devAddr, nbytes, (long)(a - base),
                 "  <<< OUT OF CARTDATA RANGE");
@@ -195,7 +191,7 @@ void romPiRead(void *dst, u32 devAddr, u32 nbytes)
           fprintf(stderr, "[dma]  caller backtrace:\n"); backtrace_symbols_fd(bt, n, 2); }
 #endif
         fflush(stderr);
-        return;                                /* don't actually crash; let us read the trace */
+        return;                                /* do not crash; keep the trace readable */
     }
     s_dma_calls++;
     memcpy(dst, (const void *)a, nbytes);

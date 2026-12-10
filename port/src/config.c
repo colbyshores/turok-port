@@ -1,160 +1,177 @@
 /*
- * config.c -- settings persistence (the SHARED-layer role, plain name -> port_config.o).
+ * config.c -- settings persistence, shared by every platform.
  *
  * Two plain `key value` text files:
  *   turok.cfg      the player's settings and binds. The options menu rewrites it (turokConfigSave).
- *   turok.dev.cfg  developer and diagnostic keys. Read after turok.cfg, never written, absent on a player's card.
+ *   turok.dev.cfg  developer and diagnostic keys. Read after turok.cfg, never written, absent on a
+ *                  player's card.
  * The key table (s_keys) classifies every key as PLAYER or DEV; only PLAYER rows are saved.
  *
- * Path: PC = $TUROK_CFG or ./turok.cfg ; 3DS = sdmc:/3ds/turok/turok.cfg. The developer file is the same path with
- * `.cfg` replaced by `.dev.cfg`.
+ * Path: PC = $TUROK_CFG or ./turok.cfg ; 3DS = sdmc:/3ds/turok/turok.cfg. The developer file is the same
+ * path with `.cfg` replaced by `.dev.cfg`.
  */
 #include <stdio.h>
 #include <string.h>
 
 #include "turok_binds.h"             /* PC-only key/mouse bind table + capture seam (empty on 3DS/N64) */
-#include "turok_padbinds.h"          /* shared 3DS+PC gamepad button-remap table + capture seam (empty on N64) */
+#include "turok_padbinds.h"          /* 3DS+PC gamepad button-remap table + capture seam (empty on N64) */
 
 extern char *getenv(const char *);
 extern int   atoi(const char *);
 extern int   g_turok_walk_mode;      /* input.c — seeded from walk_default at load */
 
-/* Live settings (defaults match the SDL2 backend's prior hard-coded env defaults). */
-float g_cfg_mouse_sens   = 6.0f;     /* TUROK_MOUSE_SENS  */
-int   g_cfg_mouse_invert = 0;        /* TUROK_MOUSE_INVERT */
+/* Live settings. Each has a row in s_keys below, which says whether it is a player key (saved to turok.cfg)
+ * or a developer key (read from turok.dev.cfg, never saved). */
+float g_cfg_mouse_sens   = 6.0f;     /* PC mouse-look sensitivity; env TUROK_MOUSE_SENS overrides */
+int   g_cfg_mouse_invert = 0;        /* PC: 1 = invert mouse pitch; env TUROK_MOUSE_INVERT overrides */
 int   g_cfg_walk_default = 0;        /* 0 = run, 1 = walk  */
-int   g_cfg_win_w        = 1600;     /* TUROK_WIN_W (16:9 default for widescreen) */
-int   g_cfg_win_h        = 900;      /* TUROK_WIN_H */
-int   g_cfg_audio_3ds    = 1;        /* 3DS: 1 (DEFAULT) = call ndspInit + play audio; real HW always has dspfirm.cdc.
-                                       * Set `audio_3ds 0` in turok.cfg ONLY for a firmware-less emulator where
-                                       * ndspInit would hang. PC unaffected (uses the SDL sink, not this flag). */
-int   g_cfg_music        = 1;        /* music (CSP sequence player) ON by default. USER-CONFIRMED working on
-                                       * real 3DS hardware (2026-07-06) — an older "__CSPHandleMIDIMsg wild
-                                       * pointer crashes real HW" note was stale (fixed by the ARM-alignment
-                                       * sweep / ALCMidiHdr header swap). 0 = off (turok.cfg `music` / PC TUROK_MUSIC=0). */
-int   g_cfg_warp         = -1;       /* 3DS bring-up: warp-to-level id (0,1000..8000); -1 = normal legal-screen boot */
-int   g_cfg_debug        = 0;        /* 1 = enable the 3DS boot.log / svcOutputDebugString trace logging (off = clean play) */
-int   g_cfg_capture_frame = -1;      /* 3DS GBI-free 3DS-6: render frame index at which to write a frame-locked
-                                        top-screen PPM to sdmc:/3ds/turok/frame_capture.ppm. -1 = off (default).
-                                        Unlike a wall-clock emulator screenshot, this pins BOTH A/B arms to the
-                                        same game state, so mae/bad_pct have the same meaning they do on PC.
-                                        turok.cfg `capture_frame <n>`. */
-int   g_cfg_fakeinput    = 0;        /* QA instrument: synthetic controller input on 3DS, the cfg twin of
-                                        PC's TUROK_FAKEINPUT (input.c). Modes mirror input.c exactly
-                                        (1 = drift forward, 2 = forward+turn, 3 = C-up forward,
-                                        5 = forward+fire, 6 = fire, 7 = patrol, 8/10 = map walk,
-                                        9 = pause). Default 0 = real HID, inert in play. */
-int   g_cfg_forcemap     = 0;        /* GBI-free A/B instrument: 1 = hold the automap open (MapToggle) so an S11
-                                        parity capture has the map on screen. The 3DS harness injects no HID, so
-                                        without this the device arm cannot produce the `map` A/B row at all --
-                                        it forces only the OVERLAY, never any rendering detail, so both arms see
-                                        the identical scene. turok.cfg `forcemap <0|1>` (default 0 = inert). */
-int   g_cfg_forcetint    = 0;        /* GBI-free A/B instrument (3DS-7e / S13): force a full-screen tint every frame
-                                        through CEngineApp__RenderTint, i.e. the SAME DL position a damage flash /
-                                        underwater / warp fade uses. The 3DS harness injects no HID and getenv() is
-                                        NULL on 3DS, so the PC golden's TUROK_QA_TINT hook cannot reach the device arm;
-                                        this is its cfg twin. Value is "r,g,b,a" (0..255; a==0 = inert).
-                                        turok.cfg `forcetint 255,0,0,128` (default 0 = nothing forced). */
+int   g_cfg_win_w        = 1600;     /* PC window size, 16:9 for widescreen; env TUROK_WIN_W/H override */
+int   g_cfg_win_h        = 900;
+int   g_cfg_audio_3ds    = 1;        /* 3DS: 1 = ndspInit and play audio (retail hardware always has
+                                      * dspfirm.cdc). 0 only for an emulator without the firmware, where
+                                      * ndspInit hangs. PC ignores it (SDL sink). */
+int   g_cfg_music        = 1;        /* 1 = music (CSP sequence player) on, 0 = off. */
+int   g_cfg_warp         = -1;       /* warp-to-level id at boot (0, 1000..8000); -1 = legal-screen boot */
+int   g_cfg_debug        = 0;        /* 1 = 3DS boot.log / svcOutputDebugString trace logging */
+int   g_cfg_capture_frame = -1;      /* 3DS: render frame index at which turokGfxEndFrame writes a top-screen
+                                      * PPM to sdmc:/3ds/turok/frame_capture.ppm; -1 = off. A frame-locked
+                                      * capture pins both A/B arms to the same game state, which a wall-clock
+                                      * screenshot cannot.
+                                      * (vault: turok/findings/3ds6-frame-locked-device-capture) */
+int   g_cfg_fakeinput    = 0;        /* QA: synthetic controller input on 3DS, the cfg twin of PC
+                                      * TUROK_FAKEINPUT. The modes are those of inputReadController (input.c).
+                                      * 0 = real HID. */
+int   g_cfg_forcemap     = 0;        /* QA: 1 = hold the automap open so a capture has the map on screen.
+                                      * The 3DS harness injects no HID, so this is the only way the device
+                                      * arm stages the map. It forces the overlay only, never a rendering
+                                      * detail. */
+int   g_cfg_forcetint    = 0;        /* QA: force a full-screen tint every frame through
+                                      * CEngineApp__RenderTint, the same display position a damage flash,
+                                      * underwater or warp fade uses. The cfg twin of PC TUROK_QA_TINT, which
+                                      * the 3DS cannot read. Value "r,g,b,a" (0..255; a == 0 = inert), parsed
+                                      * into g_cfg_forcetint_rgba. */
 unsigned char g_cfg_forcetint_rgba[4] = { 0, 0, 0, 0 };
-int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked, beat-free), 0 = uncapped/vsync */
-int   g_cfg_realstep     = -1;       /* N64 field accounting: 1 = feed the REAL elapsed vblank count of each logic step into
-                                    * n_fields (what the N64 scheduler did, sched.c:617-620), so frame_increment grows when a
-                                    * frame runs long and the game keeps real speed below 30 fps instead of running in slow
-                                    * motion. 0 = fixed 2-field (1/30 s) step per logic tick (the port's behaviour before
-                                    * perf/o3ds-60fps). -1 = platform default (1 on 3DS, 0 on PC: host goldens stay
-                                    * frame-deterministic). turok.cfg `realstep`. */
-int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every present), 30 = 30Hz logic + interp */
-int   g_cfg_renderstub   = 0;        /* 3DS RENDER STUB: 1 = suppress all GPU rendering (no vertex
-                                         upload, no C3D_DrawArrays, no texture upload) while the
-                                         GAME LOGIC keeps running. This is the PROF instrument for
-                                         spec P0.2: capture PROF once normally and once with the
-                                         renderer stubbed out, and the difference is the cost of the
-                                         GBI/Fast3D world walk — i.e. the game-sim floor that the
-                                         Old 3DS feasibility verdict is judged against. 0 = OFF
-                                         (default). turok.cfg key: `renderstub 1`. */
-int   g_cfg_diagperf     = 0;        /* diagnostic: 1 = log present-interval summaries to boot.log (off by default; set on a test console only). turok.cfg `diagperf`. */
-int   g_cfg_synth_unlock_mix = 1;  /* exp/synth-core1: 1 (default) = the 3DS audio thread releases the synth lock for the MIX half (turokAudioMixer), holding it only for BUILD (alAudioFrame): Old 3DS warps 0/2000 went p50 49 -> 33 ms, p95 66-68 -> 34 ms, game-thread lock wait up to 2.25 s per 5 s -> ~0. 0 = the lock spans the whole frame (the pre-PoC behaviour, kept for A/B). turok.cfg `synth_unlock_mix`. */
-int   g_cfg_audio_voices = 0;        /* AUDIO-HW: 1 = the synthesizer drives voices from the DSP-ADPCM voice pack (software backend on PC) instead of the Acmd mixer; needs the pack (TUROK_VOICEPACK / voices.pak). turok.cfg `audio_voices`. */
-int   g_cfg_audio_prof   = 0;        /* exp/synth-core1 instrument: 1 = per-opcode mix timing in the 3DS [audio] line. turok.cfg `audio_prof`. */
-int   g_cfg_audio_core1_pct = 30;    /* exp/synth-core1: Old-3DS syscore share for the audio thread (APT_SetAppCpuTimeLimit, clamped 5..80; 30 = shipped). turok.cfg `audio_core1_pct`. */
-int   g_cfg_amix_selftest = 0;       /* exp/synth-core1: 1 = run the optimized-vs-original mixer bit-exactness test at audio start (3DS) and log [amixtest]. turok.cfg `amix_selftest`. */
-int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever `debug 1`); implies `debug 1` so the results reach boot.log. Dev key `selftest`. */
-int   g_cfg_nocensus     = 0;        /* RETAINED NO-OP: the 3DS-6 census this muted is deleted. The variable and the `nocensus`
-                                         key stay because the hardware-harness overlay assigns the variable; nothing reads it. */
+int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked,
+                                      * beat-free), 0 = uncapped/vsync */
+int   g_cfg_realstep     = -1;       /* N64 field accounting: 1 = feed the real elapsed vblank count of each
+                                      * logic step into n_fields (what the N64 scheduler did), so
+                                      * frame_increment grows when a frame runs long and the game keeps real
+                                      * speed below 30 fps instead of running in slow motion. 0 = fixed
+                                      * 2-field (1/30 s) step per logic tick. -1 = platform default (1 on 3DS,
+                                      * 0 on PC, so host goldens stay frame-deterministic). */
+int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every
+                                      * present), 30 = 30Hz logic + interp */
+int   g_cfg_renderstub   = 0;        /* 3DS: 1 = suppress all GPU work (vertex and texture upload, draws)
+                                      * while the game logic keeps running. Profiling once with and once
+                                      * without it measures the renderer's cost and the game-sim floor.
+                                      * (vault: turok/findings/3ds-render-stub-prof-instrument) */
+int   g_cfg_diagperf     = 0;        /* 1 = log present-interval summaries to boot.log (test consoles). */
+/* 3DS: 1 = the audio thread holds the synth lock only to build the frame (alAudioFrame) and releases it for
+ * the mix (turokAudioMixer); 0 = the lock spans the whole audio frame, kept for A/B.
+ * (vault: turok/findings/synth-lock-scope-was-the-3ds-frame-time-bottleneck) */
+int   g_cfg_synth_unlock_mix = 1;
+int   g_cfg_audio_voices = 0;        /* 1 = the synthesizer drives voices from the DSP-ADPCM voice pack
+                                      * (software backend on PC) instead of the Acmd mixer; needs the pack
+                                      * (TUROK_VOICEPACK / voices.pak). */
+int   g_cfg_audio_prof   = 0;        /* 3DS: 1 = per-opcode mix timing in the [audio] line. */
+int   g_cfg_audio_core1_pct = 30;    /* Old 3DS: syscore share for the audio thread (APT_SetAppCpuTimeLimit,
+                                      * clamped 5..80). */
+int   g_cfg_amix_selftest = 0;       /* 3DS: 1 = test the optimized mixer against the original, bit for bit,
+                                      * at audio start; logs [amixtest]. */
+int   g_cfg_selftest     = 0;        /* 3DS: 1 = run the renderer self-tests at boot (also run whenever
+                                      * `debug 1`); implies `debug 1` so the results reach boot.log. */
+int   g_cfg_nocensus     = 0;        /* No-op. Nothing reads it; the variable and the `nocensus` key stay
+                                      * because the hardware-harness overlay assigns the variable. */
 #ifdef PLATFORM_3DS
-int   g_cfg_c3ddiet = 7;            /* DEBUG-ONLY, never saved. The mode word of the vendored citro3d's submission diet
-                                        (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (the default: same command words as stock,
-                                        less CPU per draw); 0 = the stock citro3d draw path; +256 runs stock and diet for every draw and compares words
-                                        and state (263), +2048 adds the comparer's self-test (2311); 512 = per-section profile
-                                        of the stock path; 1024 = whole-call profile of stock, 1031 of the diet.
-                                        turok.cfg `c3ddiet`. */
+int   g_cfg_c3ddiet = 7;            /* Never saved. The mode word of the vendored citro3d's submission diet
+                                     * (lib/citro3d/gdx/c3d_gdx.h). 7 = the diet (default: the same command
+                                     * words as stock, less CPU per draw); 0 = the stock citro3d draw path;
+                                     * +256 runs stock and diet for every draw and compares words and state
+                                     * (263), +2048 adds the comparer's self-test (2311); 512 = per-section
+                                     * profile of the stock path; 1024 = whole-call profile of stock, 1031 of
+                                     * the diet. */
 #endif
 #ifdef TUROK_CMDDUMP
-int   g_cfg_gpuprobe = 0;           /* DEBUG-ONLY, never saved (cfg_save does not write it). CMDLIST-GATE: 1 = write the left-eye
-                                        GPU command list of render frame `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log.
-                                        Exists only in a build with Makefile.3ds CMDDUMP=1. turok.cfg `gpuprobe`. */
+int   g_cfg_gpuprobe = 0;           /* Never saved. 1 = write the left-eye GPU command list of render frame
+                                     * `capture_frame` to sdmc:/3ds/turok/cmdlist_<n>.log. Exists only in a
+                                     * build with Makefile.3ds CMDDUMP=1. */
 #endif
-int   g_cfg_linstress    = 0;        /* 3DS: >0 = run the two-thread linear-heap churn test for N seconds at boot
-                                        (port/src/linheap_3ds.c) and log a CLEAN/CORRUPT verdict. 0 = OFF (default). */
-float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled default. On-device tuning, real-HW only. */
-float g_cfg_stereo_w     = -1.0f;    /* 3DS stereo shear convergence term (compiled default 0.006); -1 = use compiled default. Raise = screen plane nearer. */
-float g_cfg_stereo_strength = 3.0f;  /* 3DS stereo POP multiplier: scales BOTH shear terms together (keeps the convergence plane fixed, just more/less depth). 3.0 (DEFAULT = the options-menu "3d depth max"); 1.0 = the compiled look. Lower it in the options menu if the 3D is too strong; real-HW only. turok.cfg `stereo_strength`. */
-int   g_cfg_stereo_swap  = 0;        /* 3DS stereo eye-sign: 0 (DEFAULT) = CORRECTED depth (HW-confirmed 2026-07-07 — the original convention was pseudoscopic "far looks near"); 1 = the old INVERTED sign. Real-HW only (Mandarine is mono). turok.cfg `stereo_swap`. */
-int   g_cfg_bottom_backlight = 0;    /* 3DS: 0 (DEFAULT) = power OFF the unused bottom-screen backlight to save battery; 1 = keep it lit. turok.cfg `bottom_backlight`. */
-int   g_cfg_gamepad      = 1;        /* PC: 1 = use a connected game controller; 0 = ignore it entirely (escape hatch for a drifting pad that auto-strafes/spins). Env TUROK_GAMEPAD overrides. */
-int   g_cfg_fullscreen   = 0;        /* PC: 1 = create/toggle the SDL2 window to borderless desktop fullscreen; 0 = windowed. Set from the options menu; turok.cfg `fullscreen`. */
-int   g_cfg_swap_sticks  = 0;        /* New 3DS: 0 (DEFAULT) = C-stick NUB is the analog MOVE stick (up=fwd, down=back, left/right=strafe), Circle Pad UNTOUCHED (classic move+turn); 1 = swapped (nub = classic move+turn, Circle Pad = analog move+strafe). Options-menu toggle; turok.cfg `swap_sticks`. OG 3DS (no nub) ignores it. */
-int   g_cfg_recenter_look = 1;       /* 3DS vertical-look: 1 (DEFAULT = shipped behavior) = auto-recenter (releasing the look stick eases the view back to the horizon); 0 = HOLD (the pitch stays where you left it). Options-menu toggle; turok.cfg `recenter_look`. */
-int   g_cfg_invert_look  = 1;        /* 3DS vertical-look invert: 1 (DEFAULT) = inverted (push the look stick UP = look DOWN); 0 = normal (push up = look up). Options-menu toggle; turok.cfg `invert_look`. */
+int   g_cfg_linstress    = 0;        /* 3DS: N > 0 = run the two-thread linear-heap churn test for N
+                                      * seconds at boot (tgfx_linheap_stress) and log a CLEAN/CORRUPT
+                                      * verdict; 0 = off. */
+float g_cfg_stereo_z     = -1.0f;    /* 3DS stereo shear depth term (compiled default 0.10); -1 = use compiled
+                                      * default. On-device tuning, real-HW only. */
+float g_cfg_stereo_w     = -1.0f;    /* 3DS stereo shear convergence term (compiled default 0.006); -1 = use
+                                      * compiled default. Raise = screen plane nearer. */
+float g_cfg_stereo_strength = 3.0f;  /* 3DS stereo depth multiplier: scales both shear terms together, so the
+                                      * convergence plane stays put. 3.0 = the options menu's "3d depth max";
+                                      * 1.0 = the compiled look. */
+/* 3DS stereo eye sign: 0 = correct depth; 1 = the inverted sign of the original convention, which reads
+ * pseudoscopic (far looks near). Mandarine is mono, so only real hardware shows it.
+ * (vault: turok/findings/3ds-stereo-and-bottom-backlight-porting-spec) */
+int   g_cfg_stereo_swap  = 0;
+int   g_cfg_bottom_backlight = 0;    /* 3DS: 0 = power off the unused bottom-screen backlight to save battery;
+                                      * 1 = keep it lit. */
+int   g_cfg_gamepad      = 1;        /* PC: 1 = use a connected game controller; 0 = ignore it (for a drifting
+                                      * pad). Env TUROK_GAMEPAD overrides. */
+int   g_cfg_fullscreen   = 0;        /* PC: 1 = borderless desktop fullscreen; 0 = windowed. */
+int   g_cfg_swap_sticks  = 0;        /* New 3DS: 0 = the C-stick nub is the analog move stick and the Circle
+                                      * Pad keeps the classic move+turn; 1 = swapped. An Old 3DS (no nub)
+                                      * ignores it. */
+int   g_cfg_recenter_look = 1;       /* 3DS vertical look: 1 = releasing the look stick eases the view back to
+                                      * the horizon; 0 = the pitch holds. */
+int   g_cfg_invert_look  = 1;        /* 3DS vertical look: 1 = inverted (push up = look down); 0 = normal. */
 
-/* PC live-window request seam. The options menu (options.c) sets these when the player changes the resolution
- * or fullscreen row; the SDL2 backend (gfx_sdl2.cpp) consumes them once per frame at the top of its event loop
- * (the Alt-Enter-safe game-thread/frame boundary) and applies SDL_SetWindowSize / SDL_SetWindowFullscreen.
- * Defined HERE (an always-compiled TU) so the reference from options.c links on every PC gfx backend, not just
- * SDL2 — on the headless EGL/OSMesa builds nothing consumes them (menu resize/fullscreen are inert there). */
-int   g_turok_req_win_w      = 0;    /* >0 = set the windowed size to exactly this; -1 = DESKTOP (native mode). */
+/* PC live-window requests. The options menu (options.c) sets them when the player changes the resolution or
+ * fullscreen row; the SDL2 backend (gfx_sdl2.cpp) applies them once per frame at the top of its event loop,
+ * the game-thread frame boundary where Alt-Enter is safe. They live in this always-compiled file so options.c
+ * links with every PC backend; the headless EGL/OSMesa builds never read them. */
+int   g_turok_req_win_w      = 0;    /* >0 = set the windowed size to exactly this; -1 = DESKTOP. */
 int   g_turok_req_win_h      = 0;
 int   g_turok_req_fullscreen = -1;   /* -1 = no change; 0 = windowed; 1 = fullscreen. */
 int   g_turok_req_dirty      = 0;    /* set by options.c; the backend clears it after applying. */
-/* INTERNAL render resolution while fullscreen. Fullscreen is ALWAYS borderless SDL_WINDOW_FULLSCREEN_DESKTOP
- * (matches the desktop's native mode 1:1 — no real monitor mode-switch, so no XRandR/Wayland flakiness and no
- * risk of a crash/kill stranding the display at a switched resolution). So a resolution PRESET picked while
- * fullscreen can't resize the actual window/output; instead gfx_sdl2.cpp mirrors it here, and gfx_pc.cpp
- * (gfx_start_frame/gfx_end_frame) renders the whole scene into an offscreen framebuffer at exactly this size,
- * then scales+letterboxes (preserves aspect — no stretch/distortion) it up onto the real, native-resolution
- * backbuffer at present time. 0 = disabled (render 1:1 at the real window/output size — windowed mode, or
- * fullscreen at the native/DESKTOP preset, both leave this at 0 so there's no extra blit overhead). */
+/* Internal render resolution while fullscreen. Fullscreen is always borderless SDL_WINDOW_FULLSCREEN_DESKTOP
+ * at the desktop's own mode: no monitor mode switch, so a crash cannot strand the display at another
+ * resolution. A resolution preset picked while fullscreen therefore cannot resize the output; gfx_sdl2.cpp
+ * mirrors it here, and gfx_start_frame / gfx_end_frame (tgfx_frame.c) render the scene offscreen at this
+ * size, then scale and letterbox it (aspect kept) onto the native backbuffer. 0 = render 1:1 at the window
+ * size (windowed, or the DESKTOP preset), with no extra blit. */
 int   g_turok_internal_w     = 0;
 int   g_turok_internal_h     = 0;
-/* In-game DRAW-DISTANCE slider (single slider; the fog recedes with it because the engine's fog is normalized to
- * the projection far plane). Defaults = ORIGINAL Turok. Backed by turok.cfg `drawdist` / `fog`. */
-float g_cfg_drawdist     = 1.0f;     /* DRAW DISTANCE multiplier (options slider). 1 = stock far clip; up to turok_drawdist_max() pushes the projection far plane out so the fog recedes/thins and reveals the vista it hid. */
-int   g_cfg_fog          = 1;        /* fog master. 1 = on (stock haze); 0 = off (turok.cfg `fog`). */
+/* Draw distance. One slider: the engine's fog is normalized to the projection far plane, so it recedes with
+ * it. The defaults are stock Turok. */
+float g_cfg_drawdist     = 1.0f;     /* far-clip multiplier. 1 = stock; up to turok_drawdist_max() pushes the
+                                      * far plane out so the fog thins and reveals the vista it hid. */
+int   g_cfg_fog          = 1;        /* fog master. 1 = on (stock haze); 0 = off. */
 
-/* Widescreen (Hor+). g_turok_aspect is published each frame by gfx_pc = the real output aspect ratio (PC window /
- * 3DS 400x240); camera.c projects the 3D world at it so the horizontal FOV widens with no stretch. g_cfg_widescreen
- * gates it (1 = on; 0 = stock 4:3). The HUD is kept 4:3-centered in the Fast3D seam. */
-float g_turok_aspect     = 1.3333f;  /* published by gfx_pc each frame; default 4:3 until the first frame. */
-int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the output aspect); 0 = stock 4:3. turok.cfg `widescreen`. */
+/* Widescreen (Hor+). gfx_start_frame publishes g_turok_aspect each frame as the real output aspect (PC
+ * window, 3DS 400x240); camera.c projects the world at it, so the horizontal FOV widens with no stretch. The
+ * HUD stays 4:3-centred. */
+float g_turok_aspect     = 1.3333f;  /* 4:3 until the first frame publishes it. */
+int   g_cfg_widescreen   = 1;        /* 1 = Hor+ widescreen (project at the output aspect); 0 = stock 4:3. */
 
-/* NEAR CLIP distance. Stock Turok uses SCALING_NEAR_CLIP = far/64 = 16 units — a big near plane chosen for the
- * N64's 16-bit z-buffer. On the port's 24-bit depth that's wastefully far, and it's the root of the "camera
- * clips into the wall / see through geometry" bug: when the eye gets within 16 units of a wall the wall is
- * entirely behind the near plane and can't render correctly (esp. on the 3DS, where the §29 emulation can only
- * clamp such verts' depth, not fix their projection). 4 units keeps the eye from ever clipping a wall in normal
- * play while leaving far-plane depth precision far better than the N64 had (24-bit, near/far=4/1024). Tune on
- * 3DS HW via turok.cfg `nearclip`: lower (2) if a wall still clips, higher (8) if distant z-fighting appears. */
+/* Near clip distance. Stock Turok uses SCALING_NEAR_CLIP = far/64 = 16 units, a large near plane sized for
+ * the N64's 16-bit z-buffer. With the eye within 16 units of a wall, the wall lies behind the near plane and
+ * the camera sees through it. 4 units keeps the eye from clipping a wall in normal play and still leaves
+ * far-plane precision well above the N64's on a 24-bit depth buffer. Tune on 3DS hardware: lower (2) if a
+ * wall still clips, higher (8) if distant z-fighting appears. turokConfigLoad clamps it to 0.5..16. */
 float g_cfg_nearclip     = 4.0f;
-int   g_cfg_memlog       = 0;        /* 3DS: 1 = emit the per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to boot.log (needs `debug 1`). Diagnostic for the FCRAM/linear-heap pressure that drops alpha textures then wedges the GPU. */
-int   g_cfg_natfog       = 0;        /* 3DS fog GATE selector (on-device A/B, turok.cfg `natfog`): 0 = G_FOG bit only (stable per-draw enable; what the old GBI route keyed fog on) — default; 1 = geom||draw (legacy native: fogs unfogged-blend draws -> blue over-tint); 2 = geom&&draw (the GL expression; on 3DS the blend-derived draw bit is unstable for terrain and 0 for the shadow decal). */
-int   g_cfg_sectcull     = 1;        /* turok.dev.cfg `sectcull <0|1|2>` — the section frustum cull at native stage time
-                                        (tgfx_common.c turok_native_mesh_culled; exact, render-only): 0 = off (every section
-                                        is drawn, the behaviour before it), 1 = every mesh (default), 2 = meshes of more than 24
-                                        vertices only (the set the N64's gSPCullDisplayList covered). Never saved. */
+int   g_cfg_memlog       = 0;        /* 3DS: 1 = per-second MEM heartbeat (linFreeKB/linMinKB/texOOM) to
+                                      * boot.log (needs `debug 1`), for linear-heap pressure. */
+int   g_cfg_natfog       = 0;        /* 3DS fog gate (A/B lever): 0 = the G_FOG geometry bit only, a stable
+                                      * per-draw enable (default); 1 = geom || draw, which fogs unfogged-blend
+                                      * draws (blue over-tint); 2 = geom && draw, the GL expression, but on
+                                      * 3DS the blend-derived draw bit is unstable for terrain and 0 for the
+                                      * shadow decal.
+                                      * (vault: turok/findings/blend-derived-fog-gate-and-trilerp-collapse) */
+int   g_cfg_sectcull     = 1;        /* section frustum cull at native stage time (turok_native_mesh_culled;
+                                      * exact, render-only): 0 = off, every section drawn; 1 = every mesh
+                                      * (default); 2 = only meshes of more than 24 vertices, the set the N64's
+                                      * gSPCullDisplayList covered. */
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
-/* ── User-remappable input bindings (PC only) ───────────────────────────────────────────────────────────────
- * Storage of the raw TOKENS (the source of truth, persisted in turok.cfg). config.c is SDL-free, so it only
- * stores/serializes tokens; gfx_sdl2.cpp resolves them to SDL scancodes/buttons. See turok_binds.h. */
+/* ── User-remappable input bindings (PC only) ──────────────────────────────────────────────────────────
+ * The raw tokens, persisted in turok.cfg, are the source of truth. config.c is SDL-free, so it only stores
+ * and serializes tokens; gfx_sdl2.cpp resolves them to SDL scancodes and buttons. See turok_binds.h. */
 char g_cfg_bind[BIND_MAX][TUROK_BIND_SLOTS][TUROK_BIND_TOKLEN];
 int  g_cfg_bind_dirty      = 0;
 
@@ -176,7 +193,7 @@ static const struct { const char *name; int action; } s_bind_keys[] = {
 };
 #define N_BIND_KEYS ((int)(sizeof s_bind_keys / sizeof s_bind_keys[0]))
 
-/* Reset the whole table to the stock PC scheme (== the port's prior hard-coded gfx_sdl2 mapping). */
+/* Reset the whole table to the stock PC scheme. */
 void turokBindsSetDefaults(void)
 {
     static const char *def[BIND_MAX][2] = {
@@ -259,9 +276,9 @@ static void turokConfigParseBind(const char *bkey, const char *bval)
 #endif  /* PLATFORM_PORT && !PLATFORM_3DS */
 
 #ifdef PLATFORM_PORT
-/* ── Gamepad button remap (3DS + PC controller) ─────────────────────────────────────────────────────────────
- * Shared by both ports (see turok_padbinds.h). config.c stores the action->button table + serializes it; the
- * backends (input_3ds.c / gfx_sdl2.cpp) map PADBTN_* to their native buttons and apply the bound actions. */
+/* ── Gamepad button remap (3DS + PC controller) ────────────────────────────────────────────────────────
+ * Shared by both platforms (see turok_padbinds.h). config.c stores and serializes the action->button table;
+ * the backends (input_3ds.c, gfx_sdl2.cpp) map PADBTN_* to their native buttons and apply the actions. */
 int g_cfg_padbind[PADACT_MAX];
 int g_cfg_padbind_dirty      = 0;
 
@@ -271,8 +288,9 @@ int g_padbind_capture_done   = 0;
 int g_padbind_capture_cancel = 0;
 int g_padbind_capture_result = 0;
 
-/* PADBTN_* <-> cfg/display strings (indexed by the PADBTN enum). Tokens are the whitespace-free words written
- * to turok.cfg; names are the friendlier menu labels (LARGE_FONT-safe: lowercase letters/digits/space only). */
+/* PADBTN_* <-> cfg/display strings (indexed by the PADBTN enum). Tokens are the whitespace-free words
+ * written to turok.cfg; names are the friendlier menu labels (LARGE_FONT-safe: lowercase
+ * letters/digits/space only). */
 static const char *s_padbtn_token[PADBTN_MAX] = {
     "none", "a", "b", "x", "y", "l", "r", "zl", "zr", "start", "select",
     "dup", "ddown", "dleft", "dright"
@@ -291,19 +309,20 @@ static const struct { const char *key; const char *label; } s_padact[PADACT_MAX]
     {"weapon_next", "weap next"}, {"weapon_prev", "weap prev"},
 };
 
-/* Reset the pad table to the per-platform stock scheme (== each backend's prior hard-coded mapping). 3DS puts
- * digital movement on the face buttons (Circle Pad = look); the PC controller puts it on the D-pad (left stick
- * = analog move). */
+/* Reset the pad table to the per-platform stock scheme. 3DS puts digital movement on the face buttons
+ * (Circle Pad = look); the PC controller puts it on the D-pad (left stick = analog move). */
 void turokPadSetDefaults(void)
 {
 #ifdef PLATFORM_3DS
-    g_cfg_padbind[PADACT_FORWARD]   = PADBTN_X;      /* face-button diamond: X=fwd B=back Y=strafeL A=strafeR */
+    g_cfg_padbind[PADACT_FORWARD]   = PADBTN_X;      /* face-button diamond: X=fwd B=back Y=strafeL
+                                                      * A=strafeR */
     g_cfg_padbind[PADACT_BACK]      = PADBTN_B;
     g_cfg_padbind[PADACT_STRAFE_L]  = PADBTN_Y;
     g_cfg_padbind[PADACT_STRAFE_R]  = PADBTN_A;
     g_cfg_padbind[PADACT_FIRE]      = PADBTN_R;
     g_cfg_padbind[PADACT_JUMP]      = PADBTN_L;
-    g_cfg_padbind[PADACT_MAP]       = PADBTN_NONE;   /* 3DS has no dedicated map button by default (bind ZL/ZR) */
+    g_cfg_padbind[PADACT_MAP]       = PADBTN_NONE;   /* 3DS has no dedicated map button by default (bind
+                                                      * ZL/ZR) */
     g_cfg_padbind[PADACT_WALK]      = PADBTN_SELECT;
     g_cfg_padbind[PADACT_WEAP_NEXT] = PADBTN_DUP;
     g_cfg_padbind[PADACT_WEAP_PREV] = PADBTN_DDOWN;
@@ -345,8 +364,8 @@ static void turokConfigParsePad(const char *pkey, const char *pval)
 }
 #endif  /* PLATFORM_PORT */
 
-/* Draw-distance ceiling. PC = up to 3x (the slider is a PC feature). 3DS is locked at stock 1x (draw distance is
- * framerate-gated there); the options menu hides the slider row when the max is 1x. */
+/* Draw-distance ceiling. PC = up to 3x (the slider is a PC feature). 3DS is locked at stock 1x (draw distance
+ * is framerate-gated there); the options menu hides the slider row when the max is 1x. */
 float turok_drawdist_max(void)
 {
 #ifdef PLATFORM_3DS
@@ -356,11 +375,13 @@ float turok_drawdist_max(void)
 #endif
 }
 
-/* ---- the key table -------------------------------------------------------------------------------------------
- * One row per `key value` setting. PLAYER rows are what turokConfigSave writes to turok.cfg. DEV rows are
- * instruments and A/B levers: they are read from turok.dev.cfg (or, for one release, from an old turok.cfg), and
- * never written. Binds (`bind_*`, `pad_*`) and the string key `forcetint` are parsed separately. */
-enum { CK_BOOL, CK_INT, CK_CLAMP, CK_F2, CK_F4 };   /* CK_CLAMP: int clamped to [lo, hi]; CK_F2/F4: float, saved with 2/4 decimals */
+/* ---- the key table
+ * ------------------------------------------------------------------------------------------- One row per
+ * `key value` setting. PLAYER rows are what turokConfigSave writes to turok.cfg. DEV rows are instruments and
+ * A/B levers: they are read from turok.dev.cfg (a DEV row in turok.cfg is still honoured, with a warning),
+ * and never written. Binds (`bind_*`, `pad_*`) and the string key `forcetint` are parsed separately. */
+enum { CK_BOOL, CK_INT, CK_CLAMP, CK_F2, CK_F4 };   /* CK_CLAMP: int clamped to [lo, hi]; CK_F2/F4: float,
+                                                     * saved with 2/4 decimals */
 enum { CC_PLAYER, CC_DEV };
 enum { CP_PC = 1, CP_3DS = 2, CP_ALL = 3 };         /* which platform's turok.cfg carries a PLAYER row */
 
@@ -454,7 +475,8 @@ static const char *cfg_path(void)
 #endif
 }
 
-/* The developer file sits beside the player file: `<name>.cfg` -> `<name>.dev.cfg` (turok.cfg -> turok.dev.cfg). */
+/* The developer file sits beside the player file: `<name>.cfg` -> `<name>.dev.cfg` (turok.cfg ->
+ * turok.dev.cfg). */
 static const char *dev_cfg_path(void)
 {
     static char path[272];
@@ -480,8 +502,8 @@ static void cfg_apply(const CfgKey *k, double val)
     }
 }
 
-/* Parse one settings file. `is_dev` is 1 for turok.dev.cfg: a DEV key found in turok.cfg is still honoured, with one
- * log line telling the player to move it. Unknown keys are ignored. */
+/* Parse one settings file. `is_dev` is 1 for turok.dev.cfg: a DEV key found in turok.cfg is still honoured,
+ * with one log line telling the player to move it. Unknown keys are ignored. */
 static void cfg_parse_file(const char *path, int is_dev)
 {
     static unsigned char warned[N_KEYS], warned_retired[N_RETIRED];
@@ -498,7 +520,8 @@ static void cfg_parse_file(const char *path, int is_dev)
         sval[0] = 0;
         if (sscanf(line, "%63s %63s", key, sval) < 2)
             continue;
-        /* Bind lines carry STRING values, so they are consumed before the numeric parse (which would skip them). */
+        /* Bind lines carry STRING values, so they are consumed before the numeric parse (which would skip
+         * them). */
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
         if (!strncmp(key, "bind_", 5)) { turokConfigParseBind(key, sval); continue; }
 #endif
@@ -545,10 +568,12 @@ static void cfg_parse_file(const char *path, int is_dev)
 void turokConfigLoad(void)
 {
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
-    turokBindsSetDefaults();          /* stock scheme first, so cfg `bind_*` lines override + an absent file = defaults */
+    turokBindsSetDefaults();          /* stock scheme first, so cfg `bind_*` lines override + an absent file =
+                                       * defaults */
 #endif
 #ifdef PLATFORM_PORT
-    turokPadSetDefaults();            /* gamepad remap: stock scheme first, so cfg `pad_*` override + absent = defaults */
+    turokPadSetDefaults();            /* gamepad remap: stock scheme first, so cfg `pad_*` override + absent =
+                                       * defaults */
 #endif
 
     cfg_parse_file(cfg_path(), 0);
@@ -575,9 +600,9 @@ void turokConfigLoad(void)
 
 }
 
-/* Write the player's settings back to disk (called by the options menu when a setting changes). Only PLAYER rows
- * for this platform and the bind tables are written; DEV keys live in turok.dev.cfg and are never touched. The whole
- * file is rewritten, so every PLAYER key must be emitted. */
+/* Write the player's settings back to disk (called by the options menu when a setting changes). Only PLAYER
+ * rows for this platform and the bind tables are written; DEV keys live in turok.dev.cfg and are never
+ * touched. The whole file is rewritten, so every PLAYER key must be emitted. */
 void turokConfigSave(void)
 {
     int i;
