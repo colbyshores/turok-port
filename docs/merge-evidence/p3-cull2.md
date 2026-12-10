@@ -132,3 +132,19 @@ launches, all BOOT_OK): 7646f5d vs master 18/18 command lists byte-identical, ca
 7646f5d slider 0 6/6 byte-identical, stereo 12/12 captures identical and 12/12 kept-draw state + uniforms
 identical; every 6d14135 list is byte-identical to its pre-rebase counterpart. `check_no_fast3d` PASS on the
 rebased release ELF.
+
+## Old 3DS appliance (coordinator, 2026-12-10)
+
+Harness builds of master 25f1de1 vs perf/p3-cull2 6d14135, stereo on (slider up), audio voices on.
+Timedemo (fps 0, tick 0, realstep 0, fake input 7, 60 s), paired by present number:
+
+| warp | pairs | draws | cpu | game | stage | end | gpu | frames <= 18.5 ms |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1024 | 34 -> 31 | -0.00 | +0.04 | +0.02 | -0.07 | -0.06 | 1022 -> 1022 |
+| 8491 | 950 | 91 -> 76 | -0.85 | -0.00 | -0.19 | -0.49 | -0.20 | 440 -> 485 |
+| 3996 | 946 | 95 -> 79 | -0.46 | +0.05 | -0.20 | -0.53 | -0.13 | 397 -> 423 |
+| 4002 | 992 | 143 -> 119 | -0.96 | -0.02 | -0.26 | -0.80 | -0.25 | 67 -> 68 |
+| 8997 | 885 | 87 -> 64 | -1.80 | -0.11 | -0.34 | -0.60 | -0.47 | 387 -> 482 |
+
+Standing captures (no input, frame 600, with the capture fix on master): warps 8997, 4002, 8491, 2000
+byte-identical to master. Slider-down captures not taken (the slider is physical; owner check).
