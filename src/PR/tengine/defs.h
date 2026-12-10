@@ -241,15 +241,15 @@ int GetBitStreamSize(int nBits);
 BOOL GetBitStreamFlag(BYTE Bits[], int nBit);
 void SetBitStreamFlag(BYTE Bits[], int nBit, BOOL Set);
 
-#define ANGLE_PI				3.14159265358979323846
-#define ANGLE_DTOR(deg)	   ((deg)*(ANGLE_PI/180))
-#define ANGLE_RTOD(radian) (((radian)*180.0)/ANGLE_PI)
-#define ANGLE_COS_60			0.5
+#define ANGLE_PI				3.14159265358979323846f
+#define ANGLE_DTOR(deg)	   ((deg)*(ANGLE_PI/180.0f))
+#define ANGLE_RTOD(radian) (((radian)*180.0f)/ANGLE_PI)
+#define ANGLE_COS_60			0.5f
 #define ANGLE_LEDGE_COSINE ANGLE_COS_60
 #define SQR(a)					((a) * (a))
 
-#define INVERSE_SQR_TWEEN(t) 	(1.0 - ((1.0-(t))*(1.0-(t))))
-#define COSINE_TWEEN(Tween)	(0.5 - (cos((Tween) * ANGLE_PI) / 2.0))
+#define INVERSE_SQR_TWEEN(t) 	(1.0f - ((1.0f-(t))*(1.0f-(t))))
+#define COSINE_TWEEN(Tween)	(0.5f - (cos((Tween) * ANGLE_PI) / 2.0f))
 #define SQR_TWEEN(Tween)		((Tween)*(Tween))
 
 
