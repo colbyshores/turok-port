@@ -5,6 +5,27 @@ analyst, merging the render-path analysis with the sim analyst's findings. Every
 was read at `1594a35`; **each brief names the symbol first and the line second — re-grep the symbol
 before editing**, the tree moves.
 
+## 0.0 Priority queue (owner, 2026-12-10): the hot-path audit items come first
+
+The owner's target is a stable 30 fps on the Old 3DS with everything on (drawdist 2, HD textures, GPU
+effects). At drawdist 2 the game phase is 31.5 ms (8491) / 52 ms (4002) and is cache-miss bound, not
+double-bound (`docs/perf/HOTPATH_AUDIT_2026-12.md`; the `-fsingle-precision-constant` experiment cut
+`.f64` ops 3618 -> 492 for < 1 ms). These items are worked **before** the rest of this plan and before
+pristine P4-P7. Each one is measured on the Old 3DS (dd2, timedemo, against a rerun of the unchanged
+build) before it merges; "audit #n" is the finding number in that doc's section 4.
+
+| order | item | audit | fidelity | status |
+|---|---|---|---|---|
+| 1 | 48. CODE-SIZE: `-Os` (or `-O2 -fno-inline-functions`) for `src/PR/tengine/`; then hot-function ordering at link | #1 | none (codegen) | **refuted on HW**: `-Os` on the game tree is slower (8491 51.0 -> 52.1 ms, 4002 75.2 -> 77.0); the host I-cache model is not confirmed. Next: on-device CP15 counters (I/D-cache misses, stalls) before any code-layout work (`docs/merge-evidence/p4-48-49-hw.md`) |
+| 2 | 49. NMTX-UNROLL: `turok_nmtx_mul` unrolled, same summation order | #2 | bit-identical | measured: 8491 game -0.8 ms, stage -0.7, total -0.4; 4002 game -0.8, stage -0.9, total ~0 (`docs/merge-evidence/p4-48-49-hw.md`) |
+| 3 | 50. MP-CACHE: cache MV x P per matrix generation instead of 220 full multiplies per frame | #3 | none if a pure cache | closed, no win: every miss is a new modelview; any pure cache saves at most 1.3 % / 3.2 % of the multiplies (`docs/merge-evidence/p4-50-mpcache.md`) |
+| 4 | 51. ENV-EARLY-OUT: enclosing-volume reject before the per-plane tests in `CScene__DrawEnvironment` | #5 | visibility set must be identical | open |
+| 5 | 52. MTX-FUSE: produce the 16.16 `Mtx` words and the float matrix in one pass per node | #4 | same integers -> none | open |
+| 6 | 53. COLL-LIST: compact per-instance bounds for `CScene__BuildInstanceCollisionList` | #6 | same list order -> none | open |
+| 7 | 54. NO-DOUBLES: source conversion, `defs.h` macros first, then per file (`f` literals, float types, `*f` libm; `NormalizeRotation`, `acos` -> float) | #8, #9, section 5 | golden check; attract-demo desync acceptable (owner) | open |
+| 8 | 55. SMALL: `turokRetKey` key build, `CCartCache__ResetAge` coalescing, light normal reciprocal | #10-#12 | per item | open |
+| 9 | 56. PHASE-BATCH: per-object pipelines -> phase batches (all anim, then matrices, then stage) to fit the 16 KB I-cache | #1(c) | structural; golden + state hash | blocked on the CP15 counter evidence (48 refuted the I-cache premise as modelled) |
+
 ## 0. Read this first
 
 ### 0.1 What the hardware says (Old 3DS appliance, warp 2000, fakeinput 7, census muted)

@@ -652,13 +652,22 @@ void turok_n64mtx_to_float(const void *mtx, float out[16])
 /* out = a * b, row-major, the interpreter's `gfx_matrix_mul` (gfx_pc.cpp:1627). */
 static void turok_nmtx_mul(float *out, const float *a, const float *b)
 {
+    /* Unrolled so the four independent column sums of a row overlap in the VFP pipeline (the rolled
+     * loop was one 64-long dependent vmla chain on the ARM11). Bit-identical to the rolled loop: every
+     * output keeps the same left-to-right order (((0 + a0*b0) + a1*b1) + a2*b2) + a3*b3, the `0.0f +`
+     * is kept (it turns a -0.0 first product into +0.0 exactly as the old `float s = 0.0f; s += ...`
+     * did), and all 16 results are formed before any store because `out` may alias `a` or `b`. */
     float t[16];
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) {
-            float s = 0.0f;
-            for (int k = 0; k < 4; k++) s += a[i * 4 + k] * b[k * 4 + j];
-            t[i * 4 + j] = s;
-        }
+#define NMUL_ROW(i)                                                                              \
+    do {                                                                                         \
+        const float a0 = a[(i)*4], a1 = a[(i)*4 + 1], a2 = a[(i)*4 + 2], a3 = a[(i)*4 + 3];     \
+        t[(i)*4 + 0] = (((0.0f + a0 * b[0]) + a1 * b[4]) + a2 * b[8]) + a3 * b[12];             \
+        t[(i)*4 + 1] = (((0.0f + a0 * b[1]) + a1 * b[5]) + a2 * b[9]) + a3 * b[13];             \
+        t[(i)*4 + 2] = (((0.0f + a0 * b[2]) + a1 * b[6]) + a2 * b[10]) + a3 * b[14];            \
+        t[(i)*4 + 3] = (((0.0f + a0 * b[3]) + a1 * b[7]) + a2 * b[11]) + a3 * b[15];            \
+    } while (0)
+    NMUL_ROW(0); NMUL_ROW(1); NMUL_ROW(2); NMUL_ROW(3);
+#undef NMUL_ROW
     memcpy(out, t, sizeof t);
 }
 
