@@ -25,6 +25,11 @@ DWORD frame_number = 0;
 
 #endif
 
+#ifdef PLATFORM_PORT
+_Static_assert(CARTCACHE_CACHEENTRY_COUNT >= MEMORY_POOL_SIZE / 2048,
+					"cart.h: one cache entry per 2 KB of pool, so the pool fills before the entry table");
+#endif
+
 //extern WORD Propack_Unpack(RNC_fileptr, BYTE *OutputBuffer);
 
 // TEMP
@@ -1326,8 +1331,13 @@ void CCartCache__Construct(CCartCache *pThis)
 	pThis->m_NotifyEntries[CARTCACHE_NOTIFYENTRY_COUNT-1].m_pNextFree = NULL;
 	pThis->m_pNotifyFreeHead = &pThis->m_NotifyEntries[0];
 
+#ifdef PLATFORM_PORT
+	CHashTable__Construct(&pThis->m_HashTable, CARTCACHE_CACHEENTRY_COUNT);
+	CHashTable__InitHashTable(&pThis->m_HashTable, CARTCACHE_HASH_BUCKETS, TRUE);
+#else
 	CHashTable__Construct(&pThis->m_HashTable, HASH_ALLOC_BLOCK);
 	CHashTable__InitHashTable(&pThis->m_HashTable, HASH_TABLE_SIZE, TRUE);
+#endif
 
 	TRACE0("CCartCache construction DONE\r\n");
 }
@@ -1753,9 +1763,8 @@ void CCartCache__RequestBlock(CCartCache *pThis,
 		 * names the second block. CGameObjectInstance__Draw asks for anims index, object index and
 		 * object info back to back and only then resets their ages, so an instance coming back into
 		 * view got an "anims index" that was its own object info, and the animation was requested
-		 * from that index (Old 3DS crash_dump_00000042). The N64 rarely discarded on those three
-		 * small requests because its 1448 KB pool filled long before the 512 entries did; with the
-		 * port's larger pool the entry table is what runs out, and then every miss discards. */
+		 * from that index (Old 3DS crash_dump_00000042). Any miss that has to discard can do this:
+		 * a full entry table (the port's, before cart.h sized it to the pool) or a full pool. */
 		CCartCache__ResetAge(pThis, pCacheEntry);
 #endif
 
