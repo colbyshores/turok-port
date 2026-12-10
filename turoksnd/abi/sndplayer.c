@@ -23,6 +23,12 @@
 #include <ultraerror.h>
 #include <assert.h>
 
+#ifdef PLATFORM_PORT
+unsigned long g_alSndpCoalesced;   /* posts a full queue freed, or did not make, because they changed nothing */
+#endif
+
+static s32 _sndpReclaim(ALSndPlayer *sndp, ALSndpEvent *next);
+
 
 void alSndpNew(ALSndPlayer *sndp, ALSndpConfig *c) 
 {    
@@ -116,6 +122,136 @@ ALMicroTime _sndpNextEvent(ALSndPlayer *sndp)
     return delta;
 }
 
+/*
+ * The application's posts. The game sets each playing sound's volume, pan,
+ * pitch and fx mix every logic tick, and stops (or starts) a sound every tick
+ * until the handler has changed its state; the handler takes everything
+ * posted since its last call in one go, every frameTime. When the game runs
+ * more ticks than that between two handler calls (an unpaced host run: dozens
+ * per synth frame), those posts fill the queue and alEvtqPostEvent drops the
+ * rest - a stop among them leaves a looping sound playing. Most of them change
+ * nothing: a parameter post matters only until the next post of the same
+ * parameter for the same sound, and a stop after a stop (a play after a play)
+ * of the same sound finds it already stopped (playing) and returns. So when
+ * the free list is empty such a post is taken off the queue, or not made, to
+ * make room. The handler's own posts (decay, stop, end) come here too: the
+ * event a handler call starts with was taken off the queue at the end of the
+ * previous call, and the game may have used its item since, so the end a stop
+ * posts could be dropped - and a sound left stopping for ever. With a free item
+ * nothing changes, so paced play, which never fills the queue, behaves exactly
+ * as before.
+ */
+void __sndpPostEvent(ALSndPlayer *sndp, ALSndpEvent *evt, ALMicroTime delta)
+{
+    if (!sndp->evtq.freeList.next && _sndpReclaim(sndp, delta == 0 ? evt : 0) == 2) {
+#ifdef PLATFORM_PORT
+        g_alSndpCoalesced++;
+#endif
+        return;
+    }
+    alEvtqPostEvent(&sndp->evtq, (ALEvent *)evt, delta);
+}
+
+/* The sound an event is for, as an index into sndState; -1 for none (the API event) or past 32. */
+static s32 _sndpIndex(ALSndPlayer *sndp, ALSndpEvent *e)
+{
+    s32 i;
+
+    if (!e->common.state)
+        return -1;
+    i = (s32)(e->common.state - (ALSoundState *)sndp->sndState);
+    return (i >= 0 && i < sndp->maxSounds && i < 32) ? i : -1;
+}
+
+/* A parameter event's slot (0-3), or -1. */
+static s32 _sndpParamSlot(s16 type)
+{
+    switch (type) {
+        case AL_SNDP_PAN_EVT:   return 0;
+        case AL_SNDP_VOL_EVT:   return 1;
+        case AL_SNDP_PITCH_EVT: return 2;
+        case AL_SNDP_FX_EVT:    return 3;
+        default:                return -1;
+    }
+}
+
+/*
+ * Make room on a full queue. Only the leading events with delta 0 are looked
+ * at: the handler has not taken them yet and they all fire at once, in order;
+ * a post with delta 0 goes at their end, so `next` (the post being made, or 0)
+ * comes last. Going forward, per sound:
+ *   param[slot] - its latest parameter event of that kind since the last event
+ *                 that reads the parameters (a play, a stop, a decay, an end);
+ *                 a later one of the same kind replaces it, so it is freed;
+ *   last        - the last play or stop seen (or -1): a play after a play, or a
+ *                 stop after a stop, with only parameters between them, finds
+ *                 the sound already in the state it asks for and does nothing,
+ *                 so it is freed (or, being `next`, not posted) and it does not
+ *                 count as reading the parameters.
+ * Returns 1 if an item was freed, 2 if `next` changes nothing, 0 otherwise. The
+ * API event (no sound) is never touched.
+ */
+static s32 _sndpReclaim(ALSndPlayer *sndp, ALSndpEvent *next)
+{
+    ALEventListItem     *param[4][32];
+    s16                 last[32];
+    ALLink              *node;
+    ALEventListItem     *item, *drop;
+    ALSndpEvent         *e;
+    s32                 i, k, slot, ret = 0;
+    OSIntMask           mask;
+
+    mask = osSetIntMask(OS_IM_NONE);
+    for (i = 0; i < 32; i++) {
+        last[i] = -1;
+        for (k = 0; k < 4; k++)
+            param[k][i] = 0;
+    }
+    node = sndp->evtq.allocList.next;
+    for (;;) {
+        if (node && ((ALEventListItem *)node)->delta != 0)
+            node = 0;                                   /* past the leading run */
+        item = (ALEventListItem *)node;
+        if (!(e = item ? (ALSndpEvent *)&item->evt : next))
+            break;
+        drop = 0;
+        if ((i = _sndpIndex(sndp, e)) >= 0) {
+            slot = _sndpParamSlot(e->common.type);
+            if (slot >= 0) {
+                if (param[slot][i])
+                    drop = param[slot][i];
+                param[slot][i] = item;
+            } else if ((e->common.type == AL_SNDP_PLAY_EVT || e->common.type == AL_SNDP_STOP_EVT) &&
+                       last[i] == e->common.type) {
+                if (!item) {
+                    ret = 2;
+                    break;
+                }
+                drop = item;
+            } else {
+                for (k = 0; k < 4; k++)
+                    param[k][i] = 0;
+                last[i] = (e->common.type == AL_SNDP_PLAY_EVT || e->common.type == AL_SNDP_STOP_EVT)
+                          ? e->common.type : -1;
+            }
+        }
+        if (drop) {
+            alUnlink((ALLink *)drop);   /* delta 0: the next item's delta is unchanged */
+            alLink((ALLink *)drop, &sndp->evtq.freeList);
+#ifdef PLATFORM_PORT
+            g_alSndpCoalesced++;
+#endif
+            ret = 1;
+            break;
+        }
+        if (!item)
+            break;
+        node = node->next;
+    }
+    osSetIntMask(mask);
+    return ret;
+}
+
 void _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event) 
 {
     ALVoiceConfig       vc;
@@ -165,7 +301,7 @@ void _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event)
             evt.common.type     = AL_SNDP_DECAY_EVT;
             evt.common.state    = state;
 	    delta = (ALMicroTime) _DivS32ByF32 (snd->envelope->attackTime, state->pitch);
-            alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, delta);
+            __sndpPostEvent(sndp, &evt, delta);
             break;
                 
         case (AL_SNDP_STOP_EVT):
@@ -178,7 +314,7 @@ void _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event)
             if (delta) {
                 evt.common.type  = AL_SNDP_END_EVT;
                 evt.common.state = state;
-                alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, delta);
+                __sndpPostEvent(sndp, &evt, delta);
                 state->state = AL_STOPPING;
             } else {
                 /* note: this code is repeated in AL_SNDP_END_EVT */
@@ -235,7 +371,7 @@ void _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event)
                 alSynSetVol(sndp->drvr, &state->voice, (s16) vtmp, delta);
                 evt.common.type        = AL_SNDP_STOP_EVT;
                 evt.common.state       = state;
-                alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, delta);
+                __sndpPostEvent(sndp, &evt, delta);
             }
             break;
 

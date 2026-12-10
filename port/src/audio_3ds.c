@@ -155,7 +155,12 @@ static struct {
     u64 awaitMax;                             /* audio thread: time blocked acquiring the lock for BUILD */
     u64 gapMax;                               /* longest time between refill-loop passes, beyond the 2 ms sleep */
     u64 logLast;                              /* how long the PREVIOUS report's SD write took (this thread) */
+    u32 evtqPeak;                             /* most libaudio event posts one BUILD found (512-item queues) */
 } sAst;
+/* libaudio's event-queue counters (turoksnd/abi event.c, sndplayer.c): every post (read under the synth
+ * lock, per BUILD), the posts a full sound-player queue coalesced away, the posts a full queue dropped. */
+extern unsigned long g_alEvtqPosts, g_alEvtqDropped, g_alSndpCoalesced;
+static unsigned long sEvtqLast;
 static int sCore = -1;                        /* the core the audio thread actually runs on */
 /* FPSCR of the audio thread, read once at entry. The MIX is integer-only, but BUILD (libaudio's
  * envelope/pitch math, env.c) uses floats on this thread, so flush-to-zero (bit 24) and default-NaN
@@ -267,6 +272,9 @@ static void audioThreadMain(void *arg)
             if (a - l0 > sAst.awaitMax) sAst.awaitMax = a - l0;
             if (turok_audio_ready) {
                 TurokAudioJob job;
+                {   u32 posts = (u32)(g_alEvtqPosts - sEvtqLast);
+                    sEvtqLast = g_alEvtqPosts;
+                    if (posts > sAst.evtqPeak) sAst.evtqPeak = posts; }
                 turokAudioManagerBuild(&job);       /* CPU half: game-shared state, needs the lock */
                 b = svcGetSystemTick();
                 if (sMixUnlocked) RecursiveLock_Unlock(&sSynthLock);
@@ -297,13 +305,14 @@ static void audioThreadMain(void *arg)
                 /* realtime%: samples produced vs samples the DSP consumed in the window */
                 u32 rt = (u32)(((u64)sAst.frames * 368ULL * 1000ULL * (u64)SYSCLOCK_ARM11) / (wall * 22050ULL));
                 u64 lt0 = svcGetSystemTick(), prevLog = sAst.logLast;
-                if (!sRepReady[0]) snprintf(sRep[0], sizeof sRep[0], "[audio] core=%d fpscr=%08lx(FZ%d DN%d) unlockMix=%d frames=%u rt=%u.%u%% starve=%u build=%u/%uus mix=%u/%uus holdMax=%uus awaitMax=%uus gapMax=%uus prevFmtMs=%u | game wait n=%u sum=%ums max=%uus",
+                if (!sRepReady[0]) snprintf(sRep[0], sizeof sRep[0], "[audio] core=%d fpscr=%08lx(FZ%d DN%d) unlockMix=%d frames=%u rt=%u.%u%% starve=%u build=%u/%uus mix=%u/%uus holdMax=%uus awaitMax=%uus gapMax=%uus prevFmtMs=%u evtq=%u/%lu/%lu | game wait n=%u sum=%ums max=%uus",
                             sCore, (unsigned long) sFpscr, (int)((sFpscr >> 24) & 1), (int)((sFpscr >> 25) & 1),
                             sMixUnlocked, sAst.frames, rt / 10, rt % 10, sAst.starve,
                             (unsigned)(sAst.build / sAst.frames / us), (unsigned)(sAst.buildMax / us),
                             (unsigned)(sAst.mix / sAst.frames / us), (unsigned)(sAst.mixMax / us),
                             (unsigned)(sAst.holdMax / us), (unsigned)(sAst.awaitMax / us),
-                            (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)), sAst.waitN,
+                            (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)),
+                            sAst.evtqPeak, g_alSndpCoalesced, g_alEvtqDropped, sAst.waitN,
                             (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
                 __sync_synchronize(); sRepReady[0] = 1;
                 if (g_turokVoiceActive) {   /* hardware voices: how many, what they cost, what was stolen */

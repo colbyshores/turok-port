@@ -22,6 +22,13 @@
 #include <os_internal.h>
 #include <ultraerror.h>
 
+#ifdef PLATFORM_PORT
+/* Port counters, read by the audio backends' reports (port/src/audio.c, audio_3ds.c). Every post is
+ * made under the synth lock (or on the only thread, in lockstep), so plain increments do. */
+unsigned long g_alEvtqPosts;      /* every post, to measure the posts per synth frame */
+unsigned long g_alEvtqDropped;    /* posts dropped because the queue had no free item */
+#endif
+
 
 void alEvtqNew(ALEventQueue *evtq, ALEventListItem *items, s32 itemCount)
 {
@@ -81,8 +88,14 @@ void alEvtqPostEvent(ALEventQueue *evtq, ALEvent *evt, ALMicroTime delta)
 
     mask = osSetIntMask(OS_IM_NONE);
 
+#ifdef PLATFORM_PORT
+    g_alEvtqPosts++;
+#endif
     item = (ALEventListItem *)evtq->freeList.next;
     if (!item) {
+#ifdef PLATFORM_PORT
+        g_alEvtqDropped++;
+#endif
         osSetIntMask(mask);
 #ifdef _DEBUG
         __osError(ERR_ALEVENTNOFREE, 0);

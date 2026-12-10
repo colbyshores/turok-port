@@ -94,6 +94,7 @@ typedef union {
     
 } ALSndpEvent;
 
+void                    __sndpPostEvent(ALSndPlayer *sndp, ALSndpEvent *evt, ALMicroTime delta);
 static  ALMicroTime     _sndpVoiceHandler(void *node);
 static  ALMicroTime     _sndpNextEvent(ALSndPlayer *sndp);
 static  void            _handleEvent(ALSndPlayer *sndp, ALSndpEvent *event);

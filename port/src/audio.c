@@ -181,8 +181,30 @@ void audioEndFrame(void)
     s_nextBuf = NULL; s_nextSize = 0;
 }
 
+/* libaudio's event queues (turoksnd/abi event.c, sndplayer.c): the posts each synth frame finds, the
+ * posts a full sound-player queue coalesced away and the posts a full queue dropped. Paced play peaks
+ * at a few dozen posts per frame against 512-item queues; a dropped post means the game ran hundreds of
+ * ticks between two synth frames. Read under the synth lock (or on the only thread, in lockstep). */
+extern unsigned long g_alEvtqPosts, g_alEvtqDropped, g_alSndpCoalesced;
+static unsigned long s_evtqLast, s_evtqPeak;
+
+static void evtq_frame(void)
+{
+    static int warned;
+    unsigned long n = g_alEvtqPosts - s_evtqLast;
+    s_evtqLast = g_alEvtqPosts;
+    if (n > s_evtqPeak) s_evtqPeak = n;
+    if (g_alEvtqDropped && !warned) {
+        warned = 1;
+        fprintf(stderr, "[audio] a libaudio event queue is full: posts are being dropped\n");
+    }
+}
+
 void audioClose(void)
 {
+    if (s_audiolog || g_alEvtqDropped || g_alSndpCoalesced)
+        fprintf(stderr, "[audio] event queues: peak %lu posts per synth frame, %lu coalesced, %lu dropped\n",
+                s_evtqPeak, g_alSndpCoalesced, g_alEvtqDropped);
 #if defined(GFX_USE_SDL2)
     if (s_dev) { SDL_CloseAudioDevice(s_dev); s_dev = 0; }
 #endif
@@ -243,7 +265,7 @@ static void audio_synth_frame(void)
     {
         extern int turok_audio_ready;
         extern void turokAudioManagerFrame(void);
-        if (turok_audio_ready) { turokAudioManagerFrame(); return; }
+        if (turok_audio_ready) { evtq_frame(); turokAudioManagerFrame(); return; }
     }
     memset(frame, 0, sizeof(frame));
     audioSetNextBuffer(frame, (u32)sizeof(frame));

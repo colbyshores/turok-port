@@ -31,6 +31,6 @@ void alSndpPlay(ALSndPlayer *sndp)
                                   
     evt.common.type = AL_SNDP_PLAY_EVT;
     evt.common.state = &sState[sndp->target];
-    alEvtqPostEvent(&sndp->evtq, (ALEvent *)&evt, 0);
+    __sndpPostEvent(sndp, &evt, 0);
 }
 
