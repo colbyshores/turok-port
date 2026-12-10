@@ -90,7 +90,7 @@ culling 22 % inclusive (279 tests, 2558 plane tests), mtx decode/mul/MP 25 % (`t
 `n64mtx_to_float` + `turok_n64mtx_to_float` 69 k), `CVector3__Subtract` 4.8 %, `memset` 4.4 %,
 `turok_qsort`/`RevSortCompare` 2.5 % (9.3 sorts/frame), light capture/publish ~8 %.
 
-### Game logic vs engine walk vs port staging (8491, DrawGAME subtree, Ir)
+### Game logic vs engine walk vs port staging (8491, DrawGAME subtree, Ir; rough, summed by hand from the exclusive and inclusive tables, not a tool-exact partition)
 
 | bucket | share |
 |---|---|
