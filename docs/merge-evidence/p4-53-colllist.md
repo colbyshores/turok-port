@@ -35,3 +35,11 @@ the wall clock and the old binary does not match itself there, so it cannot be c
 | 4002 | new | 53.8 | 34.8 | 10.25 M | 38.1k |
 
 The miss reduction is real (~1.1k at 8491); the time saved is only about 0.1-0.2 ms.
+
+## Verdict: not taken (merge gate FAIL, 2026-12-10)
+
+On ARM, `Mtx` (a union with `long long`) is 8-byte aligned, so moving `m_dwFlags` after `ih` adds padding to
+`CGameStaticInstance` and grows every instance by 8 bytes in the 4 MB 3DS cart-cache pool, which drops loads
+silently when full. The host gates ran a different layout and could not see it. For a 0.1-0.2 ms gain the
+change was reverted. If revisited: move `m_tgfxRetain` up beside `m_dwFlags` (no padding on either target),
+pin it with `_Static_assert` on `sizeof`/`offsetof`, and verify on the ARM ELF.
