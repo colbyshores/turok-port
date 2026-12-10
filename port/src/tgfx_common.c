@@ -1573,7 +1573,7 @@ int tgfx_native_mesh_selected(TGfxMesh m)
 #define SCULL_YN 0x04u
 #define SCULL_YP 0x08u
 #define SCULL_NEAR 0x10u
-#define SCULL_ABS(v) ((v) < 0.0f ? -(v) : (v))
+#define SCULL_ABS(v) __builtin_fabsf(v)   /* vabs.f32; no compare */
 #define SCULL_ABSMAX(a, b) (SCULL_ABS(a) > SCULL_ABS(b) ? SCULL_ABS(a) : SCULL_ABS(b))
 static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawState *st)
 {
@@ -1585,7 +1585,10 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
     if (!g_cfg_sectcull) return 0;
     nv = tgfx_mesh_bounds(m, mn, mx);
     if (nv <= 0 || (g_cfg_sectcull == 2 && nv <= 24)) return 0;
-    if (!st->afb && (st->ao != 0.0f || st->asc != st->arat)) planes &= ~(SCULL_XN | SCULL_XP);
+    {   /* the backends read arat == 0 as 1 (gl/03_frame_state.inc, tgfx_c3d.c); so does the identity test */
+        const float rat = (st->arat != 0.0f) ? st->arat : 1.0f;
+        if (!st->afb && (st->ao != 0.0f || st->asc != rat)) planes &= ~(SCULL_XN | SCULL_XP);
+    }
 #if defined(PLATFORM_3DS)
     {
         extern int gfx3dsStereoActive(void);
@@ -1602,6 +1605,9 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
         ey = (ax * SCULL_ABS(mp[1]) + ay * SCULL_ABS(mp[5]) + az * SCULL_ABS(mp[9]) + SCULL_ABS(mp[13]) + bw)
              * (1.0f / 8192.0f);
     }
+    /* @vfp-exempt R3 — clip-space plane tests are float compares by nature; <= 8 corners x 5 per staged
+     * mesh draw, early exit once no plane is left. measured cpu -0.12..-2.43 ms/frame net (Old 3DS
+     * timedemo A/B, docs/merge-evidence/p3-sectioncull.md). Verified 2026-12-09. */
     for (c = 0; c < 8; c++) {
         const float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2];
         const float cx = x * mp[0] + y * mp[4] + z * mp[8]  + mp[12];

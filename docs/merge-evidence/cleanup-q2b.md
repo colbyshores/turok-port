@@ -66,6 +66,18 @@ Net: -1,348 lines; 3DS .text -11,848 B, .data -184 B, .bss -1,120,480 B.
 3. D3 3/3 (b838150): timedemo + standing AE 0, stereo on and off (sCmds is the per-eye replay record).
 4. D4 (e073388): boot + standing AE 0 (with the batch).
 
+## Old 3DS appliance (coordinator, 2026-12-10)
+
+Harness builds of 7de729f (base) and 6a2c366 (tip), stereo on, voices on.
+
+- Standing captures (no input, timedemo pacing, frame 600, left eye): warps 2000, 6000, 7999, 8997 all
+  byte-identical base vs tip.
+- Timedemo (fps 0, tick 0, realstep 0, fake input 7, 60 s), paired frames with identical draws: cpu +0.07
+  (8491, 1014 pairs), +0.07 (4002, 1018), +0.08 ms (8997, 1004); `end` -0.12..-0.31, `game` +0.14..+0.26
+  (layout). Within the plan's +-0.10 ms acceptance.
+- D3 1/3 trap build (22672b4), harness debug on: 0 `[c3d] TRAP` lines at warps 8491, 4002, 0 (fake input 7,
+  60 s each) and over a 120 s boot-to-attract run.
+
 ## A6 — retire the seam mask (branch `cleanup/q2b-a6`, on q2b tip 6a2c366)
 
 Brief: docs/PRISTINE_PLAN.md §8 A6, §4.9. Collisions (perf items 15, 27, 12, 19) are merged.
@@ -111,3 +123,14 @@ Appliance (coordinator, GATE-APPLIANCE): A6 (48285ff) vs 6a2c366, the §0.5 time
 within ±0.10 ms) plus standing `capture_frame 600` AE 0 at warps 0 / 2000 / 6000, stereo on; one boot with
 `debug 1` to see the texture self-test lines. `geometry.c` (DrawSection, DrawShadow, Decompress) and
 `textload.c` are per-section paths, so check layout first if the delta is over +0.10 ms.
+
+## A6 on the Old 3DS appliance (coordinator, 2026-12-10)
+
+Standing captures need the capture fix (fix/3ds-capture-frame, 6b1c4ca): before it, `plat3dsCaptureTopFB`
+read the back buffer one VBlank after the request and could return frame N-1, N-2 or a torn frame
+depending on GPU finish time (build-layout dependent). With 6b1c4ca applied to both trees, 6a2c366 (q2b)
+vs 48285ff (A6), harness, no input, timedemo pacing, frame 600: warps 8997, 4008 and 0 byte-identical
+(including the first-person hand), and a repeat A6 capture at 8997 byte-identical. Without the fix,
+warps 2000/6000/7999 were already identical and 8997 matched on a second run.
+Timedemo (fake input 7, 60 s, paired, identical draws) at 8491: cpu -0.59 ms (game -0.38, stage -0.27).
+
