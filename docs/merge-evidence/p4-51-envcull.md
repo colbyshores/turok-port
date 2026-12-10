@@ -101,3 +101,20 @@ The 8-corner fallback ran 0.0 times per frame in both profiles. `CGameStaticInst
 - A further ARM-only step would compute `V - P` inline instead of calling `CVector3__Subtract` (bit-identical
   under `FLT_EVAL_METHOD == 0`, not on the x87 host), about 12 instructions per plane test; not taken, to keep one
   code path that the host check exercises.
+
+## Old 3DS A/B (2026-12-10)
+
+Appliance, stereo on, master a7e4710 + harness overlay, drawdist 2, timedemo (fps 0, tick 0, realstep 0), fake
+input 7, 60 s, 1024-frame ring; "base1" is the same tree without this change (run-to-run noise <= 0.1 ms, see
+`p4-48-49-hw.md`). `env` is the `CScene__DrawEnvironment` zone.
+
+| warp | run | draws | total | game | env | stage | gpu | frames <= 33.4 ms |
+|---|---|---|---|---|---|---|---|---|
+| 8491 | base1 | 214 | 51.0 | 31.6 | 12.4 | 9.7 | 9.4 | 140 |
+| 8491 | envcull | 213 | 50.5 | 30.8 | 11.7 | 9.7 | 9.4 | 153 |
+| 4002 | base1 | 299 | 75.3 | 52.0 | 19.9 | 14.4 | 25.6 | 48 |
+| 4002 | envcull | 299 | 75.2 | 51.8 | 19.6 | 14.5 | 25.6 | 49 |
+
+Small and exact: `env` -0.7 ms at 8491, -0.3 ms at 4002. The CP15 counters (same day) show the walk is
+fetch- and dependency-stall bound (8491 env: 3.1 M cycles for 0.78 M instructions), so trimming instructions
+from the cull moves it less than the host instruction count suggests.
