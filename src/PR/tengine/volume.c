@@ -150,9 +150,70 @@ BOOL CViewVolume__IsOverlappingNoFarClip(CViewVolume *pThis, int nPts, CVector3 
 	return TRUE;
 }
 
+#ifdef PLATFORM_PORT
+/* Coordinate limit for CViewVolume__IsOverlappingBoxCorner, 2^100: below it V - P rounds to a finite
+ * value for any finite plane point P (the excess over FLT_MAX stays under half an ulp of FLT_MAX). */
+#define VOLUME_BOX_LIMIT	0x1p100f
+
+/* CViewVolume__IsOverlapping over the 8 corners of an axis-aligned box, decided with one corner per
+ * plane; -1 when the box is outside the range the argument below covers.
+ *
+ * CPlane__Inside computes n.(V - P) >= 0 from correctly rounded subtracts, multiplies and adds (VFP
+ * single precision, or x87 extended), and rounding is monotone, so each term n.x*(V.x - P.x) is
+ * non-decreasing in V.x where n.x > 0, non-increasing where n.x < 0 and equal for every corner where n.x
+ * is zero or the subtract is infinite, and so is the sum. The corner that takes m_vMax on the axes whose
+ * normal component has a clear sign bit and m_vMin on the others has, on every axis, the largest term of
+ * the 8 corners or a NaN term that makes every corner's sum NaN or -inf; it is inside exactly when some
+ * corner is. The planes are ANDed, so testing that corner per plane gives the 8-corner result.
+ * A corner found inside is one of the 8, so a plane passes on it unconditionally. A plane fails only
+ * through the argument, which needs m_vMin <= m_vMax on each axis and a finite V - P: for a box with a
+ * NaN, an inverted axis or a coordinate beyond VOLUME_BOX_LIMIT the function returns -1 instead, and the
+ * caller takes the 8-corner test. */
+static int CViewVolume__IsOverlappingBoxCorner(CViewVolume *pThis, CROMBounds *pBounds)
+{
+	union { float f; unsigned int u; }	nx, ny, nz;
+	CVector3	*pvMin = &pBounds->m_vMin,
+				*pvMax = &pBounds->m_vMax,
+				vCorner;
+	CPlane	*pPlane;
+	int		cPlane;
+
+	for (cPlane=0; cPlane<6; cPlane++)
+	{
+		pPlane = &pThis->m_Planes[cPlane];
+
+		nx.f = pPlane->m_vNormal.x;
+		ny.f = pPlane->m_vNormal.y;
+		nz.f = pPlane->m_vNormal.z;
+		vCorner.x = (nx.u >> 31) ? pvMin->x : pvMax->x;
+		vCorner.y = (ny.u >> 31) ? pvMin->y : pvMax->y;
+		vCorner.z = (nz.u >> 31) ? pvMin->z : pvMax->z;
+
+		if (!CPlane__Inside(pPlane, &vCorner))
+		{
+			if (pvMin->x >= -VOLUME_BOX_LIMIT && pvMin->x <= pvMax->x && pvMax->x <= VOLUME_BOX_LIMIT
+					&& pvMin->y >= -VOLUME_BOX_LIMIT && pvMin->y <= pvMax->y && pvMax->y <= VOLUME_BOX_LIMIT
+					&& pvMin->z >= -VOLUME_BOX_LIMIT && pvMin->z <= pvMax->z && pvMax->z <= VOLUME_BOX_LIMIT)
+				return FALSE;
+			return -1;
+		}
+	}
+
+	return TRUE;
+}
+#endif
+
 BOOL CViewVolume__IsOverlappingBounds(CViewVolume *pThis, CROMBounds *pBounds)
 {
 	CVector3		vCorners[8];
+
+#ifdef PLATFORM_PORT
+	int			result;
+
+	result = CViewVolume__IsOverlappingBoxCorner(pThis, pBounds);
+	if (result >= 0)
+		return result;
+#endif
 
    vCorners[0].x = pBounds->m_vMin.x;
 	vCorners[0].y = pBounds->m_vMin.y;
