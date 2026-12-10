@@ -63,9 +63,11 @@ values instead of losing posts.
 - `port/src/audio.c` (host): the posts each synth frame found (peak), a one-time stderr warning at the first
   drop, and at exit `[audio] event queues: peak N posts per synth frame, C coalesced, D dropped` when C or D
   is non-zero or `TUROK_AUDIOLOG=1`.
-- `port/src/audio_3ds.c`: the 5 s `[audio]` line gains `evtq=<peak posts per BUILD in the window>/<coalesced
-  total>/<dropped total>`. Formatted on the audio thread, written by the main thread as before (no SD I/O on
-  the audio thread).
+- `port/src/audio_3ds.c`: every 5 s, next to the `[audio] core=...` line, its own line
+  `[audio] evtq peak=<most posts one BUILD found in the window> merged=<coalesced total> dropped=<dropped
+  total>`. Formatted on the audio thread, written by the main thread as the other report lines are (no SD
+  I/O on the audio thread). (fc94d0c put the counters at the end of the `core=` line; `plat3dsLogv` cuts a
+  line at 159 characters, so on the device they never appeared - the follow-up commit moved them.)
 - The CSP and sequence players are unchanged: the CSP queue peaked at 119 of 512 unpaced and never dropped.
 
 ## 3. Host counters (scratch instrumentation, not committed)
@@ -142,13 +144,25 @@ banner), not this branch; a clean rebuild is byte-identical across two builds an
 
 ## 6. For the Old 3DS appliance (coordinator)
 
-The `[audio]` line (`debug 1`, every 5 s) now ends its first half with `evtq=P/C/D`:
-- `P` = the most posts one BUILD found in the window. Expect a few dozen (host paced: 30-95); it is the
+With `debug 1`, boot.log gets every 5 s, right after the `[audio] core=...` line:
+
+```
+[audio] evtq peak=<P> merged=<C> dropped=<D>
+```
+
+- `P` = the most posts one BUILD found in the 5 s window. Expect a few dozen (host paced: 30-95); it is the
   margin against the 512-item queues.
 - `C` = posts the full sound-player queue coalesced away, `D` = posts dropped, both totals since boot.
-  Expect `0/0` in paced play. Non-zero `C` means the queue filled, i.e. the audio thread went several ticks
-  without a BUILD; compare with `gapMax`/`holdMax` on the same line. `D` should stay 0.
+  Expect `merged=0 dropped=0` in paced play. Non-zero `merged` means the queue filled, i.e. the audio thread
+  went several ticks without a BUILD; compare with `gapMax`/`holdMax` on the `core=` line. `dropped` should
+  stay 0.
 
 Suggested run: a combat-heavy level at fps 30 / tick 0 and fps 60 / tick 30 (e.g. warp 4002 with fire), plus
-the attract loop, watching `evtq` alongside `gapMax`. Sound check: no looping sound keeps playing after its
+the attract loop, watching the `evtq` line alongside `gapMax`.
+
+**Other `[audio]` fields past the 159-character cap (pre-existing, not changed here).** With typical values
+the `core=` line is ~208 characters and is cut inside `gapMax`; `prevFmtMs` and the whole `| game wait n= sum=
+max=` part (the game thread's synth-lock waits) never reach boot.log. The `mixprof` line (`audio_prof 1`) is
+26 characters plus ~14 per opcode, so past ~9 opcodes it is cut too. The `voices` line is ~115-126 and fits.
+Moving `game wait` to its own line would be the one worth doing if lock contention is being measured. Sound check: no looping sound keeps playing after its
 source dies or the level changes.

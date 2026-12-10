@@ -171,8 +171,8 @@ static u32 sFpscr;
  * per present): measured on the Old 3DS, the boot.log SD write took 15-266 ms and the audio thread's
  * longest stall tracked it (152->158, 244->252, 266->274 ms) - the instrument itself drained the DSP
  * ring. A one-slot mailbox: the audio thread drops a line if the previous one was not taken yet. */
-static char sRep[3][320];
-static volatile int sRepReady[3];
+static char sRep[4][320];
+static volatile int sRepReady[4];
 static int sMixUnlocked = 0;                  /* cfg synth_unlock_mix, latched at thread start */
 static int sProf = 0;                         /* cfg audio_prof: per-opcode mix profile in the [audio] line */
 extern void turokAudioMixerProfile(int on);
@@ -183,7 +183,7 @@ void audioFlushReport(void)
 {
     extern void plat3dsLogv(const char*, ...);
     int k;
-    for (k = 0; k < 3; k++)
+    for (k = 0; k < 4; k++)
         if (sRepReady[k]) { __sync_synchronize(); plat3dsLogv("%s", sRep[k]); sRepReady[k] = 0; }
     turokVoiceReport();                         /* voice-pack misses the audio thread recorded */
 }
@@ -305,16 +305,21 @@ static void audioThreadMain(void *arg)
                 /* realtime%: samples produced vs samples the DSP consumed in the window */
                 u32 rt = (u32)(((u64)sAst.frames * 368ULL * 1000ULL * (u64)SYSCLOCK_ARM11) / (wall * 22050ULL));
                 u64 lt0 = svcGetSystemTick(), prevLog = sAst.logLast;
-                if (!sRepReady[0]) snprintf(sRep[0], sizeof sRep[0], "[audio] core=%d fpscr=%08lx(FZ%d DN%d) unlockMix=%d frames=%u rt=%u.%u%% starve=%u build=%u/%uus mix=%u/%uus holdMax=%uus awaitMax=%uus gapMax=%uus prevFmtMs=%u evtq=%u/%lu/%lu | game wait n=%u sum=%ums max=%uus",
+                if (!sRepReady[0]) snprintf(sRep[0], sizeof sRep[0], "[audio] core=%d fpscr=%08lx(FZ%d DN%d) unlockMix=%d frames=%u rt=%u.%u%% starve=%u build=%u/%uus mix=%u/%uus holdMax=%uus awaitMax=%uus gapMax=%uus prevFmtMs=%u | game wait n=%u sum=%ums max=%uus",
                             sCore, (unsigned long) sFpscr, (int)((sFpscr >> 24) & 1), (int)((sFpscr >> 25) & 1),
                             sMixUnlocked, sAst.frames, rt / 10, rt % 10, sAst.starve,
                             (unsigned)(sAst.build / sAst.frames / us), (unsigned)(sAst.buildMax / us),
                             (unsigned)(sAst.mix / sAst.frames / us), (unsigned)(sAst.mixMax / us),
                             (unsigned)(sAst.holdMax / us), (unsigned)(sAst.awaitMax / us),
-                            (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)),
-                            sAst.evtqPeak, g_alSndpCoalesced, g_alEvtqDropped, sAst.waitN,
+                            (unsigned)(sAst.gapMax / us), (unsigned)(prevLog / (us * 1000ULL)), sAst.waitN,
                             (unsigned)(sAst.wait / (us * 1000ULL)), (unsigned)(sAst.waitMax / us));
                 __sync_synchronize(); sRepReady[0] = 1;
+                /* its own line: plat3dsLogv cuts a line at 159 characters, and the line above runs past that */
+                if (!sRepReady[3]) {
+                    snprintf(sRep[3], sizeof sRep[3], "[audio] evtq peak=%u merged=%lu dropped=%lu",
+                             sAst.evtqPeak, g_alSndpCoalesced, g_alEvtqDropped);
+                    __sync_synchronize(); sRepReady[3] = 1;
+                }
                 if (g_turokVoiceActive) {   /* hardware voices: how many, what they cost, what was stolen */
                     TurokVoiceWindow w;
                     unsigned f;
