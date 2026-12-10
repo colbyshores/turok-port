@@ -2158,9 +2158,8 @@ static void c3d_mat_apply(const C3dMatPlan *p, const TGfxMaterial *m, int fog_al
      * writes only stage 0 gets multiplied by whatever unit 0 happened to hold (the scene's last
      * texture) before it reaches the framebuffer. Measured: a REPLACE(prim 64,128,255) quad rendered
      * as the scene's own (80,80,64) fog-ish colour, i.e. the plan's stage was correct and the OUTPUT
-     * was not the plan's. The Fast3D arm never sees this because applyCmdState re-issues every stage
-     * of its shader; here the plan is the authority, so the tail of the chain is explicitly made a
-     * pass-through (REPLACE(PREVIOUS) on both pipes — the same neutralisation nativeProbeState uses).
+     * was not the plan's. The plan is the authority, so the tail of the chain is explicitly made a
+     * pass-through (REPLACE(PREVIOUS) on both pipes).
      * Only re-written when the shadow says the GPU may hold something else. */
     if (i < 6 && (s_applied_nstages < 0 || s_applied_nstages > i)) {
         for (; i < 6; i++) {

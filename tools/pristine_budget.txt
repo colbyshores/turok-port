@@ -2,7 +2,7 @@
 # file markers getenv keys gfxpc fileline   (a file with no row has a budget of 0)
 port/fast3d/gbi_ext.h 0 0 0 2 0
 port/fast3d/gfx_3ds.c 3 0 0 0 0
-port/fast3d/gfx_citro3d.cpp 58 0 0 9 2
+port/fast3d/gfx_citro3d.cpp 38 0 0 6 1
 port/fast3d/gfx_egl.cpp 0 2 0 0 0
 port/fast3d/gfx_opengl.cpp 0 1 0 0 0
 port/fast3d/gfx_osmesa.cpp 0 0 0 1 0
