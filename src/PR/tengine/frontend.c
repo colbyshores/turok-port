@@ -120,13 +120,13 @@ void CLegalScreen__Draw(Gfx **ppDLP)
 
 	//COnScreen__SetFontScale(0.6, 0.5) ;
 	//COnScreen__SetFontColor(ppDLP, 50, 255, 50, 255, 255, 50) ;
-	COnScreen__SetFontScale(1.0, 1.0) ;
+	COnScreen__SetFontScale(1.0f, 1.0f) ;
 	COnScreen__SetFontColor(ppDLP, 150, 150, 150, 150, 150, 150) ;
 
 
 	if (!validcontrollers)
 	{
-		COnScreen__SetFontScale(1.0, 2.0) ;
+		COnScreen__SetFontScale(1.0f, 2.0f) ;
 		COnScreen__SetFontColor(ppDLP, 50, 250, 50, 250, 250, 50) ;
 
 #ifndef KANJI
@@ -198,12 +198,12 @@ void CLegalScreen__Draw(Gfx **ppDLP)
 CCredits		Credits ;
 
 #define CREDIT_SIZE	21
-#define CREDIT_XS		0.75
-#define CREDIT_YS		0.75
-#define CREDIT_TXS	0.85
-#define CREDIT_TYS	0.85
-#define CREDIT_HXS	1.2
-#define CREDIT_HYS	1.2
+#define CREDIT_XS		0.75f
+#define CREDIT_YS		0.75f
+#define CREDIT_TXS	0.85f
+#define CREDIT_TYS	0.85f
+#define CREDIT_HXS	1.2f
+#define CREDIT_HYS	1.2f
 
 t_Credit TheCredits[] =
 {
