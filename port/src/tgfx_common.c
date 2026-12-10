@@ -1771,11 +1771,9 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
         ey = (ax * SCULL_ABS(mp[1]) + ay * SCULL_ABS(mp[5]) + az * SCULL_ABS(mp[9]) + SCULL_ABS(mp[13]) + bw)
              * (1.0f / 8192.0f);
     }
-    /* @vfp-exempt R3 — the cull's plane tests are float compares by nature (clip-space corners); at most 8
-     * corners x 5 compares per staged mesh draw, the loop leaves at the first corner that clears every
-     * remaining plane (3.9-6.0 corners on average). Measured: the Old 3DS A/B of the whole cull (test cost
-     * included) is a net cpu win at every benchmark point (docs/merge-evidence/p3-sectioncull.md).
-     * Verified: appliance timedemo, 2026-12-09. */
+    /* @vfp-exempt R3 — clip-space plane tests are float compares by nature; <= 8 corners x 5 per staged
+     * mesh draw, early exit once no plane is left. measured cpu -0.12..-2.43 ms/frame net (Old 3DS
+     * timedemo A/B, docs/merge-evidence/p3-sectioncull.md). Verified 2026-12-09. */
     for (c = 0; c < 8; c++) {
         const float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2];
         const float cx = x * mp[0] + y * mp[4] + z * mp[8]  + mp[12];
