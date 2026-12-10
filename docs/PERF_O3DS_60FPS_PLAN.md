@@ -18,7 +18,7 @@ build) before it merges; "audit #n" is the finding number in that doc's section 
 |---|---|---|---|---|
 | 1 | 48. CODE-SIZE: `-Os` (or `-O2 -fno-inline-functions`) for `src/PR/tengine/`; then hot-function ordering at link | #1 | none (codegen) | HW A/B queued (`hp.sh`) |
 | 2 | 49. NMTX-UNROLL: `turok_nmtx_mul` unrolled, same summation order | #2 | bit-identical | committed `719a137`; HW A/B queued |
-| 3 | 50. MP-CACHE: cache MV x P per matrix generation instead of 220 full multiplies per frame | #3 | none if a pure cache | open |
+| 3 | 50. MP-CACHE: cache MV x P per matrix generation instead of 220 full multiplies per frame | #3 | none if a pure cache | closed, no win: every miss is a new modelview; any pure cache saves at most 1.3 % / 3.2 % of the multiplies (`docs/merge-evidence/p4-50-mpcache.md`) |
 | 4 | 51. ENV-EARLY-OUT: enclosing-volume reject before the per-plane tests in `CScene__DrawEnvironment` | #5 | visibility set must be identical | open |
 | 5 | 52. MTX-FUSE: produce the 16.16 `Mtx` words and the float matrix in one pass per node | #4 | same integers -> none | open |
 | 6 | 53. COLL-LIST: compact per-instance bounds for `CScene__BuildInstanceCollisionList` | #6 | same list order -> none | open |
