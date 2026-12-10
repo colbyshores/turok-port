@@ -40,26 +40,27 @@ magnitude for PICA's f24 MVP.
 
 ## Old 3DS appliance (coordinator, 2026-12-09)
 
-Measured on 609d9c7. 3ccf21d now captures state for culled records and replays their setters, so the
-saving per culled draw is smaller; to be re-measured.
-
-Harness build of 609d9c7 vs the same harness on master 1d519ab (bench7 baseline), stereo on, audio
-voices on, fake input 7, 60 s. Timedemo (fps 0, tick 0, realstep 0), paired by present number:
+Harness build of 072221f (code 3ccf21d: culled records capture and apply their state, f24 margin) vs the
+same harness on master 1d519ab (bench7 baseline), stereo on, audio voices on, fake input 7, 60 s.
+Timedemo (fps 0, tick 0, realstep 0), paired by present number:
 
 | warp | pairs | draws | cpu | game | stage | end | gpu | frames <= 18.5 ms |
 |---|---|---|---|---|---|---|---|---|
-| 0 | 1023 | 40 -> 34 | -0.30 | +0.13 | -0.03 | -0.25 | -0.16 | 1021 -> 1021 |
-| 8491 | 845 | 137 -> 94 | -2.22 | +0.38 | -0.28 | -1.46 | -0.47 | 286 -> 407 |
-| 3996 | 896 | 122 -> 93 | -1.63 | +0.32 | -0.17 | -1.03 | -0.25 | 222 -> 339 |
-| 4002 | 940 | 208 -> 138 | -3.73 | +0.54 | -0.33 | -2.47 | -0.77 | 84 -> 91 |
-| 8997 | 873 | 110 -> 90 | -1.46 | +0.53 | -0.15 | -0.73 | -0.38 | 241 -> 334 |
+| 0 | 1022 | 40 -> 34 | -0.12 | +0.26 | +0.12 | -0.28 | -0.16 | 1020 -> 1020 |
+| 8491 | 913 | 137 -> 91 | -1.59 | +0.93 | +0.29 | -1.64 | -0.48 | 315 -> 408 |
+| 3996 | 956 | 123 -> 94 | -0.89 | +0.80 | +0.37 | -1.07 | -0.27 | 225 -> 305 |
+| 4002 | 974 | 205 -> 135 | -2.43 | +1.46 | +0.81 | -2.56 | -0.79 | 102 -> 108 |
+| 8997 | 963 | 108 -> 88 | -0.34 | +1.38 | +0.61 | -0.80 | -0.39 | 288 -> 322 |
 
-The cull test costs 0.3-0.5 ms of `game`; the saving is the submit (`end`) and staging of the culled
-draws. Play-settings runs (fps 60 / tick 30) were all SOAK_OK; their means are unpaired (input reaches
-different content), e.g. 8491 tot 26.8 -> 24.6 ms, frames <= 18.5 ms 495 -> 625 of 1024.
+All runs SOAK_OK (timedemo and play settings). Compared with 609d9c7 (before the gate fixes: cpu -0.3 /
+-2.2 / -1.6 / -3.7 / -1.5), the state capture and setter replay of culled records costs 0.3-1.5 ms of
+`game`/`stage`; the submit saving (`end`) is unchanged. Net cpu is still lower at every point.
+Play-settings runs are unpaired (input reaches different content) and are not used for the deltas.
 
 ## Open
 
 - Stereo: the eye shear moves x after the MP, so the x planes are off with stereo on (25-40 % of the
   culls lost); an exact stereo test needs the shear values (follow-up).
-- The test cost (+0.3-0.5 ms game) can be reduced.
+- The cost of capturing culled records' state (+0.3-1.5 ms game/stage) can be recovered exactly by the
+  gate's alternative: the stage-time consumer (`tgfx_hud_ndc`) reads the frame's aspect directly, so culled
+  records need not replay their setters (follow-up; must keep the full state trace identical).
