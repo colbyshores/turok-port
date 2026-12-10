@@ -1193,11 +1193,28 @@ static void dietReport(void) {
     }
 }
 
+// The top-left framebuffer the last C3D_FrameEnd transferred into. C3D_FrameBufTransfer reads
+// gfxGetFramebuffer (the back buffer) inside FrameEnd; the queue's finish callback then swaps, after which
+// gfxGetFramebuffer names the OTHER buffer, holding the frame before. Read by the frame capture only.
+static u8 *sOutTopLeft;
+static u16 sOutW, sOutH;
+extern "C" void C3Di_RenderQueueWaitDone(void);   // vendored citro3d renderqueue.c: wait for the GPU queue
+
+// Wait until the last frame's command lists and display transfers have completed, and return the
+// framebuffer its left eye was written to (NULL before the first frame).
+extern "C" u8 *gfx_citro3d_frame_output(u16 *w, u16 *h) {
+    C3Di_RenderQueueWaitDone();
+    if (w) *w = sOutW;
+    if (h) *h = sOutH;
+    return sOutTopLeft;
+}
+
 static void gfx_citro3d_finish_render(void) {
     if (sInFrame) {
         gpuWordsFinishFrame();   // close the final segment before FrameEnd finalizes/submits it
         g_turok_phase = "gpu_frameend";                  /* watchdog: BLOCKED in C3D_FrameEnd = GPU sync/present wedge */
         /* ★ GBI-free 3DS-3b: the probe is recorded in end_frame's head now, so there is nothing to draw here. */
+        sOutTopLeft = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &sOutW, &sOutH);   // FrameEnd's transfer target
         C3D_FrameEnd(0);
         g_turok_phase = "gpu_done";
         sInFrame = false;

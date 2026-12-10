@@ -380,11 +380,16 @@ void plat3dsLogv(const char *fmt, ...)
  * render-frame index known to both arms, makes `mae` + `bad_pct` mean what they mean on PC.
  *
  * The guest framebuffer is BGR8 (gfxInit(GSP_BGR8_OES,...) in gfx_3ds.c), so swap R/B for a normal PPM.
- * C3D_FrameEnd submits the display transfer; wait one VBlank so the CPU reads the completed image, not a
- * tearing transfer. A failed fopen is logged rather than silently returning: absence must not read as zero.
+ * The image is the framebuffer the frame's own display transfer wrote, read after the GPU queue has
+ * finished. gfxGetFramebuffer after a VBlank wait is not that: once the queue's finish callback has
+ * swapped, it names the other buffer (the frame before), and before that it names a buffer the transfer
+ * may not have reached. Which one a capture got depended on GPU time against the VBlank, so on hardware
+ * it changed with build layout. The D-cache is invalidated over the image because the GPU wrote it.
+ * A failed fopen is logged rather than silently returning: absence must not read as zero.
  * `path` is fixed by turok_gfx.c (`sdmc:/3ds/turok/frame_capture.ppm`); the caller removes it before a run. */
 int plat3dsCaptureTopFB(const char *path)
 {
+    extern u8 *gfx_citro3d_frame_output(u16 *w, u16 *h);   /* gfx_citro3d.cpp */
     u16 w = 0, h = 0;
     u8 *fb;
     long nonblack = 0, i, n;
@@ -392,13 +397,13 @@ int plat3dsCaptureTopFB(const char *path)
     char tmp[224];
     FILE *f;
 
-    gspWaitForVBlank();
-    fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &w, &h);
+    fb = gfx_citro3d_frame_output(&w, &h);
     if (!fb) {
-        plat3dsBootLog("[capture] FAILED: gfxGetFramebuffer returned NULL");
+        plat3dsBootLog("[capture] FAILED: no frame output yet");
         return -1;
     }
     n = (long)w * h * 3;
+    GSPGPU_InvalidateDataCache(fb, (u32)n);
     /* Write a sibling temp then rename, so the host harness can never copy a half-written frame:
      * the published path only comes into existence after fclose (a partially written PPM was copied
      * on the first run: 278528 of 288015 bytes, which reads as "the arms differ"). */
