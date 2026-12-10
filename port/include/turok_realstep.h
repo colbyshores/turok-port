@@ -18,10 +18,10 @@
  *     fields (1.98, 2.02, ...) step 2, 2, ... at wall speed instead of 1, 3, ... (2, 3 after the floor).
  *   - Render-only frames (tick 30 at fps 60) step nothing, in GAME and on the front-end screens alike
  *     (SIMGATE), so their time stays owed for the next logic step.
- *   - The debt is clamped to TUROK_REALSTEP_MAX_DEBT fields: a site whose minimum exceeds the present
- *     interval (logic above 30 Hz at min 2, the credits' min 4 at 30 fps, the min 3/4 intro cinematics)
- *     runs ahead of wall time by its minimum, as it did before realstep (the N64 scheduler held such
- *     frames on screen for m_nPredictFields fields; the port's present pacing does not).
+ *   - The debt is clamped to TUROK_REALSTEP_MAX_DEBT fields. A site whose minimum exceeds the present
+ *     interval (the min 3/4 intro cinematics and the credits' min 4 at 30 fps) is not repaid here: the
+ *     N64 scheduler held such a frame on screen for m_nPredictFields fields, and the port's pacing does
+ *     the same through turok_hold_fields below. Only an unpaced run (fps 0 tick 0) still runs ahead.
  *   - Above TUROK_REALSTEP_MAX_FIELDS owed (7.5 Hz at 60 Hz) the gap is a load hitch, not a slow frame:
  *     the offer is the engine's normal step (2 fields) and the rest is dropped, the N64's drop-the-outlier
  *     behaviour (also after a level load, whose frames step nothing).
@@ -45,6 +45,28 @@ static inline long long turok_realstep_fields(long long el_ns, long long field_n
     if (f < 1) f = 1;
     *owed_ns = owed;
     return f;
+}
+
+/* HOLD: the fields the frame just presented must stay on screen, as the N64 scheduler kept a frame until
+ * m_nPredictFields fields had passed (sched.c: c_field + 1 >= m_nPredictFields). consumed: the fields the
+ * engine stepped in that frame; offered: the realstep offer the step saw (0 with realstep off). A step
+ * larger than the offer was raised to its call site's minimum, so the frame shows game time that wall time
+ * has not reached yet and is held for its whole step; a step within the offer (realstep's catch-up after a
+ * slow frame, and every render-only frame) is already backed by wall time and holds nothing. os_shim.c
+ * paces with it: with logic on every present (tick 0) the fps cap waits for the hold; with a tick gate the
+ * next logic tick does (turok_hold_span_ns). */
+static inline long long turok_hold_fields(long long consumed, long long offered)
+{
+    return consumed > offered ? consumed : 0;
+}
+
+/* The wall interval a paced present (tick 0) or logic tick (tick gate) waits: the normal interval, or the
+ * hold when it is longer. A min-2 step at 60 Hz is 2 * 16666666 ns, under the 33333333 ns of fps 30 or
+ * tick 30, so normal play paces exactly as before; only a step whose minimum exceeds the interval waits. */
+static inline long long turok_hold_span_ns(long long interval_ns, long long hold_fields, long long field_ns)
+{
+    long long h = hold_fields * field_ns;
+    return h > interval_ns ? h : interval_ns;
 }
 
 #endif

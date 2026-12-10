@@ -99,6 +99,8 @@ void turok_force_logic_tick(void) { g_turok_logic_tick = g_turok_logic_tick_next
 unsigned long g_turok_step_fields = 0;
 static struct timespec g_tick_last = {0, 0};   /* real time of the last logic tick */
 static long g_tick_interval_ns = 0;            /* 1/TICK_FPS in ns; 0 = no logic-rate cap */
+static long g_tick_span_ns = 0;                /* wall time from one logic tick to the next: the interval, or the
+                                                  last step's hold when longer (turok_hold_span_ns) */
 
 /* PORT: monotonic high-res clock. THE frame pacing + logic-tick gate run off this. On 3DS,
  * clock_gettime(CLOCK_MONOTONIC) on newlib is coarse/unreliable, which makes the 33ms tick gate
@@ -187,7 +189,7 @@ float turok_render_alpha(void)
     if (g_tick_interval_ns <= 0 || g_tick_last.tv_sec == 0) return 0.0f;
     struct timespec now; port_mono(&now);
     long long el = port_elapsed_ns(&now, &g_tick_last);
-    float a = (float)el / (float)g_tick_interval_ns;
+    float a = (float)el / (float)g_tick_span_ns;
     return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
 }
 
@@ -336,6 +338,42 @@ void osViSwapBuffer(void *frameBuf)
       } }
 #endif
 #ifdef PLATFORM_PORT
+    {
+    /* HOLD (turok_realstep.h turok_hold_fields): the fields the engine stepped in the frame being presented
+     * and how long that frame must stay on screen. The N64 scheduler kept a frame until m_nPredictFields
+     * fields had passed; a step raised to its call site's minimum past the pacing interval (the min 3 intro
+     * cinematics, the min 4 new-game intro and credits) ran 1.5-2x fast without it. Read before the pacing
+     * below, cleared every present. */
+    extern float refresh_rate;
+    static long long s_offer = 0;                                /* realstep's last offer (0: realstep off) */
+    const long long consumed = (long long)g_turok_step_fields;   /* fields stepped in the frame just run */
+    const long long field_ns = 1000000000LL / ((refresh_rate < 55.0f) ? 50 : 60);   /* one field: PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
+    static int s_tick = -1;
+    long long hold;
+    g_turok_step_fields = 0;
+    if (s_realstep == -2) {
+        extern int g_cfg_realstep;
+#ifdef PLATFORM_3DS
+        s_realstep = (g_cfg_realstep >= 0) ? (g_cfg_realstep != 0) : 1;
+#else
+        s_realstep = (g_cfg_realstep > 0);
+#endif
+#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
+        if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
+#endif
+    }
+    if (s_tick < 0) {
+#ifdef PLATFORM_3DS
+        /* 3DS: logic tick rate from turok.cfg `tick`. Default 0 = advance LOGIC every present
+         * (no wall-clock gate) — paired with the 30fps present cap below this is a clean locked
+         * 30 with NO 30Hz-logic/30Hz-present beat and no interpolation double-cost. Set `tick 30`
+         * (with `fps 60`) to drive 30Hz logic + 60Hz interpolated render if a level sustains 60. */
+        extern int g_cfg_tick; s_tick = (g_cfg_tick >= 0) ? g_cfg_tick : 0;
+#else
+        const char *e = getenv("TUROK_TICK_FPS"); s_tick = e ? atoi(e) : 30;
+#endif
+    }
+    hold = turok_hold_fields(consumed, s_realstep ? s_offer : 0);
     /* PORT (headless audio testing): optional present-rate PACING. Headless (EGL) frames are driven
      * HERE (not the osRecvMesg pump), and run UNBOUNDED by default (fast bounded captures). The audio
      * thread renders in REAL TIME, so to capture SFX/music headlessly the game must also run at real
@@ -358,8 +396,12 @@ void osViSwapBuffer(void *frameBuf)
             static struct timespec plast = {0, 0};
             struct timespec now; port_mono(&now);
             if (plast.tv_sec) {
-                long tgt = 1000000000L / s_pfps;
+                /* HOLD: with logic on every present (tick 0) the present is the step's clock, so it also
+                 * waits out the hold. With a tick gate the gate waits instead (below), and the present
+                 * keeps its rate for the render-only frames. An unpaced run (fps 0) waits for nothing. */
+                long long tgt = 1000000000LL / s_pfps;
                 long long el = port_elapsed_ns(&now, &plast);
+                if (s_tick <= 0) tgt = turok_hold_span_ns(tgt, hold, field_ns);
                 if (el < tgt) {
                     HWI_ZONE_BEGIN(pace);
                     port_sleep_ns((long)(tgt - el));
@@ -377,7 +419,6 @@ void osViSwapBuffer(void *frameBuf)
      * state. Without this the 30fps-sized step was applied at the 60fps render rate -> game ran ~2x too
      * fast. TUROK_TICK_FPS=0 = logic every frame (old behaviour); higher = faster, lower = slower. */
     {
-        static int s_tick = -1;
 #if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
         if (DETTICK_ON()) {
             /* DETTICK: counter-driven tick, see the block comment above turok_render_alpha. */
@@ -395,37 +436,31 @@ void osViSwapBuffer(void *frameBuf)
         } else
 #endif
         {
-        if (s_tick < 0) {
-#ifdef PLATFORM_3DS
-            /* 3DS: logic tick rate from turok.cfg `tick`. Default 0 = advance LOGIC every present
-             * (no wall-clock gate) — paired with the 30fps present cap above this is a clean locked
-             * 30 with NO 30Hz-logic/30Hz-present beat and no interpolation double-cost. Set `tick 30`
-             * (with `fps 60`) to drive 30Hz logic + 60Hz interpolated render if a level sustains 60. */
-            extern int g_cfg_tick; s_tick = (g_cfg_tick >= 0) ? g_cfg_tick : 0;
-#else
-            const char *e = getenv("TUROK_TICK_FPS"); s_tick = e ? atoi(e) : 30;
-#endif
-        }
         if (s_tick > 0) {
             g_tick_interval_ns = 1000000000L / s_tick;
+            /* HOLD: each logic step sets how long until the next one may run: one tick interval, or the
+             * step's hold when that is longer. The phase accumulator and the render alpha use the same
+             * span, so the render-only frames between two held steps interpolate across the whole hold. */
+            if (consumed > 0 || g_tick_span_ns <= 0)
+                g_tick_span_ns = (long)turok_hold_span_ns(g_tick_interval_ns, hold, field_ns);
             struct timespec now; port_mono(&now);
             if (g_tick_last.tv_sec == 0) { g_tick_last = now; g_turok_logic_tick_next = 1; }
             else {
                 long long el = port_elapsed_ns(&now, &g_tick_last);
-                if (el >= g_tick_interval_ns) {
+                if (el >= g_tick_span_ns) {
                     g_turok_logic_tick_next = 1;
-                    /* PHASE-ACCUMULATE: advance the tick time by exactly one interval, NOT to 'now'.
+                    /* PHASE-ACCUMULATE: advance the tick time by exactly one span, NOT to 'now'.
                      * Reseeding to 'now' every fire re-randomises the phase, so when the tick interval
                      * equals the v-sync frame time (TICK_FPS == monitor Hz, e.g. 60 on a 60Hz panel) tiny
                      * jitter makes "el >= interval" pass-or-fail unpredictably -> randomly skipped ticks =
                      * a ~30Hz-feeling beat. Advancing by one interval keeps the cadence locked to real time
                      * and self-corrects, so 60Hz logic ticks cleanly against 60Hz v-sync. */
-                    g_tick_last.tv_nsec += g_tick_interval_ns;
+                    g_tick_last.tv_nsec += g_tick_span_ns;
                     while (g_tick_last.tv_nsec >= 1000000000L) { g_tick_last.tv_nsec -= 1000000000L; g_tick_last.tv_sec++; }
                     /* If a slow frame left us a whole interval behind, don't bank a backlog (we run at most
                      * one logic tick per present) — snap forward so we don't fast-forward to "catch up". */
                     { long long beh = port_elapsed_ns(&now, &g_tick_last);
-                      if (beh >= g_tick_interval_ns) g_tick_last = now; }
+                      if (beh >= g_tick_span_ns) g_tick_last = now; }
                 } else g_turok_logic_tick_next = 0;
             }
         } else { g_turok_logic_tick_next = 1; g_tick_interval_ns = 0; }
@@ -444,38 +479,22 @@ void osViSwapBuffer(void *frameBuf)
      * engine stepped are counted in g_turok_step_fields where each step is applied, UpdateGAME and
      * PrepareFrame; tools/test_realstep.c checks it with CALC_FRAMERATE at every minimum).
      * One 64-bit divide per present; integer only (T2K R2/R4/R11 concern hot loops, not this). */
-    {
-        if (s_realstep == -2) {
-            extern int g_cfg_realstep;
-#ifdef PLATFORM_3DS
-            s_realstep = (g_cfg_realstep >= 0) ? (g_cfg_realstep != 0) : 1;
-#else
-            s_realstep = (g_cfg_realstep > 0);
-#endif
-#if defined(PLATFORM_PORT) && !defined(PLATFORM_3DS)
-            if (DETTICK_ON()) s_realstep = 0;   /* DETTICK: no wall clock; fixed 1/30 s steps */
-#endif
+    if (s_realstep) {   /* every present: render-only frames add owed time, the next logic step takes it */
+        extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
+        static struct timespec s_flast = {0, 0};
+        struct timespec now; port_mono(&now);
+        if (s_flast.tv_sec) {
+            long long el = port_elapsed_ns(&now, &s_flast);
+            static long long s_owed;                             /* wall time not yet stepped, ns (< 0: debt) */
+            long long f = turok_realstep_fields(el, field_ns, consumed, &s_owed);
+            /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
+             * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
+             * Old 3DS. Filling the history with this offer makes it return max(min, f) exactly. */
+            n_fields = n_l_fields = n_ll_fields = n_lll_fields = (unsigned long)f;
+            s_offer = f;
         }
-        if (s_realstep) {   /* every present: render-only frames add owed time, the next logic step takes it */
-            extern unsigned long n_fields, n_l_fields, n_ll_fields, n_lll_fields;
-            extern float refresh_rate;
-            static struct timespec s_flast = {0, 0};
-            const long long consumed = (long long)g_turok_step_fields;   /* fields stepped in the frame just run */
-            struct timespec now; port_mono(&now);
-            g_turok_step_fields = 0;
-            if (s_flast.tv_sec) {
-                long long el = port_elapsed_ns(&now, &s_flast);
-                long long hz = (refresh_rate < 55.0f) ? 50 : 60;   /* PAL 50 / NTSC+MPAL 60 (tengine.c:3887-3889) */
-                long long per = 1000000000LL / hz;                   /* one field, ns */
-                static long long s_owed;                             /* wall time not yet stepped, ns (< 0: debt) */
-                long long f = turok_realstep_fields(el, per, consumed, &s_owed);
-                /* CALC_FRAMERATE (tengine.c) averages the last four counts after dropping the largest,
-                 * which under uneven frame times loses time: measured 63 % game speed at ~12 fps on the
-                 * Old 3DS. Filling the history with this offer makes it return max(min, f) exactly. */
-                n_fields = n_l_fields = n_ll_fields = n_lll_fields = (unsigned long)f;
-            }
-            s_flast = now;
-        }
+        s_flast = now;
+    }
     }
 #endif
     g_turok_phase = "present";   /* watchdog: in the GPU submit/present (a wedge here = stuck on the GPU) */
