@@ -60,7 +60,7 @@ float CGameObjectInstance__AnimSpeedScaler(CGameObjectInstance *pThis)
 	{
 		// Cinema arrow
 		case AI_OBJECT_CINEMA_TUROK_ARROW:
-			return 0.5 ;
+			return 0.5f ;
 
 		// Turok
 		case AI_OBJECT_CHARACTER_PLAYER:
@@ -82,7 +82,7 @@ float CGameObjectInstance__AnimSpeedScaler(CGameObjectInstance *pThis)
 				case AI_ANIM_DEATH_NORMAL:					// Normal death
 				case AI_ANIM_DEATH_HIGH_FALL:				// Fall death
 				case AI_ANIM_INTERACTIVE_ANIMATION1:	// Getting killed by the mantis
-					return 0.5 ;
+					return 0.5f ;
 			}
 			break ;
 
@@ -93,7 +93,7 @@ float CGameObjectInstance__AnimSpeedScaler(CGameObjectInstance *pThis)
 			{
 				case AI_ANIM_BOSS_MANTIS_BREAK_FLOOR:
 				case AI_ANIM_BOSS_MANTIS_DEATH_FLOOR:
-					return 0.5 ;
+					return 0.5f ;
 			}
 			break ;
 
@@ -103,7 +103,7 @@ float CGameObjectInstance__AnimSpeedScaler(CGameObjectInstance *pThis)
 			switch(nAnim)
 			{
 				case AI_ANIM_DEATH_NORMAL:
-					return 0.5 ;
+					return 0.5f ;
 			}
 			break ;
 
@@ -115,15 +115,15 @@ float CGameObjectInstance__AnimSpeedScaler(CGameObjectInstance *pThis)
 		case INTRO_IGGY_WARP_ID:
 			// Iggy?
 			if ((nObject == AI_OBJECT_DEVICE_ACTION) && (AI_GetEA(pThis)->m_Id == 999))
-				return 0.5 ;
+				return 0.5f ;
 
 			// Turok's arrow?
 			if (nObject == AI_OBJECT_CINEMA_TUROK_ARROW)
-				return 0.5 ;
+				return 0.5f ;
 	}
 
 	// Default
-	return 1.0 ;
+	return 1.0f ;
 }
 
 
@@ -394,9 +394,9 @@ void CCamera__Code_CINEMATIC_TUROK_FALL_DEATH(CCamera *pThis)
 
 	// If Turok is above camera zoom to pos2, else pos1 (directly underneath Turok)
 	if (pTurok->ah.ih.m_vPos.y > (pThis->m_View.m_vEye.y - (10*SCALING_FACTOR)))
-		CCameraView__ZoomEyeToPos(&pThis->m_View, &pThis->m_vPos2, 1.0/8.0) ;
+		CCameraView__ZoomEyeToPos(&pThis->m_View, &pThis->m_vPos2, 1.0f/8.0f) ;
 	else
-		CCameraView__ZoomEyeToPos(&pThis->m_View, &pThis->m_vPos1, 1.0/32.0) ;
+		CCameraView__ZoomEyeToPos(&pThis->m_View, &pThis->m_vPos1, 1.0f/32.0f) ;
 
 	// Check for ending
 	if (!pThis->m_CinemaFadingOut)
@@ -534,17 +534,17 @@ void CCamera__Setup_CINEMATIC_TUROK_RESURRECT(CCamera *pThis)
 CCameraTrackInfo ResurrectStage0Track =
 {
 	ANGLE_DTOR(0),			ANGLE_DTOR(360*2),	// YRotOffset,		FinalYRotOffset ;
-	12*SCALING_FACTOR,  	9.5*SCALING_FACTOR, 	//	Radius,			FinalRadius ;
-	0.5*SCALING_FACTOR,	11*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
-	0.5*SCALING_FACTOR,	10*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
+	12*SCALING_FACTOR,  	9.5f*SCALING_FACTOR, 	//	Radius,			FinalRadius ;
+	0.5f*SCALING_FACTOR,	11*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
+	0.5f*SCALING_FACTOR,	10*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
 } ;
 
 CCameraTrackInfo ResurrectStage1Track =
 {
 	ANGLE_DTOR(360*2),	ANGLE_DTOR(360*2),	// YRotOffset,		FinalYRotOffset ;
-	9.5*SCALING_FACTOR, 	11.0*SCALING_FACTOR, //	Radius,			FinalRadius ;
-	11*SCALING_FACTOR,	5.5*SCALING_FACTOR, 	// EyeYOffset,	  	FinalEyeYOffset ;
-	10*SCALING_FACTOR,	4.5*SCALING_FACTOR, 	// FocusYOffset,	FinalFocusYOffset ;
+	9.5f*SCALING_FACTOR, 	11.0f*SCALING_FACTOR, //	Radius,			FinalRadius ;
+	11*SCALING_FACTOR,	5.5f*SCALING_FACTOR, 	// EyeYOffset,	  	FinalEyeYOffset ;
+	10*SCALING_FACTOR,	4.5f*SCALING_FACTOR, 	// FocusYOffset,	FinalFocusYOffset ;
 } ;
 
 
@@ -864,12 +864,12 @@ void CCamera__Code_CINEMATIC_MANTIS_KILL_TUROK(CCamera *pThis)
 		case 1:
 			CVector3__Set(&pThis->m_View.m_vEye, 
 							  0*SCALING_FACTOR,			
-							  6.5*SCALING_FACTOR,			
+							  6.5f*SCALING_FACTOR,			
 							  -94*SCALING_FACTOR) ;
 
 			CVector3__Set(&pThis->m_View.m_vFocus, 
 							  0*SCALING_FACTOR,			
-							  6.5*SCALING_FACTOR,			
+							  6.5f*SCALING_FACTOR,			
 							  -70*SCALING_FACTOR) ;
 
 			// move TUROK into position
@@ -1656,9 +1656,9 @@ void CampArenaInsideExplosion(CTimerFx *pThis)
 	}
 
 	// Start tremor going
-	pCamera->m_vTremor.x = RandomRangeFLOAT(ANGLE_DTOR(-0.5), ANGLE_DTOR(0.5)) ;
-	pCamera->m_vTremor.y = RandomRangeFLOAT(0*SCALING_FACTOR, 0.25*SCALING_FACTOR) ;
-	pCamera->m_vTremor.z = RandomRangeFLOAT(ANGLE_DTOR(-0.5), ANGLE_DTOR(0.5)) ;
+	pCamera->m_vTremor.x = RandomRangeFLOAT(ANGLE_DTOR(-0.5f), ANGLE_DTOR(0.5f)) ;
+	pCamera->m_vTremor.y = RandomRangeFLOAT(0*SCALING_FACTOR, 0.25f*SCALING_FACTOR) ;
+	pCamera->m_vTremor.z = RandomRangeFLOAT(ANGLE_DTOR(-0.5f), ANGLE_DTOR(0.5f)) ;
 
 
 	// Play explosion sound
@@ -1861,9 +1861,9 @@ void CampArenaOutsideExplosion(CTimerFx *pThis)
 	}
 
 	// Start tremor going
-	pCamera->m_vTremor.x = RandomRangeFLOAT(ANGLE_DTOR(-0.5), ANGLE_DTOR(0.5)) ;
-	pCamera->m_vTremor.y = RandomRangeFLOAT(0*SCALING_FACTOR, 0.25*SCALING_FACTOR) ;
-	pCamera->m_vTremor.z = RandomRangeFLOAT(ANGLE_DTOR(-0.5), ANGLE_DTOR(0.5)) ;
+	pCamera->m_vTremor.x = RandomRangeFLOAT(ANGLE_DTOR(-0.5f), ANGLE_DTOR(0.5f)) ;
+	pCamera->m_vTremor.y = RandomRangeFLOAT(0*SCALING_FACTOR, 0.25f*SCALING_FACTOR) ;
+	pCamera->m_vTremor.z = RandomRangeFLOAT(ANGLE_DTOR(-0.5f), ANGLE_DTOR(0.5f)) ;
 
 	// Play explosion sound behind turok
 	if ((game_frame_number & 7) == 0)
@@ -1921,12 +1921,12 @@ void CCamera__Setup_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 }
 
 //#define	ENDSEQ2_STAGE1_TIME  	15
-#define	ENDSEQ2_STAGE2_TIME  	(30*(1/1.5))
-#define	ENDSEQ2_STAGE3_TIME  	(30*(1/1.5))
-#define	ENDSEQ2_STAGE4_TIME  	(40*(1/1.5))
-#define	ENDSEQ2_STAGE5_TIME  	(60*(1/1.5))
-#define	ENDSEQ2_STAGE6_TIME  	(50*(1/1.5))
-#define	ENDSEQ2_STAGE7_TIME  	(40*(1/1.5))
+#define	ENDSEQ2_STAGE2_TIME  	(30*(1/1.5f))
+#define	ENDSEQ2_STAGE3_TIME  	(30*(1/1.5f))
+#define	ENDSEQ2_STAGE4_TIME  	(40*(1/1.5f))
+#define	ENDSEQ2_STAGE5_TIME  	(60*(1/1.5f))
+#define	ENDSEQ2_STAGE6_TIME  	(50*(1/1.5f))
+#define	ENDSEQ2_STAGE7_TIME  	(40*(1/1.5f))
 #define	ENDSEQ2_STAGE8_TIME  	7
 #define	ENDSEQ2_LEAP1_TIME  		30
 #define	ENDSEQ2_FALL1_TIME  		40
@@ -1946,8 +1946,8 @@ CCameraTrackInfo EndSeq2TrackSurface =
 {
 	ANGLE_DTOR(-120),		ANGLE_DTOR(0),			// YRotOffset,		FinalYRotOffset ;
 	6*SCALING_FACTOR,  	6*SCALING_FACTOR, 	//	Radius,			FinalRadius ;
-	10*SCALING_FACTOR,		7.5*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
-	7.5*SCALING_FACTOR,		11*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
+	10*SCALING_FACTOR,		7.5f*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
+	7.5f*SCALING_FACTOR,		11*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
 } ;
 
 
@@ -2065,8 +2065,8 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 		// running away down a hall (cut3) view from behind
 		case 3:
-			pThis->m_View.m_vEye.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
-			pThis->m_View.m_vFocus.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vEye.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vFocus.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
 
 			if (pThis->m_StageTime > ENDSEQ2_STAGE4_TIME)
 			{
@@ -2086,7 +2086,7 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 		// running away down a hall (cut4) toward camera
 		case 4:
-			pThis->m_View.m_vEye.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vEye.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
 
 			if (pThis->m_StageTime > ENDSEQ2_STAGE5_TIME)
 			{
@@ -2105,8 +2105,8 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 		// running away down a hall (cut5) side view
 		case 5:
-			pThis->m_View.m_vEye.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
-			pThis->m_View.m_vFocus.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vEye.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vFocus.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
 
 			if (pThis->m_StageTime > ENDSEQ2_STAGE6_TIME)
 			{
@@ -2125,7 +2125,7 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 
 		// running away down a hall (cut6) front view
 		case 6:
-			pThis->m_View.m_vEye.z -= (2.4 * SCALING_FACTOR) * frame_increment ;
+			pThis->m_View.m_vEye.z -= (2.4f * SCALING_FACTOR) * frame_increment ;
 
 			if (pThis->m_StageTime > ENDSEQ2_STAGE7_TIME)
 			{
@@ -2290,9 +2290,9 @@ void CCamera__Code_CINEMATIC_END_SEQUENCE2(CCamera *pThis)
 CCameraTrackInfo TurokVictoryTrack =
 {
 	ANGLE_DTOR(45),		ANGLE_DTOR(0),			// YRotOffset,		FinalYRotOffset ;
-	10.5*SCALING_FACTOR,  	10.5*SCALING_FACTOR, 	//	Radius,			FinalRadius ;
-	3.8*SCALING_FACTOR,		3.8*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
-	3.8*SCALING_FACTOR,		3.8*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
+	10.5f*SCALING_FACTOR,  	10.5f*SCALING_FACTOR, 	//	Radius,			FinalRadius ;
+	3.8f*SCALING_FACTOR,		3.8f*SCALING_FACTOR,  	// EyeYOffset,		FinalEyeYOffset ;
+	3.8f*SCALING_FACTOR,		3.8f*SCALING_FACTOR,  	// FocusYOffset,	FinalFocusYOffset ;
 } ;
 
 void CCamera__Setup_CINEMATIC_TUROK_VICTORY(CCamera *pThis)
