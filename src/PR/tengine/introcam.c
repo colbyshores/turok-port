@@ -214,7 +214,7 @@ void CCamera__Code_LEGALSCREEN_LOGO(CCamera *pThis)
 /////////////////////////////////////////////////////////////////////////////
 
 #define CAMERA_INTRO_ACCLAIM_LOGO_TOTAL_TIME	SECONDS_TO_FRAMES(7)
-#define CAMERA_INTRO_ACCLAIM_LOGO_TIME			SECONDS_TO_FRAMES(2.8)
+#define CAMERA_INTRO_ACCLAIM_LOGO_TIME			SECONDS_TO_FRAMES(2.8f)
 
 //#define CAMERA_INTRO_ACCLAIM_LOGO_TOTAL_TIME	SECONDS_TO_FRAMES(8)
 //#define CAMERA_INTRO_ACCLAIM_LOGO_TIME			SECONDS_TO_FRAMES(6)
@@ -225,10 +225,10 @@ void CCamera__Code_LEGALSCREEN_LOGO(CCamera *pThis)
 CCameraPosTrackInfo AcclaimLogoEyeAnglePosTrack = 
 {
 	{-25*SCALING_FACTOR,		-2*SCALING_FACTOR,	-10*SCALING_FACTOR},	// Start eye
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
 
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
 
 	{ANGLE_DTOR(0), ANGLE_DTOR(-112), ANGLE_DTOR(0)},						// Start angles
 	{ANGLE_DTOR(0), ANGLE_DTOR(-180), ANGLE_DTOR(0)},						// Final angles
@@ -239,10 +239,10 @@ CCameraPosTrackInfo AcclaimLogoEyeAnglePosTrack =
 CCameraPosTrackInfo AcclaimLogoEyeFocusPosTrack = 
 {
 	{-25*SCALING_FACTOR,		-2*SCALING_FACTOR,	-10*SCALING_FACTOR},	// Start eye
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
 
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
 
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Start angles
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Final angles
@@ -254,10 +254,10 @@ CCameraPosTrackInfo AcclaimLogoEyeFocusPosTrack =
 CCameraPosTrackInfo AcclaimLogoPosTrack = 
 {
 	{-36*SCALING_FACTOR,		-2*SCALING_FACTOR,	-28*SCALING_FACTOR},	// Start eye
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	-26*SCALING_FACTOR},	// Final eye
 
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
-	{-1.0*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Start focus
+	{-1.0f*SCALING_FACTOR,	-2*SCALING_FACTOR,	0*SCALING_FACTOR},	// Final focus
 
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Start angles
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Final angles
@@ -337,7 +337,7 @@ FLOAT	CVector3__DistFromPt(CVector3 *pThis, CVector3 *pvPt)
 	dz = pThis->z - pvPt->z ;
 
 	d = (dx * dx) + (dy * dy) + (dz * dz) ;
-	if (d != 0.0)
+	if (d != 0.0f)
 		return sqrt(d) ;
 	else
 		return d ;
@@ -346,16 +346,16 @@ FLOAT	CVector3__DistFromPt(CVector3 *pThis, CVector3 *pvPt)
 void CCamera__Code_INTRO_IGGY(CCamera *pThis)
 {
 	// Zoom out
-	CVector3	vFinalEye = {0.25*SCALING_FACTOR, 7.0*SCALING_FACTOR, -24*SCALING_FACTOR} ;
-	CVector3	vFinalFocus = {0.25*SCALING_FACTOR, 12.0*SCALING_FACTOR, 0*SCALING_FACTOR} ;
+	CVector3	vFinalEye = {0.25f*SCALING_FACTOR, 7.0f*SCALING_FACTOR, -24*SCALING_FACTOR} ;
+	CVector3	vFinalFocus = {0.25f*SCALING_FACTOR, 12.0f*SCALING_FACTOR, 0*SCALING_FACTOR} ;
 
 	// Zoom eye to position (with movement cut off)
-	if (CVector3__DistFromPt(&vFinalEye, &pThis->m_View.m_vEye) > (0.3*SCALING_FACTOR))
-		CCameraView__ZoomEyeToPos(&pThis->m_View, &vFinalEye, 1.0/12.0) ;
+	if (CVector3__DistFromPt(&vFinalEye, &pThis->m_View.m_vEye) > (0.3f*SCALING_FACTOR))
+		CCameraView__ZoomEyeToPos(&pThis->m_View, &vFinalEye, 1.0f/12.0f) ;
 
 	// Zoom focus to position (with movement cut off)
-	if (CVector3__DistFromPt(&vFinalFocus, &pThis->m_View.m_vFocus) > (0.3*SCALING_FACTOR))
-		CCameraView__ZoomFocusToPos(&pThis->m_View, &vFinalFocus, 1.0/12.0) ;
+	if (CVector3__DistFromPt(&vFinalFocus, &pThis->m_View.m_vFocus) > (0.3f*SCALING_FACTOR))
+		CCameraView__ZoomFocusToPos(&pThis->m_View, &vFinalFocus, 1.0f/12.0f) ;
 
 	// Goto next stage?
 	if ((GetApp()->m_WarpID == INTRO_IGGY_WARP_ID) &&
@@ -388,7 +388,7 @@ CCameraTrackInfo IntroTrack =
 
 
 
-#define INTRO_TUROK_DRAWING_BOW_TIME	SECONDS_TO_FRAMES(12.8)
+#define INTRO_TUROK_DRAWING_BOW_TIME	SECONDS_TO_FRAMES(12.8f)
 
 
 void CCamera__SetFieldOfView(CCamera *pThis)
@@ -449,11 +449,11 @@ void CCamera__Code_INTRO_TUROK_DRAWING_BOW(CCamera *pThis)
 	if (pThis->m_Stage == 1)
 	{
 		pThis->m_StageTime += frame_increment ;
-		pEngine->m_FieldOfView += 0.5*frame_increment ;
+		pEngine->m_FieldOfView += 0.5f*frame_increment ;
 	}
 
 	// Set fov and move towards turok
-	pThis->m_View.m_vEye.z += pThis->m_StageTime * 0.12 ;
+	pThis->m_View.m_vEye.z += pThis->m_StageTime * 0.12f ;
 	CCamera__SetFieldOfView(pThis) ;
 }
 
@@ -495,17 +495,17 @@ CCameraPosTrackInfo ZoomLogoPosTrack =
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Final angles
 } ;
 
-#define ARROW_LENGTH		(5.5*SCALING_FACTOR)
+#define ARROW_LENGTH		(5.5f*SCALING_FACTOR)
 
 // Tip of arrow position
 #ifndef KANJI
-#define ARROW_FINAL_X	(2.21*SCALING_FACTOR)
-#define ARROW_FINAL_Y	(8.05*SCALING_FACTOR)
+#define ARROW_FINAL_X	(2.21f*SCALING_FACTOR)
+#define ARROW_FINAL_Y	(8.05f*SCALING_FACTOR)
 #else
-#define ARROW_FINAL_X	(-.5*SCALING_FACTOR)
-#define ARROW_FINAL_Y	(7.65*SCALING_FACTOR)
+#define ARROW_FINAL_X	(-.5f*SCALING_FACTOR)
+#define ARROW_FINAL_Y	(7.65f*SCALING_FACTOR)
 #endif
-#define ARROW_FINAL_Z	(7.16*SCALING_FACTOR)
+#define ARROW_FINAL_Z	(7.16f*SCALING_FACTOR)
 
 
 CCameraPosTrackInfo ZoomArrowActualPosTrack = 
@@ -514,7 +514,7 @@ CCameraPosTrackInfo ZoomArrowActualPosTrack =
 	{ARROW_FINAL_X, ARROW_FINAL_Y, ARROW_FINAL_Z-ARROW_LENGTH},							// Final eye
 
 	{0,(5-1)*SCALING_FACTOR,(15+3)*SCALING_FACTOR},							// Start focus
-	{3.4 * SCALING_FACTOR,	9*SCALING_FACTOR,8*SCALING_FACTOR},		// Final focus
+	{3.4f * SCALING_FACTOR,	9*SCALING_FACTOR,8*SCALING_FACTOR},		// Final focus
 
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(0)},						// Start angles
 	{ANGLE_DTOR(0), ANGLE_DTOR(0), ANGLE_DTOR(360*1)},						// Final angles
@@ -538,34 +538,34 @@ CCameraPosTrackInfo ZoomArrowCameraPosTrack =
 /////////////////////////////////////////////////////////////////////////////
 // Arrow swoosh
 /////////////////////////////////////////////////////////////////////////////
-#define ARROW_SWOOSH_EDGE_LENGTH	(0.5*SCALING_FACTOR)
+#define ARROW_SWOOSH_EDGE_LENGTH	(0.5f*SCALING_FACTOR)
 
 
 CSwooshEdgeVertexInfo IntroArrowSwooshVertices[6] ;
 
 CSwooshInfo IntroArrowSwooshInfo[] =
 {
-	{SECONDS_TO_FRAMES(1.0),				// Total time on screen
-	 SECONDS_TO_FRAMES(0.8),			// Total time before fade swoosh out
-	 SECONDS_TO_FRAMES(0.5),			// Total edge life time
+	{SECONDS_TO_FRAMES(1.0f),				// Total time on screen
+	 SECONDS_TO_FRAMES(0.8f),			// Total time before fade swoosh out
+	 SECONDS_TO_FRAMES(0.5f),			// Total edge life time
 	 0,										// Object node
 	 1,										// Scale
 	 NULL,									// General flags
 	 2,										// No of edge vertices		
 	 &IntroArrowSwooshVertices[0]},	// Edge vertices
 
-	{SECONDS_TO_FRAMES(1.0),				// Total time on screen
-	 SECONDS_TO_FRAMES(0.8),			// Total time before fade swoosh out
-	 SECONDS_TO_FRAMES(0.5),			// Total edge life time
+	{SECONDS_TO_FRAMES(1.0f),				// Total time on screen
+	 SECONDS_TO_FRAMES(0.8f),			// Total time before fade swoosh out
+	 SECONDS_TO_FRAMES(0.5f),			// Total edge life time
 	 0,										// Object node
 	 1,										// Scale
 	 NULL,									// General flags
 	 2,										// No of edge vertices		
 	 &IntroArrowSwooshVertices[2]},	// Edge vertices
 
-	{SECONDS_TO_FRAMES(1.0),				// Total time on screen
-	 SECONDS_TO_FRAMES(0.8),			// Total time before fade swoosh out
-	 SECONDS_TO_FRAMES(0.5),			// Total edge life time
+	{SECONDS_TO_FRAMES(1.0f),				// Total time on screen
+	 SECONDS_TO_FRAMES(0.8f),			// Total time before fade swoosh out
+	 SECONDS_TO_FRAMES(0.5f),			// Total edge life time
 	 0,										// Object node
 	 1,										// Scale
 	 NULL,									// General flags
@@ -577,7 +577,7 @@ CSwooshInfo IntroArrowSwooshInfo[] =
 
 
 
-#define COSINE_ARC(t)	(-((cos(ANGLE_DTOR(t*360)) - 1) * 0.5))
+#define COSINE_ARC(t)	(-((cos(ANGLE_DTOR(t*360)) - 1) * 0.5f))
 
 void CCamera__Code_INTRO_ZOOM_TO_LOGO(CCamera *pThis)
 {
@@ -639,8 +639,8 @@ void CCamera__Code_INTRO_ZOOM_TO_LOGO(CCamera *pThis)
 
 				if (pArrow)
 				{
-					vPos.x = 3.5*SCALING_FACTOR ;
-					vPos.y = 9.1*SCALING_FACTOR ;
+					vPos.x = 3.5f*SCALING_FACTOR ;
+					vPos.y = 9.1f*SCALING_FACTOR ;
 					vPos.z = 9*SCALING_FACTOR ;
 
 					CVector3__Set(&vPos, ARROW_FINAL_X, ARROW_FINAL_Y, ARROW_FINAL_Z) ;
@@ -765,10 +765,10 @@ CCameraTrackInfo GameIntroTrack1 =
 } ;
 
 
-#define GAME_INTRO_TOTAL_TIME	SECONDS_TO_FRAMES(9.5)
+#define GAME_INTRO_TOTAL_TIME	SECONDS_TO_FRAMES(9.5f)
 
 #define GAME_INTRO_ZOOM_TIME	SECONDS_TO_FRAMES(6)
-#define GAME_INTRO_SPIN_SPEED	0.0035
+#define GAME_INTRO_SPIN_SPEED	0.0035f
 #define GAME_INTRO_BLEND_TIME	SECONDS_TO_FRAMES(6)
 
 CVector3 HubCentre = {HUB_CENTER_X, 100*SCALING_FACTOR, HUB_CENTER_Z} ;
