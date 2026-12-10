@@ -44,7 +44,7 @@
 /////////////////////////////////////////////////////////////////////////////
 #define	MANTIS_GRAVITY								GRAVITY_ACCELERATION
 
-#define	MANTIS_ON_WALL_COLLISION_RADIUS		(0.25*SCALING_FACTOR)
+#define	MANTIS_ON_WALL_COLLISION_RADIUS		(0.25f*SCALING_FACTOR)
 #define	MANTIS_COLLISION_RADIUS					(10*SCALING_FACTOR)
 
 #define	MANTIS_TILT_X_SPEED						ANGLE_DTOR(1)
@@ -65,7 +65,7 @@
 
 #define	MANTIS_SURFACE_TURN_SPEED				ANGLE_DTOR(4)
 #define	MANTIS_FLY_TURN_SPEED					ANGLE_DTOR(6)
-#define	MANTIS_MAX_JUMP_FLY_TIME				1.5
+#define	MANTIS_MAX_JUMP_FLY_TIME				1.5f
 
 #define	MANTIS_GOTO_ATTACK_ACTION_RADIUS 	(500*SCALING_FACTOR)
 
@@ -206,9 +206,9 @@ CBossModeInfo	MantisModeTable[] =
 	BOSS_MODE_INFO(Mantis_Code_FloorMovement,	Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_IDLE_FLOOR,1, BF_HEAD_TRACK_TUROK | BF_FLOOR_MODE),
 	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorAttack,	 	AI_ANIM_BOSS_MANTIS_LOOK,1,0 | BF_FLOOR_MODE),
 
-	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_WALK_FLOOR, 2.5,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_TURN_FLOOR_LEFT90, 1.5,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_TURN_FLOOR_RIGHT90, 1.5,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_WALK_FLOOR, 2.5f,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_TURN_FLOOR_LEFT90, 1.5f,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_FloorMovement,		AI_ANIM_BOSS_MANTIS_TURN_FLOOR_RIGHT90, 1.5f,0 | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
 
 	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_A,	Mantis_Code_JUMP_FLOOR_A,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_A,1, BF_FLYING_MODE | BF_FLOOR_MODE | BF_HEAD_TRACK_TUROK),
 	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_B,	Mantis_Code_JUMP_FLOOR_B,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_B,1, BF_FLYING_MODE | BF_HEAD_TRACK_TUROK),
@@ -232,18 +232,18 @@ CBossModeInfo	MantisModeTable[] =
 	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingAttack,		AI_ANIM_BOSS_MANTIS_RAIN_CEILING,1, BF_CEILING_MODE | BF_ATTACK_MODE | BF_HEAD_TRACK_TUROK),
 	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingAttack,		AI_ANIM_BOSS_MANTIS_SPIT_CEILING,1, BF_CEILING_MODE | BF_ATTACK_MODE | BF_HEAD_TRACK_TUROK),
 
-	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement,	AI_ANIM_BOSS_MANTIS_WALK_CEILING, 1.0, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement, 	AI_ANIM_BOSS_MANTIS_TURN_CEILING_RIGHT90, 1.0, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement, 	AI_ANIM_BOSS_MANTIS_TURN_CEILING_LEFT90, 1.0, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement,	AI_ANIM_BOSS_MANTIS_WALK_CEILING, 1.0f, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement, 	AI_ANIM_BOSS_MANTIS_TURN_CEILING_RIGHT90, 1.0f, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,								Mantis_Code_CeilingMovement, 	AI_ANIM_BOSS_MANTIS_TURN_CEILING_LEFT90, 1.0f, BF_CEILING_MODE | BF_HEAD_TRACK_TUROK),
 
 	BOSS_MODE_INFO(NULL,								Mantis_Code_JUMP_CEILING_TO_FLOOR,					AI_ANIM_BOSS_MANTIS_JUMP_CEILING_TO_FLOOR,1,0 | BF_HEAD_TRACK_TUROK | BF_KICK_IMPACT_MODE),
 
-	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_TO_LEFT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_TO_LEFT_WALL_A,1.5, BF_FLYING_MODE | BF_JUMPING_MODE),
-	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_B,1.5, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
+	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_TO_LEFT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_TO_LEFT_WALL_A,1.5f, BF_FLYING_MODE | BF_JUMPING_MODE),
+	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_B,1.5f, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
 	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallC,		AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_C,1, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
 
-	BOSS_MODE_INFO(Mantis_Setup_JUMP_RIGHT_WALL_TO_LEFT_WALL_A,	Mantis_Code_JumpToWallA,	AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_A,1.5, BF_JUMPING_MODE),
-	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallB,  	AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_B,1.5, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
+	BOSS_MODE_INFO(Mantis_Setup_JUMP_RIGHT_WALL_TO_LEFT_WALL_A,	Mantis_Code_JumpToWallA,	AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_A,1.5f, BF_JUMPING_MODE),
+	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallB,  	AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_B,1.5f, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
 	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallC,  	AI_ANIM_BOSS_MANTIS_JUMP_RIGHT_WALL_TO_LEFT_WALL_C,1, BF_LEFT_WALL_MODE | BF_FLYING_MODE | BF_JUMPING_MODE),
 
 	BOSS_MODE_INFO(NULL,									Mantis_Code_LeftWallAttack,	AI_ANIM_BOSS_MANTIS_IDLE_LEFT_WALL,					1,	BF_LEFT_WALL_MODE),
@@ -252,12 +252,12 @@ CBossModeInfo	MantisModeTable[] =
 	BOSS_MODE_INFO(NULL,									Mantis_Code_LeftWallAttack,  	AI_ANIM_BOSS_MANTIS_SPIT_LEFT_WALL,					1,	BF_LEFT_WALL_MODE | BF_ATTACK_MODE),
 	BOSS_MODE_INFO(NULL,									Mantis_Code_LeftWallAttack,	AI_ANIM_BOSS_MANTIS_SPIT_LEFT_WALL2,				1, BF_LEFT_WALL_MODE | BF_ATTACK_MODE),
 
-	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_TO_RIGHT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_TO_RIGHT_WALL_A,		1.5,	0),
-	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_B,1.5, BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
+	BOSS_MODE_INFO(Mantis_Setup_JUMP_FLOOR_TO_RIGHT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_FLOOR_TO_RIGHT_WALL_A,		1.5f,	0),
+	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_B,1.5f, BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
 	BOSS_MODE_INFO(NULL,													Mantis_Code_JumpToWallC,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_C,1, BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
 
-	BOSS_MODE_INFO(Mantis_Setup_JUMP_LEFT_WALL_TO_RIGHT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_A,1.5,	BF_JUMPING_MODE),
-	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_B,1.5, BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
+	BOSS_MODE_INFO(Mantis_Setup_JUMP_LEFT_WALL_TO_RIGHT_WALL_A,	Mantis_Code_JumpToWallA,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_A,1.5f,	BF_JUMPING_MODE),
+	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallB,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_B,1.5f, BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
 	BOSS_MODE_INFO(NULL,														Mantis_Code_JumpToWallC,		AI_ANIM_BOSS_MANTIS_JUMP_LEFT_WALL_TO_RIGHT_WALL_C,1,	BF_RIGHT_WALL_MODE | BF_FLYING_MODE),
 
 	BOSS_MODE_INFO(NULL,									Mantis_Code_RightWallAttack,	AI_ANIM_BOSS_MANTIS_IDLE_RIGHT_WALL,				1, BF_RIGHT_WALL_MODE),
@@ -488,34 +488,34 @@ INT16	CeilingAttackScript_Stage4[]=
 /////////////////////////////////////////////////////////////////////////////
 
 DEFINE_SPECIALFX_SCRIPT(MantisFxGlowYellow)
-	SPECIALFX_SCRIPT_FADE_COLOR(255,255,10, MAX_COL/2, SECONDS_TO_FRAMES(0.40))
-	SPECIALFX_SCRIPT_FADE_COLOR(255,255,10, MIN_COL, SECONDS_TO_FRAMES(0.40))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,255,10, MAX_COL/2, SECONDS_TO_FRAMES(0.40f))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,255,10, MIN_COL, SECONDS_TO_FRAMES(0.40f))
 END_SPECIALFX_SCRIPT
 
 DEFINE_SPECIALFX_SCRIPT(MantisFxGlowGreen)
-	SPECIALFX_SCRIPT_FADE_COLOR(50,255,50, MAX_COL/2, SECONDS_TO_FRAMES(0.40))
-	SPECIALFX_SCRIPT_FADE_COLOR(50,255,50, MIN_COL, SECONDS_TO_FRAMES(0.40))
+	SPECIALFX_SCRIPT_FADE_COLOR(50,255,50, MAX_COL/2, SECONDS_TO_FRAMES(0.40f))
+	SPECIALFX_SCRIPT_FADE_COLOR(50,255,50, MIN_COL, SECONDS_TO_FRAMES(0.40f))
 END_SPECIALFX_SCRIPT
 
 DEFINE_SPECIALFX_SCRIPT(MantisFxGlowBlue)
-	SPECIALFX_SCRIPT_FADE_COLOR(0,128,255, MAX_COL/2, SECONDS_TO_FRAMES(0.40))
-	SPECIALFX_SCRIPT_FADE_COLOR(0,128,255, MIN_COL, SECONDS_TO_FRAMES(0.40))
+	SPECIALFX_SCRIPT_FADE_COLOR(0,128,255, MAX_COL/2, SECONDS_TO_FRAMES(0.40f))
+	SPECIALFX_SCRIPT_FADE_COLOR(0,128,255, MIN_COL, SECONDS_TO_FRAMES(0.40f))
 END_SPECIALFX_SCRIPT
 
 DEFINE_SPECIALFX_SCRIPT(MantisFxGlowPurple)
-	SPECIALFX_SCRIPT_FADE_COLOR(255,0,255, MAX_COL/2, SECONDS_TO_FRAMES(0.40))
-	SPECIALFX_SCRIPT_FADE_COLOR(255,0,255, MIN_COL, SECONDS_TO_FRAMES(0.40))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,0,255, MAX_COL/2, SECONDS_TO_FRAMES(0.40f))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,0,255, MIN_COL, SECONDS_TO_FRAMES(0.40f))
 END_SPECIALFX_SCRIPT
 
 DEFINE_SPECIALFX_SCRIPT(MantisFxGlowRed)
-	SPECIALFX_SCRIPT_FADE_COLOR(255,0,0, MAX_COL/2, SECONDS_TO_FRAMES(0.40))
-	SPECIALFX_SCRIPT_FADE_COLOR(255,0,0, MIN_COL, SECONDS_TO_FRAMES(0.40))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,0,0, MAX_COL/2, SECONDS_TO_FRAMES(0.40f))
+	SPECIALFX_SCRIPT_FADE_COLOR(255,0,0, MIN_COL, SECONDS_TO_FRAMES(0.40f))
 END_SPECIALFX_SCRIPT
 
 // Fade to white and back down quickly
 DEFINE_SPECIALFX_SCRIPT(MantisFxHit)
 	SPECIALFX_SCRIPT_SET_COLOR(255,255,255, MAX_COL/4)
-	SPECIALFX_SCRIPT_FADE_COLOR(255,255,255, MIN_COL, 0.1)
+	SPECIALFX_SCRIPT_FADE_COLOR(255,255,255, MIN_COL, 0.1f)
 END_SPECIALFX_SCRIPT
 
 
@@ -528,8 +528,8 @@ CMantisStageInfo MantisStageInfo[] =
 {
 	//	STAGE 1
 	{75,							// Health limit for this stage
-	 1.5, 						// Anim speed
-	 2.0 * SCALING_FACTOR,	// Fly speed
+	 1.5f, 						// Anim speed
+	 2.0f * SCALING_FACTOR,	// Fly speed
 	 SECONDS_TO_FRAMES(4),	// Max walk time
 	 196,							// Fly skips
 	 5,							// Hits before explosion
@@ -544,9 +544,9 @@ CMantisStageInfo MantisStageInfo[] =
 
 	//	STAGE 2
 	{50,							// Health limit for this stage
-	 1.75,						// Anim speed
-	 2.1 * SCALING_FACTOR,	// Fly speed
-	 SECONDS_TO_FRAMES(3.5),	// Max walk time
+	 1.75f,						// Anim speed
+	 2.1f * SCALING_FACTOR,	// Fly speed
+	 SECONDS_TO_FRAMES(3.5f),	// Max walk time
 	 48,							// Fly skips
 	 4,							// Hits before explosion
 	 MantisFxGlowGreen,		// Attack glow light
@@ -560,9 +560,9 @@ CMantisStageInfo MantisStageInfo[] =
 
 	//	STAGE 3
 	{20,							// Health limit for this stage
-	 2.0,							// Anim speed
-	 2.2 * SCALING_FACTOR,	// Fly speed
-	 SECONDS_TO_FRAMES(2.5),// Max walk time
+	 2.0f,							// Anim speed
+	 2.2f * SCALING_FACTOR,	// Fly speed
+	 SECONDS_TO_FRAMES(2.5f),// Max walk time
 	 24,							// Fly skips
 	 3,							// Hits before explosion
 	 MantisFxGlowPurple,		// Attack glow light
@@ -576,9 +576,9 @@ CMantisStageInfo MantisStageInfo[] =
 
 	//	STAGE 4
 	{0,							// Health limit for this stage
-	 2.25,					  	// Anim speed
-	 2.3 * SCALING_FACTOR,	// Fly speed
-	 SECONDS_TO_FRAMES(0.5),// Max walk time
+	 2.25f,					  	// Anim speed
+	 2.3f * SCALING_FACTOR,	// Fly speed
+	 SECONDS_TO_FRAMES(0.5f),// Max walk time
 	 24,							// Fly skips
 	 2,							// Hits before explosion
 	 MantisFxGlowRed,			// Attack glow light
@@ -726,10 +726,10 @@ void CCollisionInfo__SetMantisCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= MANTIS_GRAVITY;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 
@@ -995,7 +995,7 @@ void Mantis_UpdateAnimSpeed(CGameObjectInstance *pThis, CMantis *pMantis)
 		case MANTIS_EXPLODE_LEFT_WALL_MODE:
 		case MANTIS_EXPLODE_RIGHT_WALL_MODE:
 		case MANTIS_DEATH_FLOOR_MODE:
-			pMantis->m_Boss.m_AnimSpeed = 1.0 ;
+			pMantis->m_Boss.m_AnimSpeed = 1.0f ;
 			break ;
 
 
@@ -2464,7 +2464,7 @@ void Mantis_Code_JUMP_CEILING_TO_FLOOR(CGameObjectInstance *pThis, CMantis *pMan
 void Mantis_Hover(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	// Bob mantis up and down a bit
-	BOSS_GetVel(pThis).y = -4.0 * cos(pMantis->m_FlyTime) * 15 ;
+	BOSS_GetVel(pThis).y = -4.0f * cos(pMantis->m_FlyTime) * 15 ;
 	pMantis->m_FlyTime += ANGLE_DTOR(360/20) * frame_increment ;
 
  	// Dampen vel
@@ -2474,7 +2474,7 @@ void Mantis_Hover(CGameObjectInstance *pThis, CMantis *pMantis)
 void Mantis_Setup_JUMP_FLOOR_A(CGameObjectInstance *pThis, CMantis *pMantis)
 {
 	pMantis->m_Boss.m_Mode = MANTIS_JUMP_FLOOR_A_MODE ;
-	pMantis->m_FlyTargetY = CInstanceHdr__GetGroundHeight(&pThis->ah.ih) + 50.0 ;
+	pMantis->m_FlyTargetY = CInstanceHdr__GetGroundHeight(&pThis->ah.ih) + 50.0f ;
 	pMantis->m_FlySpeed = 0 ;
 	pMantis->m_FlyTime = 0 ;
 
@@ -2593,9 +2593,9 @@ void Mantis_Code_JUMP_FLOOR_B(CGameObjectInstance *pThis, CMantis *pMantis)
 													  MANTIS_TILT_Z_SPEED/2) ;
 
 	// Set anim speed proportional to moving speed
-	pMantis->m_Boss.m_ModeAnimSpeed = 1.5 + (Speed/5) ;
-	if (pMantis->m_Boss.m_ModeAnimSpeed > 2.5)
-		pMantis->m_Boss.m_ModeAnimSpeed = 2.5 ;
+	pMantis->m_Boss.m_ModeAnimSpeed = 1.5f + (Speed/5) ;
+	if (pMantis->m_Boss.m_ModeAnimSpeed > 2.5f)
+		pMantis->m_Boss.m_ModeAnimSpeed = 2.5f ;
 }
 
 
@@ -2696,7 +2696,7 @@ void Mantis_Code_JumpToWallA(CGameObjectInstance *pThis, CMantis *pMantis)
 		AI_NudgeRotY(pThis, pMantis->m_Boss.m_LookDeltaAngle) ;
 
 	// Collided with wall?
-	if ((pMantis->m_Boss.m_Speed > 5.0) && (Mantis_NearWall(pThis, pMantis)))
+	if ((pMantis->m_Boss.m_Speed > 5.0f) && (Mantis_NearWall(pThis, pMantis)))
 		Mantis_SetupMode(pThis, pMantis->m_Boss.m_Mode + 2) ;
 	else
 	// Anim finished?
