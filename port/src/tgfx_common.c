@@ -79,7 +79,6 @@ void tgfx_native_announce(void)
     {   extern void plat3dsBootLog(const char *);
         extern int  tgfx_native_draw_supported(void);
         extern int  tgfx_native_seam_supported(uint32_t seam);
-        extern int  g_cfg_nativemip;   /* 3DS-6: the mip-chain knob (config.c, turok.cfg `nativemip`) */
         /* ★ 3DS-3e — report the PATH capability word, not just the world bit. `path_supported` has
          * bit i set iff this backend owns the transport for seam S(i+1), so a device log line says
          * exactly which seams an arm can legally carry: on Citro3D 0x67 (S1|S2|S3|S6|S7) means the world,
@@ -91,9 +90,8 @@ void tgfx_native_announce(void)
         for (i = 0; i < 14; i++)
             if (tgfx_native_seam_supported(1u << i)) sup |= 1u << i;
         snprintf(b, sizeof b,
-                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x nativemip=%d",
-                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup,
-                 (int) g_cfg_nativemip);
+                 "[tgfx] native mask = 0x%08x draw_supported=%d path_supported=0x%08x",
+                 (unsigned)g_turok_native, tgfx_native_draw_supported(), sup);
         plat3dsBootLog(b);
     }
 #endif

@@ -553,7 +553,7 @@ void     tgfx_mat_invalidate(void);
  *   tgfx_mat_invalidate_depth() - depth compare/write-mask + map only (mid-frame viewmodel
  *                                 clear); leaves the TEV stage shadow untouched.
  *   tgfx_mat_invalidate_cull()  - cull only (setupPipeline's per-frame C3D_CullFace(NONE));
- *                                 no-op at default cull, matters under `natcull` (from master 4501be4). */
+ *                                 the native plans also cull NONE, so the next draw re-asserts it. */
 void     tgfx_mat_invalidate_depth(void);
 void     tgfx_c3d_texbind_invalidate(void);   /* drop the unit-0 texture-bind dedup shadow */
 void     tgfx_c3d_program_bind_native(void);  /* select the native program only if it is not already selected */

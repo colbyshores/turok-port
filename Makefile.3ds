@@ -144,7 +144,7 @@ LDFLAGS := $(ARCH) -specs=$(DEVKITARM)/arm-none-eabi/lib/3dsx.specs \
 # REFERENCES from every input object — including libcitro3d.a's internal allocations inside
 # C3D_TexInit/C3D_TexInitMipmap/C3D_TexDelete — so the lock cannot be bypassed by a caller that
 # forgets it (vault: 3ds-linearalloc-has-no-lock-every-caller-must-take-the-same-one). The wrappers
-# live in port/src/linheap_3ds.c and are a pure pass-through when `turok.cfg linlock 0`.
+# live in port/src/linheap_3ds.c.
 # citro3d: the vendored 1.7.1 tree, compiled with the flags of devkitPro's prebuilt libcitro3d.a (its
 # DW_AT_producer) and linked in its place. It stays an archive so that members are pulled only when
 # referenced: base.c's weak light / procedural-texture / gas hooks then resolve as they do with the package.

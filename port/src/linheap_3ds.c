@@ -40,10 +40,10 @@
  * fail without is a hope, so this file also carries the falsification harness the pattern asks for: the
  * main thread and one side thread (New 3DS app core 2 / OG syscore 1) both churn
  * `linearAlloc`/`linearFree` of 256 B..16 KB blocks with a tag in each block's first and last word
- * checked before the free, for N seconds, printing a per-second progress line and a verdict. Run it
- * twice: `linlock 1` (the shipped config) must be CLEAN with the free space restored to the byte, and
- * `linlock 0` (wrappers present, lock skipped — the control arm, Perfect Dark's `PD_GPUHEAP_WRAP=0`)
- * must corrupt or die. The only difference between the arms is the lock.
+ * checked before the free, for N seconds, printing a per-second progress line and a verdict. It must be
+ * CLEAN with the free space restored to the byte. The lock-less control arm (wrappers present, lock
+ * skipped) corrupted the free list within a second when it was measured
+ * (vault: turok/findings/3ds5b-linear-heap-lock-belongs-to-the-allocator).
  *
  * ★ WHAT THIS FILE DOES NOT COVER (seen and measured, deliberately out of scope):
  *   - `vramAlloc`/`vramFree` (libctru's VRAM heap, used by `C3D_TexInitVRAM` for render targets). It is
@@ -64,7 +64,6 @@
 extern void plat3dsBootLog(const char *msg);
 
 /* turok.cfg flags (config.c — shared loader/saver, so PC parses them harmlessly too). */
-extern int g_cfg_linlock;     /* 1 = the wrappers take the heap lock (DEFAULT) */
 extern int g_cfg_linstress;   /* >0 = run the two-thread churn test for this many seconds at boot */
 
 /* -------------------------------------------------------------------------------------------- */
@@ -78,12 +77,12 @@ static RecursiveLock s_linLock;
 
 void tgfx_linheap_lock(void)
 {
-    if (g_cfg_linlock) RecursiveLock_Lock(&s_linLock);
+    RecursiveLock_Lock(&s_linLock);
 }
 
 void tgfx_linheap_unlock(void)
 {
-    if (g_cfg_linlock) RecursiveLock_Unlock(&s_linLock);
+    RecursiveLock_Unlock(&s_linLock);
 }
 
 /* -------------------------------------------------------------------------------------------- */
@@ -242,8 +241,8 @@ void tgfx_linheap_stress(int seconds)
     free0 = linearSpaceFree();
 
     snprintf(buf, sizeof buf,
-             "[linstress] start: %ds lock=%d side_core=%d free0=%uB",
-             seconds, g_cfg_linlock, th ? core : -2, (unsigned)free0);
+             "[linstress] start: %ds lock=1 side_core=%d free0=%uB",
+             seconds, th ? core : -2, (unsigned)free0);
     plat3dsBootLog(buf);
 
     t0 = osGetTime();
@@ -275,8 +274,8 @@ void tgfx_linheap_stress(int seconds)
     if (th && s_SideOps == 0) s_Corrupt |= 8u;
 
     snprintf(buf, sizeof buf,
-             "[linstress] %s lock=%d main=%u side=%u free=%u/%u corrupt=0x%x",
-             s_Corrupt ? "CORRUPT" : "CLEAN", g_cfg_linlock,
+             "[linstress] %s lock=1 main=%u side=%u free=%u/%u corrupt=0x%x",
+             s_Corrupt ? "CORRUPT" : "CLEAN",
              s_MainOps, s_SideOps, (unsigned)free0, (unsigned)free1, (unsigned)s_Corrupt);
     plat3dsBootLog(buf);
 }
