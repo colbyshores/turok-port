@@ -21,45 +21,45 @@ struct CCollisionInfo2_t;
 //#define	Z_ROLL
 
 // in combat max timer (secs) - when it runs out turok is not in combat mode
-#define	TMOVE_INCOMBAT_TIMER			2.5
+#define	TMOVE_INCOMBAT_TIMER			2.5f
 
 // sound timer info for getting hit very quickly
-#define	TMOVE_HITSOUND_TIMER_MAX		0.4//0.1
-#define	TMOVE_HITSOUND_TIMER_SCREAM	0.5
+#define	TMOVE_HITSOUND_TIMER_MAX		0.4f//0.1f
+#define	TMOVE_HITSOUND_TIMER_SCREAM	0.5f
 
 // turok movement object defines
-#define	TMOVE_MAX_RUNSPEED		(2.5*SCALING_FACTOR)			// max movement run  speed
-#define	TMOVE_MAX_WALKSPEED		(1.5*SCALING_FACTOR)			// max movement walk speed
-#define	TMOVE_MAX_BACKRUNSPEED	(1.9*SCALING_FACTOR)			// max backwards movement run  speed
-#define	TMOVE_MAX_BACKWALKSPEED	(1.2*SCALING_FACTOR)			// max backwards movement walk speed
-#define	TMOVE_MAX_SIDESTEPSPEED	(2.5*SCALING_FACTOR)			// max sidestep speed
-#define	TMOVE_MAX_ROLLSPEED		(3.5*SCALING_FACTOR)			// max roll speed
+#define	TMOVE_MAX_RUNSPEED		(2.5f*SCALING_FACTOR)			// max movement run  speed
+#define	TMOVE_MAX_WALKSPEED		(1.5f*SCALING_FACTOR)			// max movement walk speed
+#define	TMOVE_MAX_BACKRUNSPEED	(1.9f*SCALING_FACTOR)			// max backwards movement run  speed
+#define	TMOVE_MAX_BACKWALKSPEED	(1.2f*SCALING_FACTOR)			// max backwards movement walk speed
+#define	TMOVE_MAX_SIDESTEPSPEED	(2.5f*SCALING_FACTOR)			// max sidestep speed
+#define	TMOVE_MAX_ROLLSPEED		(3.5f*SCALING_FACTOR)			// max roll speed
 
 // movement speeds
-#define	TMOVE_RUNFORWARD_SMOOTH	11.0
-#define	TMOVE_FORWARD_SMOOTH		6.0
-#define	TMOVE_BACKWARD_SMOOTH	4.0
-#define	TMOVE_STOP_SMOOTH			2.0
-#define	TMOVE_SIDESTEP_SMOOTH	4.0									// side step smooth
+#define	TMOVE_RUNFORWARD_SMOOTH	11.0f
+#define	TMOVE_FORWARD_SMOOTH		6.0f
+#define	TMOVE_BACKWARD_SMOOTH	4.0f
+#define	TMOVE_STOP_SMOOTH			2.0f
+#define	TMOVE_SIDESTEP_SMOOTH	4.0f									// side step smooth
 
 // jump forces
-#define	TJUMP_UPFORCE_INC					(1.5*SCALING_FACTOR)			// jump force increment on holding jump button
+#define	TJUMP_UPFORCE_INC					(1.5f*SCALING_FACTOR)			// jump force increment on holding jump button
 #define	TJUMP_UPFORCE_MAX					(7*SCALING_FACTOR)			// max upwards jump force
-#define	TJUMP_ROLL_FORCE					(2*15.0*SCALING_FACTOR)			// rolling upwards force
+#define	TJUMP_ROLL_FORCE					(2*15.0f*SCALING_FACTOR)			// rolling upwards force
 //#define	TTHEAD_LAND_KNEEBEND				-0.9								// knee bend caused by landing
-#define	TJUMP_MULTIPLIER					5.0									// jump multiplier (bigger means jumps go further along ground)
-#define	TJUMP_LOOKANG_SMOOTH				5.0									// look angle change smoother
-#define	TJUMP_LOOKANG_INC					0.06								// look down angle (bigger number means camera looks down further for a bigger jump)
-#define	TJUMP_UPFORCESPD_STRAIGHTEN	5.0									// makes look down on jumping less the faster you go (bigger number means less looking down at speed)
+#define	TJUMP_MULTIPLIER					5.0f									// jump multiplier (bigger means jumps go further along ground)
+#define	TJUMP_LOOKANG_SMOOTH				5.0f									// look angle change smoother
+#define	TJUMP_LOOKANG_INC					0.06f								// look down angle (bigger number means camera looks down further for a bigger jump)
+#define	TJUMP_UPFORCESPD_STRAIGHTEN	5.0f									// makes look down on jumping less the faster you go (bigger number means less looking down at speed)
 #define	TJUMP_DOUBLEJUMP_FORCE			(3*SCALING_FACTOR)			// double jump force
-#define	TJUMP_DOUBLEJUMP_THRESHOLD		2.1								// when double jump can be performed (bigger number means double jump can be performed sooner)
+#define	TJUMP_DOUBLEJUMP_THRESHOLD		2.1f								// when double jump can be performed (bigger number means double jump can be performed sooner)
 //																						//												 (1 means the double jump can only be performed at the max height of the normal jump)
 
 // turn speeds
 #define	TTURN_MAX_SPEED			12									// max turning angle speed
 #define	TTURN_SMOOTH				3									// turning smooth
 #define	TTURN_STOP_SMOOTH			2									// turning stop smooth
-#define	TTURN_ANALOGUE_SCALER	4.5								// turning scaler to slow down turn motion
+#define	TTURN_ANALOGUE_SCALER	4.5f								// turning scaler to slow down turn motion
 
 // turok head rotational movements
 #define	TTHEAD_MOVE_TIME			7									// frequency of head bobs (bigger number means smaller frequency)
@@ -72,18 +72,18 @@ struct CCollisionInfo2_t;
 #define	TTHEAD_XROT_AMPLITUDE	62									// amplitude of x rotation head bob (bigger number means smaller head bob)
 #define	TTHEAD_YROT_AMPLITUDE	54									// amplitude of y rotation head bob (bigger number means smaller head bob)
 #define	TTHEAD_ZROT_AMPLITUDE	300								// amplitude of z rotation head bob (bigger number means smaller head bob)
-#define	TTHEAD_YPOS_AMPLITUDE	0.7								// amplitude of y position head bob (bigger number means larger head bob)
+#define	TTHEAD_YPOS_AMPLITUDE	0.7f								// amplitude of y position head bob (bigger number means larger head bob)
 #define	TTHEAD_HEADSPD_DIP		5									// amount of head dip depending on speed (higher means less dip)
-#define	TTHEAD_SPDXROT_TIGHTEN	1.9								// head shakes on x axis less with greater speed (higher means less y rot at higher speed)
-#define	TTHEAD_SPDYROT_TIGHTEN	2.8								// head shakes on y axis less with greater speed (higher means less y rot at higher speed)
+#define	TTHEAD_SPDXROT_TIGHTEN	1.9f								// head shakes on x axis less with greater speed (higher means less y rot at higher speed)
+#define	TTHEAD_SPDYROT_TIGHTEN	2.8f								// head shakes on y axis less with greater speed (higher means less y rot at higher speed)
 #define	TTHEAD_SPDZROT_TIGHTEN	3									// head shakes on z axis less with greater speed (higher means less y rot at higher speed)
 #define	TTHEAD_SPDYPOS_TIGHTEN	1									// head moves  up & down less with greater speed (higher means less y pos at higher speed)
 #define	TTHEAD_HEADBACK_DIP		(-ANGLE_PI/23)					// head back dip angle (used when walking backwards)
-#define	TTHEAD_RUN_DIPUP			0.008								// makes head come back up after dipping down from a run (larger number means head comes up faster)
+#define	TTHEAD_RUN_DIPUP			0.008f								// makes head come back up after dipping down from a run (larger number means head comes up faster)
 #define	TTHEAD_ZROLL_SMOOTH		5									// head z roll smooth (bigger number means smoother change of angle - slower roll)
 #define	TTHEAD_ROLL_COUNT			40									// roll count (larger number causes more rolling)
-#define	TTHEAD_YPOS_KNEEBEND		(0.1*SCALING_FACTOR)			// drop in camera pos caused by knee bend (larger number means bigger drop in camera)
-#define	TKNEE_STRAIGHTEN_SMOOTH	0.6									// smoothing for a knee bend from landing
+#define	TTHEAD_YPOS_KNEEBEND		(0.1f*SCALING_FACTOR)			// drop in camera pos caused by knee bend (larger number means bigger drop in camera)
+#define	TKNEE_STRAIGHTEN_SMOOTH	0.6f									// smoothing for a knee bend from landing
 #define	TTHEAD_GUNKICKXROT_SMOOTH	2								// gun kick x rotation smoother (larger number means slower/smoother motion)
 
 // turok modes
@@ -174,11 +174,11 @@ struct CCollisionInfo2_t;
 #define	TMOVE_HEALTH_ALIVE				1				// turok is alive
 #define	TMOVE_HEALTH_DEADSTART			2				// turok has just died
 #define	TMOVE_HEALTH_DEADGOING			3				// turok is in death mode
-#define	TMOVE_DEATH_TIMER					2.0			// (secs)
+#define	TMOVE_DEATH_TIMER					2.0f			// (secs)
 
 
 // how often bullets are used up in the fast weapons (not one shot weapons)
-#define	TWEAPON_MACHINEGUN_USECNT			0.16
+#define	TWEAPON_MACHINEGUN_USECNT			0.16f
 #define	TWEAPON_MINIGUN_USECNT				2
 #define	TWEAPON_ASSAULTRIFLE_USECNT		200
 #define	TWEAPON_RIOTSHOTGUNSHELL_USECNT	200
@@ -192,14 +192,14 @@ struct CCollisionInfo2_t;
 #define TWEAPON_SHOCKWAVE_ZROTMAX			ANGLE_DTOR(-30)		// max speed at which the barrel rotates
 
 // bow defines
-#define	TMOVE_NORMAL_BOWMAX				0.7
-#define	TMOVE_SUPER_BOWPOSITION			1.4
-#define	TMOVE_SUPER_BOWENDPOSITION		2.15
+#define	TMOVE_NORMAL_BOWMAX				0.7f
+#define	TMOVE_SUPER_BOWPOSITION			1.4f
+#define	TMOVE_SUPER_BOWENDPOSITION		2.15f
 #define	TMOVE_BOW_MAXVELOCITY			(50*SCALING_FACTOR)
 #define	TMOVE_SUPERBOW_MAXVELOCITY		TMOVE_BOW_MAXVELOCITY
 
 // chronoscepter defines
-#define	TMOVE_CHRONOSCEPTER_CHARGE_TIME		1.0
+#define	TMOVE_CHRONOSCEPTER_CHARGE_TIME		1.0f
 
 
 // players feet on bottom of sea floor status

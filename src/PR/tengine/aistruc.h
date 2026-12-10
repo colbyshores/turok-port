@@ -29,9 +29,9 @@ struct CGameRegion_t;
 
 
 // gravity settings for u64
-#define GRAVITY_EARTH					(-32.174*SCALING_FACTOR*15)
+#define GRAVITY_EARTH					(-32.174f*SCALING_FACTOR*15)
 #define GRAVITY_ACCELERATION			(-12*SCALING_FACTOR*15)
-#define GRAVITY_WATER_ACCELERATION	(-1.8*SCALING_FACTOR*15)
+#define GRAVITY_WATER_ACCELERATION	(-1.8f*SCALING_FACTOR*15)
 
 //#define GRAVITY_ACCELERATION			-5					// in feet/sec^2
 //#define GRAVITY_WATER_ACCELERATION	-0.7	//-1.1	//-1.5				// in feet/sec^2
@@ -627,7 +627,7 @@ struct CGameRegion_t;
 // ai turn smoothness values for running / walking / standing on spot
 #define AI_RUNTURN_SMOOTHNESS			6
 #define AI_WALKTURN_SMOOTHNESS		8
-#define AI_TURN_SMOOTHNESS				1.1
+#define AI_TURN_SMOOTHNESS				1.1f
 #define AI_SWIMTURN_SMOOTHNESS		12
 
 // ai will start walking instead of running when it comes close to its prey
@@ -1764,9 +1764,9 @@ extern char *AI_Event_Strings[];
 
 // fading in/out time
 #ifndef WIN32
-#define	APPEARANCE_LENGTH			(0.5*FRAME_FPS)
-#define	APPEARANCEWHITE_LENGTH	(1.2*FRAME_FPS)
-#define	MELT_LENGTH					(4.0*FRAME_FPS)
+#define	APPEARANCE_LENGTH			(0.5f*FRAME_FPS)
+#define	APPEARANCEWHITE_LENGTH	(1.2f*FRAME_FPS)
+#define	MELT_LENGTH					(4.0f*FRAME_FPS)
 #endif
 
 // knife & tomahawk attack types
@@ -1787,17 +1787,17 @@ extern char *AI_Event_Strings[];
 #define	AI_ON_WATERSURFACE		3
 
 // ai retreat timer
-#define	AI_RETREAT_TIME			5.0				// time the ai will avoid player for (in secs)
-#define	AI_MAX_SWIMTURN			50.0				// max turn angle when ai is swimming
-#define	AI_MAX_TELEPORTTURN		50.0				// max turn angle when ai is teleport moving slow
+#define	AI_RETREAT_TIME			5.0f				// time the ai will avoid player for (in secs)
+#define	AI_MAX_SWIMTURN			50.0f				// max turn angle when ai is swimming
+#define	AI_MAX_TELEPORTTURN		50.0f				// max turn angle when ai is teleport moving slow
 
 // freeze timing values
-#define	AI_FREEZE_START				 3.0	//3.5
-#define	AI_FREEZE_FADETOBLACK		 2.7	//3.2
-#define	AI_FREEZE_FADETOBLACKEND	 1.2	//1.7
-#define	AI_FREEZE_END					-1.0
-#define	AI_FREEZE_GOINGTOEXPLODE	-2.0
-#define	AI_FREEZE_ENDED				-3.0
+#define	AI_FREEZE_START				 3.0f	//3.5f
+#define	AI_FREEZE_FADETOBLACK		 2.7f	//3.2f
+#define	AI_FREEZE_FADETOBLACKEND	 1.2f	//1.7f
+#define	AI_FREEZE_END					-1.0f
+#define	AI_FREEZE_GOINGTOEXPLODE	-2.0f
+#define	AI_FREEZE_ENDED				-3.0f
 
 /////////////////////////////////////////////////////////////////////////////
 

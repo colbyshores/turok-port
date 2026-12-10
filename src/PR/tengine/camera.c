@@ -63,20 +63,20 @@
 /////////////////////////////////////////////////////////////////////////////
 
 // Wobble Scale
-#define CAMERA_ENTER_WATER_WOBBLE_X_SCALE				0.4
-#define CAMERA_ENTER_WATER_WOBBLE_Y_SCALE				0.15
+#define CAMERA_ENTER_WATER_WOBBLE_X_SCALE				0.4f
+#define CAMERA_ENTER_WATER_WOBBLE_Y_SCALE				0.15f
 
-#define CAMERA_ZOOM_TO_UNDER_WATER_WOBBLE_SCALE		(1.0/2.0)
+#define CAMERA_ZOOM_TO_UNDER_WATER_WOBBLE_SCALE		(1.0f/2.0f)
 
-#define CAMERA_UNDER_WATER_WOBBLE_X_SCALE				0.2
-#define CAMERA_UNDER_WATER_WOBBLE_Y_SCALE				0.1
+#define CAMERA_UNDER_WATER_WOBBLE_X_SCALE				0.2f
+#define CAMERA_UNDER_WATER_WOBBLE_Y_SCALE				0.1f
 
 
 // Wobble Speed
 #define CAMERA_ENTER_WATER_WOBBLE_X_SPEED				ANGLE_DTOR(90)
 #define CAMERA_ENTER_WATER_WOBBLE_Y_SPEED				ANGLE_DTOR(75)
 
-#define CAMERA_ZOOM_TO_UNDER_WATER_WOBBLE_SPEED		(1.0/6.0)
+#define CAMERA_ZOOM_TO_UNDER_WATER_WOBBLE_SPEED		(1.0f/6.0f)
 
 #define CAMERA_UNDER_WATER_WOBBLE_X_SLOW_SPEED		ANGLE_DTOR(4)
 #define CAMERA_UNDER_WATER_WOBBLE_X_FAST_SPEED		ANGLE_DTOR(6)
@@ -175,7 +175,7 @@ void CCollisionInfo__SetMoveIntoOpenDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDE ;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE ;
 	pThis->m_GravityAcceleration	= GRAVITY_WATER_ACCELERATION/4 ;
-	pThis->m_BounceReturnEnergy	= 1.0 ;
+	pThis->m_BounceReturnEnergy	= 1.0f ;
 	pThis->m_GroundFriction			= 0 ;
 	pThis->m_AirFriction				= 0 ;
 	pThis->m_WaterFriction			= 0 ;
@@ -341,8 +341,8 @@ void CCamera__Construct(CCamera *pThis)
 	CCinemaInfo	*pInfo ;
 
 	// Setup default pixel scale
-	pThis->m_PixelXScale = 1.0 ;
-	pThis->m_PixelYScale = 1.0 ;
+	pThis->m_PixelXScale = 1.0f ;
+	pThis->m_PixelYScale = 1.0f ;
 
 	// Stop warp fx
 	CCamera__InitializeWarp(pThis) ;
@@ -471,8 +471,8 @@ void CCamera__InitializeWarp(CCamera *pThis)
 	pThis->m_WarpMode = CAMERA_WARP_OFF_MODE ;
 	pThis->m_WarpTime = 0 ;
 	CVector3__Set(&pThis->m_vWarpPos,0,0,0) ;
-	pThis->m_WarpXScale = 1.0 ;
-	pThis->m_WarpYScale = 1.0 ;
+	pThis->m_WarpXScale = 1.0f ;
+	pThis->m_WarpYScale = 1.0f ;
 	pThis->m_WarpSpin = 0 ;
 }
 
@@ -480,17 +480,17 @@ void CCamera__InitializeWarp(CCamera *pThis)
 // Update warp
 /////////////////////////////////////////////////////////////////////////////
 
-#define CAMERA_WARP_OUT_TIME	SECONDS_TO_FRAMES(0.5)
-#define CAMERA_WARP_IN_TIME	SECONDS_TO_FRAMES(0.5)
+#define CAMERA_WARP_OUT_TIME	SECONDS_TO_FRAMES(0.5f)
+#define CAMERA_WARP_IN_TIME	SECONDS_TO_FRAMES(0.5f)
 
-#define CAMERA_WARP_FINAL_X_SCALE	4.0
+#define CAMERA_WARP_FINAL_X_SCALE	4.0f
 #define CAMERA_WARP_X_SPEED			2000
 
-#define CAMERA_WARP_FINAL_Y_SCALE	4.0
+#define CAMERA_WARP_FINAL_Y_SCALE	4.0f
 #define CAMERA_WARP_Y_SPEED			1600
 
-#define CAMERA_WARP_X_SCALE_RADIUS	(8.0/2)
-#define CAMERA_WARP_Y_SCALE_RADIUS	(8.0/2)
+#define CAMERA_WARP_X_SCALE_RADIUS	(8.0f/2)
+#define CAMERA_WARP_Y_SCALE_RADIUS	(8.0f/2)
 
 
 void CCamera__UpdateWarp(CCamera *pThis)
@@ -515,8 +515,8 @@ void CCamera__UpdateWarp(CCamera *pThis)
 	{
 		case CAMERA_WARP_OFF_MODE:
 			CVector3__Set(&pThis->m_vWarpPos,0,0,0) ;
-			pThis->m_WarpXScale = 1.0 ;
-			pThis->m_WarpYScale = 1.0 ;
+			pThis->m_WarpXScale = 1.0f ;
+			pThis->m_WarpYScale = 1.0f ;
 			pThis->m_WarpSpin = 0 ;
 			break ;
 
@@ -530,10 +530,10 @@ void CCamera__UpdateWarp(CCamera *pThis)
 
 			// Calculate tween time
 			t = pThis->m_WarpTime / CAMERA_WARP_IN_TIME ;
-			t = 1.0 - t ;
+			t = 1.0f - t ;
 			t = t*t ;
-			t = 1.0 - t ;
-			t1 = 1.0 - t ;
+			t = 1.0f - t ;
+			t1 = 1.0f - t ;
 
 			// Update spin
 			pThis->m_WarpSpin = ANGLE_DTOR(-t1*t1*t1*t1*90) ;
@@ -562,10 +562,10 @@ void CCamera__UpdateWarp(CCamera *pThis)
 
 			// Blend
 			t = (pThis->m_WarpTime / CAMERA_WARP_IN_TIME) ;
-			t = 1.0 - t ;
-			pThis->m_WarpXScale = 1.0 + ((sx - 1.0) * t1) ;
-			pThis->m_WarpYScale = 1.0 + ((sy - 1.0) * t1) ;
-			pThis->m_vWarpPos.z = 0.0 + ((z - 0.0) * t1) ;
+			t = 1.0f - t ;
+			pThis->m_WarpXScale = 1.0f + ((sx - 1.0f) * t1) ;
+			pThis->m_WarpYScale = 1.0f + ((sy - 1.0f) * t1) ;
+			pThis->m_vWarpPos.z = 0.0f + ((z - 0.0f) * t1) ;
 			break ;
 
 
@@ -579,10 +579,10 @@ void CCamera__UpdateWarp(CCamera *pThis)
 
 			// Calculate tween time
 			t = pThis->m_WarpTime / CAMERA_WARP_OUT_TIME ;
-			t = 1.0 - t ;
+			t = 1.0f - t ;
 			t = t*t ;
-			t = 1.0 - t ;
-			t1 = 1.0 - t ;
+			t = 1.0f - t ;
+			t1 = 1.0f - t ;
 
 			// Update spin
 			pThis->m_WarpSpin = ANGLE_DTOR(t*t*t*t*90) ;
@@ -612,9 +612,9 @@ void CCamera__UpdateWarp(CCamera *pThis)
 
 			t *= t;
 
-			pThis->m_WarpXScale = 1.0 + ((sx - 1.0) * t) ;
-			pThis->m_WarpYScale = 1.0 + ((sy - 1.0) * t) ;
-			pThis->m_vWarpPos.z = 0.0 + ((z - 0.0) * t) ;
+			pThis->m_WarpXScale = 1.0f + ((sx - 1.0f) * t) ;
+			pThis->m_WarpYScale = 1.0f + ((sy - 1.0f) * t) ;
+			pThis->m_vWarpPos.z = 0.0f + ((z - 0.0f) * t) ;
 			break ;
 	}
 }
@@ -905,13 +905,13 @@ void CCamera__Update(CCamera *pThis)
 			&&	(!pThis->m_CinemaMode) )
 	{
 		// Perform shm
-		pThis->m_XScale = 1+ (pThis->m_WaterWobbleXScale * ((1 + sin(pThis->m_WaterWobbleXAngle)) * 0.5)) ;
-		pThis->m_YScale = 1+ (pThis->m_WaterWobbleYScale * ((1 + sin(pThis->m_WaterWobbleYAngle)) * 0.5)) ;
+		pThis->m_XScale = 1+ (pThis->m_WaterWobbleXScale * ((1 + sin(pThis->m_WaterWobbleXAngle)) * 0.5f)) ;
+		pThis->m_YScale = 1+ (pThis->m_WaterWobbleYScale * ((1 + sin(pThis->m_WaterWobbleYAngle)) * 0.5f)) ;
 		pThis->m_WaterWobbleXAngle += frame_increment * pThis->m_WaterWobbleXSpeed ;
 		pThis->m_WaterWobbleYAngle += frame_increment * pThis->m_WaterWobbleYSpeed ;
 
 		// Get wobble speed from turok's speed
-		speed = CTMove__GetSpeed(&CTurokMovement) * 2.5 ;
+		speed = CTMove__GetSpeed(&CTurokMovement) * 2.5f ;
 		if (speed < 0)
 			speed = 0 ;
 		else
@@ -1014,11 +1014,11 @@ void CCamera__Update(CCamera *pThis)
 	if (pThis->m_Mode == CAMERA_INTRO_ACCLAIM_LOGO_MODE)
 	{
 		// Make blend go from 0 to 1
-		blend = pThis->m_StageTime / SECONDS_TO_FRAMES(2.8) ;
+		blend = pThis->m_StageTime / SECONDS_TO_FRAMES(2.8f) ;
 		blend = COSINE_TWEEN(blend) ;
 
-		CMtxF__PostMultRotateX(mfDirection, ANGLE_DTOR((blend*30) + (game_frame_number*0.5))) ;
-		CMtxF__PostMultRotateY(mfDirection, ANGLE_DTOR((blend*50) + (-game_frame_number*0.4))) ;
+		CMtxF__PostMultRotateX(mfDirection, ANGLE_DTOR((blend*30) + (game_frame_number*0.5f))) ;
+		CMtxF__PostMultRotateY(mfDirection, ANGLE_DTOR((blend*50) + (-game_frame_number*0.4f))) ;
 	}
 
 	CMtxF__Clamp(mfDirection) ;
@@ -1058,7 +1058,7 @@ void CCamera__Update(CCamera *pThis)
 	vCorners[0].y = 0;
 	vCorners[0].z = 0;
 
-	vCorners[1].x = viewLength*sin(ANGLE_DTOR(FIELD_OF_VIEW_ANGLE(fov, aspect)/2.0));
+	vCorners[1].x = viewLength*sin(ANGLE_DTOR(FIELD_OF_VIEW_ANGLE(fov, aspect)/2.0f));
 	vCorners[1].y = vCorners[1].x*aspect;
 	vCorners[1].z = -pEngine->m_FarClip;
 
@@ -1111,7 +1111,7 @@ void CCamera__DisplayListSetup(CCamera *pThis, Gfx **ppDLP)
 	{
 		// Set viewport scale!
 		ScaleX = SCREEN_WD * 2 ;
-		ScaleY = SCREEN_HT*(1.0 - pThis->m_LetterBoxScale) * 2 ;
+		ScaleY = SCREEN_HT*(1.0f - pThis->m_LetterBoxScale) * 2 ;
 
 		// Set scissor
 		ScissorLeft = 0 ;
@@ -1891,7 +1891,7 @@ BOOL CCamera__InLetterBoxMode(CCamera *pThis)
 #if TEST_LETTERBOX_VIEW
 	return TRUE ;
 #else
-	return (pThis->m_LetterBoxScale != 0.0) ;
+	return (pThis->m_LetterBoxScale != 0.0f) ;
 #endif
 }
 

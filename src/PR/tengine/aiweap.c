@@ -88,8 +88,8 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 
 		if (pCTMove->WeaponTakeOffQuickly)
 		{
-			pCTMove->WeaponTimer -= frame_increment*(1.0/FRAME_FPS);
-			if (pCTMove->WeaponTimer > 0.0)
+			pCTMove->WeaponTimer -= frame_increment*(1.0f/FRAME_FPS);
+			if (pCTMove->WeaponTimer > 0.0f)
 			{
 //				AI_Update_Weapon_Movement_Anim(pMe, pCTControl, pCTMove, waterFlag);
 				AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_OFFSCREEN, TRUE);
@@ -97,7 +97,7 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 				return FALSE;
 			}
 
-			pCTMove->WeaponTimer = 0.0;
+			pCTMove->WeaponTimer = 0.0f;
 			pCTMove->WeaponTakeOffQuickly = FALSE;
 			if (		(pCTMove->WeaponMode != TWEAPONMODE_GOINGTOSTAYOFF)
 					&&	(pCTMove->WeaponMode != TWEAPONMODE_ON) )
@@ -124,7 +124,7 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 		// which weapon ?
 		if (		(pCTMove->WeaponMode == TWEAPONMODE_ON)
 				&&	(pMe->m_AI.m_Health)
-				&& (pCTMove->InMenuTimer == 0.0)
+				&& (pCTMove->InMenuTimer == 0.0f)
 				&& (!pCTMove->WeaponChanged) )
 		{
 			switch (pCTMove->WeaponCurrent)
@@ -227,7 +227,7 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 				pCTMove->WeaponCount   = 0;
 				pCTMove->WeaponBarrelZRot    = 0;
 				pCTMove->WeaponBarrelZRotInc = 0;
-				pCTMove->AmmoUseCounter = 0.0;
+				pCTMove->AmmoUseCounter = 0.0f;
 
 				if (waterFlag == PLAYER_BELOW_WATERSURFACE)
 					pCTMove->WeaponCurrentAnim = AI_ANIM_WEAPON_UNDERWATER_IDLE;
@@ -244,7 +244,7 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 					AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_UNDERWATER_IDLE, TRUE);
 					AI_GetDyn(pMe)->m_dwStatusFlags &= ~AI_WAITFOR_CYCLE;
 				}
-				pCTMove->AmmoUseCounter = 0.0;
+				pCTMove->AmmoUseCounter = 0.0f;
 				break;
 
 			case TWEAPONMODE_COMINGON:
@@ -326,7 +326,7 @@ BOOL AI_Update_Turok_Weapon(CGameObjectInstance *pMe)
 						}
 					}
 					
-					pCTMove->AmmoUseCounter = 0.0;
+					pCTMove->AmmoUseCounter = 0.0f;
 					pCTMove->WeaponCount++;
 					if ( pCTMove->WeaponCount >= 5*frame_increment )
 					{
@@ -451,7 +451,7 @@ void AI_Update_Weapon_Movement_Anim(CGameObjectInstance *pMe, CTControl *pCTCont
 	else
 	{
 		// player is not below water surface - what is weapon doing ?
-		if (mspd < 0.05 || waterFlag != PLAYER_NOT_NEAR_WATER)
+		if (mspd < 0.05f || waterFlag != PLAYER_NOT_NEAR_WATER)
 		{
 			// idle speed
 			AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_IDLE, TRUE);
@@ -594,14 +594,14 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 	bFiring = CTControl__IsPrimaryFire(pCTControl);
 
 	// using tek bow ?
-	if (bFiring && pCTMove->BowStarted >= 0.0)
+	if (bFiring && pCTMove->BowStarted >= 0.0f)
 	{
 		// turok is using the bow, any arrows left ?
 		CTMove__SetWeaponFiredStatus(pCTMove, TWEAPON_TEKBOW);
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_TEKBOW, 1)) return FALSE;
 
 		// first time user has pressed trigger ?
-		if (pCTMove->BowStarted==0.0)
+		if (pCTMove->BowStarted==0.0f)
 		{
 			vPos = AI_GetPos(pMe);
 			CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_BOW_STRETCH, 0, NULL, &vPos, 0);
@@ -609,7 +609,7 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 			// turok has just pressed trigger for bow (bow now starts to charge up)
 			AI_SetDesiredAnim ( pMe, AI_ANIM_WEAPON_FIRE1, TRUE );			// charge cycle selected
 			AI_GetDyn(pMe)->m_dwStatusFlags &= AI_WAITFOR_CYCLE;
-			pCTMove->BowStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->BowStarted += frame_increment*(1.0f/FRAME_FPS);
 		}
 		else
 		{
@@ -618,15 +618,15 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 			vBaseVelocity.x = vBaseVelocity.y = vBaseVelocity.z = 0;
 
 			// turok is pulling back string on bow
-			pCTMove->BowStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->BowStarted += frame_increment*(1.0f/FRAME_FPS);
 			if (		(pCTMove->BowStarted>=TMOVE_SUPER_BOWPOSITION)
 					&&	(pCTMove->BowStarted<=TMOVE_SUPER_BOWENDPOSITION)
 					&& (!pCTMove->BowFlashOccurred) )
 			{
 				// turok has enabled the super arrow, add special flash effect to arrow to indicated this
-				vOffset.x = 0.07*SCALING_FACTOR;
-				vOffset.y = -0.6*SCALING_FACTOR;
-				vOffset.z = 2.9*SCALING_FACTOR;
+				vOffset.x = 0.07f*SCALING_FACTOR;
+				vOffset.y = -0.6f*SCALING_FACTOR;
+				vOffset.z = 2.9f*SCALING_FACTOR;
 
 				// get particle position
 				CGameObjectInstance__GetOffsetPositionAndRegion(CEngineApp__GetPlayer(GetApp()),
@@ -645,8 +645,8 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 			{
 				// turok has held arrow too long - super arrow fizzles out (loses its power)
 /*				vOffset.x = 0.07*SCALING_FACTOR;
-				vOffset.y = -0.6*SCALING_FACTOR;
-				vOffset.z = 2.9*SCALING_FACTOR;
+				vOffset.y = -0.6f*SCALING_FACTOR;
+				vOffset.z = 2.9f*SCALING_FACTOR;
 				
 				// get particle position
 				CGameObjectInstance__GetOffsetPositionAndRegion(CEngineApp__GetPlayer(GetApp()),
@@ -667,7 +667,7 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 		return TRUE;
 	}
 	else if (		(!bFiring)
-					&& (pCTMove->BowStarted > 0.0) )
+					&& (pCTMove->BowStarted > 0.0f) )
 	{
 		// fire an arrow
 		vPos = AI_GetPos(pMe);
@@ -690,7 +690,7 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 		AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_FIRE2, TRUE);
 		AI_GetDyn(pMe)->m_dwStatusFlags |= AI_WAITFOR_CYCLE;
 		CGameObjectInstance__RestartAnim(pMe);
-		pCTMove->BowStarted=0.0;
+		pCTMove->BowStarted=0.0f;
 		pCTMove->BowFlashOccurred = FALSE;
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_TEKBOW, 1))
 		{
@@ -706,9 +706,9 @@ BOOL AI_Update_Weapon_TekBow ( CGameObjectInstance *pMe, CTControl *pCTControl, 
 		return TRUE;
 	}
 	else if (		(!bFiring)
-					&&	(pCTMove->BowStarted < 0.0) )
+					&&	(pCTMove->BowStarted < 0.0f) )
 	{
-		pCTMove->BowStarted = 0.0;
+		pCTMove->BowStarted = 0.0f;
 	}
 
 	return FALSE;
@@ -801,7 +801,7 @@ BOOL AI_Update_Weapon_AssaultRifle ( CGameObjectInstance *pMe, CTControl *pCTCon
 	if (CTControl__IsPrimaryFire(pCTControl))
 	{
 		// fire assault rifle
-		pCTMove->AmmoUseCounter = 0.0;
+		pCTMove->AmmoUseCounter = 0.0f;
 		pCTMove->FiredBullet1 = FALSE;
 		pCTMove->FiredBullet2 = FALSE;
 		pCTMove->FiredBullet3 = FALSE;
@@ -920,7 +920,7 @@ BOOL AI_Update_Weapon_RiotShotgun ( CGameObjectInstance *pMe, CTControl *pCTCont
 //	if ( CTControl__IsGrenadeLauncherFired ( pCTControl ) )
 	{
 		// fire riot shotgun
-		pCTMove->AmmoUseCounter=0.0;
+		pCTMove->AmmoUseCounter=0.0f;
 		CTMove__SetWeaponFiredStatus ( pCTMove, TWEAPON_RIOTSHOTGUN );
 		if ( CTMove__WeaponEmpty ( pCTMove, AI_OBJECT_WEAPON_RIOTSHOTGUN, 1 ) )
 		{
@@ -954,7 +954,7 @@ BOOL AI_Update_Weapon_RiotShotgun ( CGameObjectInstance *pMe, CTControl *pCTCont
 	}
 	else
 	{
-		pCTMove->AmmoUseCounter=0.0;
+		pCTMove->AmmoUseCounter=0.0f;
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_RIOTSHOTGUN, 1))
 		{
 			if (LastWeapon)
@@ -1085,7 +1085,7 @@ BOOL AI_Update_Weapon_MiniGun ( CGameObjectInstance *pMe, CTControl *pCTControl,
 	}
 	else
 	{
-		pCTMove->AmmoUseCounter = 0.0;
+		pCTMove->AmmoUseCounter = 0.0f;
 
 		// play wind down sfx
 		if(pCTMove->MiniGunBarrelSFX)
@@ -1341,12 +1341,12 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 		if ( CTMove__WeaponEmpty ( pCTMove, AI_OBJECT_WEAPON_SHOCKWAVE, 1 ) ) return FALSE;
 
 		// first time user has pressed trigger ?
-		if (pCTMove->ShockwaveStarted == 0.0)
+		if (pCTMove->ShockwaveStarted == 0.0f)
 		{
 			// turok has just pressed trigger for shockwave (shockwave now starts to charge up)
 			AI_SetDesiredAnim ( pMe, AI_ANIM_WEAPON_FIRE1, TRUE );			// charge cycle selected
 			AI_GetDyn(pMe)->m_dwStatusFlags &= AI_WAITFOR_CYCLE;
-			pCTMove->ShockwaveStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->ShockwaveStarted += frame_increment*(1.0f/FRAME_FPS);
 
 			pCTMove->hSFXPrevShockwaveCharge = CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_GENERIC_160, 0, NULL, &vPos, 0);
 			pCTMove->hSFXNextShockwaveCharge = -1;
@@ -1354,34 +1354,34 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 		else
 		{
 			// generate appropriate charge sfx
-			if (pCTMove->ShockwaveStarted<1.0)
+			if (pCTMove->ShockwaveStarted<1.0f)
 			{
 				if (pCTMove->hSFXPrevShockwaveCharge == -1)
 					pCTMove->hSFXPrevShockwaveCharge = CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_GENERIC_160, 0, NULL, &vPos, 0);
 				pCTMove->hSFXNextShockwaveCharge = -1;
 			}
-			else if (pCTMove->ShockwaveStarted<2.0)
+			else if (pCTMove->ShockwaveStarted<2.0f)
 			{
 				pCTMove->hSFXPrevShockwaveCharge = -1;
 
 				if (pCTMove->hSFXNextShockwaveCharge == -1)
 					pCTMove->hSFXNextShockwaveCharge = CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_GENERIC_161, 0, NULL, &vPos, 0);
 			}
-			else if (pCTMove->ShockwaveStarted<3.0)
+			else if (pCTMove->ShockwaveStarted<3.0f)
 			{
 				pCTMove->hSFXNextShockwaveCharge = -1;
 
 				if (pCTMove->hSFXPrevShockwaveCharge == -1)
 					pCTMove->hSFXPrevShockwaveCharge = CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_GENERIC_162, 0, NULL, &vPos, 0);
 			}
-			else if (pCTMove->ShockwaveStarted<4.0)
+			else if (pCTMove->ShockwaveStarted<4.0f)
 			{
 				pCTMove->hSFXPrevShockwaveCharge = -1;
 
 				if (pCTMove->hSFXNextShockwaveCharge == -1)
 					pCTMove->hSFXNextShockwaveCharge = CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_GENERIC_163, 0, NULL, &vPos, 0);
 			}
-			else if (pCTMove->ShockwaveStarted>=4.0)
+			else if (pCTMove->ShockwaveStarted>=4.0f)
 			{
 				pCTMove->hSFXNextShockwaveCharge = -1;
 
@@ -1390,12 +1390,12 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 			}
 
 			// turok is still pressing shockwave trigger
-			pCTMove->ShockwaveStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->ShockwaveStarted += frame_increment*(1.0f/FRAME_FPS);
 			if (RANDOM(100) <= (pCTMove->ShockwaveStarted*FRAME_FPS))
 			{
-				vOffset.x = 0.4*SCALING_FACTOR;
-				vOffset.y = -1.4*SCALING_FACTOR;
-				vOffset.z = 2.5*SCALING_FACTOR;
+				vOffset.x = 0.4f*SCALING_FACTOR;
+				vOffset.y = -1.4f*SCALING_FACTOR;
+				vOffset.z = 2.5f*SCALING_FACTOR;
 				qRotateDirection = CGameObjectInstance__GetAimRotation(pMe);
 				vBaseVelocity.x = vBaseVelocity.y = vBaseVelocity.z = 0;
 
@@ -1414,7 +1414,7 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 
 		return TRUE;
 	}
-	else if (pCTMove->ShockwaveStarted > 0.0)
+	else if (pCTMove->ShockwaveStarted > 0.0f)
 	{
 		// remove charge sfx
 		if (pCTMove->hSFXPrevShockwaveCharge != -1)
@@ -1431,10 +1431,10 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 
 		// fire a shockwave pulse
 		time = pCTMove->ShockwaveStarted;
-		if (time >= 4.0)
-			time = 4.0;
+		if (time >= 4.0f)
+			time = 4.0f;
 
-		lev = (int)(time + 1.0);
+		lev = (int)(time + 1.0f);
 		do
 		{
 			if (!CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_SHOCKWAVE, lev))
@@ -1472,7 +1472,7 @@ BOOL AI_Update_Weapon_Shockwave(CGameObjectInstance *pMe, CTControl *pCTControl,
 		AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_FIRE2, TRUE);
 		AI_GetDyn(pMe)->m_dwStatusFlags |= AI_WAITFOR_CYCLE;
 		CGameObjectInstance__RestartAnim(pMe);
-		pCTMove->ShockwaveStarted = 0.0;
+		pCTMove->ShockwaveStarted = 0.0f;
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_SHOCKWAVE, 1))
 		{
 			// change to next weapon
@@ -1502,7 +1502,7 @@ BOOL AI_Update_Weapon_TechWeapon2 ( CGameObjectInstance *pMe, CTControl *pCTCont
 	if ( CTControl__IsPrimaryFire ( pCTControl ) )
 	{
 		// fire tech weapon 2
-		pCTMove->AmmoUseCounter=0.0;
+		pCTMove->AmmoUseCounter=0.0f;
 		CTMove__SetWeaponFiredStatus ( pCTMove, TWEAPON_TECHWEAPON2 );
 		if ( CTMove__WeaponEmpty ( pCTMove, AI_OBJECT_WEAPON_TECHWEAPON2, 1 ) )
 		{
@@ -1569,22 +1569,22 @@ BOOL AI_Update_Weapon_Chronoscepter(CGameObjectInstance *pMe, CTControl *pCTCont
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_CHRONOSCEPTER, 1)) return FALSE;
 
 		// first time user has pressed trigger ?
-		if (pCTMove->ChronoscepterStarted == 0.0)
+		if (pCTMove->ChronoscepterStarted == 0.0f)
 		{
 			// turok has just pressed trigger for chronoscepter (chronoscepter now starts to charge up)
 			AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_FIRE1, TRUE);			// charge cycle selected
 			AI_GetDyn(pMe)->m_dwStatusFlags &= AI_WAITFOR_CYCLE;
-			pCTMove->ChronoscepterStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->ChronoscepterStarted += frame_increment*(1.0f/FRAME_FPS);
 		}
 		else
 		{
 			// turok is still pressing chronoscepter trigger
-			pCTMove->ChronoscepterStarted += frame_increment*(1.0/FRAME_FPS);
+			pCTMove->ChronoscepterStarted += frame_increment*(1.0f/FRAME_FPS);
 			if (RANDOM(100) <= (pCTMove->ChronoscepterStarted*FRAME_FPS))
 			{
-				vOffset.x = 0.4*SCALING_FACTOR;
-				vOffset.y = -1.4*SCALING_FACTOR;
-				vOffset.z = 2.5*SCALING_FACTOR;
+				vOffset.x = 0.4f*SCALING_FACTOR;
+				vOffset.y = -1.4f*SCALING_FACTOR;
+				vOffset.z = 2.5f*SCALING_FACTOR;
 
 				qRotateDirection = CGameObjectInstance__GetAimRotation(pMe);
 				vBaseVelocity.x = vBaseVelocity.y = vBaseVelocity.z = 0;
@@ -1612,7 +1612,7 @@ BOOL AI_Update_Weapon_Chronoscepter(CGameObjectInstance *pMe, CTControl *pCTCont
 		AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_FIRE2, TRUE);
 		AI_GetDyn(pMe)->m_dwStatusFlags |= AI_WAITFOR_CYCLE;
 		CGameObjectInstance__RestartAnim(pMe);
-		pCTMove->ChronoscepterStarted = 0.0;
+		pCTMove->ChronoscepterStarted = 0.0f;
 		CScene__DoSoundEffect(&GetApp()->m_Scene, SOUND_SHOCKWAVE_WEAPON_FIRE, 0, NULL, &vPos, 0);
 
 		if (CTMove__WeaponEmpty(pCTMove, AI_OBJECT_WEAPON_CHRONOSCEPTER, 1))
@@ -1629,14 +1629,14 @@ BOOL AI_Update_Weapon_Chronoscepter(CGameObjectInstance *pMe, CTControl *pCTCont
 		}
 		return TRUE;
 	}
-	else if (		(pCTMove->ChronoscepterStarted > 0.0)
+	else if (		(pCTMove->ChronoscepterStarted > 0.0f)
 					&& (pCTMove->ChronoscepterStarted < TMOVE_CHRONOSCEPTER_CHARGE_TIME) )
 	{
 		// chronoscepter was not held in long enough
 		AI_SetDesiredAnim(pMe, AI_ANIM_WEAPON_IDLE, TRUE);
 		AI_GetDyn(pMe)->m_dwStatusFlags |= AI_WAITFOR_CYCLE;
 		CGameObjectInstance__RestartAnim(pMe);
-		pCTMove->ChronoscepterStarted = 0.0;
+		pCTMove->ChronoscepterStarted = 0.0f;
 	}
 
 	return FALSE;

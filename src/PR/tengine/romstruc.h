@@ -528,7 +528,7 @@ typedef struct CROMEfficientStaticInstance_t
 						m_wFlags;
 
 // store sign bits in y
-#define EFFICIENT_Y_ACCURACY	0.5
+#define EFFICIENT_Y_ACCURACY	0.5f
 	short				m_nPosY;				// * 1
 #define EFFICIENT_ROT_0		0
 #define EFFICIENT_ROT_90	1

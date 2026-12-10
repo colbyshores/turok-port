@@ -79,7 +79,7 @@ BOOL		CParticle__IsInWater						(CParticle *pThis);
 #define	CParticle__DoSoundEffect(pThis, nSoundType, Looping, pvPos) CScene__DoSoundEffect(&GetApp()->m_Scene, nSoundType, Looping, pThis, pvPos, 0)
 
 #define	CParticle__GetRandom(max) ((((int)max) < 0) ? -RANDOM((-((int)max))+1) : (((max) == 0) ? 0 : RANDOM((max) + 1)))
-#define	CParticle__GetRandomFloat(max) ((max == 0.0) ? 0.0 : RandomFloat(max))
+#define	CParticle__GetRandomFloat(max) ((max == 0.0f) ? 0.0f : RandomFloat(max))
 
 
 /////////////////////////////////////////////////////////////////////////////

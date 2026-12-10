@@ -1284,7 +1284,7 @@ void CScene__LevelInfoReceived(CScene *pThis, CCacheEntry **ppceTarget)
 	{
 		//lighting = i*(2.0/32.0) - 1;
 		//v = (BYTE) (min(max(0, (lighting+0.5)/1.5*(1 - ambient)) + ambient, 1) * 256);
-		lighting = i/63.0;
+		lighting = i/63.0f;
 		v = max(0, min(255, lighting*255));
 		//rmonPrintf("v:%d\n", v);
 
@@ -3988,11 +3988,11 @@ void CScene__DrawTransparentInstances(CScene *pThis, Gfx **ppDLP)
 
 #define SKY_LEVELS	2
 #define SKY_DROP 		13
-#define TRACK_HEIGHT_MULT	0.5
+#define TRACK_HEIGHT_MULT	0.5f
 //#define SKY_XSPEED	(0.1*SCALING_FACTOR)
 //#define SKY_ZSPEED	(0.2*SCALING_FACTOR)
-#define SKY_XSPEED	(0.075*SCALING_FACTOR)
-#define SKY_ZSPEED	(0.15*SCALING_FACTOR)
+#define SKY_XSPEED	(0.075f*SCALING_FACTOR)
+#define SKY_ZSPEED	(0.15f*SCALING_FACTOR)
 void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 {
 #ifdef GROUND_LAYER
@@ -4063,12 +4063,12 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 	farClip = 200*SCALING_FACTOR;
 
 	//divisor = 2.0*GetApp()->m_FarClip*(SKY_LEVELS+1);
-	divisor = 2.0*farClip*(SKY_LEVELS+1);
-	cScrollX += (frame_increment*sky_speed_scaler*SKY_XSPEED)*GetApp()->m_SkySpeed/100.0;
+	divisor = 2.0f*farClip*(SKY_LEVELS+1);
+	cScrollX += (frame_increment*sky_speed_scaler*SKY_XSPEED)*GetApp()->m_SkySpeed/100.0f;
 	if (cScrollX > divisor)
 		cScrollX -= divisor;
 
-	cScrollZ += (frame_increment*sky_speed_scaler*SKY_ZSPEED)*GetApp()->m_SkySpeed/100.0;
+	cScrollZ += (frame_increment*sky_speed_scaler*SKY_ZSPEED)*GetApp()->m_SkySpeed/100.0f;
 	if (cScrollZ > divisor)
 		cScrollZ -= divisor;
 
@@ -4209,7 +4209,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 
 	//vC = GetApp()->m_vTCorners;
 
-	lookingUp = (GetApp()->m_vTCorners[1].y + GetApp()->m_vTCorners[2].y + GetApp()->m_vTCorners[3].y + GetApp()->m_vTCorners[4].y)*0.25 > GetApp()->m_vTCorners[0].y;
+	lookingUp = (GetApp()->m_vTCorners[1].y + GetApp()->m_vTCorners[2].y + GetApp()->m_vTCorners[3].y + GetApp()->m_vTCorners[4].y)*0.25f > GetApp()->m_vTCorners[0].y;
 
 	//CVector3__Subtract(&vDelta, &GetApp()->m_vTCorners[0], &GetApp()->m_vTCorners[1]);
 	//clipDist = CVector3__Magnitude(&vDelta);
@@ -4253,7 +4253,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			vB.z = vC[v].z;
 
 			t = CViewVolume__Intersect(&view_volume, VOLUME_FAR_PLANE, &vA, &vB);
-			if ((t >= 0) && (t < 1.01))
+			if ((t >= 0) && (t < 1.01f))
 			{
 				vC[v].x = BlendFLOAT(t, vC[0].x, vC[v].x);
 				vC[v].y = height;
@@ -4312,8 +4312,8 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 			for (v=0; v<3; v++)
 			{
 				// slow down sky movement
-				sv[v].x -= 0.5*vv[0].x;
-				sv[v].z -= 0.5*vv[0].z;
+				sv[v].x -= 0.5f*vv[0].x;
+				sv[v].z -= 0.5f*vv[0].z;
 
 				sv[v].x += cScrollX;
 				sv[v].z += cScrollZ;
@@ -4330,7 +4330,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 				maxZ = max(sv[0].z, max(sv[1].z, sv[2].z));
 				minZ = min(sv[0].z, min(sv[1].z, sv[2].z));
 
-				divisor = 2.0*farClip*(l+1);
+				divisor = 2.0f*farClip*(l+1);
 				if (maxX >= divisor)
 					offsetX = ((int) (maxX/divisor)) * -divisor;
 				else if (minX <= -divisor)
@@ -4355,8 +4355,8 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 
 					pVert->v.flag = 0;
 
-					pVert->v.tc[0] = (short) ((sv[v].x + offsetX) * (16384.0/((l+1)*farClip)));
-					pVert->v.tc[1] = (short) ((sv[v].z + offsetZ) * (16384.0/((l+1)*farClip)));
+					pVert->v.tc[0] = (short) ((sv[v].x + offsetX) * (16384.0f/((l+1)*farClip)));
+					pVert->v.tc[1] = (short) ((sv[v].z + offsetZ) * (16384.0f/((l+1)*farClip)));
 
 					if (v)
 					{
@@ -4403,7 +4403,7 @@ void CScene__DrawSky(CScene *pThis, Gfx **ppDLP)
 						skyDistance = fabs(vv[0].y - height);
 
 #define SKY_FADE_DISTANCE			(6*SCALING_FACTOR)
-#define SKY_FADE_GONE_FRACTION	0.25
+#define SKY_FADE_GONE_FRACTION	0.25f
 						if (skyDistance < SKY_FADE_DISTANCE)
 						{
 							opacValue = max(0, skyDistance - (SKY_FADE_GONE_FRACTION*SKY_FADE_DISTANCE))

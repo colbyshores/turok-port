@@ -188,10 +188,10 @@ void CCollisionInfo__SetPlayerDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPlayerDeadDefaults(CCollisionInfo2 *pThis)
@@ -212,10 +212,10 @@ void CCollisionInfo__SetPlayerDeadDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPlayerUnderwaterDefaults(CCollisionInfo2 *pThis)
@@ -237,10 +237,10 @@ void CCollisionInfo__SetPlayerUnderwaterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_WATER_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.08;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.08f;
 }
 
 void CCollisionInfo__SetPlayerAntiGravDefaults(CCollisionInfo2 *pThis)
@@ -260,11 +260,11 @@ void CCollisionInfo__SetPlayerAntiGravDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_GREASE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.9;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.9f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPlayerOnWaterSurfaceDefaults(CCollisionInfo2 *pThis)
@@ -285,11 +285,11 @@ void CCollisionInfo__SetPlayerOnWaterSurfaceDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_GREASE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPlayerFallIntoWaterDefaults(CCollisionInfo2 *pThis)
@@ -311,10 +311,10 @@ void CCollisionInfo__SetPlayerFallIntoWaterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPlayerClimbingSideStepCharacterDefaults(CCollisionInfo2 *pThis)
@@ -337,11 +337,11 @@ void CCollisionInfo__SetPlayerClimbingSideStepCharacterDefaults(CCollisionInfo2 
 //	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_STICK;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetCharacterDefaults(CCollisionInfo2 *pThis)
@@ -358,10 +358,10 @@ void CCollisionInfo__SetCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDEBOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetCharacterWalkInWaterDefaults(CCollisionInfo2 *pThis)
@@ -378,10 +378,10 @@ void CCollisionInfo__SetCharacterWalkInWaterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDEBOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetDeadCharacterDefaults(CCollisionInfo2 *pThis)
@@ -399,10 +399,10 @@ void CCollisionInfo__SetDeadCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_BOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetFlyingCharacterDefaults(CCollisionInfo2 *pThis)
@@ -419,11 +419,11 @@ void CCollisionInfo__SetFlyingCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_GREASE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetClimbingCharacterDefaults(CCollisionInfo2 *pThis)
@@ -442,10 +442,10 @@ void CCollisionInfo__SetClimbingCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDEBOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetClimbingAndSwimmingCharacterDefaults(CCollisionInfo2 *pThis)
@@ -465,10 +465,10 @@ void CCollisionInfo__SetClimbingAndSwimmingCharacterDefaults(CCollisionInfo2 *pT
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDEBOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetUnderwaterClimbingCharacterDefaults(CCollisionInfo2 *pThis)
@@ -487,11 +487,11 @@ void CCollisionInfo__SetUnderwaterClimbingCharacterDefaults(CCollisionInfo2 *pTh
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_GREASE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetUnderwaterCharacterDefaults(CCollisionInfo2 *pThis)
@@ -508,11 +508,11 @@ void CCollisionInfo__SetUnderwaterCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_GREASE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 /*
@@ -529,10 +529,10 @@ void CCollisionInfo__SetUnderwaterWalkCharacterDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= GRAVITY_ACCELERATION;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 */
 
@@ -549,11 +549,11 @@ void CCollisionInfo__SetUnderwaterCharacterDeadDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= GRAVITY_WATER_ACCELERATION/4.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.04;
+	pThis->GravityAcceleration		= GRAVITY_WATER_ACCELERATION/4.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.04f;
 }
 
 void CCollisionInfo__SetUnderwaterCharacterFloatDeadDefaults(CCollisionInfo2 *pThis)
@@ -569,11 +569,11 @@ void CCollisionInfo__SetUnderwaterCharacterFloatDeadDefaults(CCollisionInfo2 *pT
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.04;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.04f;
 }
 
 void CCollisionInfo__SetParticleDefaults(CCollisionInfo2 *pThis)
@@ -590,10 +590,10 @@ void CCollisionInfo__SetParticleDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_BOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_BOUNCE;
 	pThis->GravityAcceleration		= GRAVITY_EARTH;
-	pThis->BounceReturnEnergy		= 17.0/24.0;
-	pThis->GroundFriction			= 0.1;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 17.0f/24.0f;
+	pThis->GroundFriction			= 0.1f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetPickupDefaults(CCollisionInfo2 *pThis)
@@ -611,11 +611,11 @@ void CCollisionInfo__SetPickupDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_BOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_BOUNCE;
-	pThis->GravityAcceleration		= GRAVITY_ACCELERATION/1.5;
-	pThis->BounceReturnEnergy		= 0.6;
-	pThis->GroundFriction			= 0.4;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= GRAVITY_ACCELERATION/1.5f;
+	pThis->BounceReturnEnergy		= 0.6f;
+	pThis->GroundFriction			= 0.4f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetNoCollisionAtAllDefaults(CCollisionInfo2 *pThis)
@@ -630,11 +630,11 @@ void CCollisionInfo__SetNoCollisionAtAllDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.3;
-	pThis->GroundFriction			= 0.7;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.3f;
+	pThis->GroundFriction			= 0.7f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetMovementTestDefaults(CCollisionInfo2 *pThis)
@@ -644,11 +644,11 @@ void CCollisionInfo__SetMovementTestDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetSwimmerMovementTestDefaults(CCollisionInfo2 *pThis)
@@ -659,11 +659,11 @@ void CCollisionInfo__SetSwimmerMovementTestDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetClimberMovementTestDefaults(CCollisionInfo2 *pThis)
@@ -675,11 +675,11 @@ void CCollisionInfo__SetClimberMovementTestDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetClimberAndSwimmerMovementTestDefaults(CCollisionInfo2 *pThis)
@@ -692,11 +692,11 @@ void CCollisionInfo__SetClimberAndSwimmerMovementTestDefaults(CCollisionInfo2 *p
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetRayCastDefaults(CCollisionInfo2 *pThis)
@@ -710,11 +710,11 @@ void CCollisionInfo__SetRayCastDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_STICK;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetNearRegionTestDefaults(CCollisionInfo2 *pThis)
@@ -729,11 +729,11 @@ void CCollisionInfo__SetNearRegionTestDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_STICK;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 void CCollisionInfo__SetCliffTestDefaults(CCollisionInfo2 *pThis)
@@ -747,11 +747,11 @@ void CCollisionInfo__SetCliffTestDefaults(CCollisionInfo2 *pThis)
 	pThis->InstanceBehavior			= INTERSECT_BEHAVIOR_IGNORE;
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_IGNORE;
-	pThis->GravityAcceleration		= 0.0;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->GravityAcceleration		= 0.0f;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 

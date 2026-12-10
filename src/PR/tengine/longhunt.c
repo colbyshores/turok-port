@@ -55,7 +55,7 @@
 
 #define	LONGHUNT_LEAP_SMASH_ROLL_PERCENTAGE			(20)
 #define	LONGHUNT_LEAP_SMASH_ROLL_TUROK_MAX_ANGLE	ANGLE_DTOR(10)
-#define	LONGHUNT_LEAP_SMASH_ROLL_TUROK_MIN_SPEED	(0.5*SCALING_FACTOR)
+#define	LONGHUNT_LEAP_SMASH_ROLL_TUROK_MIN_SPEED	(0.5f*SCALING_FACTOR)
 #define	LONGHUNT_LEAP_SMASH_ROLL_RUN_TIME 	SECONDS_TO_FRAMES(2)		// Min running time before performing
 #define	LONGHUNT_LEAP_SMASH_ROLL_MIN_DIST	(25*SCALING_FACTOR)
 #define	LONGHUNT_LEAP_SMASH_ROLL_MAX_DIST	(30*SCALING_FACTOR)
@@ -64,7 +64,7 @@
 // Head tracking stuff
 #define	LONGHUNT_ROTY_OFFSET				ANGLE_DTOR(-20)
 
-#define	LONGHUNT_HEIGHT  					(7.6*SCALING_FACTOR)
+#define	LONGHUNT_HEIGHT  					(7.6f*SCALING_FACTOR)
 #define	LONGHUNT_HEAD_HEIGHT				(7*SCALING_FACTOR)
 #define	LONGHUNT_SHOULDER_HEIGHT		(5*SCALING_FACTOR)
 #define	LONGHUNT_STOMACH_HEIGHT			(4*SCALING_FACTOR)
@@ -219,17 +219,17 @@ CBossModeInfo	LonghuntModeTable[] =
 	BOSS_MODE_INFO(NULL,		Longhunt_Code_Evade,			AI_ANIM_BOSS_LONGHUNT_EVADE_RIGHT,	1,	BF_EVADE_MODE),
 
 	// Close/walk attacks
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_CloseAttack,		AI_ANIM_BOSS_LONGHUNT_ROUNDHOUSE,	1.6,	BF_HEAD_TRACK_TUROK | BF_KICK_IMPACT_MODE),
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_WalkAttack,		AI_ANIM_BOSS_LONGHUNT_JUMP_KICK,		1.5,	BF_HEAD_TRACK_TUROK | BF_KICK_IMPACT_MODE),
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_CloseAttack,		AI_ANIM_BOSS_LONGHUNT_SWING_PUNCH,	2.0,	BF_HEAD_TRACK_TUROK | BF_PUNCH_IMPACT_MODE),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_CloseAttack,		AI_ANIM_BOSS_LONGHUNT_ROUNDHOUSE,	1.6f,	BF_HEAD_TRACK_TUROK | BF_KICK_IMPACT_MODE),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_WalkAttack,		AI_ANIM_BOSS_LONGHUNT_JUMP_KICK,		1.5f,	BF_HEAD_TRACK_TUROK | BF_KICK_IMPACT_MODE),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_CloseAttack,		AI_ANIM_BOSS_LONGHUNT_SWING_PUNCH,	2.0f,	BF_HEAD_TRACK_TUROK | BF_PUNCH_IMPACT_MODE),
 
 	// Running attacks
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_WalkAttack,			AI_ANIM_BOSS_LONGHUNT_FIRE_GUN,			1.0,	BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_RunAttack,			AI_ANIM_BOSS_LONGHUNT_THROW_GRENADE,	3.5,	BF_HEAD_TRACK_TUROK),
-	BOSS_MODE_INFO(NULL,		Longhunt_Code_RunAttack,			AI_ANIM_BOSS_LONGHUNT_RUN_FIRE_GUN,		1.0,	BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_WalkAttack,			AI_ANIM_BOSS_LONGHUNT_FIRE_GUN,			1.0f,	BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_RunAttack,			AI_ANIM_BOSS_LONGHUNT_THROW_GRENADE,	3.5f,	BF_HEAD_TRACK_TUROK),
+	BOSS_MODE_INFO(NULL,		Longhunt_Code_RunAttack,			AI_ANIM_BOSS_LONGHUNT_RUN_FIRE_GUN,		1.0f,	BF_HEAD_TRACK_TUROK),
 
 	// Death modes
-	BOSS_MODE_INFO(Longhunt_Setup_DEATH,	Longhunt_Code_DEATH,	AI_ANIM_BOSS_LONGHUNT_DEATH,						0.9,	BF_DEATH_MODE | BF_CLEAR_VELS),
+	BOSS_MODE_INFO(Longhunt_Setup_DEATH,	Longhunt_Code_DEATH,	AI_ANIM_BOSS_LONGHUNT_DEATH,						0.9f,	BF_DEATH_MODE | BF_CLEAR_VELS),
 
 	{NULL}
 } ;
@@ -244,7 +244,7 @@ CLonghuntStageInfo LonghuntStageInfo[] =
 {
 	//	STAGE 1
 	{75,								// Health limit for this stage
-	 1.0,								// Anim speed
+	 1.0f,								// Anim speed
 
 	 SECONDS_TO_FRAMES(1),		// Evade time
 	 4,								// Evade skips during evade time (1 = all time)
@@ -259,7 +259,7 @@ CLonghuntStageInfo LonghuntStageInfo[] =
 
 	//	STAGE 2
 	{50,			  					// Health limit for this stage
-	 1.05,		  					// Anim speed
+	 1.05f,		  					// Anim speed
 
 	 SECONDS_TO_FRAMES(2),		// Evade time
 	 3,								// Evade skips during evade time (1 = all time)
@@ -267,13 +267,13 @@ CLonghuntStageInfo LonghuntStageInfo[] =
 
 	 12,								// Flinch percentage
 
-	 SECONDS_TO_FRAMES(1.75),		// Run time before an attack
+	 SECONDS_TO_FRAMES(1.75f),		// Run time before an attack
 	 2,								// Gun fire total
 	},
 
 	//	STAGE 3
 	{25,								// Health limit for this stage
-	 1.10, 				  			// Anim speed
+	 1.10f, 				  			// Anim speed
 
 	 SECONDS_TO_FRAMES(2),		// Evade time
 	 2,								// Evade skips during evade time (1 = all time)
@@ -281,13 +281,13 @@ CLonghuntStageInfo LonghuntStageInfo[] =
 
 	 6,								// Flinch percentage
 
-	 SECONDS_TO_FRAMES(1.5),		// Run time before an attack
+	 SECONDS_TO_FRAMES(1.5f),		// Run time before an attack
 	 3,								// Gun fire total
 	},
 
 	//	STAGE 4
 	{0,								// Health limit for this stage
-	 1.15,				  			// Anim speed
+	 1.15f,				  			// Anim speed
 
 	 SECONDS_TO_FRAMES(3),		// Evade time
 	 1,								// Evade skips during evade time (1 = all time)
@@ -382,7 +382,7 @@ CBoss *Longhunt_Initialise(CGameObjectInstance *pThis)
 	pLonghunt->m_Boss.m_Mode = LONGHUNT_WAIT_FOR_START_MODE ;
 	pLonghunt->m_Boss.m_ModeAnimSpeed = 0 ;
 	pLonghunt->m_Boss.m_AnimRepeats = 1 ;
-	pLonghunt->m_Boss.m_AnimSpeed = 1.0 ;
+	pLonghunt->m_Boss.m_AnimSpeed = 1.0f ;
 
 	pLonghunt->m_Boss.m_Action = LONGHUNT_WAIT_FOR_HUMVEES_DEATH_ACTION ;
 	pLonghunt->m_Boss.m_ActionStage = 0 ;
@@ -450,10 +450,10 @@ void CCollisionInfo__SetLonghuntCollisionDefaults(CCollisionInfo2 *pThis)
 	pThis->WallBehavior				= INTERSECT_BEHAVIOR_SLIDEBOUNCE;
 	pThis->GroundBehavior			= INTERSECT_BEHAVIOR_SLIDE;
 	pThis->GravityAcceleration		= LONGHUNT_GRAVITY;
-	pThis->BounceReturnEnergy		= 0.0;
-	pThis->GroundFriction			= 0.0;
-	pThis->AirFriction				= 0.0;
-	pThis->WaterFriction				= 0.0;
+	pThis->BounceReturnEnergy		= 0.0f;
+	pThis->GroundFriction			= 0.0f;
+	pThis->AirFriction				= 0.0f;
+	pThis->WaterFriction				= 0.0f;
 }
 
 
@@ -1017,7 +1017,7 @@ void Longhunt_Code_WAIT_FOR_START(CGameObjectInstance *pThis, CLonghunt *pLonghu
 			CPickupMonitor__Activate(&GetApp()->m_Scene.m_PickupMonitor) ;
 
 			// Summon that jeep
-			pLonghunt->m_SoundTimer = SECONDS_TO_FRAMES(1.5) ;
+			pLonghunt->m_SoundTimer = SECONDS_TO_FRAMES(1.5f) ;
 			Longhunt_SetupMode(pThis, LONGHUNT_SUMMON_HUMVEE_MODE) ;
 
 			// Goto cinema
@@ -1381,9 +1381,9 @@ void Longhunt_OpenForceField(CGameObjectInstance *pThis, CLonghunt *pLonghunt)
 	{
 
 		// Open force field door
-		vDesiredPos.x = 17.29 * SCALING_FACTOR ;
+		vDesiredPos.x = 17.29f * SCALING_FACTOR ;
 		vDesiredPos.y = 0 ;
-		vDesiredPos.z = 5.14 * SCALING_FACTOR ;
+		vDesiredPos.z = 5.14f * SCALING_FACTOR ;
 		pRegion = CScene__NearestRegion(&GetApp()->m_Scene, &vDesiredPos) ;
 		CGameRegion__OpenDoor(pRegion) ;
 

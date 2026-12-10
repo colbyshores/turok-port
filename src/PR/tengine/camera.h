@@ -23,10 +23,10 @@
 /////////////////////////////////////////////////////////////////////////////
 // Constants
 /////////////////////////////////////////////////////////////////////////////
-#define LETTERBOX_SCALE				0.4	// Y Scale of screen height
+#define LETTERBOX_SCALE				0.4f	// Y Scale of screen height
 
-#define CAMERA_VIEW_A_BLEND		0.0
-#define CAMERA_VIEW_B_BLEND		1.0
+#define CAMERA_VIEW_A_BLEND		0.0f
+#define CAMERA_VIEW_B_BLEND		1.0f
 
 #define MAX_CAMERA_SOUND_HANDLES	8		// No of user
 

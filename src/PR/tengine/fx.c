@@ -61,7 +61,7 @@
 *****************************************************************************/
 #define	LEAVE_SWOOSHES_ONSCREEN		0
 
-#define	SWOOSH_EDGE_SCALER	1000.0
+#define	SWOOSH_EDGE_SCALER	1000.0f
 
 
 /*****************************************************************************
@@ -77,9 +77,9 @@
 // Bright red swoosh
 CSwooshInfo	RedSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	{{{255,0,0}, {0,0,0}, MAX_OPAQ/2, MIN_OPAQ},			// Edge1: StCol, EndCol, StTrans,EndTrans
 	 {{255,240,240}, {255,0,0}, MAX_OPAQ, MIN_OPAQ}},	// Edge2: StCol, EndCol, StTrans,EndTrans
 } ;
@@ -87,9 +87,9 @@ CSwooshInfo	RedSwooshInfo =
 // Bright yellow swoosh
 CSwooshInfo	YellowSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	{{{255,255,5}, {0,0,0}, MAX_OPAQ/2, MIN_OPAQ},			// Edge1: StCol, EndCol, StTrans,EndTrans
 	 {{255,255,240}, {255,255,5}, MAX_OPAQ, MIN_OPAQ}},	// Edge2: StCol, EndCol, StTrans,EndTrans
 } ;
@@ -98,9 +98,9 @@ CSwooshInfo	YellowSwooshInfo =
 // Bright blue swoosh
 CSwooshInfo	BlueSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.4),			// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.4f),			// Total edge life time
 
 	// Dim edge
 	{{{0,0,255}, {0,0,0}, MAX_OPAQ/4, MIN_OPAQ},			// Edge1: StCol, EndCol, StTrans,EndTrans
@@ -112,9 +112,9 @@ CSwooshInfo	BlueSwooshInfo =
 // Generic sublte weapon swoosh
 CSwooshInfo	WeaponSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.4*5),		// Total time on screen
-	SECONDS_TO_FRAMES(0.2*5),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.2*5),		// Total edge life time
+	SECONDS_TO_FRAMES(0.4f*5),		// Total time on screen
+	SECONDS_TO_FRAMES(0.2f*5),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.2f*5),		// Total edge life time
 	{{{255,255,255}, {140,140,140}, MAX_OPAQ, MIN_OPAQ},			// Edge1: StCol, EndCol, StTrans,EndTrans
 	 {{255,255,255}, {140,140,140}, MAX_OPAQ, MIN_OPAQ}},	// Edge2: StCol, EndCol, StTrans,EndTrans
 } ;
@@ -122,9 +122,9 @@ CSwooshInfo	WeaponSwooshInfo =
 // Generic sublte weapon swoosh
 CSwooshInfo	WeaponSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.4),		// Total time on screen
-	SECONDS_TO_FRAMES(0.2),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.2),		// Total edge life time
+	SECONDS_TO_FRAMES(0.4f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.2f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.2f),		// Total edge life time
 	{{{255,255,255}, {140,140,140}, MAX_OPAQ/4, MIN_OPAQ},			// Edge1: StCol, EndCol, StTrans,EndTrans
 	 {{140,140,100}, {40,40,40}, MAX_OPAQ/16, MIN_OPAQ}},	// Edge2: StCol, EndCol, StTrans,EndTrans
 } ;
@@ -149,17 +149,17 @@ CSwooshEdgeVertexInfo MantisHandSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		0,		0},  		{255,	255,  5},	MAX_OPAQ/2},	// Start
-	 {{0,		-2.5,	-8},		{0,	0,		0},	MIN_OPAQ}},		// end
+	 {{0,		-2.5f,	-8},		{0,	0,		0},	MIN_OPAQ}},		// end
 
 	{{{0,		-5,	-16},		{255,	255,  240},	MAX_OPAQ},		// Start
-	 {{0,		-2.5,	-8},		{255,	255,	5},	MIN_OPAQ}},		// end
+	 {{0,		-2.5f,	-8},		{255,	255,	5},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	MantisRightHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	24,								 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -169,9 +169,9 @@ CSwooshInfo	MantisRightHandSwooshInfo =
 
 CSwooshInfo	MantisLeftHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	27,								 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -195,9 +195,9 @@ CSwooshEdgeVertexInfo MantisFeetSwooshVertices[] =
 
 CSwooshInfo MantisLeftFrontFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),	 		// Total time on screen
-	SECONDS_TO_FRAMES(0.8),	 		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),	 		// Total time on screen
+	SECONDS_TO_FRAMES(0.8f),	 		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	5,									 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -207,9 +207,9 @@ CSwooshInfo MantisLeftFrontFootSwooshInfo =
 
 CSwooshInfo MantisLeftRearFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),	 		// Total time on screen
-	SECONDS_TO_FRAMES(0.8),	 		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),	 		// Total time on screen
+	SECONDS_TO_FRAMES(0.8f),	 		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	9,									 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -219,9 +219,9 @@ CSwooshInfo MantisLeftRearFootSwooshInfo =
 
 CSwooshInfo MantisRightFrontFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),	 		// Total time on screen
-	SECONDS_TO_FRAMES(0.8),	 		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),	 		// Total time on screen
+	SECONDS_TO_FRAMES(0.8f),	 		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	13,  								 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -231,9 +231,9 @@ CSwooshInfo MantisRightFrontFootSwooshInfo =
 
 CSwooshInfo MantisRightRearFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),	 		// Total time on screen
-	SECONDS_TO_FRAMES(0.8),	 		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25),		// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),	 		// Total time on screen
+	SECONDS_TO_FRAMES(0.8f),	 		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f),		// Total edge life time
 	17,  								 	// Object node
 	SCALING_FACTOR,				 	// Scale
 	NULL,								 	// General flags
@@ -255,17 +255,17 @@ CSwooshEdgeVertexInfo CampaignerWeaponSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		1,		0},		{0,	0,		255},	MAX_OPAQ/4},	// Start
-	 {{0,		0,		7.5/2},	{0,	0,		0},	MIN_OPAQ}},		// end
+	 {{0,		0,		7.5f/2},	{0,	0,		0},	MIN_OPAQ}},		// end
 
-	{{{0,		1,		7.5},		{240,	240,  255},	MAX_OPAQ},		// Start
-	 {{0,		0,		7.5/2},	{0,	0,		255},	MIN_OPAQ}},		// end
+	{{{0,		1,		7.5f},		{240,	240,  255},	MAX_OPAQ},		// Start
+	 {{0,		0,		7.5f/2},	{0,	0,		255},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	CampaignerWeaponSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75),			// Total time on screen
-	SECONDS_TO_FRAMES(0.5),				// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.4),				// Total edge life time
+	SECONDS_TO_FRAMES(0.75f),			// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),				// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.4f),				// Total edge life time
 	19,										// Object node
 	SCALING_FACTOR,						// Scale
 	NULL,										// General flags
@@ -288,9 +288,9 @@ CSwooshEdgeVertexInfo CampaignerFeetSwooshVertices[] =
 
 CSwooshInfo	CampaignerLeftFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),			// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3),			// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),			// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f),			// Total edge life time
 	4,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -300,9 +300,9 @@ CSwooshInfo	CampaignerLeftFootSwooshInfo =
 
 CSwooshInfo	CampaignerRightFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),			// Total time on screen
-	SECONDS_TO_FRAMES(0.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3),			// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),			// Total time on screen
+	SECONDS_TO_FRAMES(0.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f),			// Total edge life time
 	8,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -325,9 +325,9 @@ CSwooshEdgeVertexInfo CampaignerLeftHandSwooshVertices[] =
 
 CSwooshInfo	CampaignerLeftHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),				// Total time on screen
-	SECONDS_TO_FRAMES(0.75),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.6),				// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),				// Total time on screen
+	SECONDS_TO_FRAMES(0.75f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.6f),				// Total edge life time
 	12,										// Object node
 	SCALING_FACTOR,						// Scale
 	NULL,										// General flags
@@ -351,9 +351,9 @@ CSwooshEdgeVertexInfo CampaignerRightHandSwooshVertices[] =
 
 CSwooshInfo	CampaignerRightHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0),				// Total time on screen
-	SECONDS_TO_FRAMES(0.75),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.6),				// Total edge life time
+	SECONDS_TO_FRAMES(1.0f),				// Total time on screen
+	SECONDS_TO_FRAMES(0.75f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.6f),				// Total edge life time
 	16,										// Object node
 	SCALING_FACTOR,						// Scale
 	NULL,										// General flags
@@ -371,7 +371,7 @@ CSwooshInfo	CampaignerRightHandSwooshInfo =
 CSwooshNodeInfo TRexTailSwooshNodeInfo =
 {
 	30,								// Object node
-	1.0,								// Edge scale
+	1.0f,								// Edge scale
 	{{0,0,0},						// Edge pt1
 	{-0*SCALING_FACTOR, -0*SCALING_FACTOR, -3*SCALING_FACTOR}}	// Edge pt2
 } ;
@@ -393,17 +393,17 @@ CSwooshEdgeVertexInfo LonghuntFootSwooshVertices[] =
 {
 	// Pos					Color				Alpha
 	{{{0,	0,	-3},		{0, 0, 0},		MAX_OPAQ},	// Start
-	 {{0,	0,	-1.5},	{0, 0, 0},		MIN_OPAQ}},	// end
+	 {{0,	0,	-1.5f},	{0, 0, 0},		MIN_OPAQ}},	// end
 
 	{{{0, 0,	0},		{10,10, 10},	MAX_OPAQ},	// Start
-	 {{0,	0,	-1.5},	{0, 0, 0},		MIN_OPAQ}},	// end
+	 {{0,	0,	-1.5f},	{0, 0, 0},		MIN_OPAQ}},	// end
 } ;
 
 CSwooshInfo	LonghuntLeftFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	3,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -413,9 +413,9 @@ CSwooshInfo	LonghuntLeftFootSwooshInfo =
 
 CSwooshInfo	LonghuntRightFootSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	8,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -425,9 +425,9 @@ CSwooshInfo	LonghuntRightFootSwooshInfo =
 
 CSwooshInfo	LonghuntLeftFootEvadeSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0*0.5), 	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.5),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3*0.5), 	// Total edge life time
+	SECONDS_TO_FRAMES(1.0f*0.5f), 	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.5f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f*0.5f), 	// Total edge life time
 	3,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -437,9 +437,9 @@ CSwooshInfo	LonghuntLeftFootEvadeSwooshInfo =
 
 CSwooshInfo	LonghuntRightFootEvadeSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0*0.5), 	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.5),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3*0.5), 	// Total edge life time
+	SECONDS_TO_FRAMES(1.0f*0.5f), 	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.5f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f*0.5f), 	// Total edge life time
 	8,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -473,9 +473,9 @@ CSwooshEdgeVertexInfo LonghuntLeftHandSwooshVertices[] =
 
 CSwooshInfo	LonghuntLeftHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),		// Total edge life time
 	14,										// Object node
 	SCALING_FACTOR,						// Scale
 	NULL,										// General flags
@@ -492,17 +492,17 @@ CSwooshEdgeVertexInfo LonghuntRightHandSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		0,	 0},	{0,	0, 0},	MAX_OPAQ},	// Start
-	 {{0,	11.1/2,0},	{0,	0, 0},	MIN_OPAQ}},		// end
+	 {{0,	11.1f/2,0},	{0,	0, 0},	MIN_OPAQ}},		// end
 
-	{{{0,	11.1,  0},	{10,	10, 10},	MAX_OPAQ},	// Start
-	 {{0,	11.1/2,0},	{0,	0,	 0},	MIN_OPAQ}},		// end
+	{{{0,	11.1f,  0},	{10,	10, 10},	MAX_OPAQ},	// Start
+	 {{0,	11.1f/2,0},	{0,	0,	 0},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	LonghuntRightHandSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),		// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),		// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),		// Total edge life time
 	18,										// Object node
 	SCALING_FACTOR,						// Scale
 	NULL,										// General flags
@@ -526,9 +526,9 @@ CSwooshEdgeVertexInfo LonghuntToeSwooshVertices[] =
 
 CSwooshInfo	LonghuntLeftToesSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(1.0f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f*0.75f),	// Total edge life time
 	4,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -538,9 +538,9 @@ CSwooshInfo	LonghuntLeftToesSwooshInfo =
 
 CSwooshInfo	LonghuntRightToesSwooshInfo =
 {
-	SECONDS_TO_FRAMES(1.0*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.3*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(1.0f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.3f*0.75f),	// Total edge life time
 	9,										// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -657,7 +657,7 @@ void CSwoosh__SetupEdgeVertices(CSwoosh *pThis, CSwooshEdge *pEdge, Vtx *pVertex
 	t = COSINE_TWEEN(pEdge->m_LifeTime / pThis->m_pInfo->m_EdgeLifeTime) ;
 	if (pThis->m_LifeTime <= pThis->m_pInfo->m_FadeOutTime)
 		t *= COSINE_TWEEN(pThis->m_LifeTime / pThis->m_pInfo->m_FadeOutTime) ;
-	t = 1.0 - t ;
+	t = 1.0f - t ;
 
 	// Setup vertex position, color, and alpha.
 	i = pThis->m_pInfo->m_NoOfEdgeVertices ;
@@ -1983,7 +1983,7 @@ void CSpecialFx__Update(CSpecialFx *pThis)
 			}
 
 			b = pThis->m_Time / pThis->m_TransFadeTime ;
-			a = 1.0 - b ;
+			a = 1.0f - b ;
 
 			pThis->m_Trans = (a * pThis->m_StartTrans) +
 								  (b * pThis->m_FinalTrans) ;
@@ -2001,7 +2001,7 @@ void CSpecialFx__Update(CSpecialFx *pThis)
 			}
 
 			b = pThis->m_Time / pThis->m_ColorFadeTime ;
-			a = 1.0 - b ;
+			a = 1.0f - b ;
 
 			pThis->m_EnvColor.Red = (a * pThis->m_StartEnvColor.Red) +
 											(b * pThis->m_FinalEnvColor.Red) ;
@@ -2268,9 +2268,9 @@ CSwooshEdgeVertexInfo BoneSwooshVertices[] =
 
 CSwooshInfo	BoneSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.4),		// Total time on screen
-	SECONDS_TO_FRAMES(0.2),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.2),		// Total edge life time
+	SECONDS_TO_FRAMES(0.4f),		// Total time on screen
+	SECONDS_TO_FRAMES(0.2f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.2f),		// Total edge life time
 	17,							  	// Object node
 	SCALING_FACTOR,			  	// Scale
 	NULL,							  	// General flags
@@ -2286,17 +2286,17 @@ CSwooshEdgeVertexInfo SwordSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		1,		0},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,		1,		2.5},		{140,	140, 140},	MIN_OPAQ}},		// end
+	 {{0,		1,		2.5f},		{140,	140, 140},	MIN_OPAQ}},		// end
 
 	{{{0,		1,		5},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,		1,		2.5},		{40,	40,	40},	MIN_OPAQ}},		// end
+	 {{0,		1,		2.5f},		{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	SwordSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2312,17 +2312,17 @@ CSwooshEdgeVertexInfo MaceSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		1,		0},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,		1,		3.25},	{140,	140, 140},	MIN_OPAQ}},		// end
+	 {{0,		1,		3.25f},	{140,	140, 140},	MIN_OPAQ}},		// end
 
-	{{{0,		1,		6.5},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,		1,		3.25},	{40,	40,	40},	MIN_OPAQ}},		// end
+	{{{0,		1,		6.5f},		{140,	140, 100},	MAX_OPAQ/16},	// Start
+	 {{0,		1,		3.25f},	{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	MaceSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2338,17 +2338,17 @@ CSwooshEdgeVertexInfo SceptreSwooshVertices[] =
 {
 	// Pos							Color					Alpha
 	{{{0,		1,		0},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,		1,		3.5},		{140,	140, 140},	MIN_OPAQ}},		// end
+	 {{0,		1,		3.5f},		{140,	140, 140},	MIN_OPAQ}},		// end
 
 	{{{0,		1,		7},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,		1,		3.5},		{40,	40,	40},	MIN_OPAQ}},		// end
+	 {{0,		1,		3.5f},		{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	SceptreSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2363,18 +2363,18 @@ CSwooshInfo	SceptreSwooshInfo =
 CSwooshEdgeVertexInfo Pole1SwooshVertices[] =
 {
 	// Pos							Color					Alpha
-	{{{0,	14.5,		0},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,	11.25,	0},		{140,	140, 140},	MIN_OPAQ}},		// end
+	{{{0,	14.5f,		0},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
+	 {{0,	11.25f,	0},		{140,	140, 140},	MIN_OPAQ}},		// end
 
 	{{{0,	8,			0},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,	11.25,	0},		{40,	40,	40},	MIN_OPAQ}},		// end
+	 {{0,	11.25f,	0},		{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	Pole1SwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2389,18 +2389,18 @@ CSwooshInfo	Pole1SwooshInfo =
 CSwooshEdgeVertexInfo Pole2aSwooshVertices[] =
 {
 	// Pos							Color					Alpha
-	{{{0,	14.5,	1},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,	11.5,	1},		{140,	140, 140},	MIN_OPAQ}},		// end
+	{{{0,	14.5f,	1},  		{255,	255, 255},	MAX_OPAQ/4},	// Start
+	 {{0,	11.5f,	1},		{140,	140, 140},	MIN_OPAQ}},		// end
 
-	{{{0,	8.5, 	1},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,	11.5,	1},		{40,	40,	40},	MIN_OPAQ}},		// end
+	{{{0,	8.5f, 	1},		{140,	140, 100},	MAX_OPAQ/16},	// Start
+	 {{0,	11.5f,	1},		{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	Pole2aSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2415,18 +2415,18 @@ CSwooshInfo	Pole2aSwooshInfo =
 CSwooshEdgeVertexInfo Pole2bSwooshVertices[] =
 {
 	// Pos							Color					Alpha
-	{{{0,	-4.5,	-1}, 		{255,	255, 255},	MAX_OPAQ/4},	// Start
-	 {{0,	-2.5,	-1},		{140,	140, 140},	MIN_OPAQ}},		// end
+	{{{0,	-4.5f,	-1}, 		{255,	255, 255},	MAX_OPAQ/4},	// Start
+	 {{0,	-2.5f,	-1},		{140,	140, 140},	MIN_OPAQ}},		// end
 
-	{{{0,	-0.5, -1},		{140,	140, 100},	MAX_OPAQ/16},	// Start
-	 {{0,	-2.5,	-1},		{40,	40,	40},	MIN_OPAQ}},		// end
+	{{{0,	-0.5f, -1},		{140,	140, 100},	MAX_OPAQ/16},	// Start
+	 {{0,	-2.5f,	-1},		{40,	40,	40},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	Pole2bSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2441,18 +2441,18 @@ CSwooshInfo	Pole2bSwooshInfo =
 CSwooshEdgeVertexInfo ShotgunSwooshVertices[] =
 {
 	// Pos									Color					Alpha
-	{{{0,			0,			-0.5},	{0,	0, 0},	MAX_OPAQ/3},	// Start
-	 {{-0.15,	4.25,		0.4},		{0,	0, 0},	MIN_OPAQ}},		// end
+	{{{0,			0,			-0.5f},	{0,	0, 0},	MAX_OPAQ/3},	// Start
+	 {{-0.15f,	4.25f,		0.4f},		{0,	0, 0},	MIN_OPAQ}},		// end
 
-	{{{-0.3,		8.5,		1.3},		{10,	10, 10},	MAX_OPAQ/3},	// Start
-	 {{-0.15,	4.25,		0.4},		{0,	0,	0},	MIN_OPAQ}},		// end
+	{{{-0.3f,		8.5f,		1.3f},		{10,	10, 10},	MAX_OPAQ/3},	// Start
+	 {{-0.15f,	4.25f,		0.4f},		{0,	0,	0},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	ShotgunSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2467,18 +2467,18 @@ CSwooshInfo	ShotgunSwooshInfo =
 CSwooshEdgeVertexInfo RifleSwooshVertices[] =
 {
 	// Pos									Color					Alpha
-	{{{0,			0,			-0.5},	{0,	0, 0},	MAX_OPAQ/3},	// Start
-	 {{-0.15,	4.5,		0.4},		{0,	0, 0},	MIN_OPAQ}},		// end
+	{{{0,			0,			-0.5f},	{0,	0, 0},	MAX_OPAQ/3},	// Start
+	 {{-0.15f,	4.5f,		0.4f},		{0,	0, 0},	MIN_OPAQ}},		// end
 
-	{{{-0.3,		9,			1.3},		{10,	10, 10},	MAX_OPAQ/3},	// Start
-	 {{-0.15,	4.5,		0.4},		{0,	0,	0},	MIN_OPAQ}},		// end
+	{{{-0.3f,		9,			1.3f},		{10,	10, 10},	MAX_OPAQ/3},	// Start
+	 {{-0.15f,	4.5f,		0.4f},		{0,	0,	0},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	RifleSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2493,18 +2493,18 @@ CSwooshInfo	RifleSwooshInfo =
 CSwooshEdgeVertexInfo PistolSwooshVertices[] =
 {
 	// Pos									Color					Alpha
-	{{{-0.5,		0.5,		1},		{0,	0, 0},	MAX_OPAQ/3},	// Start
-	 {{-0.5,		1.5,		1},		{0,	0, 0},	MIN_OPAQ}},		// end
+	{{{-0.5f,		0.5f,		1},		{0,	0, 0},	MAX_OPAQ/3},	// Start
+	 {{-0.5f,		1.5f,		1},		{0,	0, 0},	MIN_OPAQ}},		// end
 
-	{{{-0.5,		2.5,		1},		{10,	10, 10},	MAX_OPAQ/3},	// Start
-	 {{-0.5,		1.5,		1},		{0,	0,	0},	MIN_OPAQ}},		// end
+	{{{-0.5f,		2.5f,		1},		{10,	10, 10},	MAX_OPAQ/3},	// Start
+	 {{-0.5f,		1.5f,		1},		{0,	0,	0},	MIN_OPAQ}},		// end
 } ;
 
 CSwooshInfo	PistolSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags
@@ -2528,9 +2528,9 @@ CSwooshEdgeVertexInfo BlowgunSwooshVertices[] =
 
 CSwooshInfo	BlowgunSwooshInfo =
 {
-	SECONDS_TO_FRAMES(0.75*0.75),	// Total time on screen
-	SECONDS_TO_FRAMES(0.5*0.75),	// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(0.25*0.75),	// Total edge life time
+	SECONDS_TO_FRAMES(0.75f*0.75f),	// Total time on screen
+	SECONDS_TO_FRAMES(0.5f*0.75f),	// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(0.25f*0.75f),	// Total edge life time
 	17,								 	// Object node
 	SCALING_FACTOR,					// Scale
 	NULL,									// General flags

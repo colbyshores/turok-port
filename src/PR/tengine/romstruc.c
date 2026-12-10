@@ -76,14 +76,14 @@ extern float g_cfg_drawdist;   /* draw-distance slider (1..~3); defined in port/
 
 
 #ifdef WIN32
-#define ANGLE_PI			3.14159265358979323846
+#define ANGLE_PI			3.14159265358979323846f
 #define ANGLE_DTOR(deg)	   (deg*(ANGLE_PI/180))
-#define ANGLE_RTOD(radian) (radian*180.0/ANGLE_PI)
+#define ANGLE_RTOD(radian) (radian*180.0f/ANGLE_PI)
 #endif
 
 
-#define GR_TOTAL_TILT_FACTOR	0.75
-#define GR_ZTILT_FACTOR			0.5
+#define GR_TOTAL_TILT_FACTOR	0.75f
+#define GR_ZTILT_FACTOR			0.5f
 #define GR_MAX_XTILT				25
 #define GR_MAX_ZTILT				25
 
@@ -114,7 +114,7 @@ float SF2FLOAT(SF sfValue)
 
 #define COLLISION_PRECISION_BITS		20
 #define COLLISION_PRECISION_SCALER	(1 << (32 - COLLISION_PRECISION_BITS))
-#define COLLISION_MAX_VALUE			(1500.0*COLLISION_PRECISION_SCALER)
+#define COLLISION_MAX_VALUE			(1500.0f*COLLISION_PRECISION_SCALER)
 
 #ifdef WIN32
 void CROMCorner__TakeFromCorner(CROMCorner *pThis, CCorner *pSource)
@@ -204,7 +204,7 @@ void CROMRegion__TakeFromRegion(CROMRegion *pThis, CRegion *pSource,
 				CCorner *pCornerB = pSource->m_pCorners[(i + 1)%3];
 				ASSERT_VALID(pCornerB);
 
-				CVector3 vCenter = (pCornerA->m_vCorner + pCornerB->m_vCorner)*0.5;
+				CVector3 vCenter = (pCornerA->m_vCorner + pCornerB->m_vCorner)*0.5f;
 
 				float closestDistance;
 				int cRegion, nRegions = Regions.GetSize();
@@ -713,11 +713,11 @@ float CGameRegion__GetGroundHeight(CGameRegion *pThis, float X, float Z)
 				vPoint;
 
 	if (!pThis)
-		return -1400.0*SCALING_FACTOR;
+		return -1400.0f*SCALING_FACTOR;
 
 #ifdef PLATFORM_PORT
 	if (PORT_REGION_BAD(pThis))
-		return -1400.0*SCALING_FACTOR;   /* region corners NULL/N64-range/stale (M5 collision parse) */
+		return -1400.0f*SCALING_FACTOR;   /* region corners NULL/N64-range/stale (M5 collision parse) */
 #endif
 
 	vNormal = CGameRegion__GetGroundNormal(pThis);
@@ -1353,7 +1353,7 @@ void		CGameSimpleInstance__DrawShadow(CGameSimpleInstance *pThis, Gfx **ppDLP);
 
 #ifndef WIN32
 
-#define WARP_CLOSE_TIME		0.87
+#define WARP_CLOSE_TIME		0.87f
 
 void CGameSimpleInstance__TakeFromROMSimpleInstance(CGameSimpleInstance *pThis, CROMSimpleInstance *pSource,
 																	 ROMAddress *rpObjectAddress,
@@ -1420,7 +1420,7 @@ void CGameSimpleInstance__TakeFromROMSimpleInstance(CGameSimpleInstance *pThis, 
 		// otherwise start invisible, nearly ready to appear
 		else
 		{
-			pThis->m_Time = .70*pThis->ah.ih.m_pEA->m_AttackStyle ;
+			pThis->m_Time = .70f*pThis->ah.ih.m_pEA->m_AttackStyle ;
 		}
 	}
 
@@ -1436,8 +1436,8 @@ void CGameSimpleInstance__AdvancePickup(CGameSimpleInstance *pThis)
 
 	if (pThis->m_wFlags & SIMPLE_FLAG_SCALEUP)
 	{
-#define SIMPLE_SCALEUP_TIME	0.75
-		pThis->m_Time += frame_increment*(1.0/FRAME_FPS);
+#define SIMPLE_SCALEUP_TIME	0.75f
+		pThis->m_Time += frame_increment*(1.0f/FRAME_FPS);
 		if (pThis->m_Time < SIMPLE_SCALEUP_TIME)
 		{
 			pThis->m_Scale = pThis->m_Time*(SCALING_SIMPLE_OBJECT_SCALE/(float)SIMPLE_SCALEUP_TIME);
@@ -1469,18 +1469,18 @@ void CGameSimpleInstance__AdvancePickup(CGameSimpleInstance *pThis)
 		case AI_OBJECT_PICKUP_KEY8:
 		case AI_OBJECT_PICKUP_KEY8MANTIS:
 			vPos = pThis->ah.ih.m_vPos ;
-			vPos.y += (4.25*SCALING_FACTOR) ;
+			vPos.y += (4.25f*SCALING_FACTOR) ;
 			AI_DoParticle(&pThis->ah.ih, PARTICLE_TYPE_GENERIC230, vPos);
 			break ;
 	}
 }
 
-#define WARP_START_SPEED	27.5
+#define WARP_START_SPEED	27.5f
 #define WARP_IDLE_SPEED		8
 #define WARP_END_SPEED		-20
 
-#define WARP_START_TIME		0.25
-#define WARP_IDLE_TIME		(0.75 - WARP_START_TIME)
+#define WARP_START_TIME		0.25f
+#define WARP_IDLE_TIME		(0.75f - WARP_START_TIME)
 
 #define WARP_FRAMES			10
 
@@ -1493,13 +1493,13 @@ void CGameSimpleInstance__AdvanceWarp(CGameSimpleInstance *pThis)
 	if (pThis->ah.ih.m_pEA->m_wTypeFlags3 & AI_TYPE3_RETURNWARP)
 	{
 		//pThis->m_cFrame += frame_increment*((1.0/FRAME_FPS)*WARP_IDLE_SPEED);
-		pThis->m_MorphInc = frame_increment*((1.0/FRAME_FPS)*WARP_IDLE_SPEED);
+		pThis->m_MorphInc = frame_increment*((1.0f/FRAME_FPS)*WARP_IDLE_SPEED);
 
 		CScene__DoSoundEffect(&GetApp()->m_Scene, 572, 1, &pThis->ah.ih, &pThis->ah.ih.m_vPos, 0) ;
 		return;
 	}
 
-	pThis->m_Time += frame_increment*(1.0/FRAME_FPS);
+	pThis->m_Time += frame_increment*(1.0f/FRAME_FPS);
 
 	if (pThis->m_wFlags & SIMPLE_FLAG_VISIBLE)
 	{
@@ -1534,12 +1534,12 @@ void CGameSimpleInstance__AdvanceWarp(CGameSimpleInstance *pThis)
 	{
 		t = pThis->m_Time/end;
 
-		if (t < 0.25)
+		if (t < 0.25f)
 		{
 			v = 4*t - 1;
 			scaler = 1 - v*v;
 		}
-		else if (t > 0.75)
+		else if (t > 0.75f)
 		{
 			v = 4*t - 3;
 			scaler = 1 - v*v;
@@ -1554,7 +1554,7 @@ void CGameSimpleInstance__AdvanceWarp(CGameSimpleInstance *pThis)
 
 		if (t < WARP_START_TIME)
 		{
-			t = t * (1.0/WARP_START_TIME);
+			t = t * (1.0f/WARP_START_TIME);
 			t = BlendFLOAT(t, WARP_START_SPEED, WARP_IDLE_SPEED);
 		}
 		else if (t < (WARP_IDLE_TIME + WARP_START_TIME))
@@ -1563,25 +1563,25 @@ void CGameSimpleInstance__AdvanceWarp(CGameSimpleInstance *pThis)
 		}
 		else
 		{
-			t = (t - (WARP_IDLE_TIME + WARP_START_TIME))*(1.0/(1 - (WARP_IDLE_TIME + WARP_START_TIME)));
+			t = (t - (WARP_IDLE_TIME + WARP_START_TIME))*(1.0f/(1 - (WARP_IDLE_TIME + WARP_START_TIME)));
 			t = BlendFLOAT(t, WARP_IDLE_SPEED, WARP_END_SPEED);
 		}
 
-		t *= WARP_FRAMES/10.0;
+		t *= WARP_FRAMES/10.0f;
 
 		//pThis->m_cFrame += frame_increment*(1.0/FRAME_FPS)*t;
-		pThis->m_MorphInc = frame_increment*(1.0/FRAME_FPS)*t;
+		pThis->m_MorphInc = frame_increment*(1.0f/FRAME_FPS)*t;
 	}
 
 	pThis->m_Scale = scaler*SCALING_SIMPLE_OBJECT_SCALE;
-	pThis->m_OffsetY = (pThis->m_Bounds.m_vMax.y - pThis->ah.ih.m_vPos.y)*(1 - scaler)*(0.38);
+	pThis->m_OffsetY = (pThis->m_Bounds.m_vMax.y - pThis->ah.ih.m_vPos.y)*(1 - scaler)*(0.38f);
 }
 
 #define MORPH_IDLE_SPEED		8
 void CGameSimpleInstance__AdvanceMorph(CGameSimpleInstance *pThis)
 {
 	//pThis->m_cFrame += frame_increment*((1.0/FRAME_FPS)*MORPH_IDLE_SPEED);
-	pThis->m_MorphInc = frame_increment*((1.0/FRAME_FPS)*MORPH_IDLE_SPEED);
+	pThis->m_MorphInc = frame_increment*((1.0f/FRAME_FPS)*MORPH_IDLE_SPEED);
 }
 
 void CGameSimpleInstance__Advance(CGameSimpleInstance *pThis)
@@ -1798,7 +1798,7 @@ void CGameSimpleInstance__DrawShadow(CGameSimpleInstance *pThis, Gfx **ppDLP)
 
 	groundHeight = CGameRegion__GetGroundHeight(pThis->ah.ih.m_pCurrentRegion, pThis->ah.ih.m_vPos.x, pThis->ah.ih.m_vPos.z);
 	height = pThis->ah.ih.m_vPos.y + pThis->ah.ih.m_CollisionHeightOffset - groundHeight;
-	radius = max(0, min(pThis->ah.ih.m_pEA->m_CollisionRadius*0.5, pThis->ah.ih.m_pEA->m_CollisionRadius*0.5 - height*0.1));
+	radius = max(0, min(pThis->ah.ih.m_pEA->m_CollisionRadius*0.5f, pThis->ah.ih.m_pEA->m_CollisionRadius*0.5f - height*0.1f));
 
 	qShadow = CInstanceHdr__GetGroundRotation(&pThis->ah.ih);
 
@@ -1872,11 +1872,11 @@ BOOL CROMEfficientStaticInstance__TakeFromCObjectInstance(CROMEfficientStaticIns
 
 	float fx;
 	if (vPos.x >= 0)
-		fx = vPos.x + 0.005;
+		fx = vPos.x + 0.005f;
 	else
-		fx = vPos.x - 0.005;
+		fx = vPos.x - 0.005f;
 	int ix = fx/gridDistance;
-	if (fabs(ix*gridDistance - vPos.x) > 0.01)
+	if (fabs(ix*gridDistance - vPos.x) > 0.01f)
 		return FALSE;
 	if (abs(ix) > 255)
 		return FALSE;
@@ -1886,11 +1886,11 @@ BOOL CROMEfficientStaticInstance__TakeFromCObjectInstance(CROMEfficientStaticIns
 
 	float fz;
 	if (vPos.z >= 0)
-		fz = vPos.z + 0.005;
+		fz = vPos.z + 0.005f;
 	else
-		fz = vPos.z - 0.005;
+		fz = vPos.z - 0.005f;
 	int iz = fz/gridDistance;
-	if (fabs(iz*gridDistance - vPos.z) > 0.01)
+	if (fabs(iz*gridDistance - vPos.z) > 0.01f)
 		return FALSE;
 	if (abs(iz) > 255)
 		return FALSE;
@@ -1900,11 +1900,11 @@ BOOL CROMEfficientStaticInstance__TakeFromCObjectInstance(CROMEfficientStaticIns
 
 	float fy;
 	if (vPos.y >= 0)
-		fy = vPos.y + 0.005;
+		fy = vPos.y + 0.005f;
 	else
-		fy = vPos.y - 0.005;
+		fy = vPos.y - 0.005f;
 	int iy = fy/EFFICIENT_Y_ACCURACY;
-	if (fabs(iy*EFFICIENT_Y_ACCURACY - vPos.y) > 0.01)
+	if (fabs(iy*EFFICIENT_Y_ACCURACY - vPos.y) > 0.01f)
 		return FALSE;
 	if (abs(iy) > 32767)
 		return FALSE;
@@ -1915,19 +1915,19 @@ BOOL CROMEfficientStaticInstance__TakeFromCObjectInstance(CROMEfficientStaticIns
 
 	CVector3 vMin = bounds.GetMinimum() - vPos;
 
-	fx = vMin.x - 0.9;
+	fx = vMin.x - 0.9f;
 	ix = (int) fx;
 	if (abs(ix) > 127)
 		return FALSE;
 	pThis->m_nMinX = ix;
 
-	fy = vMin.y - 0.9;
+	fy = vMin.y - 0.9f;
 	iy = (int) fy;
 	if (abs(iy) > 127)
 		return FALSE;
 	pThis->m_nMinY = iy;
 
-	fz = vMin.z - 0.9;
+	fz = vMin.z - 0.9f;
 	iz = (int) fz;
 	if (abs(iz) > 127)
 		return FALSE;
@@ -1935,19 +1935,19 @@ BOOL CROMEfficientStaticInstance__TakeFromCObjectInstance(CROMEfficientStaticIns
 
 	CVector3 vMax = bounds.GetMaximum() - vPos;
 
-	fx = vMax.x + 0.9;
+	fx = vMax.x + 0.9f;
 	ix = (int) fx;
 	if (abs(ix) > 127)
 		return FALSE;
 	pThis->m_nMaxX = ix;
 
-	fy = vMax.y + 0.9;
+	fy = vMax.y + 0.9f;
 	iy = (int) fy;
 	if (abs(iy) > 127)
 		return FALSE;
 	pThis->m_nMaxY = iy;
 
-	fz = vMax.z + 0.9;
+	fz = vMax.z + 0.9f;
 	iz = (int) fz;
 	if (abs(iz) > 127)
 		return FALSE;
@@ -2042,10 +2042,10 @@ void CROMStaticInstance__TakeFromCObjectInstance(CROMStaticInstance *pThis,
 	float x, y, z, t;
 	pSource->m_qRot.GetValues(&x, &y, &z, &t);
 
-	x = x*127 + ((x < 0) ? -0.5 : 0.5);
-	y = y*127 + ((y < 0) ? -0.5 : 0.5);
-	z = z*127 + ((z < 0) ? -0.5 : 0.5);
-	t = t*127 + ((t < 0) ? -0.5 : 0.5);
+	x = x*127 + ((x < 0) ? -0.5f : 0.5f);
+	y = y*127 + ((y < 0) ? -0.5f : 0.5f);
+	z = z*127 + ((z < 0) ? -0.5f : 0.5f);
+	t = t*127 + ((t < 0) ? -0.5f : 0.5f);
 
 	pThis->m_RotX = (signed char) max(-127, min(127, (int) x));
 	pThis->m_RotY = (signed char) max(-127, min(127, (int) y));
@@ -2335,10 +2335,10 @@ void CGameStaticInstance__TakeFromROMStaticInstance(CGameStaticInstance *pThis, 
 	else
 		pThis->ih.m_pEA = &Variations[ORDERBYTES(pSource->m_nVariation)];
 
-	qRot.x = pSource->m_RotX*(1.0/127.0);
-	qRot.y = pSource->m_RotY*(1.0/127.0);
-	qRot.z = pSource->m_RotZ*(1.0/127.0);
-	qRot.t = pSource->m_RotT*(1.0/127.0);
+	qRot.x = pSource->m_RotX*(1.0f/127.0f);
+	qRot.y = pSource->m_RotY*(1.0f/127.0f);
+	qRot.z = pSource->m_RotZ*(1.0f/127.0f);
+	qRot.t = pSource->m_RotT*(1.0f/127.0f);
 	CQuatern__Normalize(&qRot);
 
 #if USE_ORIGINAL_MATRIX
@@ -2457,7 +2457,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 // TEST
 //////////////////////
 ///*
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MinX, 0, pThis->m_BoundsRect.m_MinZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][0]);
@@ -2470,7 +2470,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MinX, 0, pThis->m_BoundsRect.m_MaxZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][1]);
@@ -2483,7 +2483,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MaxX, 0, pThis->m_BoundsRect.m_MaxZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][2]);
@@ -2496,7 +2496,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, pThis->m_BoundsRect.m_MaxX, 0, pThis->m_BoundsRect.m_MinZ);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][3]);
@@ -2511,7 +2511,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 //*/
 //////////////////////
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, view_tri_region.m_X[0], 0, view_tri_region.m_Z[0]);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][4]);
@@ -2524,7 +2524,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, view_tri_region.m_X[1], 0, view_tri_region.m_Z[1]);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][5]);
@@ -2537,7 +2537,7 @@ void CGameStaticInstance__Draw(CGameStaticInstance *pThis, Gfx **ppDLP,
 
 			TUROK_POP_MATRIX(ppDLP);
 //////////////////////
-			CMtxF__Scale(mfbScale, .0003, .0003, .0003);
+			CMtxF__Scale(mfbScale, .0003f, .0003f, .0003f);
 			CMtxF__Translate(mfbTrans, view_tri_region.m_X[2], 0, view_tri_region.m_Z[2]);
 			CMtxF__PostMult(mfbProd, mfbScale, mfbTrans);
 			CMtxF__ToMtx(mfbProd, mBound[even_odd][6]);
@@ -2650,7 +2650,7 @@ void CGameStaticInstance__SendEvents(CGameStaticInstance *pThis, CCartCache *pCa
 			{
 				pEvent = &events[cEvent];
 
-				if (ConstantRateFrame || (ORDERBYTES(pEvent->m_Value) == -1.0))	/* PORT: big-endian float */
+				if (ConstantRateFrame || (ORDERBYTES(pEvent->m_Value) == -1.0f))	/* PORT: big-endian float */
 				{
 #ifdef PLATFORM_PORT
 					CVector3 off;	/* m_vOffset passed by ptr — swap into a local, don't mutate the shared blob */
@@ -2745,7 +2745,7 @@ void CGameObjectInstance__TakeFromROMObjectInstance(CGameObjectInstance *pThis, 
 	pThis->m_BlendStart = pThis->m_BlendFinish = 0;
 
 	pThis->m_cMelt = 0;
-	pThis->m_ShadowPercentage = 100.0;
+	pThis->m_ShadowPercentage = 100.0f;
 
 	CQuatern__Identity(&pThis->m_qRot);
 	pThis->m_RotY				= INT162FLOAT(ORDERBYTES(pSource->m_RotY), ANGLE_PI);
@@ -3104,7 +3104,7 @@ void CGameObjectInstance__CalculateOrientationMatrix(CGameObjectInstance *pThis,
 
 			u = pThis->m_cMelt/MELT_LENGTH;
 			u2 = u*u;
-			xzs = 1 + 0.5*u2;
+			xzs = 1 + 0.5f*u2;
 			ys = 1 - u2;
 
 			if (u >= 1)
@@ -3117,7 +3117,7 @@ void CGameObjectInstance__CalculateOrientationMatrix(CGameObjectInstance *pThis,
 		// TEMP
 		// move weapons into position
 		CTMove__GetWeaponOffset(&CTurokMovement, &vWeaponOffset);
-		vWeaponOffset.z -= 26.9*SCALING_FACTOR;
+		vWeaponOffset.z -= 26.9f*SCALING_FACTOR;
 
 #if USE_ORIGINAL_MATRIX
 		CMtxF__Scale(mfScale, xzs*pThis->m_vScale.x, ys*pThis->m_vScale.y, xzs*pThis->m_vScale.z);
@@ -3189,7 +3189,7 @@ void CGameObjectInstance__CalculateOrientationMatrix(CGameObjectInstance *pThis,
 /*				if (GetApp()->m_dwCheatFlags & CHEATFLAG_BIGENEMYMODE)
 					CMtxF__PreMultScale(mfBoundsOrient, xzs*pThis->m_vScale.x*3, ys*pThis->m_vScale.y*3, xzs*pThis->m_vScale.z*3) ;
 				else*/ if (GetApp()->m_dwCheatFlags & CHEATFLAG_TINYENEMYMODE)
-					CMtxF__PreMultScale(mfBoundsOrient, xzs*pThis->m_vScale.x*0.40, ys*pThis->m_vScale.y*0.40, xzs*pThis->m_vScale.z*0.40) ;
+					CMtxF__PreMultScale(mfBoundsOrient, xzs*pThis->m_vScale.x*0.40f, ys*pThis->m_vScale.y*0.40f, xzs*pThis->m_vScale.z*0.40f) ;
 				else
 					CMtxF__PreMultScale(mfBoundsOrient, xzs*pThis->m_vScale.x, ys*pThis->m_vScale.y, xzs*pThis->m_vScale.z) ;
 			}
@@ -3899,8 +3899,8 @@ void CGameObjectInstance__Advance(CGameObjectInstance *pThis)
 #ifndef SHIP_IT
 				prevCurrent = pThis->m_asCurrent.m_cFrame;
 #endif
-				pThis->m_asCurrent.m_cFrame = max(0, pThis->m_asCurrent.m_cFrame - 0.01);
-				pThis->m_asBlend.m_cFrame = max(0, pThis->m_asBlend.m_cFrame - 0.01);
+				pThis->m_asCurrent.m_cFrame = max(0, pThis->m_asCurrent.m_cFrame - 0.01f);
+				pThis->m_asBlend.m_cFrame = max(0, pThis->m_asBlend.m_cFrame - 0.01f);
 
 				ASSERT(((int) pThis->m_asCurrent.m_cFrame) == ((int) prevCurrent));
 				ASSERT(((int) pThis->m_asBlend.m_cFrame) == ((int) prevBlend));
@@ -4026,7 +4026,7 @@ void CGameObjectInstance__Advance(CGameObjectInstance *pThis)
 					else
 					{
 						CQuatern__Blend(&pThis->m_qGround,
-											 min(1, NEWGROUNDROT_FACTOR*0.3*frame_increment),
+											 min(1, NEWGROUNDROT_FACTOR*0.3f*frame_increment),
 											 &pThis->m_qGround, &qNewGround);
 					}
 				}
@@ -4279,7 +4279,7 @@ void CGameObjectInstance__AdvanceAccumulation(CGameObjectInstance *pThis)
 */
 	// collision offset based on root node movement (z axis up and down in 3ds space)
 	pThis->ah.ih.m_CollisionHeightOffset = vBlendPos.z*pThis->m_vScale.y;
-	pThis->ah.ih.m_CollisionHeightOffset -= pThis->ah.ih.m_pEA->m_CollisionHeight*(3.0/5.0);
+	pThis->ah.ih.m_CollisionHeightOffset -= pThis->ah.ih.m_pEA->m_CollisionHeight*(3.0f/5.0f);
 	if (pThis->ah.ih.m_CollisionHeightOffset < 0)
 		pThis->ah.ih.m_CollisionHeightOffset = 0;
 
@@ -4610,7 +4610,7 @@ BOOL CGameObjectInstance__IsFacingCliff(CGameObjectInstance *pThis)
 	
 	dot = vNormal.x*(-sinTheta) + vNormal.z*(-cosTheta);
 	
-	return (dot < 0.0);
+	return (dot < 0.0f);
 }				  
 
 void CGameObjectInstance__PauseAI(CGameObjectInstance *pThis)
@@ -4823,7 +4823,7 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 
 
 		height = pThis->ah.ih.m_vPos.y + pThis->ah.ih.m_CollisionHeightOffset - groundHeight;
-		radius = max(0, min(pThis->ah.ih.m_pEA->m_CollisionRadius, pThis->ah.ih.m_pEA->m_CollisionRadius - height*0.1));
+		radius = max(0, min(pThis->ah.ih.m_pEA->m_CollisionRadius, pThis->ah.ih.m_pEA->m_CollisionRadius - height*0.1f));
 
 		// raise shadow a bit above ground to avoid problems
 		//if (pThis->m_dwFlags & ANIM_INSTANCE_NEAREDGE)
@@ -4837,13 +4837,13 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 		//{
 		if (isPlayer)
 		{
-			raise = 1.5*SCALING_FACTOR;
-			radius *= 0.5;
+			raise = 1.5f*SCALING_FACTOR;
+			radius *= 0.5f;
 		}
 		else
 		{
 			raise = 0;
-			radius *= 0.7;
+			radius *= 0.7f;
 		}
 		//}
 
@@ -4870,10 +4870,10 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 
 		// calc shadow transparency value
 		if (pThis->m_AI.m_cRegenerateAppearance)
-			shadowTransparency = (BYTE) max(0, min(255, (1 - pThis->m_AI.m_cRegenerateAppearance/APPEARANCE_LENGTH)*(200 - height*(isPlayer ? (9/SCALING_FACTOR) : (12.5/SCALING_FACTOR)))));
+			shadowTransparency = (BYTE) max(0, min(255, (1 - pThis->m_AI.m_cRegenerateAppearance/APPEARANCE_LENGTH)*(200 - height*(isPlayer ? (9/SCALING_FACTOR) : (12.5f/SCALING_FACTOR)))));
 		else
 			//shadowTransparency = (BYTE) max(0, min(255, (1 - pThis->m_cMelt/MELT_LENGTH)*(200 - height*(isPlayer ? (9/SCALING_FACTOR) : (12.5/SCALING_FACTOR)))));
-			shadowTransparency = (BYTE) max(0, min(255, (1 - pThis->m_cMelt/MELT_LENGTH)*(200 - height*(12.5/SCALING_FACTOR))));
+			shadowTransparency = (BYTE) max(0, min(255, (1 - pThis->m_cMelt/MELT_LENGTH)*(200 - height*(12.5f/SCALING_FACTOR))));
 
 
 		// if player is in ducking region remove make the shadow completely transparent
@@ -4886,10 +4886,10 @@ void CGameObjectInstance__DrawShadow(CGameObjectInstance *pThis, Gfx **ppDLP, CV
 		else
 		{
 			pThis->m_ShadowPercentage += frame_increment*10;
-			pThis->m_ShadowPercentage  = min(100.0, pThis->m_ShadowPercentage);
+			pThis->m_ShadowPercentage  = min(100.0f, pThis->m_ShadowPercentage);
 		}
 
-		shadowTransparency = (BYTE)(((float)shadowTransparency) * pThis->m_ShadowPercentage / 100.0);
+		shadowTransparency = (BYTE)(((float)shadowTransparency) * pThis->m_ShadowPercentage / 100.0f);
 
 		CGeometry__DrawShadow(ppDLP, pmShadow, !isPlayer, shadowTransparency);
 	}
@@ -5710,7 +5710,7 @@ CGameRegion* CGameRegion__CanEnter(CGameRegion *pCurrent, CVector3 *pvCurrent, f
 			&& !(pDesired->m_wFlags & REGFLAG_CLIMBABLE) )
 	{
 		currentHeight = CGameRegion__GetGroundHeight(pCurrent, pvCurrent->x, pvCurrent->z);
-		if (CompareHeight < (currentHeight + 0.1*SCALING_FACTOR))
+		if (CompareHeight < (currentHeight + 0.1f*SCALING_FACTOR))
 			return NULL;
 	}
 
@@ -5745,7 +5745,7 @@ CGameRegion* CGameRegion__CanEnter(CGameRegion *pCurrent, CVector3 *pvCurrent, f
 			}
 			else
 			{
-				CompareHeight += 0.1*SCALING_FACTOR;
+				CompareHeight += 0.1f*SCALING_FACTOR;
 
 				return (		(CompareHeight > pDesired->m_pCorners[0]->m_vCorner.y)
 							&& (CompareHeight > pDesired->m_pCorners[1]->m_vCorner.y)
@@ -5769,7 +5769,7 @@ void CCollisionInfo__SetPlayerDefaults(CCollisionInfo *pThis)
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_ACCELERATION;
 	pThis->m_BounceReturnEnergy	= 0;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_CANCLIMBCLIMBABLE | COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_PREVENTOSC | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_PICKUPCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
@@ -5780,8 +5780,8 @@ void CCollisionInfo__SetNoCollisionAtAllDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_NOCOLLISION;
 	pThis->m_InstanceBehavior		= INSTANCE_NOCOLLISION;
 	pThis->m_GravityAcceleration	= 0;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_NOFLOORCOLLISION;
@@ -5793,9 +5793,9 @@ void CCollisionInfo__SetPlayerUnderwaterDefaults(CCollisionInfo *pThis)
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_WATER_ACCELERATION;
 	pThis->m_BounceReturnEnergy	= 0;
-	pThis->m_GroundFriction			= 0.9;
+	pThis->m_GroundFriction			= 0.9f;
 	pThis->m_AirFriction				= 0;
-	pThis->m_WaterFriction			= 0.08;
+	pThis->m_WaterFriction			= 0.08f;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_PREVENTOSC | COLLISIONFLAG_NOGROUNDMOVEMENT | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_PICKUPCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
 }
 
@@ -5805,7 +5805,7 @@ void CCollisionInfo__SetPlayerAntiGravDefaults(CCollisionInfo *pThis)
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= 0;
 	pThis->m_BounceReturnEnergy	= 0;
-	pThis->m_GroundFriction			= 0.9;
+	pThis->m_GroundFriction			= 0.9f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_PREVENTOSC | COLLISIONFLAG_NOGROUNDMOVEMENT | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_PICKUPCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
@@ -5817,7 +5817,7 @@ void CCollisionInfo__SetPlayerOnWaterSurfaceDefaults(CCollisionInfo *pThis)
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= 0;
 	pThis->m_BounceReturnEnergy	= 0;
-	pThis->m_GroundFriction			= 0.9;
+	pThis->m_GroundFriction			= 0.9f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_CANCLIMBCLIMBABLE | COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_PREVENTOSC | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_PICKUPCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
@@ -5828,8 +5828,8 @@ void CCollisionInfo__SetCharacterDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDEBOUNCE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_ACCELERATION;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
@@ -5840,8 +5840,8 @@ void CCollisionInfo__SetFlyingCharacterDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDEBOUNCE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= 0;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_IGNOREDEAD | COLLISIONFLAG_WATERCOLLISION;
@@ -5852,8 +5852,8 @@ void CCollisionInfo__SetClimbingCharacterDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDEBOUNCE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_ACCELERATION;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_CANCLIMB | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
@@ -5876,8 +5876,8 @@ void CCollisionInfo__SetUnderwaterCharacterDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= 0;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
@@ -5888,10 +5888,10 @@ void CCollisionInfo__SetUnderwaterCharacterDeadDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_SLIDE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_WATER_ACCELERATION/4;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
-	pThis->m_WaterFriction			= 0.04;
+	pThis->m_WaterFriction			= 0.04f;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
 }
 
@@ -5899,11 +5899,11 @@ void CCollisionInfo__SetUnderwaterCharacterFloatDeadDefaults(CCollisionInfo *pTh
 {
 	pThis->m_WallBehavior			= WALL_SLIDE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
-	pThis->m_GravityAcceleration	= 0;//-(GRAVITY_WATER_ACCELERATION/9.0);
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_GravityAcceleration	= 0;//-(GRAVITY_WATER_ACCELERATION/9.0f);
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
-	pThis->m_WaterFriction			= 0.04;
+	pThis->m_WaterFriction			= 0.04f;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
 }
 
@@ -5912,8 +5912,8 @@ void CCollisionInfo__SetUnderwaterClimbingCharacterDefaults(CCollisionInfo *pThi
 	pThis->m_WallBehavior			= WALL_SLIDE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= 0;
-	pThis->m_BounceReturnEnergy	= 0.3;
-	pThis->m_GroundFriction			= 0.7;
+	pThis->m_BounceReturnEnergy	= 0.3f;
+	pThis->m_GroundFriction			= 0.7f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_CANCLIMB | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_WATERCOLLISION;
@@ -5924,8 +5924,8 @@ void CCollisionInfo__SetParticleDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_BOUNCE;
 	pThis->m_InstanceBehavior		= INSTANCE_STICK;
 	pThis->m_GravityAcceleration	= GRAVITY_EARTH/10;
-	pThis->m_BounceReturnEnergy	= 17.0/24.0;
-	pThis->m_GroundFriction			= 0.1;
+	pThis->m_BounceReturnEnergy	= 17.0f/24.0f;
+	pThis->m_GroundFriction			= 0.1f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_BOUNCEOFFGROUND | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
@@ -5936,8 +5936,8 @@ void CCollisionInfo__SetPickupDefaults(CCollisionInfo *pThis)
 	pThis->m_WallBehavior			= WALL_BOUNCE;
 	pThis->m_InstanceBehavior		= INSTANCE_SLIDE;
 	pThis->m_GravityAcceleration	= GRAVITY_EARTH/4;
-	pThis->m_BounceReturnEnergy	= 0.5;
-	pThis->m_GroundFriction			= 0.4;
+	pThis->m_BounceReturnEnergy	= 0.5f;
+	pThis->m_GroundFriction			= 0.4f;
 	pThis->m_AirFriction				= 0;
 	pThis->m_WaterFriction			= 0;
 	pThis->m_dwFlags					= COLLISIONFLAG_UPDATEVELOCITY | COLLISIONFLAG_USEWALLRADIUS | COLLISIONFLAG_BOUNCEOFFGROUND | COLLISIONFLAG_WATERCOLLISION | COLLISIONFLAG_CANENTERRESTRICTEDAREA;
@@ -6004,7 +6004,7 @@ void CCollisionInfo__ClearCollision(CCollisionInfo *pThis)
 // and *pvCurrentPos contains position after collision
 // (will be equal to vDesiredPos if no collision)
 #define COLLISION_MAX_ITERATIONS		100
-#define TRACK_GROUND_HEIGHT			(0.1*SCALING_FACTOR)
+#define TRACK_GROUND_HEIGHT			(0.1f*SCALING_FACTOR)
 BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 											CGameRegion **ppCurrentRegion,
 											CVector3 *pvCurrentPos,
@@ -6101,7 +6101,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 	// allow appropriate number of bounces
 	groundHeight = CGameRegion__GetGroundHeight(*ppCurrentRegion, pvCurrentPos->x, pvCurrentPos->z);
 	if (     (pCI->m_WallBehavior == WALL_BOUNCE)
-			|| ((pCI->m_WallBehavior == WALL_SLIDEBOUNCE) && ((pvCurrentPos->y - groundHeight) > 0.01)) )
+			|| ((pCI->m_WallBehavior == WALL_SLIDEBOUNCE) && ((pvCurrentPos->y - groundHeight) > 0.01f)) )
 	{
 		bouncesLeft = 2;	// RANDOM(3) + 1;
 	}
@@ -6112,7 +6112,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 
 
 	// ground friction
-	if ((pvCurrentPos->y - groundHeight) <= 0.01)
+	if ((pvCurrentPos->y - groundHeight) <= 0.01f)
 	{
 		friction = max(0, min(1, 1 - pCI->m_GroundFriction*frame_increment));
 
@@ -6133,7 +6133,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 	if (pCI->m_dwFlags & COLLISIONFLAG_NOGROUNDMOVEMENT)
 		startedOnGround = FALSE;
 	else
-		startedOnGround = ((pvCurrentPos->y - groundHeight) <= 0.01);
+		startedOnGround = ((pvCurrentPos->y - groundHeight) <= 0.01f);
 
 
 	// air/water friction
@@ -6633,7 +6633,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 
 			remain = 0;
 		}
-	} while ((remain > 0.0001) && (++iterations < COLLISION_MAX_ITERATIONS));
+	} while ((remain > 0.0001f) && (++iterations < COLLISION_MAX_ITERATIONS));
 
 	if (*ppCurrentRegion)
 	{
@@ -6643,7 +6643,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 			if (isPlayer)
 			{
 				// keep eye away from ceiling
-				headHeight = CEngineApp__GetEyePos(GetApp()).y + 1.5*(TUROK_HEIGHT - TUROK_EYE_HEIGHT);
+				headHeight = CEngineApp__GetEyePos(GetApp()).y + 1.5f*(TUROK_HEIGHT - TUROK_EYE_HEIGHT);
 
 				if (headHeight > ceilingHeight)
 				{
@@ -6705,7 +6705,7 @@ BOOL CAnimInstanceHdr__Collision(CAnimInstanceHdr *pThis,
 
 	pCI->m_vCollisionVelocity = pThis->m_vVelocity;
 
-	if ((pCI->m_dwFlags & COLLISIONFLAG_UPDATEVELOCITY) && (frame_increment != 0.0))
+	if ((pCI->m_dwFlags & COLLISIONFLAG_UPDATEVELOCITY) && (frame_increment != 0.0f))
 		CVector3__MultScaler(&pThis->m_vVelocity, &vVelocity, 1/frame_increment);
 
 	if ((pCI->m_dwFlags & COLLISIONFLAG_USEWALLRADIUS) && pAnim)
@@ -6755,7 +6755,7 @@ BOOL CAnimInstanceHdr__HangOnToCliffEdges(CAnimInstanceHdr *pThis,
 	radius = pThis->ih.m_pEA->m_CollisionWallRadius*HANGON_SCALER;
 	distFromEdgeSquared = radius*radius;
 
-	maxY = pvCurrentPos->y + 0.01*SCALING_FACTOR;
+	maxY = pvCurrentPos->y + 0.01f*SCALING_FACTOR;
 	vDesired.y = CGameRegion__GetGroundHeight(pCurrentRegion, pvCurrentPos->x, pvCurrentPos->z);
 
 	collision = FALSE;
@@ -6841,7 +6841,7 @@ BOOL CAnimInstanceHdr__HangOnToCliffEdges(CAnimInstanceHdr *pThis,
 					}
 			}
 #endif
-			if ((vCurrentPos.y > maxY) && (vCurrentPos.y <= (vStartPos.y + 0.1*SCALING_FACTOR)))
+			if ((vCurrentPos.y > maxY) && (vCurrentPos.y <= (vStartPos.y + 0.1f*SCALING_FACTOR)))
 			{
 				//groundHeight = CGameRegion__GetGroundHeight(pCurrentRegion, vCurrentPos.x, vCurrentPos.z);
 				//if (vCurrentPos.y > (groundHeight + 0.1*SCALING_FACTOR))
@@ -6985,7 +6985,7 @@ BOOL CAnimInstanceHdr__BackOffFromWall(CAnimInstanceHdr *pThis,
 	if (!startedOnGround)
 	{
 		groundHeight = CGameRegion__GetGroundHeight(*ppCurrentRegion, vStartPos.x, vStartPos.z);
-		startedOnGround = ((vStartPos.y - groundHeight) <= 0.01);
+		startedOnGround = ((vStartPos.y - groundHeight) <= 0.01f);
 	}
 
 	rX = pvCurrentPos->x;
@@ -7343,11 +7343,11 @@ BOOL CAnimInstanceHdr__BackOffFromWall(CAnimInstanceHdr *pThis,
 
 			if (goToCorner)
 			{
-				backOffMag = sqrt((0.5*magAb)*(0.5*magAb) + radiusSquared);
+				backOffMag = sqrt((0.5f*magAb)*(0.5f*magAb) + radiusSquared);
 
-				vDesired.x = 0.5*(pA->m_vCorner.x + pB->m_vCorner.x) + backOffMag*unX;
+				vDesired.x = 0.5f*(pA->m_vCorner.x + pB->m_vCorner.x) + backOffMag*unX;
 				vDesired.y = pvCurrentPos->y;
-				vDesired.z = 0.5*(pA->m_vCorner.z + pB->m_vCorner.z) + backOffMag*unZ;
+				vDesired.z = 0.5f*(pA->m_vCorner.z + pB->m_vCorner.z) + backOffMag*unZ;
 
 				vReflectNormal.x = unX;
 				vReflectNormal.y = 0;
@@ -7654,10 +7654,10 @@ BOOL CAnimInstanceHdr__CastYeThyRay(CAnimInstanceHdr *pThis, CInstanceHdr *pTarg
 
 	ah = *pThis;
 
-	pThis->ih.m_vPos.y += 0.8*pThis->ih.m_pEA->m_CollisionHeight;
+	pThis->ih.m_vPos.y += 0.8f*pThis->ih.m_pEA->m_CollisionHeight;
 
 	vDesired = pTarget->m_vPos;
-	vDesired.y += 0.8*pTarget->m_pEA->m_CollisionHeight;
+	vDesired.y += 0.8f*pTarget->m_pEA->m_CollisionHeight;
 
 	collisions = CAnimInstanceHdr__Collision3(pThis, vDesired, &ci_raycast);
 	
@@ -7793,7 +7793,7 @@ CQuatern CGameObjectInstance__GetAutoAimRotation(CGameObjectInstance *pThis, CVe
 				&& (pTarget->m_AI.m_Health) )
 		{
 			vTarget = pTarget->ah.ih.m_vPos;
-			vTarget.y += pTarget->ah.ih.m_CollisionHeightOffset + (pTarget->ah.ih.m_pEA->m_CollisionHeight*0.72);
+			vTarget.y += pTarget->ah.ih.m_CollisionHeightOffset + (pTarget->ah.ih.m_pEA->m_CollisionHeight*0.72f);
 
 			CVector3__Subtract(&vDelta, &vTarget, &vPos);
 			CVector3__Normalize(&vDelta);
@@ -7946,7 +7946,7 @@ BOOL CInstanceHdr__IsOnGround(CInstanceHdr *pThis)
 	}
 
 	groundHeight = CInstanceHdr__GetGroundHeight(pThis);
-	return ((pThis->m_vPos.y - groundHeight) <= (0.05*SCALING_FACTOR));
+	return ((pThis->m_vPos.y - groundHeight) <= (0.05f*SCALING_FACTOR));
 }
 
 BOOL CInstanceHdr__IsOnGroundWhenClimbing(CInstanceHdr *pThis)
@@ -7962,7 +7962,7 @@ BOOL CInstanceHdr__IsOnGroundWhenClimbing(CInstanceHdr *pThis)
 	}
 
 	groundHeight = CInstanceHdr__GetGroundHeight(pThis);
-	return ((pThis->m_vPos.y - groundHeight) <= 0.4);
+	return ((pThis->m_vPos.y - groundHeight) <= 0.4f);
 }
 
 int CInstanceHdr__TypeFlag(CInstanceHdr *pThis)
@@ -8261,8 +8261,8 @@ CInstanceHdr* CAnimInstanceHdr__InstanceCollision(CAnimInstanceHdr *pThis,
 			{
 				pAlive = (CGameObjectInstance*) pInst;
 
-				if (		(AI_GetDyn(pAlive)->m_cRegenerateAppearance > 0.0)
-						||	(pAlive->m_cMelt > 0.0) )
+				if (		(AI_GetDyn(pAlive)->m_cRegenerateAppearance > 0.0f)
+						||	(pAlive->m_cMelt > 0.0f) )
 				{
 					doCollision = FALSE;
 				}
@@ -8286,7 +8286,7 @@ CInstanceHdr* CAnimInstanceHdr__InstanceCollision(CAnimInstanceHdr *pThis,
 						doCollision = FALSE;
 					}
 				}
-				else if (pAlive->m_cMelt != 0.0)
+				else if (pAlive->m_cMelt != 0.0f)
 				{
 					// don't collide with stuff that's melting
 					doCollision = FALSE;
@@ -8681,7 +8681,7 @@ void CROMRegionSet__TakeFromRegionSet(CROMRegionSet *pThis, CRegionSet *pSource)
 void CROMSoundElement__TakeFromElement(CROMSoundElement *pThis, CSoundElement *pSource)
 {
 	pThis->m_nSampleNum	= ORDERBYTES((WORD) sound_samples[pSource->m_nSample].m_nSample);
-	pThis->m_nDelayTime	= ORDERBYTES((WORD) (pSource->m_StartTime*60.0));
+	pThis->m_nDelayTime	= ORDERBYTES((WORD) (pSource->m_StartTime*60.0f));
 	pThis->m_Priority		= ORDERBYTES((WORD) pSource->m_Priority);
 	pThis->m_RadioVolume	= pSource->m_RadioVolume;
 	pThis->m_Probability	= ORDERBYTES((WORD) pSource->m_Probability);
@@ -8690,15 +8690,15 @@ void CROMSoundElement__TakeFromElement(CROMSoundElement *pThis, CSoundElement *p
 	pThis->m_Volume.m_MaxValue			= ORDERBYTES(FLOAT2SF(pSource->m_Volume.m_MaxValue));
 	pThis->m_Volume.m_StartFactor		= ORDERBYTES(FLOAT2SF(pSource->m_Volume.m_StartFactor));
 	pThis->m_Volume.m_EndFactor		= ORDERBYTES(FLOAT2SF(pSource->m_Volume.m_EndFactor));
-	pThis->m_Volume.m_nDuration		= ORDERBYTES((WORD)  (pSource->m_Volume.m_Duration*60.0));
-	pThis->m_Volume.m_EnvStartTime	= ORDERBYTES((WORD)  (pSource->m_Volume.m_EnvStartTime*60.0));
+	pThis->m_Volume.m_nDuration		= ORDERBYTES((WORD)  (pSource->m_Volume.m_Duration*60.0f));
+	pThis->m_Volume.m_EnvStartTime	= ORDERBYTES((WORD)  (pSource->m_Volume.m_EnvStartTime*60.0f));
 
 
 	pThis->m_Pitch.m_MaxValue			= ORDERBYTES(FLOAT2SF(pSource->m_Pitch.m_MaxValue));
 	pThis->m_Pitch.m_StartFactor		= ORDERBYTES(FLOAT2SF(pSource->m_Pitch.m_StartFactor));
 	pThis->m_Pitch.m_EndFactor			= ORDERBYTES(FLOAT2SF(pSource->m_Pitch.m_EndFactor));
-	pThis->m_Pitch.m_nDuration			= ORDERBYTES((WORD)  (pSource->m_Pitch.m_Duration*60.0));
-	pThis->m_Pitch.m_EnvStartTime		= ORDERBYTES((WORD)  (pSource->m_Pitch.m_EnvStartTime*60.0));
+	pThis->m_Pitch.m_nDuration			= ORDERBYTES((WORD)  (pSource->m_Pitch.m_Duration*60.0f));
+	pThis->m_Pitch.m_EnvStartTime		= ORDERBYTES((WORD)  (pSource->m_Pitch.m_EnvStartTime*60.0f));
 
 //	pThis->m_Volume.m_MaxValue = ORDERBYTES( (float) pSource->m_Volume.m_MaxValue );
 //	pThis->m_Volume.m_StartFactor = ORDERBYTES(pSource->m_Volume.m_StartFactor);
@@ -8983,7 +8983,7 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 					HWI_ZONE_END(ai);
 
 					if (pThis->ah.ih.m_pEA->m_dwTypeFlags & AI_TYPE_SLOWENEMY)
-						frame_increment *= 0.5;
+						frame_increment *= 0.5f;
 
 					// This function in "cinecam.cpp"
 					frame_increment *= CGameObjectInstance__AnimSpeedScaler(pThis) ;
@@ -9056,7 +9056,7 @@ void CGameObjectInstance__Draw(CGameObjectInstance *pThis, Gfx **ppDLP,
 						Mtx			mDrawn = CGameObjectInstance__GetOrientationMatrix(pThis);
 						float		fi = frame_increment;
 
-						frame_increment = 0.0;		/* the melt already advanced in the call above */
+						frame_increment = 0.0f;		/* the melt already advanced in the call above */
 						CGameObjectInstance__CalculateOrientationMatrix(pThis, FALSE, vLiveCorners, mfLive);
 						frame_increment = fi;
 						CGameObjectInstance__GetOrientationMatrix(pThis) = mDrawn;
@@ -9310,7 +9310,7 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 			&& pThis->m_AI.m_Health )
 	{
 		if ((frame_number % 250) > 150)
-			frame_increment *= 2.0;
+			frame_increment *= 2.0f;
 	}
 #endif
 
@@ -9326,19 +9326,19 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 		fx_color[3] = max(0, min(255, 255 - (int) (pThis->m_cMelt*(255/MELT_LENGTH))));
 	}
 	// is character frozen ?
-	else if (pThis->m_AI.m_FreezeTimer != 0.0)
+	else if (pThis->m_AI.m_FreezeTimer != 0.0f)
 	{
-#define	DARKNESS_FORBLACK		204.0
-#define	DARKNESS_FORYELLOW	204.0
+#define	DARKNESS_FORBLACK		204.0f
+#define	DARKNESS_FORYELLOW	204.0f
 
 		// which color change ?
 		fx_mode = FXMODE_TOCOLOR;
-		if (pThis->m_AI.m_FreezeTimer > 0.0)
+		if (pThis->m_AI.m_FreezeTimer > 0.0f)
 		{
 			if (pThis->m_AI.m_FreezeTimer >= AI_FREEZE_FADETOBLACK)
 			{
 				// pulse yellow
-				mag = (AI_FREEZE_START - pThis->m_AI.m_FreezeTimer) * 180.0 / (AI_FREEZE_START - AI_FREEZE_FADETOBLACK);
+				mag = (AI_FREEZE_START - pThis->m_AI.m_FreezeTimer) * 180.0f / (AI_FREEZE_START - AI_FREEZE_FADETOBLACK);
 				bMag = (BYTE) (sinf(ANGLE_DTOR(mag)) * DARKNESS_FORYELLOW);
 				fx_color[0] = 255;
 				fx_color[1] = 255;
@@ -9361,8 +9361,8 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 			}
 
 			// reduce time
-			pThis->m_AI.m_FreezeTimer -= frame_increment*(1.0/FRAME_FPS);
-			if (pThis->m_AI.m_FreezeTimer <= 0.0)
+			pThis->m_AI.m_FreezeTimer -= frame_increment*(1.0f/FRAME_FPS);
+			if (pThis->m_AI.m_FreezeTimer <= 0.0f)
 				pThis->m_AI.m_FreezeTimer = AI_FREEZE_END;
 		}
 		else
@@ -9374,7 +9374,7 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 		}
 
 		// freeze the enemy
-		frame_increment = 0.0;
+		frame_increment = 0.0f;
 	}
 	// regeneration appearance ?
 	else if (pThis->m_AI.m_cRegenerateAppearance)
@@ -9409,9 +9409,9 @@ void CGameObjectInstance__PreDraw(CGameObjectInstance *pThis, Gfx **ppDLP)
 		mag = CVector3__Magnitude(&vPos);
 
 		if (mag != 0)
-			CVector3__MultScaler(&vPos, &vPos, 60.0/mag);
+			CVector3__MultScaler(&vPos, &vPos, 60.0f/mag);
 
-		bMag = 255 - (BYTE) min(255, mag*(255.0/(30.0*SCALING_FACTOR)));
+		bMag = 255 - (BYTE) min(255, mag*(255.0f/(30.0f*SCALING_FACTOR)));
 
 		glareLight.a.l.col [0] = 0;
 		glareLight.a.l.col [1] = 0;
@@ -10257,7 +10257,7 @@ int CGameObjectInstance__GetModelIndex(CGameObjectInstance *pThis, int nType, in
 			//	if (cMorph >= PORTAL_MORPH_FRAMES)
 			//		cMorph -= PORTAL_MORPH_FRAMES;
 
-			CGeometry__MorphInc(&pThis->m_Geometry, 0, frame_increment*((1.0/FRAME_FPS)*PORTAL_IDLE_SPEED*(PORTAL_MORPH_FRAMES/10.0)));
+			CGeometry__MorphInc(&pThis->m_Geometry, 0, frame_increment*((1.0f/FRAME_FPS)*PORTAL_IDLE_SPEED*(PORTAL_MORPH_FRAMES/10.0f)));
 			//}
 			return even_odd;
 

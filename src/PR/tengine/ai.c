@@ -1786,7 +1786,7 @@ void AI_Resurrect(CGameObjectInstance *pThis)
 		vDestPos = AI_GetPos(pPlayer);
 
 		// IMPORTANT !!!!!! - this distance must be within the animation rectangle
-		if ( (AI_DistanceSquared(pThis, vDestPos) >= (GetApp()->m_FarClip*(0.95*SCALING_FACTOR)) * (GetApp()->m_FarClip*(0.95*SCALING_FACTOR))) &&
+		if ( (AI_DistanceSquared(pThis, vDestPos) >= (GetApp()->m_FarClip*(0.95f*SCALING_FACTOR)) * (GetApp()->m_FarClip*(0.95f*SCALING_FACTOR))) &&
 			  (!CGameObjectInstance__IsVisible(pThis))         )
 		{
 			// resurrect this ai
@@ -1944,7 +1944,7 @@ void AI_Advance(CGameObjectInstance *pMe)
 	{
 		// if in end sequence mode, spped up turoks animation speed
 		if (GetApp()->m_Camera.m_Mode == CAMERA_CINEMA_END_SEQUENCE2_MODE)
-			frame_increment *= 1.5 ;
+			frame_increment *= 1.5f ;
 		// update turok on screen weapon animations (only for u64 engine)
 		//if (!AI_Cycle_Completed(pMe)) return;									// wait for animation cycle to be completed
 		if (AI_Update_Turok_Weapon(pMe)) return;
@@ -1963,7 +1963,7 @@ void AI_Advance(CGameObjectInstance *pMe)
 	}
 
 	// is this character frozen ?
-	if (AI_GetDyn(pMe)->m_FreezeTimer != 0.0)
+	if (AI_GetDyn(pMe)->m_FreezeTimer != 0.0f)
 	{
 		// ready for this ai to explode ?
 		if (AI_GetDyn(pMe)->m_FreezeTimer == AI_FREEZE_END)
@@ -1976,15 +1976,15 @@ void AI_Advance(CGameObjectInstance *pMe)
 		if (AI_GetDyn(pMe)->m_FreezeTimer == AI_FREEZE_GOINGTOEXPLODE)
 		{
 			AI_GetDyn(pMe)->m_Time1--;
-			if (AI_GetDyn(pMe)->m_Time1 <= 0.0)
+			if (AI_GetDyn(pMe)->m_Time1 <= 0.0f)
 			{
 				// generate particle effect of ai exploding
 				AI_DoParticle(&pMe->ah.ih, PARTICLE_TYPE_FREEZE_EXPLOSION, AI_GetPos(pMe));
 
 				// get rid of ai
 				AI_GetDyn(pMe)->m_dwStatusFlags	|= AI_ALREADY_DEAD;
-				AI_GetDyn(pMe)->m_MeltTimer		= 0.0;
-				AI_GetDyn(pMe)->m_FreezeTimer		= 0.0;
+				AI_GetDyn(pMe)->m_MeltTimer		= 0.0f;
+				AI_GetDyn(pMe)->m_FreezeTimer		= 0.0f;
 				pMe->m_cMelt							= MELT_LENGTH;
 				CGameObjectInstance__SetGone(pMe);
 			}
@@ -1995,7 +1995,7 @@ void AI_Advance(CGameObjectInstance *pMe)
 
 	// does this ai have to hold on 1st frame ?
 	if (AI_GetDyn(pMe)->m_dwStatusFlags2 & AI_HOLDINTANIMON1STFRAME)
-		frame_increment = 0.0;
+		frame_increment = 0.0f;
 
 	// if this ai has interactive flag, it is waiting, return
 	if (AI_GetDyn(pMe)->m_dwStatusFlags & AI_INTERACTIVEANIMATION)
@@ -2004,8 +2004,8 @@ void AI_Advance(CGameObjectInstance *pMe)
 	// does the interactive animation have a delay ?
 	if (AI_GetDyn(pMe)->m_dwStatusFlags & AI_INTERANIMDELAY)
 	{
-		AI_GetDyn(pMe)->m_InteractiveTimer -= (1.0 / 20.0);
-		if (AI_GetDyn(pMe)->m_InteractiveTimer > 0.0)
+		AI_GetDyn(pMe)->m_InteractiveTimer -= (1.0f / 20.0f);
+		if (AI_GetDyn(pMe)->m_InteractiveTimer > 0.0f)
 			return;
 
 		// stop holding on 1st frame
@@ -2022,7 +2022,7 @@ void AI_Advance(CGameObjectInstance *pMe)
 		}
 
 		// delay has ran out - let ai run
-		AI_GetDyn(pMe)->m_InteractiveTimer = 0.0;
+		AI_GetDyn(pMe)->m_InteractiveTimer = 0.0f;
 		AI_GetDyn(pMe)->m_dwStatusFlags &= ~AI_INTERANIMDELAY;
 
 		// start the delayed interactive animation
@@ -2053,18 +2053,18 @@ void AI_Advance(CGameObjectInstance *pMe)
 	{
 		AI_DoParticle(&pMe->ah.ih, PARTICLE_TYPE_REGENERATION_START, AI_GetPos(pMe));
 		AI_GetDyn(pMe)->m_dwStatusFlags2 |= AI_REGENERATEAPPEARANCEDELAY;
-		AI_GetDyn(pMe)->m_Time1 = 1.5;		// seconds before regenerated ai appears
+		AI_GetDyn(pMe)->m_Time1 = 1.5f;		// seconds before regenerated ai appears
 		AI_DoSound(&pMe->ah.ih, SOUND_GENERIC_66, 1, 0);
 	}
 
 	// waiting for regeneration to appear ?
 	if (AI_GetDyn(pMe)->m_dwStatusFlags2 & AI_REGENERATEAPPEARANCEDELAY)
 	{
-		if (AI_GetDyn(pMe)->m_Time1 > 0.0)
+		if (AI_GetDyn(pMe)->m_Time1 > 0.0f)
 		{
-			AI_GetDyn(pMe)->m_Time1 -= frame_increment*(1.0/FRAME_FPS);
-			if (AI_GetDyn(pMe)->m_Time1 < 0.0)
-				AI_GetDyn(pMe)->m_Time1 = 0.0;
+			AI_GetDyn(pMe)->m_Time1 -= frame_increment*(1.0f/FRAME_FPS);
+			if (AI_GetDyn(pMe)->m_Time1 < 0.0f)
+				AI_GetDyn(pMe)->m_Time1 = 0.0f;
 
 			return;
 		}
@@ -2093,10 +2093,10 @@ void AI_Advance(CGameObjectInstance *pMe)
 			&&	(!(AI_GetDyn(pMe)->m_dwStatusFlags2 & AI_REGENERATEAPPEARANCEDELAY)) )
 	{
 		AI_GetDyn(pMe)->m_cRegenerateAppearance -= frame_increment;
-		if (AI_GetDyn(pMe)->m_cRegenerateAppearance <= 0.0)
+		if (AI_GetDyn(pMe)->m_cRegenerateAppearance <= 0.0f)
 		{
 			// completely faded in
-			AI_GetDyn(pMe)->m_cRegenerateAppearance = 0.0;
+			AI_GetDyn(pMe)->m_cRegenerateAppearance = 0.0f;
 			AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite = APPEARANCEWHITE_LENGTH;
 		}
 	}
@@ -2106,10 +2106,10 @@ void AI_Advance(CGameObjectInstance *pMe)
 			&&	(!(AI_GetDyn(pMe)->m_dwStatusFlags2 & AI_REGENERATEAPPEARANCEDELAY)) )
 	{
 		AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite -= frame_increment;
-		if (AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite <= 0.0)
+		if (AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite <= 0.0f)
 		{
 			// not white anymore
-			AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite = 0.0;
+			AI_GetDyn(pMe)->m_cRegenerateAppearanceWhite = 0.0f;
 		}
 	}
 
@@ -2248,11 +2248,11 @@ void AI_Advance(CGameObjectInstance *pMe)
 			  && (AI_Can_See_Target(pMe, pMe->m_pAttackerCGameObjectInstance)) )
 		{
 			// ai avoids player - add on a random <2 seconds>
-			AI_GetDyn(pMe)->m_RetreatTimer = AI_RETREAT_TIME + (((float)RANDOM(100))/50.0);
+			AI_GetDyn(pMe)->m_RetreatTimer = AI_RETREAT_TIME + (((float)RANDOM(100))/50.0f);
 		}
-		else if (AI_GetDyn(pMe)->m_RetreatTimer > 0.0)
+		else if (AI_GetDyn(pMe)->m_RetreatTimer > 0.0f)
 		{
-			AI_GetDyn(pMe)->m_RetreatTimer -= frame_increment*(1.0/FRAME_FPS);
+			AI_GetDyn(pMe)->m_RetreatTimer -= frame_increment*(1.0f/FRAME_FPS);
 
 			if (AI_GetDyn(pMe)->m_RetreatTimer < 0)
 				AI_GetDyn(pMe)->m_RetreatTimer = 0;
@@ -2390,8 +2390,8 @@ void AI_Advance(CGameObjectInstance *pMe)
 			// does this ai - die instantly
 			if (AI_GetEA(pMe)->m_dwTypeFlags2 & AI_TYPE2_INSTANTDEATH)
 			{
-				AI_GetDyn(pMe)->m_MeltTimer		= 0.0;
-				AI_GetDyn(pMe)->m_FreezeTimer		= 0.0;
+				AI_GetDyn(pMe)->m_MeltTimer		= 0.0f;
+				AI_GetDyn(pMe)->m_FreezeTimer		= 0.0f;
 				pMe->m_cMelt							= MELT_LENGTH;
 				CGameObjectInstance__SetGone(pMe);
 			}
@@ -2465,7 +2465,7 @@ void AI_Advance(CGameObjectInstance *pMe)
 
 
 			AI_GetDyn(pMe)->m_dwStatusFlags &= ~AI_INTERACTIVEANIMATION;
-			AI_GetDyn(pMe)->m_InteractiveTimer = 2.0 + RandomFloat(3.0);
+			AI_GetDyn(pMe)->m_InteractiveTimer = 2.0f + RandomFloat(3.0f);
 			AI_GetDyn(pMe)->m_dwStatusFlags |= AI_INTERANIMDELAY;
 
 			AI_GetDyn(pMe)->m_dwStatusFlags		&= ~AI_ALREADY_DEAD;
@@ -2653,44 +2653,44 @@ void AI_Multi_Event(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, int event, 
 			break;
 
 		case AI_MEVENT_ENEMYEXPLOSION10:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 10, TRUE, TRUE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 10, TRUE, TRUE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_ENEMYEXPLOSION15:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 15, TRUE, TRUE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 15, TRUE, TRUE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_ENEMYEXPLOSION20:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 20, TRUE, TRUE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 20, TRUE, TRUE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_EXPLOSION:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, AI_HITS_EXPLOSION, TRUE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, AI_HITS_EXPLOSION, TRUE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_EXPLOSION20:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 20, TRUE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 20, TRUE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_EXPLOSION30:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 30, TRUE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 30, TRUE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_EXPLOSION50:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, TRUE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, TRUE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_EXPLOSION100:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 100, TRUE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 100, TRUE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_SMALLEXPLOSION30:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 30, TRUE, FALSE, FALSE, 0.5, FALSE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 30, TRUE, FALSE, FALSE, 0.5f, FALSE);
 			break;
 
 		// doesn't allow big creatures to be hurt
 		case AI_MEVENT_EXPLOSIONSPECIAL:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 100, TRUE, FALSE, TRUE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 100, TRUE, FALSE, TRUE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_WEAPONIMPACT:
@@ -2730,7 +2730,7 @@ void AI_Multi_Event(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, int event, 
 			break;
 
 		case AI_MEVENT_SMARTBOMB:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 1000, FALSE, FALSE, FALSE, 1.0, TRUE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 1000, FALSE, FALSE, FALSE, 1.0f, TRUE);
 			break;
 
 		case AI_MEVENT_SHOCKWAVE_DAMAGE:
@@ -2750,11 +2750,11 @@ void AI_Multi_Event(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, int event, 
 			break;
 
 		case AI_MEVENT_SHOTGUNEXPLOSION:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, FALSE, FALSE, FALSE, 0.5, FALSE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, FALSE, FALSE, FALSE, 0.5f, FALSE);
 			break;
 
 		case AI_MEVENT_TEKBOWEXPLOSION:
-			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, FALSE, FALSE, FALSE, 0.5, FALSE);
+			AI_MEvent_Explosion(pAI, pOrigin, vPos, Value, 50, FALSE, FALSE, FALSE, 0.5f, FALSE);
 			break;
 
 
@@ -3599,7 +3599,7 @@ void AI_MEvent_Damage (CGameObjectInstance *pAI, CInstanceHdr *pOrigin, CVector3
 
 
 
-#define EXPLOSION_SCALE_FACTOR 0.01
+#define EXPLOSION_SCALE_FACTOR 0.01f
 
 //	"Explosion -",
 void AI_MEvent_Explosion(CGameObjectInstance	*pAI,
@@ -3676,7 +3676,7 @@ void AI_MEvent_Explosion(CGameObjectInstance	*pAI,
 					case AI_OBJECT_CHARACTER_PLAYER:
 					case AI_OBJECT_CHARACTER_RAPTOR:
 					case AI_OBJECT_CHARACTER_SABERTIGER:
-						vExp.y  = damage*0.85 + ((RANDOM(3)+1)*SCALING_FACTOR);
+						vExp.y  = damage*0.85f + ((RANDOM(3)+1)*SCALING_FACTOR);
 						break;
 
 					// to be exploded only through animation
@@ -3759,7 +3759,7 @@ void AI_MEvent_Explosion(CGameObjectInstance	*pAI,
 					if (pAI == CEngineApp__GetPlayer(GetApp()))
 					{
 						if (HurtPlayer)
-							AI_Decrease_Health(pAI, (hits*0.25), TRUE, TRUE);
+							AI_Decrease_Health(pAI, (hits*0.25f), TRUE, TRUE);
 					}
 					else
 						AI_Decrease_Health(pAI, hits, TRUE, TRUE);
@@ -3839,7 +3839,7 @@ void AI_MEvent_Freeze(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, CVector3 
 
 						// if enemy died freeze it
 						if (		(AI_GetDyn(pAI)->m_Health == 0)
-								&&	(AI_GetDyn(pAI)->m_FreezeTimer == 0.0) )
+								&&	(AI_GetDyn(pAI)->m_FreezeTimer == 0.0f) )
 						{
 							AI_GetDyn(pAI)->m_FreezeTimer = AI_FREEZE_START;
 							AI_DoParticle(&pAI->ah.ih, PARTICLE_TYPE_FREEZE_START, AI_GetPos(pAI));
@@ -3900,7 +3900,7 @@ void AI_MEvent_WeaponImpact(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, CVe
 
 		// set explosion magnitude
 		damage = sqrt(damage);
-		damage *= 0.3;
+		damage *= 0.3f;
 		vExp.x *= damage;
 		vExp.z *= damage;
 
@@ -5123,11 +5123,11 @@ void AI_MEvent_NudgeBack(CGameObjectInstance *pAI, CVector3 vPos, float Value)
 	if ( mag <= (radius+collrad) )
 	{
 		// nudge in direction of vDelta
-		CVector3__MultScaler(&vNudge, &vDelta, 0.09*15.0*SCALING_FACTOR);
+		CVector3__MultScaler(&vNudge, &vDelta, 0.09f*15.0f*SCALING_FACTOR);
 
 		// add to pAI's velocity vector
 		CVector3__Add(&pAI->ah.m_vVelocity, &pAI->ah.m_vVelocity, &vNudge);
-		pAI->ah.m_vVelocity.y = (2.0*15.0*SCALING_FACTOR);
+		pAI->ah.m_vVelocity.y = (2.0f*15.0f*SCALING_FACTOR);
 	}
 }
 
@@ -5159,17 +5159,17 @@ void AI_MEvent_ShoveWithCamera(CGameObjectInstance *pAI, CInstanceHdr *pOrigin, 
 	{
 		// nudge in direction of vDelta
 		CVector3__Normalize(&vDelta);
-		CVector3__MultScaler(&vNudge, &vDelta, 7*15.0*SCALING_FACTOR);
+		CVector3__MultScaler(&vNudge, &vDelta, 7*15.0f*SCALING_FACTOR);
 
 		// add to pAI's velocity vector
 		CVector3__Add(&pAI->ah.m_vVelocity, &pAI->ah.m_vVelocity, &vNudge);
-		pAI->ah.m_vVelocity.y = (3.5*15.0*SCALING_FACTOR);
+		pAI->ah.m_vVelocity.y = (3.5f*15.0f*SCALING_FACTOR);
 
 		// was origin animated type & was the player being shoved ?
 		if (		(pOrigin->m_Type == I_ANIMATED)
 				&&	(CEngineApp__GetPlayer(GetApp()) == pAI) )
 		{
-			CTurokMovement.LookAtShover = 0.6;			// seconds you must look at the origin
+			CTurokMovement.LookAtShover = 0.6f;			// seconds you must look at the origin
 			CTurokMovement.pShoverAI = (CGameObjectInstance *)pOrigin;
 		}
 	}
@@ -5189,11 +5189,11 @@ void AI_SEvent_ScreenShake (CInstanceHdr *pThis, CVector3 vPos, float Value )
 			switch(CGameObjectInstance__TypeFlag((CGameObjectInstance *)pThis))
 			{
 				case AI_OBJECT_CHARACTER_CAMPAIGNER_BOSS:
-					CCamera__SetShakeY(&GetApp()->m_Camera, (INT32)(Value/2.5)) ;
+					CCamera__SetShakeY(&GetApp()->m_Camera, (INT32)(Value/2.5f)) ;
 					return ;
 
 				case AI_OBJECT_CHARACTER_TREX_BOSS:
-					CCamera__SetShakeY(&GetApp()->m_Camera, (INT32)(Value*2.5)) ;
+					CCamera__SetShakeY(&GetApp()->m_Camera, (INT32)(Value*2.5f)) ;
 					return ;
 
 				case AI_OBJECT_CHARACTER_MANTIS_BOSS:
@@ -5975,8 +5975,8 @@ void AI_SEvent_Arrow_Damage(CInstanceHdr *pThis, CInstanceHdr *pOrigin, CVector3
 	pAI = (CGameObjectInstance*) pThis;
 
 	// fatal kill ?
-	magnitude = CVector3__Magnitude(&pArrow->m_CI.vCollisionVelocity) / 15.0;
-	Fatal = ((magnitude + 2.0) >= TMOVE_BOW_MAXVELOCITY);
+	magnitude = CVector3__Magnitude(&pArrow->m_CI.vCollisionVelocity) / 15.0f;
+	Fatal = ((magnitude + 2.0f) >= TMOVE_BOW_MAXVELOCITY);
 
 	// scale hit points based on max velocity speed of arrow
 	nHits = (int) (TWEAPON_ARROW_HITS*magnitude/TMOVE_BOW_MAXVELOCITY);
@@ -6003,8 +6003,8 @@ void AI_SEvent_InstantDeath(CInstanceHdr *pThis)
 		pAI = (CGameObjectInstance *)pThis;
 
 		AI_CompletelyKillOff(pAI);
-		AI_GetDyn(pAI)->m_MeltTimer		= 0.0;
-		AI_GetDyn(pAI)->m_FreezeTimer		= 0.0;
+		AI_GetDyn(pAI)->m_MeltTimer		= 0.0f;
+		AI_GetDyn(pAI)->m_FreezeTimer		= 0.0f;
 		pAI->m_cMelt							= MELT_LENGTH;
 		CGameObjectInstance__SetGone(pAI);
 	}
@@ -7793,7 +7793,7 @@ void AI_MEvent_Shockwave_Damage(CGameObjectInstance *pAI, CInstanceHdr *pOrigin,
 				case AI_OBJECT_CHARACTER_SABERTIGER:
 				case AI_OBJECT_CHARACTER_TRICERATOPS:
 				case AI_OBJECT_CHARACTER_PTERANODON:
-					vExp.y  = damage*0.25 + ((RANDOM(2)+1)*SCALING_FACTOR);
+					vExp.y  = damage*0.25f + ((RANDOM(2)+1)*SCALING_FACTOR);
 					//rmonPrintf("damage:%f, vExp (%f, %f, %f)\n", damage, vExp.x, vExp.y, vExp.z);
 					break;
 
@@ -7838,7 +7838,7 @@ void AI_SEvent_Water_Bubble(CInstanceHdr *pThis, CVector3 vPos, float Value)
 
 	TRACE0("S Event Water Bubble - Particles\r\n");
 
-	if (Value<1) Value = 1.0;
+	if (Value<1) Value = 1.0f;
 
 	for (cnt=0; cnt<((int)Value); cnt++)
 		AI_DoParticle(pThis, PARTICLE_TYPE_WATER_BUBBLE, vPos);
@@ -7938,7 +7938,7 @@ void AI_DoParticleSpread(CAnimInstanceHdr *pThis, int nType, CVector3 vPos, int 
 			Blood = FALSE;
 
 	// events happen at FRAME_FPS, no matter what frame_increment is
-	CVector3__MultScaler(&vDistance, &pThis->m_vVelocity, 1.0/FRAME_FPS);
+	CVector3__MultScaler(&vDistance, &pThis->m_vVelocity, 1.0f/FRAME_FPS);
 	CVector3__Subtract(&vLastPos, &vPos, &vDistance);
 
 	qRot = CAnimInstanceHdr__GetVelocityRotation(pThis);
@@ -8268,7 +8268,7 @@ float AI_GetAvoidanceAngle(CGameObjectInstance *pAI, CVector3 vPos, CGameObjectI
 
 
 	if (AI_GetEA(pAI)->m_wTypeFlags3 & AI_TYPE3_WALKINSTRAIGHTLINE)
-		return 0.0;
+		return 0.0f;
 
 	goalAngle = AI_GetAngle(pAI, vPos);
 
@@ -8395,7 +8395,7 @@ void AI_Make_Teleport(CGameObjectInstance *pAI)
 			// ai is doing slow teleport - make ai move towards target
 			AI_GetDyn(pAI)->m_dwStatusFlags |= AI_TELEPORTING;
 			AI_GetDyn(pAI)->m_dwStatusFlags |= AI_TELEPORTMOVESLOW;
-			AI_GetDyn(pAI)->m_TeleportTime = (float)(RANDOM(3)+1.5);
+			AI_GetDyn(pAI)->m_TeleportTime = (float)(RANDOM(3)+1.5f);
 		}
 		else
 		{
@@ -8705,7 +8705,7 @@ BOOL AI_Make_Run ( CGameObjectInstance *pAI, float ang )
 	else
 		u = dist/GetApp()->m_FarClip;
 
-	frame_increment *= BlendFLOAT(u, 1.7, 1);
+	frame_increment *= BlendFLOAT(u, 1.7f, 1);
 
 
 	return FALSE;
@@ -9078,7 +9078,7 @@ void AI_Make_Swim_AtHeight(CGameObjectInstance *pAI)
 				{
 					// set target center y position
 					tcy  = AI_GetPos(pTarget).y + (AI_GetEA(pTarget)->m_CollisionHeight/2);
-					tcy -= (0.2*SCALING_FACTOR);
+					tcy -= (0.2f*SCALING_FACTOR);
 				}
 				break;
 
@@ -9095,7 +9095,7 @@ void AI_Make_Swim_AtHeight(CGameObjectInstance *pAI)
 				{
 					// make ai swim underwater
 					tcy = AI_GetWaterHeight(pAI);
-					tcy -= (0.2*SCALING_FACTOR);
+					tcy -= (0.2f*SCALING_FACTOR);
 				}
 				break;
 		}
@@ -9108,7 +9108,7 @@ void AI_Make_Swim_AtHeight(CGameObjectInstance *pAI)
 		if (		(AI_GetEA(pAI)->m_dwTypeFlags & AI_TYPE_AVOIDPLAYER)
 				&&	(AI_GetDyn(pAI)->m_Health) )
 		{
-			num = (((float) (((DWORD)pAI) & 0x1f)) / 9.0) * SCALING_FACTOR;
+			num = (((float) (((DWORD)pAI) & 0x1f)) / 9.0f) * SCALING_FACTOR;
 			tcy -= num;
 		}
 
@@ -9127,16 +9127,16 @@ void AI_Make_Swim_AtHeight(CGameObjectInstance *pAI)
 				tcy += 5*SCALING_FACTOR;
 
 			dm = (tcy - acy) / 35;
-			if (dm >  0.08*SCALING_FACTOR) dm =  0.08 * SCALING_FACTOR;
+			if (dm >  0.08f*SCALING_FACTOR) dm =  0.08f * SCALING_FACTOR;
 			else
-				if (dm < -0.08*SCALING_FACTOR) dm = -0.08 *SCALING_FACTOR;
+				if (dm < -0.08f*SCALING_FACTOR) dm = -0.08f *SCALING_FACTOR;
 		}
 		else
 		{
 			dm = (tcy - acy) / 15;
-			if (dm >  0.3*SCALING_FACTOR) dm =  0.3 * SCALING_FACTOR;
+			if (dm >  0.3f*SCALING_FACTOR) dm =  0.3f * SCALING_FACTOR;
 			else
-				if (dm < -0.3*SCALING_FACTOR) dm = -0.3 *SCALING_FACTOR;
+				if (dm < -0.3f*SCALING_FACTOR) dm = -0.3f *SCALING_FACTOR;
 		}
 
 		// set new height ?
@@ -9703,7 +9703,7 @@ void AI_Decrease_Health(CGameObjectInstance *pAI, int hits, BOOL FlashScreen, BO
 			{
 				if (CTurokMovement.HitSoundTimer < TMOVE_HITSOUND_TIMER_MAX)
 				{
-					CTurokMovement.HitSoundTimer = 0.0;
+					CTurokMovement.HitSoundTimer = 0.0f;
 					CTurokMovement.HitSoundTimerScream = TRUE;
 
 					// do special scream because turok is being hit alot
@@ -9724,7 +9724,7 @@ void AI_Decrease_Health(CGameObjectInstance *pAI, int hits, BOOL FlashScreen, BO
 				else
 				{
 					AI_DoSound(&pAI->ah.ih, s, 1, 0);
-					CTurokMovement.HitSoundTimer = 0.0;
+					CTurokMovement.HitSoundTimer = 0.0f;
 				}
 			}
 		}
@@ -10142,9 +10142,9 @@ void AI_UpdateMeltTimer(CGameObjectInstance *pThis)
 				&& (!(AI_GetDyn(pThis)->m_dwStatusFlags & AI_FEIGNDEATH))
 				&&	(CInstanceHdr__IsOnGround(&pThis->ah.ih)) )
 		{
-			AI_GetDyn(pThis)->m_MeltTimer -= frame_increment*(1.0/FRAME_FPS);
-			if (AI_GetDyn(pThis)->m_MeltTimer < 0.0)
-				AI_GetDyn(pThis)->m_MeltTimer = 0.0;
+			AI_GetDyn(pThis)->m_MeltTimer -= frame_increment*(1.0f/FRAME_FPS);
+			if (AI_GetDyn(pThis)->m_MeltTimer < 0.0f)
+				AI_GetDyn(pThis)->m_MeltTimer = 0.0f;
 		}
 	}
 }
@@ -10158,7 +10158,7 @@ BOOL AI_CanWeKillIt(CGameObjectInstance *pThis)
 			&& (AI_GetDyn(pThis)->m_Health <= 0)
 			&& (!(AI_GetDyn(pThis)->m_dwStatusFlags & AI_RESURRECTION))
 			&& (!(AI_GetDyn(pThis)->m_dwStatusFlags & AI_FEIGNDEATH))
-			&& (AI_GetDyn(pThis)->m_MeltTimer == 0.0) )
+			&& (AI_GetDyn(pThis)->m_MeltTimer == 0.0f) )
 	{
 		return TRUE;
 	}
@@ -10284,7 +10284,7 @@ CDynamicSimple *AI_DoPickup(CInstanceHdr *pThis, CVector3 vPos, int nType, FLOAT
 	vUp.y = 1;
 	vUp.z = 0;
 
-	vRandom = CVector3__RandomizeDirection(&vUp, 0.25);
+	vRandom = CVector3__RandomizeDirection(&vUp, 0.25f);
 	CVector3__Normalize(&vRandom) ;
 
   	CVector3__MultScaler(&vScaled, &vRandom, 40*SCALING_FACTOR);
@@ -10328,17 +10328,17 @@ void AI_SEvent_GenerateBouncy(CInstanceHdr *pThis, CVector3 vPos, int nType)
 	// rock velocity
 	if (nType == AI_OBJECT_BOUNCY_ROCK)
 	{
-		vRandom = CVector3__RandomizeDirection(&vUp, 0.4);
+		vRandom = CVector3__RandomizeDirection(&vUp, 0.4f);
 		CVector3__Normalize(&vRandom) ;
 
-		CVector3__MultScaler(&vScaled, &vRandom, RANDOM(1000)*0.001*6*SCALING_FACTOR);
+		CVector3__MultScaler(&vScaled, &vRandom, RANDOM(1000)*0.001f*6*SCALING_FACTOR);
 		if (vScaled.y < (2*SCALING_FACTOR))
 			vScaled.y = (2 + (RANDOM(4))) *SCALING_FACTOR;
 	}
 	// bodypart velocity, bigger than rock coz spawned by an explosion
 	else
 	{
-		vRandom = CVector3__RandomizeDirection(&vUp, 0.3);
+		vRandom = CVector3__RandomizeDirection(&vUp, 0.3f);
 		CVector3__Normalize(&vRandom) ;
 
 		CVector3__MultScaler(&vScaled, &vRandom, (3+RANDOM(2))*SCALING_FACTOR);
@@ -10356,30 +10356,30 @@ void AI_SEvent_GenerateBouncy(CInstanceHdr *pThis, CVector3 vPos, int nType)
 		switch (nType)
 		{
 			case AI_OBJECT_BOUNCY_ROCK:
-				pDyn->s.m_Scale = 0.001 + (RANDOM(100)*0.01 * 0.004) ;
+				pDyn->s.m_Scale = 0.001f + (RANDOM(100)*0.01f * 0.004f) ;
 				pDyn->s.m_OffsetY = ((pDyn->s.m_Bounds.m_vMax.y - pDyn->s.m_Bounds.m_vMin.y)/2)*pDyn->s.m_Scale;
 				break ;
 
 				case AI_OBJECT_BOUNCY_ALIEN_HEAD:
-					pDyn->s.m_Scale = .6 ;
+					pDyn->s.m_Scale = .6f ;
 					pDyn->s.m_OffsetY = 1*SCALING_FACTOR ;
 					break ;
 				case AI_OBJECT_BOUNCY_ALIEN_HAND:
 				case AI_OBJECT_BOUNCY_ALIEN_FOOT:
 				case AI_OBJECT_BOUNCY_ALIEN_TORSO:
-					pDyn->s.m_Scale = .5 ;
+					pDyn->s.m_Scale = .5f ;
 					pDyn->s.m_OffsetY = 1*SCALING_FACTOR ;
 					break ;
 
 
 				case AI_OBJECT_BOUNCY_LEAPER_HEAD:
-					pDyn->s.m_Scale = .4 ;
+					pDyn->s.m_Scale = .4f ;
 					pDyn->s.m_OffsetY = 1*SCALING_FACTOR ;
 					break ;
 				case AI_OBJECT_BOUNCY_LEAPER_HAND:
 				case AI_OBJECT_BOUNCY_LEAPER_FOOT:
 				case AI_OBJECT_BOUNCY_LEAPER_TORSO:
-					pDyn->s.m_Scale = .3 ;
+					pDyn->s.m_Scale = .3f ;
 					pDyn->s.m_OffsetY = 1*SCALING_FACTOR ;
 					break ;
 		}
@@ -10550,7 +10550,7 @@ void AI_SEvent_RandGruntSnd(CInstanceHdr *pThis, CVector3 vPos, float Value )
 		if (pCampaigner->m_PlayingSoundTimer > 0)
 			DoSound = FALSE ;
 		else
-			pCampaigner->m_PlayingSoundTimer = SECONDS_TO_FRAMES(0.5) ;
+			pCampaigner->m_PlayingSoundTimer = SECONDS_TO_FRAMES(0.5f) ;
 	}
 
 	// Play the grunt
@@ -10601,11 +10601,11 @@ float AI_GetAvoidanceRadiusFactor(CGameObjectInstance *pThis)
 	switch(CGameObjectInstance__TypeFlag(pThis))
 	{
 		case AI_OBJECT_CHARACTER_HUMAN1:
-			avoidrad = 2.5;
+			avoidrad = 2.5f;
 			break;
 
 		case AI_OBJECT_CHARACTER_PTERANODON:
-			avoidrad = 2.8;
+			avoidrad = 2.8f;
 			break;
 
 		default:

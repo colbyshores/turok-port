@@ -37,16 +37,16 @@
 // Angle defines for a pentagon
 /////////////////////////////////////////////////////////////////////////////
 #define COS0	1
-#define COS72	0.3090169
-#define COS144	-0.8090169
-#define COS216	-0.8090169
-#define COS288	0.3090169
+#define COS72	0.3090169f
+#define COS144	-0.8090169f
+#define COS216	-0.8090169f
+#define COS288	0.3090169f
 
 #define SIN0	0
-#define SIN72	0.9510565
-#define SIN144	0.5877852
-#define SIN216	-0.5877852
-#define SIN288	-0.9510565
+#define SIN72	0.9510565f
+#define SIN144	0.5877852f
+#define SIN216	-0.5877852f
+#define SIN288	-0.9510565f
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -79,7 +79,7 @@ CSwooshInfo ExploArrowSwoosh1Info =
 	SECONDS_TO_FRAMES(3),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1), 			// Total edge life time
 	0,										// Object node
-	0.2,									// Scale
+	0.2f,									// Scale
 	NULL,									// General flags
 	2,										// No of edge vertices
 	&ExploArrowSwooshVertices[0]	// Edge vertices
@@ -91,7 +91,7 @@ CSwooshInfo ExploArrowSwoosh2Info =
 	SECONDS_TO_FRAMES(3),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1), 			// Total edge life time
 	0,										// Object node
-	0.2,									// Scale
+	0.2f,									// Scale
 	NULL,									// General flags
 	2,										// No of edge vertices
 	&ExploArrowSwooshVertices[2]	// Edge vertices
@@ -146,7 +146,7 @@ CSwooshInfo ChronoSwoosh1Info =
 	SECONDS_TO_FRAMES(4),		// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1),		// Total edge life time
 	0,									// Object node
-	1.0,								// Scale
+	1.0f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	&ChronoSwooshVertices[0]	// Edge vertices
@@ -158,7 +158,7 @@ CSwooshInfo ChronoSwoosh2Info =
 	SECONDS_TO_FRAMES(4),		// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1),		// Total edge life time
 	0,									// Object node
-	0.5,								// Scale
+	0.5f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	&ChronoSwooshVertices[5]	// Edge vertices
@@ -242,11 +242,11 @@ CSwooshEdgeVertexInfo plasmaSwooshVertices[] =
 
 CSwooshInfo PlasmaSwooshInfo =
 {
-	SECONDS_TO_FRAMES(.4),		// Total time on screen
-	SECONDS_TO_FRAMES(.2),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(.15),		// Total edge life time
+	SECONDS_TO_FRAMES(.4f),		// Total time on screen
+	SECONDS_TO_FRAMES(.2f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(.15f),		// Total edge life time
 	0,									// Object node
-	.4,								// Scale
+	.4f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	&plasmaSwooshVertices[0]		// Edge vertices
@@ -312,10 +312,10 @@ CSwooshEdgeVertexInfo demonSwooshVertices[] =
 CSwooshInfo DemonSwooshInfo =
 {
 	SECONDS_TO_FRAMES(1),		// Total time on screen
-	SECONDS_TO_FRAMES(.5),		// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(.3),		// Total edge life time
+	SECONDS_TO_FRAMES(.5f),		// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(.3f),		// Total edge life time
 	0,									// Object node
-	.4,								// Scale
+	.4f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	demonSwooshVertices		// Edge vertices
@@ -374,7 +374,7 @@ CSwooshInfo Generic222SwooshInfo =
 	SECONDS_TO_FRAMES(3),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1), 			// Total edge life time
 	0,										// Object node
-	.6,									// Scale
+	.6f,									// Scale
 	NULL,									// General flags
 	2,										// No of edge vertices
 	Generic222SwooshVertices		// Edge vertices
@@ -402,7 +402,7 @@ CSwooshInfo Generic247SwooshInfo =
 	SECONDS_TO_FRAMES(2),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1), 			// Total edge life time
 	0,										// Object node
-	.6,									// Scale
+	.6f,									// Scale
 	NULL,									// General flags
 	3,										// No of edge vertices
 	Generic247SwooshVertices		// Edge vertices
@@ -428,8 +428,8 @@ CSwooshEdgeVertexInfo Generic231SwooshVertices[] =
 CSwooshInfo Generic231SwooshInfo =
 {
 	SECONDS_TO_FRAMES(1),			// Total time on screen
-	SECONDS_TO_FRAMES(.5),			// Total time before fade swoosh out
-	SECONDS_TO_FRAMES(.5), 			// Total edge life time
+	SECONDS_TO_FRAMES(.5f),			// Total time before fade swoosh out
+	SECONDS_TO_FRAMES(.5f), 			// Total edge life time
 	0,										// Object node
 	2,									// Scale
 	NULL,									// General flags
@@ -459,7 +459,7 @@ CSwooshInfo Generic225SwooshInfo =
 	SECONDS_TO_FRAMES(3),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1), 			// Total edge life time
 	0,										// Object node
-	.7,									// Scale
+	.7f,									// Scale
 	NULL,									// General flags
 	2,										// No of edge vertices
 	Generic225SwooshVertices		// Edge vertices
@@ -487,7 +487,7 @@ CSwooshInfo RocketSwooshInfo =
 	SECONDS_TO_FRAMES(14),			// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(2), 			// Total edge life time
 	0,										// Object node
-	0.2,									// Scale
+	0.2f,									// Scale
 	NULL,									// General flags
 	2,										// No of edge vertices
 	RocketSwooshVertices				// Edge vertices
@@ -542,7 +542,7 @@ CSwooshInfo TRexSwoosh1Info =
 	SECONDS_TO_FRAMES(1),		// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1),		// Total edge life time
 	0,									// Object node
-	1.0,								// Scale
+	1.0f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	&TRexSwooshVertices[0]	// Edge vertices
@@ -554,7 +554,7 @@ CSwooshInfo TRexSwoosh2Info =
 	SECONDS_TO_FRAMES(1),		// Total time before fade swoosh out
 	SECONDS_TO_FRAMES(1),		// Total edge life time
 	0,									// Object node
-	0.5,								// Scale
+	0.5f,								// Scale
 	SWOOSH_CLOSE_EDGES,			// General flags
 	5,									// No of edge vertices
 	&TRexSwooshVertices[5]	// Edge vertices
@@ -866,7 +866,7 @@ void CParticleSystem__Construct(CParticleSystem *pThis)
 	particle_attributes.m_dwTypeFlags     &= ~AI_TYPE_COLLISION;
 	particle_attributes.m_dwTypeFlags     |= AI_TYPE_TRACKGROUND;
 	particle_attributes.m_CollisionRadius  = 0*SCALING_FACTOR;
-	particle_attributes.m_CollisionHeight = 0.0;
+	particle_attributes.m_CollisionHeight = 0.0f;
 
 	for (v=0; v<4; v++)
 	{
@@ -1480,7 +1480,7 @@ void CParticleSystem__CreateParticle(CParticleSystem *pThis, CInstanceHdr *pSour
 
 						default:
 							groundHeight = CGameRegion__GetGroundHeight(pRegion, vPos.x, vPos.z);
-							if ((vPos.y - groundHeight) <= 0.01)
+							if ((vPos.y - groundHeight) <= 0.01f)
 								alignment = PARTICLE_GROUND;
 							else
 								create = FALSE;
@@ -1563,7 +1563,7 @@ void CParticleSystem__CreateParticle(CParticleSystem *pThis, CInstanceHdr *pSour
 							pParticle->m_pSource = pSource;
 
 							pParticle->m_cFrame		= - (float) CParticle__GetRandom(pEffect->m_nParticleDelayFramesRandom);
-							pParticle->m_cFramePos  = 0.0;
+							pParticle->m_cFramePos  = 0.0f;
 
 							pParticle->m_nFrames		= nFrames;
 
@@ -1578,7 +1578,7 @@ void CParticleSystem__CreateParticle(CParticleSystem *pThis, CInstanceHdr *pSour
 							pParticle->m_Size			= SF2FLOAT(pEffect->m_Size)   + CParticle__GetRandomFloat(SF2FLOAT(pEffect->m_SizeRandom));
 
 							if (GetApp()->m_dwCheatFlags & CHEATFLAG_QUACKMODE)
-								pParticle->m_Size *= 0.35;
+								pParticle->m_Size *= 0.35f;
 
 							pParticle->m_SizeScaler	= SF2FLOAT(pEffect->m_Scaler) + CParticle__GetRandomFloat(SF2FLOAT(pEffect->m_ScalerRandom));
 
@@ -1968,8 +1968,8 @@ void CParticleSystem__Draw(CParticleSystem *pThis, Gfx **ppDLP)
 		pParticle = pThis->m_pDrawHead;
 		while (pParticle)
 		{
-			diag =  1.414213562373*pParticle->m_Size;
-			diagD2 = 0.5*diag;
+			diag =  1.414213562373f*pParticle->m_Size;
+			diagD2 = 0.5f*diag;
 
 			bounds.m_vMin.x = pParticle->ah.ih.m_vPos.x - diagD2;
 			bounds.m_vMax.x = pParticle->ah.ih.m_vPos.x + diagD2;
@@ -2015,7 +2015,7 @@ void CParticle__Advance(CParticle *pThis)
 	if (pThis->m_pEffect->m_FpsVelThreshold)
 		pThis->m_FPS = pThis->m_pEffect->m_FPS * min(1, CVector3__Magnitude(&pThis->ah.m_vVelocity) / SF2FLOAT(pThis->m_pEffect->m_FpsVelThreshold));
 
-	pThis->m_cFramePos += frame_increment*pThis->m_FPS*(1.0/FRAME_FPS)*particle_speed_scaler;
+	pThis->m_cFramePos += frame_increment*pThis->m_FPS*(1.0f/FRAME_FPS)*particle_speed_scaler;
 
 	if (pThis->m_pEffect->m_dwFlags & PARTICLE_BEHAVIOR_SCALELINEAR)
 	{
@@ -2045,7 +2045,7 @@ void CParticle__Advance(CParticle *pThis)
 
 	// don't do collision if particle has come to rest
 	if (		((pThis->m_CI.GravityAcceleration == 0) || ((pThis->ah.ih.m_vPos.y == 0) && (pThis->m_CI.GravityAcceleration < 0)))
-			&& (CVector3__MagnitudeSquared(&pThis->ah.m_vVelocity) < 0.001) )
+			&& (CVector3__MagnitudeSquared(&pThis->ah.m_vVelocity) < 0.001f) )
 	{
 		return;
 	}
@@ -2549,7 +2549,7 @@ void CParticle__CalculateOrientationMatrix(CParticle *pThis,
 				ground = CGameRegion__GetGroundHeight(pThis->ah.ih.m_pCurrentRegion, vPos.x, vPos.z);
 				if (pThis->m_pEffect->m_dwFlags & PARTICLE_BEHAVIOR_INTERSECTION)
 				{
-					if (vPos.y < (ground + 0.1*SCALING_FACTOR))
+					if (vPos.y < (ground + 0.1f*SCALING_FACTOR))
 					{
 						vPos.y = ground;
 
@@ -2692,9 +2692,9 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 		cAnimFrame = pThis->m_cFramePos;
 		cUseFrame[0] = (int) cAnimFrame;
 
-		advanceAmount = frame_increment*pThis->m_FPS*(1.0/FRAME_FPS)*particle_speed_scaler;
+		advanceAmount = frame_increment*pThis->m_FPS*(1.0f/FRAME_FPS)*particle_speed_scaler;
 		crossfade =		((pThis->m_pEffect->m_dwFlags & PARTICLE_BEHAVIOR_CROSSFADE) || CTurokMovement.SpiritualTime)
-						&& ((advanceAmount + 0.01) < frame_increment);
+						&& ((advanceAmount + 0.01f) < frame_increment);
 		if (crossfade)
 		{
 			nUseFrames = 2;
@@ -2897,7 +2897,7 @@ void CParticle__Draw(CParticle *pThis, Gfx **ppDLP, CCartCache *pCache)
 	if (crossfade)
 	{
 /*
-		totalSprite = alpha/255.0;
+		totalSprite = alpha/255.0f;
 
 
 		fTemp = totalSprite*fraction;

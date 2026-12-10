@@ -585,7 +585,7 @@ void BOSS_Initialise(CGameObjectInstance *pThis, INT32 nObjectType)
 	pBoss->m_AnimPastEnd = FALSE ;
 	pBoss->m_LastPercentageHealth = 100 ;
 	pBoss->m_PercentageHealth = 100 ;
-	pBoss->m_AnimSpeed = 2.0 ;
+	pBoss->m_AnimSpeed = 2.0f ;
 
 	pThis->m_pCalculateOrientation = (void *)BOSS_CalculateOrientation ;
 	pBoss->m_RotX = 0 ;
@@ -689,7 +689,7 @@ void BOSS_UpdateAnimation(CGameObjectInstance *pThis)
 		pBoss->m_AnimPastEnd = FALSE ;
 
 
-	EndFrame = (pThis->m_asCurrent.m_nFrames * 0.8) ;
+	EndFrame = (pThis->m_asCurrent.m_nFrames * 0.8f) ;
 	if ((!pBoss->m_AnimPastEnd) && (pThis->m_asCurrent.m_cFrame >= EndFrame))
 	{
 		pBoss->m_AnimPastEnd = TRUE ;
@@ -765,7 +765,7 @@ void BOSS_UpdateSounds(CGameObjectInstance *pThis)
 				// Start water sound
 				CVector3__Set(&vWater,0,0,0) ;
 				CScene__DoSoundEffect(&GetApp()->m_Scene,
-											 SOUND_GYSER_SPOUTING, 0.0,
+											 SOUND_GYSER_SPOUTING, 0.0f,
 //											 SOUND_WATERFALL_RUSH, 0.0,
 											 (void *)pThis, &vWater, 0) ;
 
@@ -848,7 +848,7 @@ void BOSS_Update(CGameObjectInstance *pThis)
 	else
 	{
 		Mag = 1 ;
-		pBoss->m_Speed = 0.0 ;
+		pBoss->m_Speed = 0.0f ;
 	}
 
 	pBoss->m_LastDir.x = pBoss->m_LastVel.x / Mag ;
@@ -935,7 +935,7 @@ void BOSS_DoNodeDamage(CGameObjectInstance *pThis, INT32 Node)
 	// Set off explosion
 	AI_Event_Dispatcher(&pThis->ah.ih, &pThis->ah.ih,
 							  AI_SEVENT_GENERIC224, AI_SPECIES_ALL,
-							  vWorld, 1.0) ;
+							  vWorld, 1.0f) ;
 }
 
 
@@ -1753,7 +1753,7 @@ void CShield__Update(CShield *pThis)
 			break ;
 
 		case SHIELD_FADE_IN_MODE:
-			pThis->m_Alpha += (1.0 / SECONDS_TO_FRAMES(0.5)) * frame_increment ;
+			pThis->m_Alpha += (1.0f / SECONDS_TO_FRAMES(0.5f)) * frame_increment ;
 			if (pThis->m_Alpha >= 1)
 			{
 				pThis->m_Alpha = 1 ;
@@ -1777,7 +1777,7 @@ void CShield__Update(CShield *pThis)
 				AI_DoSound(&pThis->m_pOwner->ah.ih, SOUND_GENERIC_189, 1, 0) ;
 			}
 
-			pThis->m_Alpha -= (1.0 / SECONDS_TO_FRAMES(0.5)) * frame_increment ;
+			pThis->m_Alpha -= (1.0f / SECONDS_TO_FRAMES(0.5f)) * frame_increment ;
 			if (pThis->m_Alpha <= 0)
 			{
 				pThis->m_Mode = SHIELD_OFF_MODE ;
@@ -1809,13 +1809,13 @@ void CShield__Update(CShield *pThis)
 			pParticle->m_dwFlags |= PARTICLE_PERMANENT ;
 
 			vPos = pThis->m_pOwner->ah.ih.m_vPos ;
-			vPos.y += (2.5*SCALING_FACTOR) + pThis->m_pOwner->ah.ih.m_CollisionHeightOffset ;
+			vPos.y += (2.5f*SCALING_FACTOR) + pThis->m_pOwner->ah.ih.m_CollisionHeightOffset ;
 			pParticle->ah.ih.m_vPos = vPos ;
 
 			pParticle->m_cFrame = 0 ;
 			pParticle->m_nFrames = 999 ;
 
-			pParticle->m_RotationInc = 0.3 + (0.2 * sin(ANGLE_DTOR(game_frame_number*2))) ;
+			pParticle->m_RotationInc = 0.3f + (0.2f * sin(ANGLE_DTOR(game_frame_number*2))) ;
 
 			pParticle->m_Size = (15*SCALING_FACTOR) +
 									  (2*SCALING_FACTOR * sin(ANGLE_DTOR(game_frame_number*16))) ;
