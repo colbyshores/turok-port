@@ -42,15 +42,16 @@ write and update the existing note instead of duplicating it.
 - hand speckle "3DS-only layout dependent" (docs/phase2-followups f92443e) is superseded by the capture fix; docs may need a correction note
 - Unmerged branch perf/p4-50-mpcache: covered in ledger only
 
-### Vault hygiene (owner decision pending: merge or leave)
+### Vault hygiene (owner 2026-12-10: merge each pair into the better-named note, turn the other into a one-line pointer, never delete)
 
 - About 20 duplicate pairs in `10-projects/turok/findings/`: `gbi-free-3ds6-*` vs `3ds6-*`, `gbi-free-p1/p2/p3-*`
   vs `p1/p2/p3-*`, `gbi-free-native-fog-and-uv-units` vs `native-fog-and-uv-units`, `gbi-free-hal-skeleton` vs
   `progress-hal-skeleton-*`, plus same-topic twins with longer names (`3ds6-no-single-stage-owns-the-band-*`,
   `3ds6-the-twin-bands-*`, `p1-map-worst-pixel-*`, `3ds6-band-owner-const-lane-*`,
   `3ds-frame-locked-capture-holds-frame-n-or-n-minus-1` (symptom) vs `3ds-frame-capture-read-the-swapped-back-buffer` (cause)).
-- One contradicting pair: `gbi-free-3ds6-behind-camera-fog-rule-refuted` vs
-  `3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog`; reconcile before merging.
+- DONE 2026-12-10: the "contradicting" pair was one finding (iter 165) written twice; the rule is real, the
+  prediction was refuted. Canonical: `3ds6-the-behind-camera-fog-rule-is-real-and-the-band-is-not-fog`; the
+  `gbi-free-…-refuted` note is now a pointer.
 - DONE 2026-12-10: `10-projects/turok/README.md` repo path corrected and the December notes linked.
 
 ### Owner calls raised by the sweep (not vault work; listed so they are not lost)
