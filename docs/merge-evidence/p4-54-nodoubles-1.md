@@ -80,3 +80,19 @@ audiocfx, loadsave, tengine, pause, onscrn, options, unicol, map, scene/camera l
 promotions), simppool, cheats, aidoor, crdcam, pickup, train, hedtrack, control, regicol (.c); port
 TUs tgfx_c3d, tgfx_common, config, audio; local `#define`s in other .c files. Remaining `.f64` is
 largely newlib (_dtoa_r, _strtod_l, sinf/cosf internals), libaudio _getRate and tgfx_native_init.
+
+## Old 3DS appliance (2026-12-10, draw distance 2, timedemo, base = master 2306a47)
+
+Soak: 10 min attract and a death run, both SOAK_OK. Standing player (fake input 0), two repeats at 8491:
+game 37.7 / 37.6 ms (base) vs 38.1 / 38.0 ms (new); total 72.3 / 70.6 vs 68.9 / 69.0; draws 348 vs 350.
+4002 standing: game 35.3 vs 35.6, total 54.3 vs 54.4. One first 8491 run read 41.3 ms game (not
+reproduced). No speed gain: this is a policy cleanup, not an optimisation. (Moving-player A/Bs are not
+comparable because the simulation drifts.)
+
+## Look-check, warp 8491 standing
+
+Enemy timing drifts, so same-numbered frames differ. Host frames 590-620 on this branch show a pale
+vertical beam with a robot inside it (read as an enemy teleport-in); master did not show a column in the
+sampled frames, but frame 1360 shows the same cream effect filling the screen. Judged to be the same
+game effect at a different time. This is a still-frame judgement, not a proof; bisect these per-file
+commits if enemy beams look wrong in play.
