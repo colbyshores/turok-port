@@ -1553,8 +1553,8 @@ int tgfx_native_mesh_selected(TGfxMesh m)
  *          the box's largest coordinates): PICA evaluates the MP in f24 with truncated uniforms, so a
  *          box float32 puts barely outside could still reach an edge pixel there. A margin only culls
  *          less, so both backends use it. x is left out when something moves x after the MP: the X
- *          aspect adjustment (identity in play) and, on the 3DS, the stereo shear (the slider is
- *          sampled before the frame is built); a 3DS warp zoom below 1 widens x and y.
+ *          aspect adjustment (identity in play) and, on the 3DS, the stereo shear, whose x planes
+ *          turok_native_stereo_x_culled tests per eye at replay; a 3DS warp zoom below 1 widens x and y.
  *   near   the backends' own BEHIND drop (tgfx_mesh_near_state, z + w*(1+GB) < 0). A box that is only
  *          behind the near plane is confirmed with that same function, so the decision is theirs.
  * There is no far plane: the PC GL context runs with GL_DEPTH_CLAMP (gfx_opengl.cpp), so a mesh beyond
@@ -1631,6 +1631,66 @@ static int turok_native_mesh_culled(TGfxMesh m, const float *mp, const TGfxDrawS
     if (planes == SCULL_NEAR) return tgfx_mesh_near_state(m, mp) == TGFX_NEAR_BEHIND;
     return 1;
 }
+
+#if defined(PLATFORM_3DS)
+/* The x planes under the stereo shear, for a mesh record the stage-time test kept. Each eye's panel x
+ * is out.y = -x + s*(A*z' + B*w) (buildTransform row 1, s = -1 left / +1 right, z' = (z - w)/2 the
+ * PICA depth remap c3d_native_mvp folds in), so eye s sees the box only if u = x - s*(A*z' + B*w)
+ * stays within -w..w. The record is culled when every corner is outside one x plane for the left eye
+ * and outside one x plane for the right eye. A, B come from gfx_citro3d_eye_shear at replay: the
+ * options menu can change the shear after the world is staged (UpdatePause runs late in the build),
+ * and no game code runs between the replay and gfx_citro3d_end_frame. A warp zoom of 1 or more only
+ * scales x, so the test holds for it. The margin bounds PICA's f24 MVP and the right eye's added
+ * delta (2*A*z' + 2*B*w) as the stage-time test does. */
+static int turok_native_stereo_x_culled(const TGfxNativeDraw *d)
+{
+    extern int g_cfg_sectcull;
+    extern float g_turok_warp_zoom;
+    extern int gfx_citro3d_eye_shear(float *a, float *b);
+    const float *mp = d->mp;
+    float mn[3], mx[3], sa, sb, ex;
+    unsigned pl = SCULL_XN | SCULL_XP, pr = SCULL_XN | SCULL_XP;
+    int c, nv;
+
+    if (!g_cfg_sectcull || !gfx_citro3d_eye_shear(&sa, &sb) || g_turok_warp_zoom < 1.0f) return 0;
+    {
+        const float rat = (d->st_arat != 0.0f) ? d->st_arat : 1.0f;
+        if (!d->st_afb && (d->st_ao != 0.0f || d->st_asc != rat)) return 0;
+    }
+    nv = tgfx_mesh_bounds(d->mesh, mn, mx);
+    if (nv <= 0 || (g_cfg_sectcull == 2 && nv <= 24)) return 0;
+    {
+        const float ax = SCULL_ABSMAX(mn[0], mx[0]), ay = SCULL_ABSMAX(mn[1], mx[1]);
+        const float az = SCULL_ABSMAX(mn[2], mx[2]);
+        const float bx = ax * SCULL_ABS(mp[0]) + ay * SCULL_ABS(mp[4]) + az * SCULL_ABS(mp[8])
+                       + SCULL_ABS(mp[12]);
+        const float bz = ax * SCULL_ABS(mp[2]) + ay * SCULL_ABS(mp[6]) + az * SCULL_ABS(mp[10])
+                       + SCULL_ABS(mp[14]);
+        const float bw = ax * SCULL_ABS(mp[3]) + ay * SCULL_ABS(mp[7]) + az * SCULL_ABS(mp[11])
+                       + SCULL_ABS(mp[15]);
+        ex = (bx + bw + SCULL_ABS(sa) * (bz + bw) + 2.0f * SCULL_ABS(sb) * bw) * (1.0f / 8192.0f);
+    }
+    /* @vfp-exempt R3 — clip-space plane tests are float compares by nature; <= 8 corners x 4 per drawn
+     * mesh record while stereo is on, early exit once an eye has no plane left. measured n/a (the Old
+     * 3DS A/B is listed in docs/merge-evidence/p3-cull2.md). Verified 2026-12-10. */
+    for (c = 0; c < 8; c++) {
+        const float x = (c & 1) ? mx[0] : mn[0], y = (c & 2) ? mx[1] : mn[1], z = (c & 4) ? mx[2] : mn[2];
+        const float cx = x * mp[0] + y * mp[4] + z * mp[8]  + mp[12];
+        const float cz = x * mp[2] + y * mp[6] + z * mp[10] + mp[14];
+        const float cw = x * mp[3] + y * mp[7] + z * mp[11] + mp[15];
+        const float sh = sa * (0.5f * (cz - cw)) + sb * cw;
+        const float ul = cx + sh, ur = cx - sh;
+        unsigned ol = 0, orr = 0;
+        if (ul + cw < -ex) ol |= SCULL_XN;
+        if (ul - cw >  ex) ol |= SCULL_XP;
+        if (ur + cw < -ex) orr |= SCULL_XN;
+        if (ur - cw >  ex) orr |= SCULL_XP;
+        pl &= ol; pr &= orr;
+        if (!pl || !pr) return 0;
+    }
+    return 1;
+}
+#endif
 
 static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st)
 {
@@ -1803,6 +1863,11 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         mp = s_native_draws[idx - 1].mp;
     }
     if (idx == 0 || idx > s_native_count) return;
+#if defined(PLATFORM_3DS)
+    if (s_native_draws[idx - 1].kind == TGFX_STAGE_DRAW && s_native_draws[idx - 1].mesh != TGFX_NULL
+        && turok_native_stereo_x_culled(&s_native_draws[idx - 1]))
+        s_native_draws[idx - 1].kind = TGFX_STAGE_CULLED;
+#endif
     /* A culled record is skipped unless it ends the batch (see the section cull's note). */
     if (s_native_draws[idx - 1].kind == TGFX_STAGE_CULLED && idx != s_native_count) return;
     rng_parse();

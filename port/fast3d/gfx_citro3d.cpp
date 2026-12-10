@@ -141,6 +141,16 @@ extern "C" void turok3dsRefreshStereo(void) {
     sEyeSwap = g_cfg_stereo_swap ? 1.0f : -1.0f;   // 0 (default) = corrected depth; 1 = old inverted
 }
 
+// The right eye's shear terms as buildTransform writes them into row 1 (z and w, before the warp zoom),
+// for the section cull; the left eye's are their negation. Returns 0 when this frame renders mono.
+extern "C" int gfx_citro3d_eye_shear(float *dz, float *dw) {
+    const float level = gfx3dsStereoLevel();
+    if (!(gfx3dsStereoActive() && level > 0.0f)) return 0;
+    *dz = sEyeSwap * sShearZ * level;
+    *dw = sEyeSwap * sShearW * level;
+    return 1;
+}
+
 // Top screen target is the portrait framebuffer: 240 wide x 400 tall.
 #define TOP_W 240
 #define TOP_H 400
