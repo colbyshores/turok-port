@@ -983,13 +983,15 @@ void turok_native_publish_lights(void)
         col[ndir][1] = s_nat_light[ndir][1];
         col[ndir][2] = s_nat_light[ndir][2];
     }
-    tgfx_native_set_lights(n, &coeff[0][0], &col[0][0]);
-    /* The lookat axes: the interpreter's own expression (calculate_normal_dir on each axis). */
-    if (s_nat_lookat_enabled) {
-        tgfx_native_set_lookat(1, s_nat_lookat_coeff);
-    } else {
-        tgfx_native_set_lookat(0, NULL);
-    }
+    /* ★ NO BACKEND WRITE HERE (perf item 2A). Every staged record snapshots what this publishes and
+     * `tgfx_native_replay` hands those values to `tgfx_native_set_lights`/`set_lookat` before it
+     * submits the draw, so a stage-time backend write is the same conversion twice. Nothing reads
+     * the backend's light state between stage and replay: the only draws submitted there are the
+     * replayed ones (each applies its own record first), `tgfx_get_published_state` is called only
+     * from that same point in the replay, and the two non-staged fills (`tgfx_2d_fill` on each arm)
+     * carry no LIGHTING/TEXGEN flag, so the shader's `u_lit`/`u_texgen` gates never look at them.
+     * What MUST stay here is the coefficient cache above and its timing: it is keyed to the modelview
+     * at the last invalidation, so skipping this call would change which draws get fresh coefficients. */
     /* Keep the published values for the oracle. */
     s_nat_pub_n = n;
     memcpy(s_nat_pub_coeff, coeff, sizeof coeff);
@@ -1077,12 +1079,12 @@ typedef struct {
     float    st_ao, st_asc, st_arat; int st_afb;
     /* Lights published at STAGE time (DL=0): the coefficient cache applied to the
      * build-time modelview stack, snapshotted. Replay must not recompute from the
-     * final stack — per-object (glare) lights would shade with the wrong matrix. */
-    int      lit_n, la_en;
-    float    lit_coeff[TUROK_NATIVE_MAX_LIGHTS][3];
-    uint8_t  lit_col[TUROK_NATIVE_MAX_LIGHTS][3];
-    float    la_coeff[2][3];
+     * final stack — per-object (glare) lights would shade with the wrong matrix.
+     * The block itself lives in the side pool below; this names it. */
+    uint32_t lit_i;
 } TGfxNativeDraw;
+_Static_assert(sizeof(TGfxNativeDraw) == 164,
+               "staging record: 164 B with the light block in the side pool (perf item 2B)");
 
 /* Frame-owned explicit state. tengine calls frame_init() with the frame's initial RSP state
  * (rspinit_dl: G_ZBUFFER, 1-cycle) and mirrors every frame-level feed it drives (fog, cycle,
@@ -1193,16 +1195,91 @@ static void turok_native_fill_state(TGfxNativeDraw *d, const TGfxDrawState *st)
     d->st_ao = st->ao; d->st_asc = st->asc; d->st_arat = st->arat; d->st_afb = st->afb;
 }
 
-/* Publish (advancing the coefficient cache exactly as the marker would) and snapshot what was
+/* The light block a staged draw is drawn with, kept OUT of the record (perf item 2B). Consecutive
+ * records repeat it almost always (light colours identical in ~100% of consecutive pairs, light +
+ * lookat coefficients in 29-54%), so the record carries an index and the pool keeps one entry per
+ * CHANGE. Entry 0 is the all-zero set: a zero-initialised record (the S4 depth-clear op) names it,
+ * so that op replays `set_lights(0)`/`set_lookat(0)` exactly as when the block was inline. The pool
+ * is frame-scoped like the staging list and rewinds with it (PD failure-catalogue #7, the same rule
+ * as s_dynpool).
+ * ★ THE INVARIANT: an entry a live record names is never rewritten. Interning only ever APPENDS at
+ * `s_lightn` (a match reuses the last entry, it does not overwrite it), and the rewind never truncates
+ * below the highest index a kept record names — so a read through a record yields the same bytes for
+ * the whole frame, which is what makes the STAGEHASH oracle read by value the way the old embedded
+ * block did. A record's index is NOT monotonic along the list: the S4 depth-clear op is a zeroed
+ * record and names entry 0 in the middle of a run of high indices, and after a mid-frame rewind the
+ * next intern appends where the truncation left the pool, so a later record can name a LOWER entry
+ * than an earlier one. The rewind therefore scans every kept record, not just the last. */
+typedef struct {
+    int      lit_n, la_en;
+    float    lit_coeff[TUROK_NATIVE_MAX_LIGHTS][3];
+    uint8_t  lit_col[TUROK_NATIVE_MAX_LIGHTS][3];
+    float    la_coeff[2][3];
+} TGfxLightSet;
+#define TGFX_LIGHT_NONE     0xFFFFFFFFu  /* a culled record carries no lights: replay never reads it */
+#define TGFX_LIGHT_POOL_MAX 65535        /* one entry per staged draw (TGFX_NATIVE_MAX_DRAWS) + entry 0 */
+
+static TGfxLightSet *s_lightpool;
+static int           s_lightn, s_lightcap;
+static const TGfxLightSet s_light_zero;   /* all-zero set: the DEFINED read for a record naming no live entry */
+
+/* Every read of a record's light block goes through here, so a record that names a truncated or
+ * absent entry reads zeros instead of whatever the realloc'd pool happens to hold there. With the
+ * rewind's high-water rule it cannot happen; it stays total so that it never can. */
+static const TGfxLightSet *turok_native_record_lights(const TGfxNativeDraw *d)
+{
+    return (d->lit_i < (uint32_t) s_lightn) ? &s_lightpool[d->lit_i] : &s_light_zero;
+}
+
+/* Room for one more entry, and entry 0 in place before any record can name it. Every staging entry
+ * point calls this next to native_draws_ensure, so a stage either gets both or fails both. */
+static int turok_native_light_room(void)
+{
+    int nc;
+    TGfxLightSet *np;
+    if (!s_lightpool) {
+        np = (TGfxLightSet *) malloc(2 * sizeof *np);
+        if (!np) return 0;
+        memset(np, 0, 2 * sizeof *np);
+        s_lightpool = np; s_lightcap = 2; s_lightn = 1;
+        return 1;
+    }
+    if (s_lightn + 1 <= s_lightcap) return 1;
+    if (s_lightcap >= TGFX_LIGHT_POOL_MAX) return 0;
+    nc = s_lightcap * 2;
+    if (nc < s_lightn + 1) nc = s_lightn + 1;
+    if (nc > TGFX_LIGHT_POOL_MAX) nc = TGFX_LIGHT_POOL_MAX;
+    np = (TGfxLightSet *) realloc(s_lightpool, (size_t) nc * sizeof *np);
+    if (!np) return 0;
+    s_lightpool = np; s_lightcap = nc;
+    return 1;
+}
+
+/* Intern the published light set: reuse the last entry when nothing changed (the common case),
+ * otherwise append. Requires turok_native_light_room() to have succeeded for this record. */
+static void turok_native_light_intern(TGfxNativeDraw *d)
+{
+    TGfxLightSet *e = &s_lightpool[s_lightn - 1];
+    if (e->lit_n != s_nat_pub_n || e->la_en != s_nat_pub_lookat_enabled ||
+        memcmp(e->lit_coeff, s_nat_pub_coeff, sizeof e->lit_coeff) ||
+        memcmp(e->lit_col,   s_nat_pub_col,   sizeof e->lit_col) ||
+        memcmp(e->la_coeff,  s_nat_pub_lookat, sizeof e->la_coeff)) {
+        e = &s_lightpool[s_lightn++];
+        e->lit_n = s_nat_pub_n;
+        e->la_en = s_nat_pub_lookat_enabled;
+        memcpy(e->lit_coeff, s_nat_pub_coeff, sizeof e->lit_coeff);
+        memcpy(e->lit_col,   s_nat_pub_col,   sizeof e->lit_col);
+        memcpy(e->la_coeff,  s_nat_pub_lookat, sizeof e->la_coeff);
+    }
+    d->lit_i = (uint32_t) (s_lightn - 1);
+}
+
+/* Publish (advancing the coefficient cache exactly as the marker would) and intern what was
  * published, so replay draws with THIS draw's lights. Skipping it would drift the cache timing. */
 static void turok_native_capture_lights(TGfxNativeDraw *d)
 {
     turok_native_publish_lights();
-    d->lit_n = s_nat_pub_n;
-    memcpy(d->lit_coeff, s_nat_pub_coeff, sizeof d->lit_coeff);
-    memcpy(d->lit_col, s_nat_pub_col, sizeof d->lit_col);
-    d->la_en = s_nat_pub_lookat_enabled;
-    memcpy(d->la_coeff, s_nat_pub_lookat, sizeof d->la_coeff);
+    turok_native_light_intern(d);
 }
 
 static void turok_native_capture_state(TGfxNativeDraw *d, const TGfxDrawState *st)
@@ -1427,6 +1504,7 @@ static uint64_t stagehash_range(uint32_t from)
     uint32_t i; int j, k;
     for (i = from; i < s_native_count; i++) {
         const TGfxNativeDraw *d = &s_native_draws[i];
+        const TGfxLightSet *L;
         h = sh_u(h, d->mesh, 4);
         h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
         h = sh_u(h, d->mat.key.flags, 4);
@@ -1448,13 +1526,14 @@ static uint64_t stagehash_range(uint32_t from)
         h = sh_f(h, d->st_ao); h = sh_f(h, d->st_asc); h = sh_f(h, d->st_arat);
         h = sh_u(h, (uint32_t) d->st_afb, 4);
         if (d->kind == TGFX_STAGE_CULLED) continue;   /* a culled record carries no lights */
-        h = sh_u(h, (uint32_t) d->lit_n, 4); h = sh_u(h, (uint32_t) d->la_en, 4);
+        L = turok_native_record_lights(d);
+        h = sh_u(h, (uint32_t) L->lit_n, 4); h = sh_u(h, (uint32_t) L->la_en, 4);
         for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
-            for (k = 0; k < 3; k++) h = sh_f(h, d->lit_coeff[j][k]);
+            for (k = 0; k < 3; k++) h = sh_f(h, L->lit_coeff[j][k]);
         for (j = 0; j < TUROK_NATIVE_MAX_LIGHTS; j++)
-            for (k = 0; k < 3; k++) h = sh_u(h, d->lit_col[j][k], 1);
+            for (k = 0; k < 3; k++) h = sh_u(h, L->lit_col[j][k], 1);
         for (j = 0; j < 2; j++)
-            for (k = 0; k < 3; k++) h = sh_f(h, d->la_coeff[j][k]);
+            for (k = 0; k < 3; k++) h = sh_f(h, L->la_coeff[j][k]);
     }
     for (j = (from ? s_dynn : 0); j < s_dynn; j++) {
         const TGfxVtxDyn *v = &s_dynpool[j];
@@ -1467,7 +1546,35 @@ static uint64_t stagehash_range(uint32_t from)
 static uint64_t stagehash_frame(void) { return stagehash_range(0); }
 /* WORLD-RETAIN check mode: hash of the records staged since `from`; rewind drops them again. */
 uint64_t tgfx_native_stagehash_since(uint32_t from) { return stagehash_range(from); }
-void tgfx_native_staged_rewind(uint32_t n) { if (n < s_native_count) s_native_count = n; }
+static unsigned s_light_trips;            /* tripwire reports printed, capped like the other check instruments */
+void tgfx_native_staged_rewind(uint32_t n)
+{
+    uint32_t k, hi = 0;
+    int found = 0;
+    if (n >= s_native_count) return;
+    s_native_count = n;
+    /* The pool rewinds with the list, down to one past the HIGHEST index any kept record names.
+     * There is no shortcut (see the invariant above): a depth-clear record names entry 0 between
+     * high indices, and after a rewind the next intern appends where the truncation left the pool,
+     * so the newest record is not the highest one. Truncating below a live index lets the next
+     * intern overwrite an entry an earlier kept draw still names, and that draw then replays with
+     * another draw's lights. Rewind only runs in the host replay-vs-slow-path check modes, so the
+     * full scan costs nothing where it runs. */
+    for (k = 0; k < n; k++)
+        if (s_native_draws[k].lit_i != TGFX_LIGHT_NONE &&
+            (!found || s_native_draws[k].lit_i > hi)) { hi = s_native_draws[k].lit_i; found = 1; }
+    s_lightn = found ? (int) hi + 1 : 1;
+    /* Tripwire, not a second opinion on `hi`: if this reconstruction is ever broken again the check
+     * modes print their MISMATCH token instead of quietly rendering a frame with wrong lights. */
+    for (k = 0; k < n; k++) {
+        uint32_t i = s_native_draws[k].lit_i;
+        if (i == TGFX_LIGHT_NONE || i < (uint32_t) s_lightn) continue;
+        if (s_light_trips++ < 8)
+            fprintf(stderr, "[lightpool] MISMATCH kept record %u names entry %u, pool holds %d\n",
+                    k, i, s_lightn);
+        if ((int) i < s_lightcap) s_lightn = (int) i + 1;   /* keep the kept records' reads in bounds */
+    }
+}
 #endif
 
 /* WORLD-RETAIN: read back a staged mesh draw (its mesh and material are all a replay needs). */
@@ -1513,6 +1620,7 @@ void tgfx_native_end_frame(void)
     s_native_count = 0;
     s_replay_watermark = 0;     /* DL=0 finale: the next frame's tasks replay from draw 1 */
     s_dynn = 0;                 /* the dynamic vertex pool rewinds with the staging list */
+    s_lightn = 1;               /* so does the light pool, down to entry 0 (the zero set it starts with) */
     /* S4: the recorded frame-clear intent covers exactly the frame just replayed (both eyes on
      * 3DS). Dropping it here — not at start-of-frame — is the same rule as the staging rewind
      * (PD failure-catalogue #7): the build of the NEXT frame happens before its present. */
@@ -1707,6 +1815,7 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     if (m == TGFX_NULL || mat == NULL || st == NULL) return 0;
     if (!tgfx_native_mesh_selected(m)) return 0;
     if (!native_draws_ensure((int) s_native_count + 1)) return 0;
+    if (!turok_native_light_room()) return 0;
     d = &s_native_draws[s_native_count];
     d->mesh = m;
     d->mat  = *mat;
@@ -1718,6 +1827,7 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     turok_native_mtx_get_mp(d->mp);
     if (turok_native_mesh_culled(m, d->mp, st)) {
         d->kind = TGFX_STAGE_CULLED;
+        d->lit_i = TGFX_LIGHT_NONE;
         turok_native_fill_state(d, st);
         turok_native_publish_lights();
     } else {
@@ -1746,6 +1856,7 @@ static uint32_t turok_native_stage_dyn_impl(const TGfxVtxDyn *v, int nv, const T
     if (prim == TGFX_PRIM_LINES) { if (nv < 2) return 0; }
     else if (nv < 3) return 0;
     if (!native_draws_ensure((int) s_native_count + 1)) return 0;
+    if (!turok_native_light_room()) return 0;
     if (s_dynn + nv > s_dyncap) {
         int nc = (s_dynn + nv) * 2;
         TGfxVtxDyn *nd = (TGfxVtxDyn *) realloc(s_dynpool, (size_t) nc * sizeof(*nd));
@@ -1783,6 +1894,7 @@ uint32_t tgfx_native_stage_depth_clear(void)
 {
     TGfxNativeDraw *d;
     if (!native_draws_ensure((int) s_native_count + 1)) return 0;
+    if (!turok_native_light_room()) return 0;   /* the zeroed record names pool entry 0 */
     d = &s_native_draws[s_native_count];
     memset(d, 0, sizeof *d);
     d->mesh = TGFX_NULL;
@@ -1886,17 +1998,12 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
      * Suppress ALL GPU-side work here — state apply, texture bind/upload, VBO fill,
      * C3D draws — while staging, state records and the game sim keep running. */
     { extern int g_cfg_renderstub; if (g_cfg_renderstub) return; }
-    /* ★ THE LIGHT STATE IS NOT PUBLISHED FROM THE RECORD. It is published by
-     * `turok_native_publish_lights()` at the S2 marker, from the native path's own light records
-     * and its own modelview — which is the RSP's timing, and the only timing that agrees with the
-     * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation,
-     * so a per-draw recomputation would NOT agree with it).
-     *
-     * An earlier version captured the light state INTO the staged record and published it here.
-     * That was dead code — and worse, an UNINITIALISED READ: the record's `lit_n` was never written,
-     * so the `lit_n > 0` test read whatever was in the static array (zero, because the array is
-     * zero-initialised and never written) and the block never ran. The vestigial fields and the
-     * read are removed rather than left to rot. (Found by the adversarial review.) */
+    /* ★ THE LIGHT STATE COMES FROM THE RECORD, and the record's copy was published at STAGE time by
+     * `turok_native_publish_lights()` — the RSP's timing, and the only timing that agrees with the
+     * interpreter (the coefficients are a CACHE, keyed to the modelview at the last invalidation, so
+     * a per-draw recomputation here would NOT agree with it). The publish no longer writes the
+     * backend itself (perf item 2A): this is the ONE place a staged draw's lights reach the backend,
+     * and the culled record that ends a batch deliberately sends none. */
     /* DL=0: no walk publishes at the marker, so the draw is drawn with the state captured
      * into its record at stage time (game sites fed the native copies in stream order). */
     if (idx >= 1 && idx <= s_native_count) {
@@ -1909,8 +2016,11 @@ void tgfx_native_replay(uint32_t idx, const float *mp_unused)
         tgfx_native_set_aspect(rd->st_ao, rd->st_asc, rd->st_arat, rd->st_afb);
         /* The last record of a batch, culled: its state outlives the batch; it has no lights. */
         if (rd->kind == TGFX_STAGE_CULLED) return;
-        tgfx_native_set_lights(rd->lit_n, &rd->lit_coeff[0][0], &rd->lit_col[0][0]);
-        tgfx_native_set_lookat(rd->la_en, rd->la_en ? rd->la_coeff : NULL);
+        {   /* the light block lives in the side pool, named by the record (perf item 2B) */
+            const TGfxLightSet *L = turok_native_record_lights(rd);
+            tgfx_native_set_lights(L->lit_n, &L->lit_coeff[0][0], &L->lit_col[0][0]);
+            tgfx_native_set_lookat(L->la_en, L->la_en ? L->la_coeff : NULL);
+        }
     }
     /* ★ THE NATIVE SIDE OF THE STATE ORACLE: what the native draw is drawn WITH. The
      * reference arm (interpreter at the marker + tools/state_trace_diff.py) was retired
