@@ -125,6 +125,117 @@ call reduction to that bucket gives ≈ 0.6 ms/frame modelled at that warp, plus
 share of `DrawSectionSlow`'s 2.7 ms for the ~11.5 deferred sections/frame. Treat 0.5–0.8 ms/frame as
 the modelled range at 8491 / fake 7 / dd2 and expect less at fake 0 (−5 % of calls). This is an
 instruction-count argument, not an appliance measurement.
+**Superseded by §4b**: this model ignored the texture-cache drop that a deferred replay also performed,
+which gave the saving back as re-decodes. The paired device A/B reading zero gain was that, not noise.
+
+## 4b. DEFECT found by the cross-commit validator — a deferred replay dropped the engine texture cache
+
+**The §4 numbers above were measured on the shipped-as-`6d08879` behaviour and the modelled saving in §4
+does not survive it.** The validator was right, and the mechanism explains the paired device A/B reading
+zero gain.
+
+### The code proof
+
+`turokSectNote` sets `n->textured = (ti != NULL)` **before** it branches on kind
+(`src/PR/tengine/geometry.c:1466`), and the deferred call site passes a non-NULL `ti` for any section that
+owns a texture set — `turokSectNote(pGameSect, defer ? 3 : 1, idx, ds.gf, m_rpTextureSet ? &textureInfo : NULL)`.
+So a kind-3 slot is `textured` even though kind 3 deliberately decoded nothing.
+
+`turokSectReplay` then runs, for every `textured` slot, unconditionally:
+
+```c
+if (s->textured)
+{
+    CCacheEntry__ResetAge(s->ce);
+    g->m_TextureLoader.m_pceTextureSet = s->ce;
+    CTextureLoader__InvalidateTextureCache();   /* ← fired on a slot that bound no texture */
+}
+```
+
+`CTextureLoader__InvalidateTextureCache` (`src/PR/tengine/textload.c:26`) nulls `rp_current_textureset`
+and `g_turok_native_tex`. A kind-3 slot replays on **every frame the section stays out of view**, and a
+frame at 8491 has 113–744 culled sections, so the engine's "current texture" cache was dropped hundreds
+of times per frame, and the next *visible* section sharing a texture set with the last real decode failed
+`loadBitmap`'s `rp_current_textureset != pThis->m_rpTextureSet` test and re-decoded.
+
+Measured, same binary, 600 frames, dd2 — the deferral as committed **raised** total drops above the
+pre-deferral baseline:
+
+| warp / input | drops, defer off (baseline) | drops, defer on (6d08879) |
+|---|---|---|
+| 8491 fake 7 | 136 700 | **137 916** (+1 216) |
+| 8491 fake 0 | 192 906 | 192 481 |
+| 4002 fake 7 | 193 538 | **193 805** (+267) |
+
+That is the whole answer to "LoadTexture calls fell 46 % on host and the device frame time did not move":
+the calls avoided were paid back as re-decodes forced by the drops.
+
+### The fix
+
+A replay that decodes nothing must not drop a cache it did not dirty. Scoped to kind 3, leaving kind-1
+replay behaviour byte-identical to the pre-deferral baseline:
+
+```c
+if (s->kind != 3 || turokSecInvalLegacy())
+    CTextureLoader__InvalidateTextureCache();
+else
+    SEC_COUNT(7);
+```
+
+`TUROK_P1INVAL=1` restores the old behaviour in the same binary for a layout-controlled A/B.
+
+**Why skipping it cannot change a pixel.** The drop is not what decides reuse — the cache's own hit
+condition is (`src/PR/tengine/textload.c:686`): `loadBitmap`/`loadPalette` require the same
+`rp_current_textureset` **and** the same bitmap index, both tile flags and the palette count, and the port
+then forces the decode unless `tgfx_tex_alive(g_turok_native_tex)` still resolves the published handle
+(the ownmat dim-0x0 guard). A stale-but-different set pointer misses; a freed handle misses. Leaving the
+cache alone after a replay that decoded nothing only preserves what the last real decode published — which
+is *closer* to the baseline, where a culled section ran `LoadTexture` and left the cache set to its own
+texture rather than cleared.
+
+`CCacheEntry__ResetAge` is kept: a culled section referenced its texture set in the baseline too (through
+`RequestTextureSet`), so pinning it is unchanged behaviour, and it keeps the slot's own residency check
+passing instead of falling back to the slow path every frame.
+
+### Re-verified after the fix
+
+Same gates, same binaries where comparable; new binary `/tmp/kilo/out_p1d/turok`.
+
+| gate | result |
+|---|---|
+| goldens vs baseline binary | **16/16 byte-identical** |
+| canon stagehash + statetrace, `TUROK_P1INVAL=1` vs `=0`, one binary | **IDENTICAL** on 7999, 2252, 4008, 2000, 4002, 8491 (393–397 frames; 11 970–183 169 trace lines). Raw (handle-valued) stagehash also **IDENTICAL** at 8491 over both 400 and 600 frames, even though the decode count differs by 8 — the decode path content-dedupes, so an avoided re-decode does not move a handle. |
+| canon stagehash + statetrace, `TUROK_P1DEFER=0` vs `=1` | **IDENTICAL** on the same six warps |
+| `SECT_CHECK` / `RETAIN_CHECK` / `P1VERIFY` | `mismatch=0` on all twelve census runs; 4002/fake7 `deferred=31325 deferred_noinval=23448`; turning 4002/fake12 `deferred=6412 deferred_noinval=21759`, retain `mismatch=0`, **0 divergences** |
+| turning captures (fake 12, 9 frames) | **9/9 byte-identical** |
+| `TUROK_FPS=120 TUROK_TICK_FPS=30` | renders, exit 0, distinct PNGs, warps 4002 and 8491 |
+| `gbi_census.sh` / `check_no_fast3d.sh` | **CLEAN** / **PASS** |
+| ARM build + align gate | builds clean (all `_Static_assert`s hold), `check_unaligned_stores: PASS`, packaging stops at the untracked `bannertool` as expected |
+
+### Work avoided, three arms (dd2, 600 frames, one binary)
+
+`defer=0` is the pre-deferral baseline, `defer=1 inval=1` is `6d08879`, `defer=1 inval=0` is the fix.
+
+| warp / input | LoadTexture calls | decodes | texture-cache drops | kind-3 drops skipped |
+|---|---|---|---|---|
+| 8491 fake 7 | 15016 → 8063 → **8063** | 7642 → 4793 → **4785** | 136700 → 137916 → **123028** (−14 888 vs 6d08879, −13 672 vs baseline) | 14 888 |
+| 8491 fake 0 | 51783 → 49062 → **49062** | 41284 → 39499 → **39492** | 192906 → 192481 → **155191** (−37 290, −37 715) | 37 290 |
+| 4002 fake 7 | 23438 → 12618 → **12618** | 15294 → 8510 → **8492** | 193538 → 193805 → **170071** (−23 734, −23 467) | 23 734 |
+| 4002 fake 0 | 100 → 58 → **58** | 77 → 43 → **43** | 61331 → 61320 → **56220** (−5 100, −5 111) | 5 100 |
+
+The accounting is exact: the drop reduction equals `deferred_noinval` in every row, so the fix removes
+exactly the deferred replays' drops and nothing else. Drops now sit **below** the pre-deferral baseline at
+every warp/input, and the preserved cache buys a few more avoided decodes (8, 7, 18, 0).
+
+Host wall-clock shows no signal (best of three at 8491/fake7: 0.952 s legacy vs 0.956 s fixed — inside
+noise), because the host decode is a cheap identity decode and the frame is GL-bound. The saving is in
+instructions the ARM11 does pay for: ~25 000–37 000 fewer cache drops per 600 frames and the re-decodes
+they were forcing.
+
+**Follow-up, not taken here:** the kind-1 replay drops the cache on every replay too (≈228 drops/frame at
+8491 in the baseline), and a kind-1 replay also decodes nothing. Changing it would alter pre-existing
+behaviour beyond this defect, so it is out of scope for a byte-identical fix — but it is the same argument
+and probably the larger win.
 
 ## 5. What is NOT proven
 
@@ -149,7 +260,11 @@ instruction-count argument, not an appliance measurement.
 
 * `TUROK_P1VERIFY` — hoisted-vs-in-stage cull divergence oracle (host), prints a zero line at exit.
 * `TUROK_P1DEFER=0` — disables the deferral in the same binary, for layout-controlled A/B.
+* `TUROK_P1INVAL=1` — restores the pre-fix behaviour where a deferred (kind 3) replay drops the engine
+  texture cache every frame, for a layout-controlled A/B of §4b.
 * `TUROK_STAGEHASH=canon` — hashes texture content instead of the handle, making the stagehash sound
   across runs where the decoded-texture set changes.
-* `[sectfast] ... deferred=N` — count of deferred captures.
-* `[texdec] LoadTexture calls=N decodes=M` (`TUROK_TEX_CENSUS`, host) — the decode load.
+* `[sectfast] ... deferred=N deferred_noinval=M` — deferred captures, and deferred replays that skipped
+  the texture-cache drop.
+* `[texdec] LoadTexture calls=N decodes=M invalidates=I` (`TUROK_TEX_CENSUS`, host) — the decode load and
+  how often the engine texture cache was dropped.

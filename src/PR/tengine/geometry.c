@@ -1436,7 +1436,7 @@ static SecSlot	s_sec_note;					/* what the slow path in flight produced */
 
 #if !defined(PLATFORM_3DS)
 static int		s_sec_mode = -1;			/* TUROK_SECT_CHECK: 1 = check every replay, 2 = counters */
-static unsigned	s_sec_n[7];					/* calls, hit, capture, staged hit, mismatch, miss, deferred captures */
+static unsigned	s_sec_n[8];					/* calls, hit, capture, staged hit, mismatch, miss, deferred captures, deferred replays that skipped the texture-cache drop */
 #define SEC_COUNT(i)	(s_sec_n[i]++)
 #else
 #define SEC_COUNT(i)	((void) 0)
@@ -1452,6 +1452,19 @@ static int turokSecDeferOn(void)
 	{
 		const char *e = getenv("TUROK_P1DEFER");
 		s_on = !(e && e[0] == '0');
+	}
+	return s_on;
+}
+
+/* TUROK_P1INVAL=1 restores the pre-fix behaviour — a DEFERRED (kind 3) replay drops the engine texture
+ * cache every frame, exactly as a kind 1 replay does — so the fix can be A/B'd in the same binary. */
+static int turokSecInvalLegacy(void)
+{
+	static int s_on = -1;
+	if (s_on < 0)
+	{
+		const char *e = getenv("TUROK_P1INVAL");
+		s_on = (e && e[0] == '1') ? 1 : 0;
 	}
 	return s_on;
 }
@@ -1541,7 +1554,29 @@ static int turokSectReplay(CGameSection *g, SecSlot *s)
 	{
 		CCacheEntry__ResetAge(s->ce);
 		g->m_TextureLoader.m_pceTextureSet = s->ce;
-		CTextureLoader__InvalidateTextureCache();
+		/* ★ A DEFERRED (kind 3) replay decodes nothing, so it must not drop the engine texture cache.
+		 * The drop (rp_current_textureset = NULL, g_turok_native_tex = TGFX_NULL) exists to stop a later
+		 * LoadTexture reusing a published handle that a replay may have made stale. A kind 3 replay
+		 * touches no texture and publishes nothing, so it cannot make the cache stale — and a culled
+		 * section replays every frame it stays off view (113–744 sections/frame at 8491), so the drop
+		 * fired hundreds of times per frame and forced the next VISIBLE section that shared a texture
+		 * set to re-decode what it had just decoded. That erased the deferral's own saving: LoadTexture
+		 * calls fell 46 % on host while the paired device frame time did not move.
+		 *
+		 * Skipping it is safe because the cache's own hit condition, not this drop, decides reuse:
+		 * textload.c compares rp_current_textureset against THIS loader's set plus the bitmap index,
+		 * both tile flags and the palette count, and then forces the decode unless tgfx_tex_alive()
+		 * still resolves the published handle. A stale-but-different set pointer misses; a freed handle
+		 * misses. Leaving the cache alone after a replay that decoded nothing therefore only preserves
+		 * what the last real decode published — which is closer to the pre-deferral baseline, where a
+		 * culled section ran LoadTexture and LEFT the cache set to its own texture rather than cleared.
+		 * ResetAge stays: a culled section referenced its texture set in the baseline too (through
+		 * RequestTextureSet), so pinning it is unchanged behaviour, and it keeps the slot's own
+		 * residency check above passing instead of falling back to the slow path every frame. */
+		if (s->kind != 3 || turokSecInvalLegacy())
+			CTextureLoader__InvalidateTextureCache();
+		else
+			SEC_COUNT(7);
 	}
 	current_combine_mode = s->cur_cc;
 	memcpy(s_turokSecPrim, s->prim, 4);
@@ -2281,8 +2316,8 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 #if !defined(PLATFORM_3DS)
 static void turokSectReport(void)
 {
-	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u deferred=%u\n",
-			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4], s_sec_n[6]);
+	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u deferred=%u deferred_noinval=%u\n",
+			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4], s_sec_n[6], s_sec_n[7]);
 }
 #endif
 

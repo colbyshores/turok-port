@@ -15,6 +15,13 @@
 // global variables
 ROMAddress	*rp_current_textureset = NULL;
 
+#ifdef PLATFORM_PORT
+/* TUROK_TEX_CENSUS: how many times the engine's "current texture" cache was dropped this run. The
+ * cache is a performance structure — dropping it costs a re-decode, never a pixel — so this counts the
+ * cost side. See s_texDecodes for what the drops bought. */
+static unsigned	s_texInvalidates;
+#endif
+
 // CTextureLoader implementation
 /////////////////////////////////////////////////////////////////////////////
 
@@ -25,6 +32,9 @@ void	CTextureLoader__Decompress(CTextureLoader *pThis, CCacheEntry **ppceTarget)
 
 void CTextureLoader__InvalidateTextureCache()
 {
+#ifdef PLATFORM_PORT
+	s_texInvalidates++;
+#endif
 	rp_current_textureset = NULL;
 #ifdef PLATFORM_PORT
 	/* GBI-free S2: the HAL's current native texture is derived from the same cache state;
@@ -633,7 +643,8 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
  * section cull (item 1) is meant to avoid; `calls` is the LoadTexture calls that remain. */
 static void turokTexDecodeReport(void)
 {
-	fprintf(stderr, "[texdec] LoadTexture calls=%u decodes=%u\n", s_texCalls, s_texDecodes);
+	fprintf(stderr, "[texdec] LoadTexture calls=%u decodes=%u invalidates=%u\n",
+			s_texCalls, s_texDecodes, s_texInvalidates);
 }
 #endif
 
