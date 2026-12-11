@@ -10380,7 +10380,7 @@ typedef struct TTurokDrawOp
 static TTurokDrawOp		s_rgDrawOps[TUROK_DODRAW_OP_MAX] ;
 static int				s_cDrawOps ;
 static BOOL				s_bDrawOpsFull ;
-static BOOL				s_bDrawReplay ;
+static BOOL				s_bInTwoPass ;
 #endif
 
 static void CGameObjectInstance__DoDrawWalk(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw,
@@ -10796,23 +10796,26 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 {
 #ifdef PLATFORM_PORT
 	/* Boss and swoosh objects publish composed node matrices to readers outside the walk
-	 * (boss.c, trex.c, the swoosh edge), so they keep the single-pass path. A re-entrant draw
-	 * during replay would clobber the op list, so nested draws go single-pass too. */
-	if (	(pThis->m_pBoss == NULL) && (pThis->m_ActiveSwooshes == 0) && !s_bDrawReplay
+	 * (boss.c, trex.c, the swoosh edge), so they keep the single-pass path. A draw that re-enters
+	 * DoDraw at any point in the two-pass window would clobber the op list, so nested draws go
+	 * single-pass for the whole window, not just for the replay. */
+	if (	(pThis->m_pBoss == NULL) && (pThis->m_ActiveSwooshes == 0) && !s_bInTwoPass
 		 && (CIndexedSet__GetBlockCount(pAnimDraw->pisNodes) * 2 <= TUROK_DODRAW_OP_MAX) )
 	{
 		s_cDrawOps = 0 ;
 		s_bDrawOpsFull = FALSE ;
+		s_bInTwoPass = TRUE ;
 
 		CGameObjectInstance__DoDrawWalk(pThis, pAnimDraw, nNode, mfParent, OnlyChild, DDRAW_PASS_POSE) ;
 
 		if (!s_bDrawOpsFull)
 		{
-			s_bDrawReplay = TRUE ;
 			CGameObjectInstance__DoDrawReplay(pThis, pAnimDraw) ;
-			s_bDrawReplay = FALSE ;
+			s_bInTwoPass = FALSE ;
 			return ;
 		}
+
+		s_bInTwoPass = FALSE ;
 	}
 #endif
 
