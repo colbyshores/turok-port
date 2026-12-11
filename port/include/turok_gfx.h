@@ -345,7 +345,9 @@ void turok_native_walk_num_lights(int n);
 void turok_native_walk_light(int index, const void *data);
 void turok_native_walk_lookat(int index, const void *data);
 /* Publish the light state for the draw that is about to happen: the interpreter's own layout and
- * its own coefficient expression, applied to the native modelview stack. */
+ * its own coefficient expression, applied to the native modelview stack. It fills the native path's
+ * published state, which every staged record snapshots; it does NOT write the backend — the replay
+ * applies each record's copy (perf item 2A). */
 void turok_native_publish_lights(void);
 /* Mode feeds for the funnel mirrors the migrated draw sites inherit: `render_mode` keeps the
  * exact last render-mode word, `geometry_mode` maintains the G_FOG/G_ZBUFFER mirrors. The
