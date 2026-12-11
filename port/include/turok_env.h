@@ -36,6 +36,8 @@ typedef enum TurokEnvId {
     TENV_NATIVE_RANGE,          /* TUROK_NATIVE_RANGE: "a,b" replays only staged records [a,b) */
     TENV_SELFTEST,              /* TUROK_SELFTEST: comma list of renderer self-tests to run: clip,frame,owner */
     TENV_MEMW,                  /* TUROK_MEMW: N = a [memw] residency line every N frames, plus [memlvl] (host) */
+    TENV_P1VERIFY,              /* TUROK_P1VERIFY: re-run the in-stage cull test and report any disagreement
+                                 * with the hoisted one (item 1, docs/merge-evidence/p1-hoisted-cull.md) */
     TENV_COUNT
 } TurokEnvId;
 

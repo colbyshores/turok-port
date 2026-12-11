@@ -15,6 +15,13 @@
 // global variables
 ROMAddress	*rp_current_textureset = NULL;
 
+#ifdef PLATFORM_PORT
+/* TUROK_TEX_CENSUS: how many times the engine's "current texture" cache was dropped this run. The
+ * cache is a performance structure — dropping it costs a re-decode, never a pixel — so this counts the
+ * cost side. See s_texDecodes for what the drops bought. */
+static unsigned	s_texInvalidates;
+#endif
+
 // CTextureLoader implementation
 /////////////////////////////////////////////////////////////////////////////
 
@@ -25,6 +32,9 @@ void	CTextureLoader__Decompress(CTextureLoader *pThis, CCacheEntry **ppceTarget)
 
 void CTextureLoader__InvalidateTextureCache()
 {
+#ifdef PLATFORM_PORT
+	s_texInvalidates++;
+#endif
 	rp_current_textureset = NULL;
 #ifdef PLATFORM_PORT
 	/* GBI-free S2: the HAL's current native texture is derived from the same cache state;
@@ -225,6 +235,7 @@ extern int fclose(void*) ;
 extern unsigned int fwrite(const void*, unsigned int, unsigned int, void*) ;
 extern int fprintf(void*, const char*, ...) ;
 extern void *stderr ;
+extern void atexit(void (*)(void)) ;
 static unsigned long long turokFnv1a64(unsigned long long h, const void *pv, int n)
 {
 	const unsigned char *p = (const unsigned char*) pv;
@@ -356,6 +367,10 @@ static TurokTxidcEntry s_txidc[TUROK_TXIDC_N];
 static unsigned s_txidc_next = 0;
 /* hit rate probe (dev only): logged once per mapping run. */
 static unsigned s_txidc_hit, s_txidc_miss, s_txidc_calls, s_texCalls;
+/* item 1 (docs/merge-evidence/p1-hoisted-cull.md): the decode the hoisted cull is meant to skip.
+ * s_texCalls counts CTextureLoader__LoadTexture calls, s_texDecodes the ones the engine's own
+ * texture cache actually decoded. TUROK_TEX_CENSUS prints both at exit. */
+static unsigned s_texDecodes;
 /* TXIDC-O1: open-hashed index over s_txidc. 512 buckets x uint16 head + 256 x uint16 next =
  * 1.5 KB static. Entries are linked while (and only while) they are used. The chain walk keeps
  * the minimum matching index (chains are ~0.5 long). */
@@ -623,6 +638,16 @@ static void turokNativeDecodeTexture(CIndexedSet *pisTextureSet, int nBitmap, in
 }
 #endif /* PLATFORM_PORT */
 
+#ifdef PLATFORM_PORT
+/* TUROK_TEX_CENSUS: how much texture decoding this run did. `decodes` is the load the hoisted
+ * section cull (item 1) is meant to avoid; `calls` is the LoadTexture calls that remain. */
+static void turokTexDecodeReport(void)
+{
+	fprintf(stderr, "[texdec] LoadTexture calls=%u decodes=%u invalidates=%u\n",
+			s_texCalls, s_texDecodes, s_texInvalidates);
+}
+#endif
+
 void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 											int nBitmap, int nPalette,
 											int MultU, int MultV,
@@ -705,6 +730,18 @@ void CTextureLoader__LoadTexture(CTextureLoader *pThis, Gfx **ppDLP,
 		 * cache entry, so it is released when that block leaves the cart cache. */
 		tgfx_owner_begin(pThis->m_pceTextureSet);
 		HWI_ZONE_BEGIN(texdec);
+		s_texDecodes++;
+#ifdef PLATFORM_PORT
+		{	/* TUROK_TEX_CENSUS: report the decode load at exit (item 1's before/after metric). */
+			extern char *getenv(const char *);
+			static int s_rep;
+			if (!s_rep && getenv("TUROK_TEX_CENSUS"))
+			{
+				s_rep = 1;
+				atexit(turokTexDecodeReport);
+			}
+		}
+#endif
 		turokNativeDecodeTexture(&isTextureSet, nBitmap, nPalette, (const void *)pThis->m_rpTextureSet);
 		HWI_ZONE_END(texdec);
 		tgfx_owner_end();
