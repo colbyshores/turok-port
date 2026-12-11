@@ -357,11 +357,10 @@ void osViSwapBuffer(void *frameBuf)
     }
     if (s_tick < 0) {
 #ifdef PLATFORM_3DS
-        /* 3DS: logic tick rate from turok.cfg `tick`. Default 0 = logic every present (no
-         * wall-clock gate); with the 30 fps present cap below that is a locked 30 with no
-         * logic/present beat and no interpolation cost. `tick 30` with `fps 60` gives 30 Hz logic
-         * and a 60 Hz interpolated render where a level sustains 60. */
-        extern int g_cfg_tick; s_tick = (g_cfg_tick >= 0) ? g_cfg_tick : 0;
+        /* 3DS: logic tick rate from turok.cfg `tick`. -1 = platform default, which is 30: after the
+         * present rate was unlocked, logic every present would run the game at the display rate.
+         * `tick 0` = logic every present (only sensible with a present cap at/under 30). */
+        extern int g_cfg_tick; s_tick = (g_cfg_tick >= 0) ? g_cfg_tick : 30;
 #else
         const char *e = getenv("TUROK_TICK_FPS"); s_tick = e ? atoi(e) : 30;
 #endif
@@ -374,11 +373,12 @@ void osViSwapBuffer(void *frameBuf)
         static int s_pfps = -2;
         if (s_pfps == -2) {
 #ifdef PLATFORM_3DS
-            /* 3DS: present-rate cap from turok.cfg `fps`. Default 30 = a deterministic, beat-free
-             * lock: the Old 3DS cannot reliably sustain 60, so an uncapped vsync collapses toward ~30
-             * and beats against a 30 Hz logic tick (judder). `fps 60` tries for 60 where a level
-             * sustains it; `fps 0` = uncapped/vsync. */
-            extern int g_cfg_fps; s_pfps = (g_cfg_fps >= 0) ? g_cfg_fps : 30;
+            /* 3DS: present-rate cap from turok.cfg `fps`. -1 = platform default, which is 0
+             * (uncapped/vsync): the unlocked build presents as fast as the console sustains, with the
+             * logic gate above holding the simulation at 30 Hz. `fps 30` restores the old locked cap
+             * (A/B only); `fps 60` caps at 60. Keeping the -1 sentinel uncapped makes a stale config
+             * harmless instead of silently re-capping the game. */
+            extern int g_cfg_fps; s_pfps = (g_cfg_fps >= 0) ? g_cfg_fps : 0;
 #else
             const char *e = getenv("TUROK_FPS"); s_pfps = (e && *e) ? atoi(e) : 0;
 #endif

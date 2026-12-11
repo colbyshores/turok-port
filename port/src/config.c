@@ -51,19 +51,22 @@ int   g_cfg_forcetint    = 0;        /* QA: force a full-screen tint every frame
                                       * the 3DS cannot read. Value "r,g,b,a" (0..255; a == 0 = inert), parsed
                                       * into g_cfg_forcetint_rgba. */
 unsigned char g_cfg_forcetint_rgba[4] = { 0, 0, 0, 0 };
-int   g_cfg_fps          = -1;       /* present-rate cap (3DS); -1 = platform default (30 on 3DS = locked,
-                                      * beat-free), 0 = uncapped/vsync */
+int   g_cfg_fps          = 0;        /* present-rate cap (3DS); -1 = platform default (0 on 3DS = uncapped),
+                                      * 0 = uncapped/vsync, 30/60 = locked caps. */
 int   g_cfg_realstep     = -1;       /* N64 field accounting: 1 = feed the real elapsed vblank count of each
                                       * logic step into n_fields (what the N64 scheduler did), so
                                       * frame_increment grows when a frame runs long and the game keeps real
                                       * speed below 30 fps instead of running in slow motion. 0 = fixed
                                       * 2-field (1/30 s) step per logic tick. -1 = platform default (1 on 3DS,
                                       * 0 on PC, so host goldens stay frame-deterministic). */
-int   g_cfg_tick         = -1;       /* logic tick rate (3DS); -1 = platform default (0 on 3DS = logic every
-                                      * present), 30 = 30Hz logic + interp */
+int   g_cfg_tick         = 30;       /* logic tick rate (3DS); -1 = platform default (30 on 3DS), 0 = logic
+                                      * every present, 30 = 30Hz logic + interp. The unlocked present rate
+                                      * needs the 30Hz gate to keep game speed correct. */
 int   g_cfg_renderstub   = 0;        /* 3DS: 1 = suppress all GPU work (vertex and texture upload, draws)
                                       * while the game logic keeps running. Profiling once with and once
                                       * without it measures the renderer's cost and the game-sim floor.
+                                      * Forced back to 0 in a non-harness 3DS build so a stale cfg can never
+                                      * black the screen in normal play.
                                       * (vault: turok/findings/3ds-render-stub-prof-instrument) */
 int   g_cfg_diagperf     = 0;        /* 1 = log present-interval summaries to boot.log (test consoles). */
 /* 3DS: 1 = the audio thread holds the synth lock only to build the frame (alAudioFrame) and releases it for
@@ -578,6 +581,28 @@ void turokConfigLoad(void)
 
     cfg_parse_file(cfg_path(), 0);
     cfg_parse_file(dev_cfg_path(), 1);
+
+#if defined(PLATFORM_3DS) && !defined(TUROK_HW_HARNESS)
+    /* renderstub suppresses every draw, so a value left over from a profiling session (or copied in
+     * by hand) turns normal play into a black screen with the game still running. It is a
+     * harness-only instrument now: the play build always renders. */
+    g_cfg_renderstub = 0;
+#endif
+
+#ifdef PLATFORM_PORT
+    /* Self-heal an unusable pad-bind table: if EVERY action is unbound, nothing but the
+     * hard-wired START works. Restore stock for the session (a single deliberate NONE, e.g.
+     * the 3DS default MAP=none, is preserved). Do not rewrite the file here. */
+    {   int a, any = 0;
+        for (a = 0; a < PADACT_MAX; a++) {
+            int b = g_cfg_padbind[a];
+            if (b < 0 || b >= PADBTN_MAX) { g_cfg_padbind[a] = PADBTN_NONE; continue; }
+            if (b != PADBTN_NONE) any = 1;
+        }
+        if (!any) { turokPadSetDefaults(); g_cfg_padbind_dirty = 1; }
+    }
+#endif
+
     if (g_cfg_selftest)
         g_cfg_debug = 1;                  /* the self-test results are boot.log lines */
 
