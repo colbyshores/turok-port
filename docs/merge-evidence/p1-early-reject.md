@@ -1,4 +1,12 @@
-# Item 1 EARLY SECTION REJECT — closed, no win (measured attribution)
+# Item 1 EARLY SECTION REJECT — SUPERSEDED, the item was taken
+
+> **This refutation was wrong. See `p1-hoisted-cull.md` for the implementation and its gates.**
+> Two errors, both found by adversarial review: (a) the cull test does not need the decoded texture or
+> the built material, so it can — and now does — run before both; (b) the probe's "not capturing" split
+> tracked only the WORLD-RETAIN capture, while `turokSectNote` runs on every slow-path stage, so the
+> claim "a capture reads the material back" was proven only for the retain path. What survives below is
+> the attribution (the fractions are right) and the observation that the retain capture must see a real
+> material — which the implementation honours. The verdict "closed, no win" does not.
 
 Measured 2026-12-11 on `perf/p1` @ `cffba1b`, host `GFX=egl` release build
 (`TUROK_OUT=/tmp/kilo/out_probe GFX=egl bash tools/build_port.sh`). No appliance was touched: every

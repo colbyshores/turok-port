@@ -37,6 +37,7 @@ static const char *const s_names[TENV_COUNT] = {
     [TENV_NATIVE_RANGE]       = "TUROK_NATIVE_RANGE",
     [TENV_SELFTEST]           = "TUROK_SELFTEST",
     [TENV_MEMW]               = "TUROK_MEMW",
+    [TENV_P1VERIFY]           = "TUROK_P1VERIFY",
 };
 
 static const char *s_value[TENV_COUNT];

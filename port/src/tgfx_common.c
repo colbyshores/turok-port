@@ -1421,22 +1421,43 @@ static uint64_t sh_f(uint64_t h, float f)
     uint32_t u; memcpy(&u, &f, sizeof u);
     return sh_u(h, u, 4);
 }
+static int s_sh_canon = -1;   /* TUROK_STAGEHASH=canon: hash texture CONTENT, not the handle */
 static uint64_t stagehash_range(uint32_t from)
 {
     uint64_t h = 14695981039346656037ull;
     uint32_t i; int j, k;
+    if (s_sh_canon < 0) { const char *v = turokEnv(TENV_STAGEHASH); s_sh_canon = (v && v[0] == 'c') ? 1 : 0; }
     for (i = from; i < s_native_count; i++) {
         const TGfxNativeDraw *d = &s_native_draws[i];
         h = sh_u(h, d->mesh, 4);
-        h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
-        h = sh_u(h, d->mat.key.flags, 4);
-        h = sh_u(h, d->mat.tex, 4);
-        if (d->mat.key.flags & TGFX_MF_TEX1) h = sh_u(h, d->mat.tex1, 4);
+        /* A CULLED record carries neither lights nor material: it is never drawn, and the only two
+         * readers of a staged material (turokRetainSect, turokSectNote) are excluded from the deferred
+         * path, so a section culled by the hoisted test (item 1) legitimately stores a zeroed material
+         * where a section culled by the in-stage test still carries the one its caller built. The
+         * material is therefore not part of what a culled record promises; the lights already were not. */
+        if (d->kind != TGFX_STAGE_CULLED) {
+            h = sh_u(h, d->mat.key.combine, 2); h = sh_u(h, d->mat.key.render, 2);
+            h = sh_u(h, d->mat.key.flags, 4);
+            /* TUROK_STAGEHASH=canon hashes the texture's CONTENT instead of its handle. A handle is an
+             * allocation position, so it moves whenever the set of decoded textures changes — which is
+             * exactly what a change that decodes less (item 1) does. Canonicalised, the hash compares what
+             * a draw samples, not where the registry happened to put it. */
+            if (s_sh_canon) {
+            h = sh_u(h, (uint32_t) (tgfx_tex_hash(d->mat.tex) >> 32), 4);
+            h = sh_u(h, (uint32_t) tgfx_tex_hash(d->mat.tex), 4);
+            } else h = sh_u(h, d->mat.tex, 4);
+            if (d->mat.key.flags & TGFX_MF_TEX1) {
+            if (s_sh_canon) {
+                h = sh_u(h, (uint32_t) (tgfx_tex_hash(d->mat.tex1) >> 32), 4);
+                h = sh_u(h, (uint32_t) tgfx_tex_hash(d->mat.tex1), 4);
+            } else h = sh_u(h, d->mat.tex1, 4);
+        }
         for (j = 0; j < 4; j++) h = sh_u(h, d->mat.prim[j], 1);
         for (j = 0; j < 4; j++) h = sh_u(h, d->mat.env[j], 1);
         h = sh_u(h, d->mat.prim_lod, 1);
         h = sh_f(h, d->mat.tex_scale_s); h = sh_f(h, d->mat.tex_scale_t);
         h = sh_f(h, d->mat.tex_q_s);     h = sh_f(h, d->mat.tex_q_t);
+        }
         h = sh_u(h, (uint32_t) d->dyn_off, 4); h = sh_u(h, (uint32_t) d->ndyn, 4);
         h = sh_u(h, (uint32_t) d->prim, 4);    h = sh_u(h, d->kind, 1);
         for (j = 0; j < 16; j++) h = sh_f(h, d->mp[j]);
@@ -1701,7 +1722,59 @@ static int turok_native_stereo_x_culled(const TGfxNativeDraw *d)
 }
 #endif
 
-static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st)
+/* ============================ the hoisted section cull (item 1) ============================
+ * The slow path (src/PR/tengine/geometry.c CGeometry__DrawSectionSlow) asks this BEFORE it decodes
+ * the section's texture or builds its material, so a section outside the view pays for neither.
+ *
+ * ★ WHY THIS IS THE SAME DECISION, NOT A SECOND ONE. It calls turok_native_mesh_culled with the same
+ * MP (turok_native_mtx_get_mp caches it, so the stage call's fetch is a memcpy) and with the frame's
+ * own draw state. The test reads exactly four fields of the draw state — arat, afb, ao, asc — and
+ * tgfx_drawstate_apply_rendermode, which the stage call applies to its copy, writes only df, du, dc
+ * and zm. So the frame state and the staged state agree on every field the test reads, and the two
+ * verdicts cannot differ. TUROK_P1VERIFY (below) runs both and reports any frame where they do.
+ * Returns 0 when the mesh would not be staged at all (not selected, no bounds, sectcull off), which
+ * leaves those sections on the normal path exactly as they are today. */
+static int s_p1_verify = -1;
+static int s_p1_diverge;
+
+#if !defined(PLATFORM_3DS)
+static void turok_native_p1_report(void)
+{   /* An absent line is not a zero: print the count even when it is 0. */
+    fprintf(stderr, "[p1pretest] hoisted-vs-in-stage cull divergences: %d\n", s_p1_diverge);
+}
+#endif
+
+int tgfx_native_pretest_culled(TGfxMesh m)
+{
+    float mp[16];
+    const TGfxDrawState *st;
+
+    if (m == TGFX_NULL) return 0;
+    if (!tgfx_native_mesh_selected(m)) return 0;
+    if (s_p1_verify < 0) {
+        s_p1_verify = turokEnv(TENV_P1VERIFY) ? 1 : 0;
+#if !defined(PLATFORM_3DS)
+        if (s_p1_verify) atexit(turok_native_p1_report);
+#endif
+    }
+    st = tgfx_drawstate_get_frame();
+    turok_native_mtx_get_mp(mp);
+    return turok_native_mesh_culled(m, mp, st) ? 1 : 0;
+}
+
+/* item 1 (docs/merge-evidence/p1-hoisted-cull.md): the cull test hoisted ABOVE the section's texture
+ * decode and material build, so a section that is outside the view never pays for either. `pretest`
+ * is that hoisted verdict: 0/1 = the caller already tested with tgfx_native_pretest_culled() and the
+ * record's kind follows it; -1 = test here, which is what every other caller does.
+ *
+ * ★ ONE TEST, ONE PLACE. tgfx_native_pretest_culled runs THIS function on the same MP (the
+ * turok_native_mtx_get_mp cache makes the second fetch a memcpy) and the same draw state, so hoisting
+ * cannot fork the verdict — there is no second cull implementation to drift. The two calls agree by
+ * construction because nothing between the pretest site and the stage site writes the matrix stack or
+ * the frame draw state (see the proof at the call site, src/PR/tengine/geometry.c, and the runtime
+ * falsification below). */
+static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st,
+                                        int pretest)
 {
     TGfxNativeDraw *d;
     if (m == TGFX_NULL || mat == NULL || st == NULL) return 0;
@@ -1716,7 +1789,17 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
     d->kind = TGFX_STAGE_DRAW;
     HWI_ZONE_BEGIN(capture);
     turok_native_mtx_get_mp(d->mp);
-    if (turok_native_mesh_culled(m, d->mp, st)) {
+#if !defined(PLATFORM_3DS)
+    /* TUROK_P1VERIFY: run the in-stage test anyway and report any disagreement with the hoisted one.
+     * turok_native_mesh_culled is pure, so this is a free oracle for the identity claim. */
+    if (pretest >= 0 && s_p1_verify == 1) {
+        int here = turok_native_mesh_culled(m, d->mp, st);
+        if (here != pretest && s_p1_diverge++ < 8)
+            fprintf(stderr, "[p1pretest] DIVERGE f=%u m=%u hoisted=%d instage=%d\n",
+                    s_frame_no, (unsigned) m, pretest, here);
+    }
+#endif
+    if (pretest >= 0 ? pretest : turok_native_mesh_culled(m, d->mp, st)) {
         d->kind = TGFX_STAGE_CULLED;
         turok_native_fill_state(d, st);
         turok_native_publish_lights();
@@ -1732,7 +1815,15 @@ static uint32_t turok_native_stage_impl(TGfxMesh m, const TGfxMaterial *mat, con
 
 uint32_t tgfx_native_stage_state(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st)
 {
-    return turok_native_stage_impl(m, mat, st);
+    return turok_native_stage_impl(m, mat, st, -1);
+}
+
+/* The staged-record entry for a caller that already ran tgfx_native_pretest_culled() and passes its
+ * verdict (`pretest` 0/1). The record's kind follows that verdict; the test is not run again. */
+uint32_t tgfx_native_stage_state_pre(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st,
+                                     int pretest)
+{
+    return turok_native_stage_impl(m, mat, st, pretest ? 1 : 0);
 }
 
 /* S6/S8: stage a per-frame dynamic draw (sky fan today, particles/fx later). The vertices are

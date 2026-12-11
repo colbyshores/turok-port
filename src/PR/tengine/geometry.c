@@ -1436,13 +1436,28 @@ static SecSlot	s_sec_note;					/* what the slow path in flight produced */
 
 #if !defined(PLATFORM_3DS)
 static int		s_sec_mode = -1;			/* TUROK_SECT_CHECK: 1 = check every replay, 2 = counters */
-static unsigned	s_sec_n[6];					/* calls, hit, capture, staged hit, mismatch, miss */
+static unsigned	s_sec_n[7];					/* calls, hit, capture, staged hit, mismatch, miss, deferred captures */
 #define SEC_COUNT(i)	(s_sec_n[i]++)
 #else
 #define SEC_COUNT(i)	((void) 0)
 #endif
 
-/* The slow path reports what it did (kind 1: staged record idx; kind 2: skipped after the texture load). */
+/* TUROK_P1DEFER=0 turns the item 1 deferral off IN THE SAME BINARY, so the before/after comparison is
+ * layout-controlled: a cross-binary comparison is not sound here, because texture handles are
+ * allocated positions and any code change that moves a static shifts them. */
+static int turokSecDeferOn(void)
+{
+	static int s_on = -1;
+	if (s_on < 0)
+	{
+		const char *e = getenv("TUROK_P1DEFER");
+		s_on = !(e && e[0] == '0');
+	}
+	return s_on;
+}
+
+/* The slow path reports what it did (kind 1: staged record idx; kind 2: skipped after the texture load;
+ * kind 3: deferred — culled by the hoisted test, so no material and no texture). */
 static void turokSectNote(CGameSection *g, int kind, uint32_t idx, int gf, const CTextureInfo *ti)
 {
 	SecSlot	*n = &s_sec_note;
@@ -1461,6 +1476,24 @@ static void turokSectNote(CGameSection *g, int kind, uint32_t idx, int gf, const
 		n->rm = s_native_staged_rm;
 		if (!n->mesh_hash || (ti && !n->tex_hash) || (DWORD) n->mesh != g->m_tgfxMesh)
 			return;
+	}
+	else if (kind == 3)
+	{
+		/* item 1: a DEFERRED capture — the mesh and the mode mirrors, but no material and no texture,
+		 * because nothing was decoded. The texture-frame key is dropped (multi = 0): nothing
+		 * texture-dependent is retained, so an animated set does not force a re-capture per animation
+		 * frame. The slot replays the placeholder while the section stays out of view and misses to
+		 * the slow path on the frame it is back in view, where it is re-captured as kind 1. */
+		if (!tgfx_native_staged_get(idx, &n->mesh, &n->mat))
+			return;
+		n->tex = TGFX_NULL;
+		n->tex_hash = 0;
+		n->mesh_hash = tgfx_mesh_hash(n->mesh);
+		n->rm = s_native_staged_rm;
+		n->multi = 0;
+		if (!n->mesh_hash || (DWORD) n->mesh != g->m_tgfxMesh)
+			return;
+		SEC_COUNT(6);
 	}
 	n->kind = (uint8_t) kind;
 }
@@ -1488,11 +1521,20 @@ static int turokSectReplay(CGameSection *g, SecSlot *s)
 		if (e->m_Allocated != CACHEENTRY_ALLOCATED || e->m_rpAddress != s->ce_addr || e->m_Compressed || !e->m_InHashTable)
 			return -1;
 	}
-	if (s->kind == 1)
+	if (s->kind == 1 || s->kind == 3)
 	{
 		if ((DWORD) s->mesh != g->m_tgfxMesh || tgfx_mesh_hash(s->mesh) != s->mesh_hash)
 			return -1;
-		if (s->tex && (tgfx_tex_hash(s->tex) != s->tex_hash || !tgfx_tex_alive(s->tex)))
+		if (s->kind == 3)
+		{
+			/* Deferred (item 1): re-test the cull with the hoisted test, before any mirror is touched,
+			 * like every other check here. Still out of view: replay the placeholder, which costs no
+			 * decode and no material build. Back in view: miss, so the slow path decodes, builds the
+			 * material and re-captures this slot as kind 1. */
+			if (!tgfx_native_pretest_culled(s->mesh))
+				return -1;
+		}
+		else if (s->tex && (tgfx_tex_hash(s->tex) != s->tex_hash || !tgfx_tex_alive(s->tex)))
 			return -1;
 	}
 	if (s->textured)
@@ -1504,7 +1546,7 @@ static int turokSectReplay(CGameSection *g, SecSlot *s)
 	current_combine_mode = s->cur_cc;
 	memcpy(s_turokSecPrim, s->prim, 4);
 	memcpy(s_turokSecEnv, s->env, 4);
-	if (s->kind == 1)
+	if (s->kind == 1 || s->kind == 3)
 	{
 		TGfxDrawState	ds = *tgfx_drawstate_get_frame();
 
@@ -1514,7 +1556,9 @@ static int turokSectReplay(CGameSection *g, SecSlot *s)
 		turok_native_walk_geometry_mode(RET_GEOM_MASK, s->geom);
 		tgfx_drawstate_apply_rendermode(&ds, s->rm);
 		ds.gf = s->gf;
-		idx = (int) tgfx_native_stage_state(s->mesh, &s->mat, &ds);
+		idx = (int) (s->kind == 3
+			? tgfx_native_stage_state_pre(s->mesh, &s->mat, &ds, 1)
+			: tgfx_native_stage_state(s->mesh, &s->mat, &ds));
 		if (idx)
 			turokStageTally();
 	}
@@ -1625,6 +1669,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	DWORD					newRenderMode;
 #ifdef PLATFORM_PORT
 	int					retAnim;
+	int					defer;		/* item 1: culled here, so no decode and no material build */
 #endif
 
 	//Inter = FALSE;
@@ -1632,6 +1677,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	newRenderMode = (DWORD) -1;
 #ifdef PLATFORM_PORT
 	retAnim = (nFrame < 0);	/* the texture frame follows the animation clock (WORLD-RETAIN: volatile) */
+	defer = 0;
 #endif
 
 	// in decompressed section, block 0 is the CGameSection struct
@@ -1740,7 +1786,34 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 
 		/* Identity-decode + RNC-inflate split (exp/game-split): which half of the
-		 * texture path owns the DrawSection bucket. */
+		 * texture path owns the DrawSection bucket.
+		 *
+		 * ★ item 1 (docs/merge-evidence/p1-hoisted-cull.md): the section cull, hoisted to HERE, above
+		 * the decode. A section outside the view does not need its texture decoded or its material
+		 * built — it needs a record that says "culled" plus the side effects the stream contract
+		 * requires, all of which this body still performs around the skipped work.
+		 *
+		 * WHY THE VERDICT HERE IS THE VERDICT THE STAGE CALL WOULD HAVE REACHED.
+		 * tgfx_native_pretest_culled runs turok_native_mesh_culled with the cached MP and the frame draw
+		 * state; the stage call below runs the same function with the same MP and a copy of the same
+		 * frame state with only df/du/dc/zm/gf overwritten, none of which the test reads. Between the
+		 * two calls nothing writes the native matrix stack (this body issues no gSPMatrix — the
+		 * render/combine/geometry-mode tree below is colour and mode only) and nothing writes the frame
+		 * draw state, so the MP, the mesh handle (built at section decompress, geometry.c:3264) and the
+		 * four fields the test reads are identical at both points. TUROK_P1VERIFY runs both tests on
+		 * every deferred record and prints any frame where they disagree; the run is in the merge doc.
+		 *
+		 * NOT deferred: a WORLD-RETAIN capture in flight (turokRetainSect reads the material back out of
+		 * the record, so a deferred record would poison the retain slot), fx modes (SECTION-FAST is off
+		 * for them anyway), and anything the cull itself declines (no bounds, sectcull off, mesh not
+		 * selected) — those take the normal path unchanged. */
+#ifdef PLATFORM_PORT
+		if (turokSecDeferOn() && !s_ret && fx_mode == FXMODE_NONE
+			&& tgfx_native_pretest_culled((TGfxMesh) pGameSect->m_tgfxMesh))
+			defer = 1;
+		if (!defer)
+#endif
+		{
 		HWI_ZONE_BEGIN(texd);
 		CTextureLoader__LoadTexture(&pGameSect->m_TextureLoader, ppDLP,
 											 nBitmap, nPalette,
@@ -1748,6 +1821,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 											 tileU, tileV,
 											 G_TX_NOLOD);
 		HWI_ZONE_END(texd);
+		}
 		if (textureInfo.m_pFormat->m_Format == TEXTURE_FORMAT_MM16RGBA)
 		{
 			turokEmitTexLod(*ppDLP, G_TL_LOD);
@@ -2139,14 +2213,27 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 		extern TGfxTex	g_turok_native_tex;
 		TGfxMaterial	mat;
 
-		turokMaterialFromSection(pGameSect, &textureInfo,
-				pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
-				Inter, Better, &mat);
-		/* CTextureLoader__LoadTexture (called above) published the decoded, content-hash-deduped
-		 * TGfxTex for this section into g_turok_native_tex. Untextured sections keep the null
-		 * handle (their material has no texture). */
-		mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
-		turokMatCensus(&mat);
+		if (!defer)
+		{
+			turokMaterialFromSection(pGameSect, &textureInfo,
+					pGameSect->m_TextureLoader.m_rpTextureSet ? TRUE : FALSE,
+					Inter, Better, &mat);
+			/* CTextureLoader__LoadTexture (called above) published the decoded, content-hash-deduped
+			 * TGfxTex for this section into g_turok_native_tex. Untextured sections keep the null
+			 * handle (their material has no texture). */
+			mat.tex = pGameSect->m_TextureLoader.m_rpTextureSet ? g_turok_native_tex : TGFX_NULL;
+			turokMatCensus(&mat);
+		}
+		else
+		{
+			/* item 1: the culled record carries NO material. It is never drawn, and the only two
+			 * readers of a staged record's material are turokRetainSect (excluded: defer implies
+			 * !s_ret) and turokSectNote, which for kind 3 stores it as the placeholder the deferred
+			 * slot re-stages while the section stays out of view. The replay skips culled records;
+			 * its last-of-batch exception applies only the fog/depth/aspect state, which the stage
+			 * still fills from `ds`. */
+			memset(&mat, 0, sizeof mat);
+		}
 
 		{
 			/* This section owns its draw state. Fog/aspect/cycle/depth-source come from the
@@ -2156,7 +2243,9 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 
 			tgfx_drawstate_apply_rendermode(&ds, s_native_staged_rm);
 			ds.gf = (geomMode & G_FOG) ? 1 : 0;
-			uint32_t	idx = tgfx_native_stage_state((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds);
+			uint32_t	idx = defer
+				? tgfx_native_stage_state_pre((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds, 1)
+				: tgfx_native_stage_state((TGfxMesh) pGameSect->m_tgfxMesh, &mat, &ds);
 			if (idx != 0)
 			{
 				turokStageTally();
@@ -2164,7 +2253,7 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 					turokRetainSect(pGameSect, pGameSect->m_TextureLoader.m_rpTextureSet != NULL,
 									retAnim && pGameSect->m_TextureLoader.m_rpTextureSet
 									&& (textureInfo.m_nBitmaps > 1 || textureInfo.m_nPalettes > 1), idx, ds.gf);
-				turokSectNote(pGameSect, 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
+				turokSectNote(pGameSect, defer ? 3 : 1, idx, ds.gf, pGameSect->m_TextureLoader.m_rpTextureSet ? &textureInfo : NULL);
 			}
 		}
 	}
@@ -2192,8 +2281,8 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 #if !defined(PLATFORM_3DS)
 static void turokSectReport(void)
 {
-	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u\n",
-			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4]);
+	fprintf(stderr, "[sectfast] calls=%u hit=%u (staged %u) miss=%u cap=%u mismatch=%u deferred=%u\n",
+			s_sec_n[0], s_sec_n[1], s_sec_n[3], s_sec_n[5], s_sec_n[2], s_sec_n[4], s_sec_n[6]);
 }
 #endif
 
@@ -2249,7 +2338,13 @@ void CGeometry__DrawSection(CGeometry *pThis, Gfx **ppDLP, CIndexedSet *pisSecti
 	if (i)
 	{
 		s = &s_sec_pool[i - 1];
-		if (s->owner == g && s->k0 == k0 && s->k1 == k1 && (!s->multi || s->frame == fe))
+		/* A deferred slot (kind 3, item 1) may not answer a call made inside a WORLD-RETAIN capture:
+		 * turokRetainSect reads the material back out of the record it stages, and a deferred record
+		 * has none — it would either poison the retain slot (vol = 2, the instance loses retain for
+		 * good) or drop the section from it. Missing sends the call to the slow path, which does not
+		 * defer while a capture is in flight, so both slots get a real material. */
+		if (s->owner == g && s->k0 == k0 && s->k1 == k1 && (!s->multi || s->frame == fe)
+			&& !(s->kind == 3 && s_ret))
 		{
 #if !defined(PLATFORM_3DS)
 			if (s_sec_mode == 1)

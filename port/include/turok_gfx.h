@@ -583,6 +583,14 @@ void tgfx_drawstate_apply_rendermode(TGfxDrawState *s, uint32_t word);
 /* Explicit-state entry points: the record is filled from the caller's `st` and never reads
  * inherited state. */
 uint32_t tgfx_native_stage_state(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st);
+/* item 1: the section cull hoisted above the texture decode / material build. pretest_culled() runs
+ * the same test the stage would (same cached MP, same frame draw state) and answers 1 when the mesh
+ * is outside the view; stage_state_pre() then stages the record with that verdict instead of
+ * re-testing. See tgfx_native_pretest_culled's comment in tgfx_common.c for why the two are one
+ * decision, and TUROK_P1VERIFY for the runtime falsification. */
+int      tgfx_native_pretest_culled(TGfxMesh m);
+uint32_t tgfx_native_stage_state_pre(TGfxMesh m, const TGfxMaterial *mat, const TGfxDrawState *st,
+                                     int pretest_culled);
 /* WORLD-RETAIN (geometry.c): read back a staged mesh draw; handle identity checks; check-mode helpers. */
 uint32_t tgfx_native_staged_count(void);
 int      tgfx_native_staged_get(uint32_t idx1, TGfxMesh *m, TGfxMaterial *mat);   /* 0: not a mesh draw */
