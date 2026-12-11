@@ -10343,8 +10343,48 @@ int CGameObjectInstance__GetModelIndex(CGameObjectInstance *pThis, int nType, in
 	return pThis->ah.ih.m_pEA->m_nModel ;
 }
 
-void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw,
-											int nNode, CMtxF mfParent, BOOL OnlyChild)
+static void CGameObjectInstance__DrawNodePart(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw, int nNode)
+{
+	{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 1;
+	  extern volatile const char *g_turok_phase; g_turok_phase = "stage"; }   /* S3/S5 census: actor (DoDraw node) */
+	CGeometry__DrawPart(&pThis->m_Geometry, pAnimDraw->ppDLP, GetCache(),
+							  nNode,
+							  CGameObjectInstance__GetModelIndex(pThis, CGameObjectInstance__TypeFlag(pThis), nNode),
+							  pAnimDraw->Inter,
+#ifdef SCREEN_SHOT
+							  TRUE,
+#else
+							  pAnimDraw->Better,
+#endif
+							  CInstanceHdr__GetTextureIndex(&pThis->ah.ih, pThis->m_nTypeFlag, nNode));
+							  { extern volatile const char *g_turok_phase; g_turok_phase = "game"; }
+}
+
+#define DDRAW_PASS_SINGLE	0
+#define DDRAW_PASS_POSE		1
+
+#ifdef PLATFORM_PORT
+/* Item #5 TWO-PASS NODE LOOP. The node loop alternates pose-blend, section and stage code per
+ * node and thrashes the 16 KB I-cache. Pass A walks the tree posing nodes and records the matrix
+ * ops and DrawPart calls it would have made; pass B replays them back-to-back so the section/stage
+ * code stays resident. Pass A never touches the display list or the native matrix stack. */
+#define TUROK_DODRAW_OP_MAX	192
+
+typedef struct TTurokDrawOp
+{
+	Mtx						mtx ;		// matrix bytes exactly as they were staged
+	int						nFlags ;	// G_MTX_* for the matrix op
+	int						nNode ;		// node to draw, or -1 for a bare pop
+} TTurokDrawOp ;
+
+static TTurokDrawOp		s_rgDrawOps[TUROK_DODRAW_OP_MAX] ;
+static int				s_cDrawOps ;
+static BOOL				s_bDrawOpsFull ;
+static BOOL				s_bDrawReplay ;
+#endif
+
+static void CGameObjectInstance__DoDrawWalk(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw,
+											int nNode, CMtxF mfParent, BOOL OnlyChild, int nPass)
 {
 	// these variables are declared static because function
 	// is recursive and uses lots of stack space
@@ -10377,6 +10417,7 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
    CUnindexedSet					usChildIndices;
 	DWORD								cChild, nChildren,
 										*childIndices;
+	int									nMtxFlags;
 
 	ASSERT(pThis->pmtDrawMtxs);
 
@@ -10647,11 +10688,11 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 		if (OnlyChild)
 		{
 			// no need to push matrix on stack if only child
-			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH);
+			nMtxFlags = G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH;
 		}
 		else
 		{
-			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH);
+			nMtxFlags = G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_PUSH;
 		}
 	}
 	else
@@ -10661,28 +10702,33 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 		if (OnlyChild)
 		{
 			// no need to push matrix on stack if only child
-			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+			nMtxFlags = G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH;
 		}
 		else
 		{
-			TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+			nMtxFlags = G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH;
 		}
 	}
 
-
-	{ extern int g_tgfx_stage_owner; g_tgfx_stage_owner = 1;
-	  extern volatile const char *g_turok_phase; g_turok_phase = "stage"; }   /* S3/S5 census: actor (DoDraw node) */
-	CGeometry__DrawPart(&pThis->m_Geometry, pAnimDraw->ppDLP, GetCache(),
-							  nNode,
-							  CGameObjectInstance__GetModelIndex(pThis, CGameObjectInstance__TypeFlag(pThis), nNode),
-							  pAnimDraw->Inter,
-#ifdef SCREEN_SHOT
-							  TRUE,
-#else
-							  pAnimDraw->Better,
+#ifdef PLATFORM_PORT
+	if (nPass == DDRAW_PASS_POSE)
+	{
+		if (s_cDrawOps < TUROK_DODRAW_OP_MAX)
+		{
+			s_rgDrawOps[s_cDrawOps].mtx = *pmFinal ;
+			s_rgDrawOps[s_cDrawOps].nFlags = nMtxFlags ;
+			s_rgDrawOps[s_cDrawOps].nNode = nNode ;
+			s_cDrawOps++ ;
+		}
+		else
+			s_bDrawOpsFull = TRUE ;
+	}
+	else
 #endif
-							  CInstanceHdr__GetTextureIndex(&pThis->ah.ih, pThis->m_nTypeFlag, nNode));
-							  { extern volatile const char *g_turok_phase; g_turok_phase = "game"; }
+	TUROK_MATRIX(pAnimDraw->ppDLP, pmFinal, nMtxFlags);
+
+	if (nPass == DDRAW_PASS_SINGLE)
+		CGameObjectInstance__DrawNodePart(pThis, pAnimDraw, nNode);
 
    // recurse on children
    pbChildIndices = CIndexedSet__GetBlock(&isNode, CART_NODE_usChildNodeIndices);
@@ -10697,16 +10743,80 @@ void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDra
 
 	for (cChild=0; cChild<nChildren; cChild++)
 	{
-		CGameObjectInstance__DoDraw(pThis, pAnimDraw, childIndices[cChild],
+		CGameObjectInstance__DoDrawWalk(pThis, pAnimDraw, childIndices[cChild],
 											 mfFinal,
-											 (nChildren == 1));
+											 (nChildren == 1), nPass);
 	}
 
 	if (!OnlyChild)
+	{
+#ifdef PLATFORM_PORT
+		if (nPass == DDRAW_PASS_POSE)
+		{
+			if (s_cDrawOps < TUROK_DODRAW_OP_MAX)
+			{
+				s_rgDrawOps[s_cDrawOps].nFlags = 0 ;
+				s_rgDrawOps[s_cDrawOps].nNode = -1 ;
+				s_cDrawOps++ ;
+			}
+			else
+				s_bDrawOpsFull = TRUE ;
+		}
+		else
+#endif
 		TUROK_POP_MATRIX(pAnimDraw->ppDLP);
+	}
 
 	CIndexedSet__Destruct(&isNode);
 	CUnindexedSet__Destruct(&usChildIndices);
+}
+
+#ifdef PLATFORM_PORT
+static void CGameObjectInstance__DoDrawReplay(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw)
+{
+	int			cOp;
+
+	for (cOp=0; cOp<s_cDrawOps; cOp++)
+	{
+		if (s_rgDrawOps[cOp].nNode < 0)
+		{
+			TUROK_POP_MATRIX(pAnimDraw->ppDLP);
+			continue ;
+		}
+
+		TUROK_MATRIX(pAnimDraw->ppDLP, &s_rgDrawOps[cOp].mtx, s_rgDrawOps[cOp].nFlags);
+
+		CGameObjectInstance__DrawNodePart(pThis, pAnimDraw, s_rgDrawOps[cOp].nNode);
+	}
+}
+#endif
+
+void CGameObjectInstance__DoDraw(CGameObjectInstance *pThis, CAnimDraw *pAnimDraw,
+											int nNode, CMtxF mfParent, BOOL OnlyChild)
+{
+#ifdef PLATFORM_PORT
+	/* Boss and swoosh objects publish composed node matrices to readers outside the walk
+	 * (boss.c, trex.c, the swoosh edge), so they keep the single-pass path. A re-entrant draw
+	 * during replay would clobber the op list, so nested draws go single-pass too. */
+	if (	(pThis->m_pBoss == NULL) && (pThis->m_ActiveSwooshes == 0) && !s_bDrawReplay
+		 && (CIndexedSet__GetBlockCount(pAnimDraw->pisNodes) * 2 <= TUROK_DODRAW_OP_MAX) )
+	{
+		s_cDrawOps = 0 ;
+		s_bDrawOpsFull = FALSE ;
+
+		CGameObjectInstance__DoDrawWalk(pThis, pAnimDraw, nNode, mfParent, OnlyChild, DDRAW_PASS_POSE) ;
+
+		if (!s_bDrawOpsFull)
+		{
+			s_bDrawReplay = TRUE ;
+			CGameObjectInstance__DoDrawReplay(pThis, pAnimDraw) ;
+			s_bDrawReplay = FALSE ;
+			return ;
+		}
+	}
+#endif
+
+	CGameObjectInstance__DoDrawWalk(pThis, pAnimDraw, nNode, mfParent, OnlyChild, DDRAW_PASS_SINGLE) ;
 }
 
 #endif
